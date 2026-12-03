@@ -109,6 +109,8 @@ pub fn conversion_evidence(plan: &Plan) -> Option<ConversionEvidence<'_>> {
     conversion_evidence_in(PlanInput::Saved(plan))
 }
 
+/// Transitional saved entry retained for callers still moving to checked inputs.
+#[doc(hidden)]
 pub fn conversion_evidence_in(input: PlanInput<'_>) -> Option<ConversionEvidence<'_>> {
     conversion_evidence_for(input.wire(), input.engine(), || input.dialect())
 }

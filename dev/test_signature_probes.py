@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from signature_probes import (
-    ArtifactInputs, Probe, argument_span, check, check_success, clean_environment,
+    ROOT, ArtifactInputs, Probe, argument_span, check, check_success, clean_environment,
     current_check_dependencies, dependencies, run_child, toolchain,
 )
 
@@ -47,6 +48,130 @@ CORE_PROBES = tuple(
     for name, call in CALLS.items()
 )
 ADMITTED_CALLS = PROFILE.replace("CALL", ";\n".join(call.replace("OWNER", "admitted_postgres") for call in CALLS.values()))
+
+
+# Every public plan/snapshot scoped entry is inventoried. Transitional saved APIs remain visible
+# only for current lane callers, which is tracked explicitly here and at each declaration.
+PLAN_ENTRIES = {
+    "lib.rs": {"compare_plans_in": "", "redact_plan_in": ""},
+    "view/current_type_schema.rs": {"explain_in": "view::plan_type_schema_in"},
+    "view/mod.rs": {
+        "hottest_step_in": "", "present_progress_plan_in": "", "plan_view_resolved": "", "with_insights_in": "",
+        "with_prepared_insights": None,
+    },
+    "export/shares.rs": {
+        "no_share_reason_in": "", "finding_no_share_reason_in": "", "shares_note_in": "",
+        "workload_finding_no_share_reason_in": "",
+    },
+    "export/mod.rs": {"export_plan_in": "", "export_diff_in": "", "format_plan_tree_in": ""},
+    "export/svg.rs": {"diagram_in": ""},
+    "insights/catalog/snapshot.rs": {"mark_plan_in": "insights::mark_plan_in",
+                                    "mark_snapshot_in": "insights::mark_snapshot_in",
+                                    "mark_snapshot_keys_in": "insights::mark_snapshot_keys_in"},
+    "insights/catalog.rs": {"mark_query_in": None},
+    "insights/parameters.rs": {"retained_parameter_mechanism_in": "insights::retained_parameter_mechanism_in"},
+    "insights/statistics.rs": {"stale_index_statistics_in": "insights::stale_index_statistics_in"},
+    "insights/conversions.rs": {"conversion_evidence_in": None},
+    "insights/mod.rs": {
+        "stated_share_in": "", "insight_set_in": "", "coverage_note_in": None, "insights_in": None,
+        "whole_read_matters_in": None, "runs_cheaply_in": None, "has_insight_in": None, "working_step_in": None,
+    },
+    "plan_diff.rs": {"plan_diff_for_views": "", "plan_diff_in": None},
+}
+
+
+# Single-plan entries default to a PlanView in argument zero. Pin the other
+# positions explicitly so a two-operand entry cannot silently lose one check.
+PLAN_OPERANDS = {
+    "compare_plans_in": [(0, "PlanView"), (2, "PlanView")],
+    "export_diff_in": [(0, "PlanView"), (1, "PlanView")],
+    "plan_diff_for_views": [(0, "PlanView"), (2, "PlanView")],
+    "finding_no_share_reason_in": [(0, "PlanView"), (2, "WorkloadPlan")],
+    "no_share_reason_in": [(0, "PlanView"), (2, "WorkloadPlan")],
+    "shares_note_in": [(0, "PlanView"), (1, "WorkloadPlan")],
+    "with_insights_in": [(0, "PlanView"), (1, "WorkloadPlan")],
+    "workload_finding_no_share_reason_in": [(0, "WorkloadPlan")],
+    "mark_plan_in": [(0, "PlanView"), (1, "ResolvedSnapshot")],
+    "mark_snapshot_in": [(0, "ResolvedSnapshot")],
+    "mark_snapshot_keys_in": [(0, "ResolvedSnapshot")],
+}
+
+
+def scoped_signatures():
+    source = ROOT / "crates/culprit-plans/src"
+    extra_names = {"explain_in", "plan_view_resolved", "plan_diff_for_views", "with_prepared_insights"}
+    for path in source.rglob("*.rs"):
+        text = path.read_text()
+        for match in re.finditer(r"^pub fn (\w+)\s*(?:<[^>]+>)?\((.*?)\)\s*(?:->.*?\{|\{)", text, re.M | re.S):
+            name, signature = match.groups()
+            if (name.endswith("_in") or name in extra_names) and re.search(
+                r"\b(?:PlanView|AdmittedPlanView|PlanInput|Plan|ResolvedSnapshot|Snapshot|WorkloadPlan)\b", signature
+            ):
+                yield path.relative_to(source).as_posix(), name, signature, text[:match.start()]
+
+
+def arguments(signature):
+    depth, start = 0, 0
+    for i, char in enumerate(signature):
+        if char in "<[(":
+            depth += 1
+        elif char in ">])":
+            depth -= 1
+        elif char == "," and depth == 0:
+            yield signature[start:i].strip()
+            start = i + 1
+    if signature[start:].strip():
+        yield signature[start:].strip()
+
+
+def plan_probes(path, name, signature, target):
+    if not target:
+        prefix = path.removesuffix("/mod.rs").removesuffix(".rs").replace("/", "::")
+        target = name if prefix in {"lib", "plan_diff"} else f"{prefix}::{name}"
+        if path == "export/shares.rs":
+            target = f"export::{name}"
+    operands = []
+    bound = []
+    for argument in arguments(signature):
+        kind = argument.split(":", 1)[1]
+        if "PlanView" in kind:
+            value, wrong = "view", "culprit_plans::insights::PlanInput::Saved(plan)"
+            operand = "({}, \"sample\")" if kind.strip().startswith("(") else "{}"
+        elif "ResolvedSnapshot" in kind:
+            value, wrong, operand = "snapshot", "saved_snapshot", "{}"
+        elif "WorkloadPlan" in kind:
+            value, wrong = "workload", "raw_runs"
+            operand = "Some({})" if "Option" in kind else "{}"
+        else:
+            operands.append("loop {}")
+            continue
+        bound.append((len(operands), operand, wrong))
+        operands.append(operand.format(value))
+    actual = [
+        (index, kind)
+        for index, argument in enumerate(arguments(signature))
+        for kind in ("PlanView", "ResolvedSnapshot", "WorkloadPlan")
+        if kind in argument.split(":", 1)[1]
+    ]
+    expected = PLAN_OPERANDS.get(name, [(0, "PlanView")])
+    if actual != expected:
+        raise AssertionError(f"{path}:{name} needs checked operands {expected}, found {actual}")
+
+
+    def rust(args):
+        return f'''
+            use culprit_core::{{Plan, Snapshot, ResolvedSnapshot, engines::PlanView}};
+            use culprit_plans::insights::{{WorkloadPlan, PlanRunContext}};
+            pub fn exercise(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>,
+                            workload: &WorkloadPlan<'_>, plan: &Plan, saved_snapshot: &Snapshot, raw_runs: &PlanRunContext) {{
+                let _ = culprit_plans::{target}({", ".join(args)});
+            }}
+        '''
+
+    for index, operand, wrong in bound:
+        negative = operands[:]
+        negative[index] = operand.format(f"/*arg*/{wrong}/*end*/")
+        yield rust(operands), Probe(f"{target} argument {index + 1}", rust(negative))
 
 
 class SignatureProbeTests(unittest.TestCase):
@@ -274,6 +399,25 @@ class SignatureProbeTests(unittest.TestCase):
             write(dict(artifact, manifest_path=str(manifest.with_name("Other.toml"))))
             with self.assertRaisesRegex(ValueError, "unadmitted package input"):
                 dependencies(log, "culprit_core", inputs=inputs)
+
+
+    def test_plans_external_signatures(self):
+        actual = {(path, name): (args, leading) for path, name, args, leading in scoped_signatures()}
+        expected = {(path, name): target for path, entries in PLAN_ENTRIES.items() for name, target in entries.items()}
+        self.assertEqual(set(actual), set(expected))
+        with current_check_dependencies(
+            "crates/culprit-plans/Cargo.toml", "culprit_plans", {"default", "locales", "telemetry"},
+            additional=(("culprit_core", "crates/culprit-core/Cargo.toml"),),
+        ) as build:
+            for (path, name), target in expected.items():
+                signature, leading = actual[path, name]
+                if target is None:
+                    self.assertIn("Transitional", leading.split("\n\n")[-1], f"{path}:{name}")
+                    continue
+                for positive, negative in plan_probes(path, name, signature, target):
+                    with self.subTest(probe=negative.name):
+                        check_success(negative.name, positive, build)
+                        check(negative, build)
 
 
 if __name__ == "__main__":

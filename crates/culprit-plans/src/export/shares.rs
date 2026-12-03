@@ -23,13 +23,6 @@ pub fn no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunC
 }
 
 /// Explain an operator's missing share using the admitted plan and any capture-matched run context.
-///
-/// ```compile_fail,E0308
-/// # fn example(plan: &culprit_core::Plan) {
-/// use culprit_plans::{export::no_share_reason_in, insights::PlanInput};
-/// no_share_reason_in(PlanInput::Saved(plan), &plan.root, None);
-/// # }
-/// ```
 pub fn no_share_reason_in(view: PlanView<'_>, node: &PlanNode, runs: Option<&WorkloadPlan<'_>>) -> Option<String> {
     let node = view.wire().nodes().into_iter().find(|&owned| std::ptr::eq(owned, node))?;
     let runs = matched_context(view, runs).ok()?;
@@ -79,13 +72,6 @@ pub fn finding_no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&
 }
 
 /// Explain a finding's missing share using the admitted plan and any capture-matched run context.
-///
-/// ```compile_fail,E0308
-/// # fn example(plan: &culprit_core::Plan) {
-/// use culprit_plans::{export::finding_no_share_reason_in, insights::PlanInput};
-/// finding_no_share_reason_in(PlanInput::Saved(plan), &plan.root, None);
-/// # }
-/// ```
 pub fn finding_no_share_reason_in(
     view: PlanView<'_>,
     node: &PlanNode,
@@ -155,13 +141,6 @@ pub fn shares_note_with(plan: &Plan, runs: Option<&PlanRunContext>) -> Option<St
 }
 
 /// Explain why the admitted plan withholds shares of its cost.
-///
-/// ```compile_fail,E0308
-/// # fn example(plan: &culprit_core::Plan) {
-/// use culprit_plans::{export::shares_note_in, insights::PlanInput};
-/// shares_note_in(PlanInput::Saved(plan), None);
-/// # }
-/// ```
 pub fn shares_note_in(view: PlanView<'_>, runs: Option<&WorkloadPlan<'_>>) -> Option<String> {
     let runs = matched_context(view, runs).ok()?;
     shares_note_for(PlanInput::Resolved(view), runs)

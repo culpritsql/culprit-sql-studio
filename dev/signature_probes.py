@@ -195,7 +195,7 @@ def dependencies(events, crate, *, features=None, manifest=None, inputs=None):
 
 
 @contextmanager
-def current_check_dependencies(manifest, crate, features, *, root=ROOT, temporary_parent=None):
+def current_check_dependencies(manifest, crate, features, *, additional=(), root=ROOT, temporary_parent=None):
     """Compile the selected library in a private cache and keep it alive for the probes."""
     root = root.resolve()
     manifest = (root / manifest).resolve()
@@ -221,6 +221,8 @@ def current_check_dependencies(manifest, crate, features, *, root=ROOT, temporar
             inputs = ArtifactInputs((directory / "target", directory / "build"),
                                     workspace_manifests(root), directory / "cargo-home")
             arguments = dependencies(log, crate, features=features, manifest=manifest, inputs=inputs)
+            for dependency, dependency_manifest in additional:
+                arguments.extend(dependencies(log, dependency, manifest=root / dependency_manifest, inputs=inputs))
         except ValueError as error:
             raise RuntimeError(f"{manifest}: {error}\n{result.stderr}{result.stdout}") from error
         yield ProbeBuild(directory, env, tuple(arguments))

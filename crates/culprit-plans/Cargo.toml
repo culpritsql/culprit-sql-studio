@@ -7,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 autotests = false
 
+[lib]
+doctest = false
+
 [features]
 default = ["locales", "telemetry"]
 locales = ["culprit-core/locales"]

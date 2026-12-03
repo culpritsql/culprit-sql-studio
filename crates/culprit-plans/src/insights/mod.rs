@@ -327,6 +327,8 @@ pub fn coverage_note(plan: &Plan) -> Option<String> {
     coverage_note_in(PlanInput::Saved(plan))
 }
 
+/// Transitional saved entry retained for callers still moving to checked inputs.
+#[doc(hidden)]
 pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
     let plan = input.wire();
     if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
@@ -356,6 +358,8 @@ pub fn insights(plan: &Plan) -> Vec<PlanInsight> {
     insights_in(PlanInput::Saved(plan))
 }
 
+/// Transitional saved entry retained for callers still moving to checked inputs.
+#[doc(hidden)]
 pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
     let plan = input.wire();
     if changes_schema(plan) || updates_statistics(plan) {
@@ -472,6 +476,8 @@ pub fn whole_read_matters(plan: &Plan, n: &PlanNode) -> bool {
     whole_read_matters_in(PlanInput::Saved(plan), n)
 }
 
+/// Transitional saved entry retained for callers still moving to checked inputs.
+#[doc(hidden)]
 pub fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
     if !n.reads_table_whole() {
         return false;
@@ -750,13 +756,6 @@ pub fn insight_set_in(view: PlanView<'_>) -> AdmittedInsights<'_> {
 }
 
 /// The share the admitted plan can state for this insight, excluding fixed weights and guessed costs.
-///
-/// ```compile_fail,E0308
-/// # fn example(plan: &culprit_core::Plan, insight: &culprit_core::PlanInsight) {
-/// use culprit_plans::insights::{PlanInput, stated_share_in};
-/// stated_share_in(PlanInput::Saved(plan), insight);
-/// # }
-/// ```
 pub fn stated_share_in(view: PlanView<'_>, insight: &PlanInsight) -> Option<f64> {
     insight_set_in(view).stated_share(insight)
 }
@@ -873,6 +872,8 @@ pub fn runs_cheaply(plan: &Plan, q: &culprit_core::model::QueryStat) -> bool {
 }
 
 #[cfg(feature = "telemetry")]
+/// Transitional saved entry retained for callers still moving to checked inputs.
+#[doc(hidden)]
 pub fn runs_cheaply_in(
     input: PlanInput<'_>,
     q: &culprit_core::QueryStat,
@@ -894,6 +895,8 @@ pub fn has_insight(plan: &Plan, rule: &str, node: &PlanNode) -> bool {
     has_insight_in(PlanInput::Saved(plan), rule, node)
 }
 
+/// Transitional saved entry retained for callers still moving to checked inputs.
+#[doc(hidden)]
 pub fn has_insight_in(input: PlanInput<'_>, rule: &str, node: &PlanNode) -> bool {
     insights_in(input).iter().any(|i| i.rule == rule && i.nodes.contains(&node.id))
 }
@@ -914,6 +917,8 @@ pub fn working_step(plan: &Plan) -> Option<&PlanNode> {
     working_step_in(PlanInput::Saved(plan))
 }
 
+/// Transitional saved entry retained for callers still moving to checked inputs.
+#[doc(hidden)]
 pub fn working_step_in(input: PlanInput<'_>) -> Option<&PlanNode> {
     input.wire().hottest().filter(|_| input.does_real_work())
 }

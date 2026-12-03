@@ -65,6 +65,8 @@ pub fn mark_query(plan: &mut Plan, statement: &str) {
 }
 
 /// Mark a statement under the admitted owner of the plan it describes.
+/// Transitional saved entry retained for callers still moving to checked inputs.
+#[doc(hidden)]
 pub fn mark_query_in(plan: &mut Plan, statement: &str, policy: culprit_core::PlanPolicy) -> culprit_core::Result<()> {
     let owner = culprit_core::engines::PlanView::open(plan, policy)?.id();
     mark_query_for(plan, statement, owner);

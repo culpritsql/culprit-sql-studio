@@ -206,6 +206,8 @@ pub fn plan_diff_named(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> PlanDi
 
 /// [`plan_diff_named`] with what Culprit knows about the database (statistics from its latest scan), so scenarios can
 /// say "statistics on orders are stale".
+/// Transitional saved entry retained for callers still moving to checked inputs.
+#[doc(hidden)]
 pub fn plan_diff_in(a: &Plan, name_a: &str, b: &Plan, name_b: &str, context: &CompareContext) -> PlanDiff {
     compare(a, &PlanName::supplied(name_a), b, &PlanName::supplied(name_b), context, None)
 }
