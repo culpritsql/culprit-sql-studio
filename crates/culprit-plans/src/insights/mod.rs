@@ -44,11 +44,13 @@ use catalog::mark_table_indexes;
 pub use catalog::{
     CHANGED_SINCE_CAPTURE, COST_THRESHOLD, CatalogColumn, CatalogContext, CatalogIndex, CatalogTable, DATABASE_MAXDOP,
     LIMIT_ROWS, SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES, apply_catalog, apply_changed_columns, apply_index_methods,
-    apply_possible_keys, catalog_table_matches, mark_parallel_settings, mark_query, statistics_maintenance_note,
+    apply_possible_keys, catalog_table_matches, mark_parallel_settings, mark_query, mark_query_in,
+    statistics_maintenance_note,
 };
 #[cfg(feature = "telemetry")]
 pub use catalog::{
-    mark_changed_columns, mark_plan, mark_possible_keys, mark_snapshot, mark_snapshot_index_kinds, mark_snapshot_keys,
+    mark_changed_columns, mark_plan, mark_plan_in, mark_possible_keys, mark_snapshot, mark_snapshot_in,
+    mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
 };
 use catalog::{table_indexes, updates_statistics};
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence, conversion_evidence_in};
@@ -712,7 +714,8 @@ pub fn stated_share(plan: &Plan, insight: &PlanInsight) -> Option<f64> {
     stated_share_in(PlanInput::Saved(plan), insight)
 }
 
-pub(crate) fn stated_share_in(input: PlanInput<'_>, insight: &PlanInsight) -> Option<f64> {
+/// The share the admitted plan can state for this insight, excluding fixed weights and guessed costs.
+pub fn stated_share_in(input: PlanInput<'_>, insight: &PlanInsight) -> Option<f64> {
     let guessed = input.wire().guesses();
     let rests_on_guess = insight.nodes.iter().any(|id| guessed.iter().any(|(g, _)| g == id));
     (!insight.fixed_weight && input.states_shares() && !rests_on_guess).then_some(insight.impact)

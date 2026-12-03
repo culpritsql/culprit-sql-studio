@@ -26,7 +26,8 @@ impl PlanRunContext {
         Self::from_query_with_read_unit(query, plan.engine.spec().statement_metrics().reads)
     }
 
-    pub(crate) fn for_input(input: super::PlanInput<'_>, query: &QueryStat) -> Self {
+    /// Project the qualifying query's counters using the admitted plan's read unit.
+    pub fn for_input(input: super::PlanInput<'_>, query: &QueryStat) -> Self {
         match input {
             super::PlanInput::Saved(plan) => Self::from_query(plan, query),
             super::PlanInput::Resolved(view) => Self::from_query_with_read_unit(query, view.policy().read_unit()),

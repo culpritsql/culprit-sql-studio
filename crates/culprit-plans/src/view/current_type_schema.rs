@@ -1,6 +1,11 @@
 //! Current catalog metadata contextualizes a retained input; it cannot establish its compilation schema or cause.
 use culprit_core::{Plan, format, plan_view::PlanCurrentTypeSchemaView, t, telemetry::MssqlCurrentTypeSchemaStatus};
 
+/// Render the recorded type-schema context attached to an admitted plan.
+pub fn explain_in(view: culprit_core::engines::PlanView<'_>) -> Option<PlanCurrentTypeSchemaView> {
+    explain(view.wire())
+}
+
 pub fn explain(plan: &Plan) -> Option<PlanCurrentTypeSchemaView> {
     let schema = plan.facts().current_type_schema.as_deref().filter(|schema| schema.is_valid())?;
     let summary = match schema.status {

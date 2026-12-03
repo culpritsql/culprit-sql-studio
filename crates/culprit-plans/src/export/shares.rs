@@ -22,11 +22,8 @@ pub fn no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunC
     no_share_reason_in(PlanInput::Saved(plan), node, runs)
 }
 
-pub(crate) fn no_share_reason_in(
-    input: PlanInput<'_>,
-    node: &PlanNode,
-    runs: Option<&PlanRunContext>,
-) -> Option<String> {
+/// Explain an operator's missing share using the admitted plan and any capture-matched run context.
+pub fn no_share_reason_in(input: PlanInput<'_>, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
     let plan = input.wire();
     if !plan.weighed() || input.step_share(node).is_some() {
         return None;
@@ -64,7 +61,8 @@ pub fn finding_no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&
     finding_no_share_reason_in(PlanInput::Saved(plan), node, runs)
 }
 
-pub(crate) fn finding_no_share_reason_in(
+/// Explain a finding's missing share using the admitted plan and any capture-matched run context.
+pub fn finding_no_share_reason_in(
     input: PlanInput<'_>,
     node: &PlanNode,
     runs: Option<&PlanRunContext>,
@@ -122,7 +120,8 @@ pub fn shares_note_with(plan: &Plan, runs: Option<&PlanRunContext>) -> Option<St
     shares_note_in(PlanInput::Saved(plan), runs)
 }
 
-pub(crate) fn shares_note_in(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> Option<String> {
+/// Explain why the admitted plan withholds shares of its cost.
+pub fn shares_note_in(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> Option<String> {
     let plan = input.wire();
     if !plan.weighed() {
         return None;

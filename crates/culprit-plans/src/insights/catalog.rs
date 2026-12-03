@@ -60,9 +60,21 @@ fn maintains_statistics(engine: Engine, statement: &str) -> bool {
 }
 
 pub fn mark_query(plan: &mut Plan, statement: &str) {
+    let owner = plan.engine;
+    mark_query_for(plan, statement, owner);
+}
+
+/// Mark a statement under the admitted owner of the plan it describes.
+pub fn mark_query_in(plan: &mut Plan, statement: &str, policy: culprit_core::PlanPolicy) -> culprit_core::Result<()> {
+    let owner = culprit_core::engines::PlanView::open(plan, policy)?.id();
+    mark_query_for(plan, statement, owner);
+    Ok(())
+}
+
+fn mark_query_for(plan: &mut Plan, statement: &str, owner: Engine) {
     plan.facts_mut().statistics_maintenance = None;
     plan.props.remove(STATISTICS_MAINTENANCE);
-    if maintains_statistics(plan.engine, statement) {
+    if maintains_statistics(owner, statement) {
         plan.facts_mut().statistics_maintenance = Some("UPDATE STATISTICS".into());
         plan.props.insert(STATISTICS_MAINTENANCE.into(), "UPDATE STATISTICS".into());
     }
@@ -112,7 +124,8 @@ pub(super) fn table_indexes(n: &PlanNode) -> Option<Vec<culprit_core::PlanIndexC
 mod snapshot;
 #[cfg(feature = "telemetry")]
 pub use snapshot::{
-    mark_changed_columns, mark_plan, mark_possible_keys, mark_snapshot, mark_snapshot_index_kinds, mark_snapshot_keys,
+    mark_changed_columns, mark_plan, mark_plan_in, mark_possible_keys, mark_snapshot, mark_snapshot_in,
+    mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
 };
 
 /// Facts of a catalog column used to check a captured conversion.
@@ -146,13 +159,23 @@ pub struct CatalogContext<'a> {
 }
 
 pub fn apply_catalog(plan: &mut Plan, context: CatalogContext<'_>) {
-    apply_changed_columns(plan, context.columns);
+    let engine = plan.engine;
+    apply_catalog_for(plan, context, engine, |object| is_engine_system_object(engine, object));
+}
+
+fn apply_catalog_for(
+    plan: &mut Plan,
+    context: CatalogContext<'_>,
+    owner: Engine,
+    is_system_object: impl Fn(&str) -> bool + Copy,
+) {
+    apply_changed_columns_for(plan, context.columns, owner);
     mark_partitions(&mut plan.root, context.partition_parents);
     mark_table_kinds(&mut plan.root, context.table_kinds);
     if let Some(rows) = context.logical_rows {
         mark_logical_rows(&mut plan.root, rows);
     }
-    mark_table_indexes(plan.engine, &mut plan.root, context.tables, context.stopped);
+    mark_table_indexes_for(&mut plan.root, context.tables, context.stopped, is_system_object);
     if let Some(settings) = context.parallel_settings {
         mark_parallel_settings(plan, settings);
     }
@@ -160,7 +183,12 @@ pub fn apply_catalog(plan: &mut Plan, context: CatalogContext<'_>) {
 
 /// Recompute catalog-backed conversion context. A qualified operand never inherits another schema's column type.
 pub fn apply_changed_columns(plan: &mut Plan, columns: &[CatalogColumn<'_>]) {
-    if plan.engine != Engine::Mssql {
+    let owner = plan.engine;
+    apply_changed_columns_for(plan, columns, owner);
+}
+
+fn apply_changed_columns_for(plan: &mut Plan, columns: &[CatalogColumn<'_>], owner: Engine) {
+    if owner != Engine::Mssql {
         return;
     }
     let mut texts: Vec<String> = plan.facts().conversions.iter().map(|c| c.expression.clone()).collect();
@@ -245,7 +273,17 @@ pub struct CatalogTable {
 /// names one table of the catalog: by its schema when the plan says it, else by a name only one schema has. In the plan
 /// of a statement that stopped running (`stopped`), an operator on a table the catalog lists in no schema is marked
 /// [`TABLE_GONE`]; not one the plan names without a schema (SQLite names a table by its alias) or a derived table.
+#[cfg(test)]
 pub fn mark_table_indexes(engine: Engine, n: &mut PlanNode, tables: &[CatalogTable], stopped: bool) {
+    mark_table_indexes_for(n, tables, stopped, |object| is_engine_system_object(engine, object));
+}
+
+fn mark_table_indexes_for(
+    n: &mut PlanNode,
+    tables: &[CatalogTable],
+    stopped: bool,
+    is_system_object: impl Fn(&str) -> bool + Copy,
+) {
     n.facts_mut().table_indexes = None;
     n.facts_mut().table_missing = None;
     n.props.remove(TABLE_INDEXES);
@@ -275,14 +313,14 @@ pub fn mark_table_indexes(engine: Engine, n: &mut PlanNode, tables: &[CatalogTab
             && stopped
             && identifier_parts(&object).is_some_and(|p| p.len() == 2)
             && !object.starts_with('<')
-            && !is_engine_system_object(engine, &object)
+            && !is_system_object(&object)
         {
             n.facts_mut().table_missing = Some(object.clone());
             n.props.insert(TABLE_GONE.into(), object);
         }
     }
     for child in &mut n.children {
-        mark_table_indexes(engine, child, tables, stopped);
+        mark_table_indexes_for(child, tables, stopped, is_system_object);
     }
 }
 
@@ -290,7 +328,12 @@ pub fn mark_table_indexes(engine: Engine, n: &mut PlanNode, tables: &[CatalogTab
 /// index on the filtered column can be told from one on the join column ([`super::predicates::possible_keys_for_filter`]).
 /// A key the catalog doesn't show, or shows on two tables of that name, leaves the scan unmarked.
 pub fn apply_possible_keys(plan: &mut Plan, indexes: &[CatalogIndex<'_>]) {
-    if plan.engine != Engine::Mysql {
+    let owner = plan.engine;
+    apply_possible_keys_for(plan, indexes, owner);
+}
+
+fn apply_possible_keys_for(plan: &mut Plan, indexes: &[CatalogIndex<'_>], owner: Engine) {
+    if owner != Engine::Mysql {
         return;
     }
     fn walk(n: &mut PlanNode, indexes: &[CatalogIndex<'_>]) {

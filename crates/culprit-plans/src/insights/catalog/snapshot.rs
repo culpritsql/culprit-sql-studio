@@ -1,6 +1,8 @@
 //! Project the workload and catalog facts read by the native snapshot into plan inputs.
 
-use culprit_core::{ColumnInfo, IndexStat, Snapshot, format};
+use culprit_core::{ColumnInfo, IndexStat, QueryStat, ResolvedSnapshot, Snapshot, engines::PlanView, format};
+
+use crate::insights::PlanInput;
 
 use super::*;
 
@@ -25,18 +27,24 @@ impl<'a> SnapshotCatalog<'a> {
         }
     }
 
-    fn apply(&self, plan: &mut Plan, stopped: bool) {
-        apply_catalog(
+    fn for_workload(snapshot: &Snapshot, catalog_columns: &'a [ColumnInfo], owner: Engine) -> Self {
+        Self::new(snapshot, catalog_columns, owner == Engine::Yugabyte)
+    }
+
+    fn apply(&self, plan: &mut Plan, stopped: bool, owner: Engine, is_system_object: impl Fn(&str) -> bool + Copy) {
+        apply_catalog_for(
             plan,
             CatalogContext {
                 columns: &self.columns,
                 tables: &self.tables,
                 partition_parents: &self.partitions,
                 table_kinds: &self.kinds,
-                logical_rows: self.rows.as_ref().filter(|_| plan.engine == Engine::Yugabyte),
-                parallel_settings: (plan.engine == Engine::Mssql).then_some(self.parallel.as_slice()),
+                logical_rows: self.rows.as_ref().filter(|_| owner == Engine::Yugabyte),
+                parallel_settings: (owner == Engine::Mssql).then_some(self.parallel.as_slice()),
                 stopped,
             },
+            owner,
+            is_system_object,
         );
     }
 }
@@ -44,29 +52,91 @@ impl<'a> SnapshotCatalog<'a> {
 /// Update each workload plan using the snapshot's own catalog and clock.
 pub fn mark_snapshot(snapshot: &mut Snapshot) {
     // Borrow catalog fields separately from the workload we are about to modify.
-    let catalog = SnapshotCatalog::new(snapshot, &snapshot.columns, snapshot.server.engine == Engine::Yugabyte);
+    let catalog = SnapshotCatalog::for_workload(snapshot, &snapshot.columns, snapshot.server.engine);
     if let Some(workload) = snapshot.workload.as_mut() {
         let end = workload.window_end.as_deref().and_then(format::epoch_seconds);
         for query in &mut workload.queries {
             let Some(plan) = query.plan.as_mut() else { continue };
-            let stopped = end
-                .zip(query.last_seen.as_deref().and_then(format::epoch_seconds))
-                .is_some_and(|(end, last)| end - last >= 86_400.0);
+            let stopped = query_stopped(end, query.last_seen.as_deref());
             mark_query(plan, &query.text);
-            catalog.apply(plan, stopped);
+            let owner = plan.engine;
+            catalog.apply(plan, stopped, owner, |object| is_engine_system_object(owner, object));
         }
     }
 }
 
 /// Mark an independently opened plan. Its own SQL is known, but its last execution time is not.
 pub fn mark_plan(plan: &mut Plan, snapshot: &Snapshot) {
+    let owner = plan.engine;
+    mark_plan_for(plan, snapshot, owner, |object| is_engine_system_object(owner, object));
+}
+
+/// Mark a fetched or independently opened plan against the admitted snapshot's catalog.
+/// The returned plan keeps its own owner and uses that owner's interpretation of the catalog evidence.
+pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> Plan {
+    let input = PlanInput::Resolved(view);
+    let mut plan = view.wire().clone();
+    mark_plan_for(&mut plan, snapshot.wire(), view.id(), |object| input.is_system_object(object));
+    plan
+}
+
+fn mark_plan_for(plan: &mut Plan, snapshot: &Snapshot, owner: Engine, is_system_object: impl Fn(&str) -> bool + Copy) {
     if let Some(statement) = plan.statement.clone() {
-        mark_query(plan, &statement);
+        mark_query_for(plan, &statement, owner);
     }
-    SnapshotCatalog::new(snapshot, &snapshot.columns, plan.engine == Engine::Yugabyte).apply(plan, false);
+    SnapshotCatalog::new(snapshot, &snapshot.columns, owner == Engine::Yugabyte).apply(
+        plan,
+        false,
+        owner,
+        is_system_object,
+    );
     let indexes = indexes(&snapshot.indexes);
-    apply_possible_keys(plan, &indexes);
+    apply_possible_keys_for(plan, &indexes, owner);
     apply_index_methods(&mut plan.root, &indexes);
+}
+
+/// Mark the supplied workload plans in order, reading the snapshot's catalog once.
+pub fn mark_snapshot_in<'a>(
+    snapshot: ResolvedSnapshot<'_>,
+    plans: impl IntoIterator<Item = (PlanView<'a>, &'a QueryStat)>,
+) -> Vec<Plan> {
+    let catalog = SnapshotCatalog::for_workload(snapshot.wire(), &snapshot.wire().columns, snapshot.engine().id());
+    let end = snapshot
+        .wire()
+        .workload
+        .as_ref()
+        .and_then(|workload| workload.window_end.as_deref().and_then(format::epoch_seconds));
+    plans
+        .into_iter()
+        .map(|(view, query)| {
+            let stopped = query_stopped(end, query.last_seen.as_deref());
+            let input = PlanInput::Resolved(view);
+            let mut plan = view.wire().clone();
+            mark_query_for(&mut plan, &query.text, view.id());
+            catalog.apply(&mut plan, stopped, view.id(), |object| input.is_system_object(object));
+            plan
+        })
+        .collect()
+}
+
+/// Mark each admitted plan's native possible keys using a single projection of the snapshot's index catalog.
+pub fn mark_snapshot_keys_in<'a>(
+    snapshot: ResolvedSnapshot<'_>,
+    plans: impl IntoIterator<Item = PlanView<'a>>,
+) -> Vec<Plan> {
+    let indexes = indexes(&snapshot.wire().indexes);
+    plans
+        .into_iter()
+        .map(|view| {
+            let mut plan = view.wire().clone();
+            apply_possible_keys_for(&mut plan, &indexes, view.id());
+            plan
+        })
+        .collect()
+}
+
+fn query_stopped(window_end: Option<f64>, last_seen: Option<&str>) -> bool {
+    window_end.zip(last_seen.and_then(format::epoch_seconds)).is_some_and(|(end, last)| end - last >= 86_400.0)
 }
 
 pub fn mark_changed_columns(plan: &mut Plan, catalog: &[ColumnInfo]) {

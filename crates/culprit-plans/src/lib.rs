@@ -35,6 +35,8 @@ pub mod plan_diff;
 pub mod postgres;
 #[cfg(test)]
 mod saved_plan_tests;
+#[cfg(all(test, feature = "telemetry"))]
+mod scoped_twins_tests;
 pub mod sqlite;
 pub mod view;
 pub mod xml;

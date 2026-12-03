@@ -1,6 +1,7 @@
 //! One interpretation for plan renderers: Rust's timings, estimates, cost shares and explanations.
 #[cfg(feature = "telemetry")]
 use culprit_core::QueryStat;
+use culprit_core::engines::PlanView as AdmittedPlanView;
 use culprit_core::{NodeKind, Plan, PlanInsightShare, PlanKind, PlanNode, PlanOperatorView, PlanView};
 use std::collections::{BTreeMap, HashMap};
 
@@ -8,7 +9,7 @@ use crate::insights::{PlanInput, PlanInsights, PlanRunContext};
 
 mod current_type_schema;
 mod page_server_io;
-pub use current_type_schema::explain as plan_type_schema;
+pub use current_type_schema::{explain as plan_type_schema, explain_in as plan_type_schema_in};
 
 #[derive(Clone, Copy)]
 pub enum StepShare {
@@ -26,7 +27,21 @@ impl StepShare {
 
 /// The hottest displayed operator and the share used to select it.
 pub fn hottest_step(plan: &Plan) -> Option<(&PlanNode, StepShare)> {
-    if !crate::insights::does_real_work(plan) {
+    hottest_step_for(plan, crate::insights::does_real_work(plan), |node| plan.step_share(node))
+}
+
+/// The hottest displayed operator and share under the admitted plan's policy.
+pub fn hottest_step_in(view: AdmittedPlanView<'_>) -> Option<(&PlanNode, StepShare)> {
+    let input = PlanInput::Resolved(view);
+    hottest_step_for(view.wire(), input.does_real_work(), |node| input.step_share(node))
+}
+
+fn hottest_step_for(
+    plan: &Plan,
+    real_work: bool,
+    step_share: impl FnOnce(&PlanNode) -> Option<f64>,
+) -> Option<(&PlanNode, StepShare)> {
+    if !real_work {
         return None;
     }
     if let Some(times) = culprit_core::self_times(plan) {
@@ -36,7 +51,7 @@ pub fn hottest_step(plan: &Plan) -> Option<(&PlanNode, StepShare)> {
         return Some((node, StepShare::MeasuredTime { share: ms / total, own_ms: ms }));
     }
     let node = plan.hottest()?;
-    Some((node, StepShare::EstimatedCost(plan.step_share(node)?)))
+    Some((node, StepShare::EstimatedCost(step_share(node)?)))
 }
 
 fn hottest_timed_node<'a>(nodes: &[&'a PlanNode], times: &HashMap<u32, f64>) -> Option<(&'a PlanNode, f64)> {
@@ -81,7 +96,8 @@ pub fn plan_view_with(plan: &Plan, context: PlanViewContext<'_>) -> PlanView {
     plan_view_in(PlanInput::Saved(plan), context)
 }
 
-pub(crate) fn plan_view_resolved(view: culprit_core::engines::PlanView<'_>) -> PlanView {
+/// Present a standalone plan under its admitted policy.
+pub fn plan_view_resolved(view: AdmittedPlanView<'_>) -> PlanView {
     plan_view_in(
         PlanInput::Resolved(view),
         PlanViewContext { measurement: None, runs: None, insights: view.wire().insights.as_ref() },
@@ -199,8 +215,19 @@ pub fn present_plan(plan: &mut Plan, query: Option<&QueryStat>) {
 
 /// In-flight rows and timing are not a completed run. Its layout uses estimated cost, with progress overlaid separately.
 pub fn present_progress_plan(plan: &mut Plan) {
+    plan.view = Some(plan_view_standalone(&estimated_progress_plan(plan)));
+}
+
+/// Build the estimated layout for an admitted in-flight plan. Assign it to the original plan's view.
+pub fn present_progress_plan_in(view: AdmittedPlanView<'_>) -> PlanView {
+    let estimated = estimated_progress_plan(view.wire());
+    let view = AdmittedPlanView::open(&estimated, view.policy()).expect("progress layout preserves plan identity");
+    plan_view_resolved(view)
+}
+
+fn estimated_progress_plan(plan: &Plan) -> Plan {
     let mut estimated = plan.clone();
     estimated.kind = PlanKind::Estimated;
     estimated.view = None;
-    plan.view = Some(plan_view_standalone(&estimated));
+    estimated
 }
