@@ -521,12 +521,15 @@ fn conflicting_or_unrecognized_declared_tls_gets_the_default_and_undeclared_keys
 fn certificate_options_ride_a_carried_mode_and_conflicts_drop_only_the_option() {
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let custom = absolute_test_ca("custom.pem");
+    let one = absolute_test_ca("one.pem");
+    let two = absolute_test_ca("two.pem");
     for (name, mode, ca_options, expected_ca, omitted) in [
-        ("carried", "VERIFY_IDENTITY", json!({"SSL_CA":"/etc/test/custom.pem"}), Some("/etc/test/custom.pem"), false),
-        ("conflict", "VERIFY_IDENTITY", json!({"ssl_ca":"/etc/test/one.pem","ssl-ca":"/etc/test/two.pem"}), None, true),
+        ("carried", "VERIFY_IDENTITY", json!({"SSL_CA":custom.as_str()}), Some(custom.as_str()), false),
+        ("conflict", "VERIFY_IDENTITY", json!({"ssl_ca":one.as_str(),"ssl-ca":two.as_str()}), None, true),
         ("inline", "VERIFY_IDENTITY", json!({"ssl-ca":"-----BEGIN CERTIFICATE-----\nnever-copy-this"}), None, true),
         ("marker", "VERIFY_IDENTITY", json!({"ssl-ca":"rds"}), None, true),
-        ("disabled", "DISABLED", json!({"ssl-ca":"/etc/test/disabled.pem"}), None, true),
+        ("disabled", "DISABLED", json!({"ssl-ca":absolute_test_ca("disabled.pem")}), None, true),
     ] {
         let mut properties = ca_options;
         properties["sslMode"] = json!(mode);
@@ -638,10 +641,11 @@ fn competing_alias_rejects_the_whole_batch_without_retiring_ids() {
 fn ca_dependent_modes_preserve_the_effective_certificate_policy() {
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let custom = absolute_test_ca("ca.pem");
     for (provider, default_mode) in [("postgresql", "verify-full"), ("yugabytedb", "verify-full")] {
         for (name, ca_options, expected_mode, expected_ca, omitted) in [
             ("bare", json!({}), "require", None, false),
-            ("custom", json!({"sslrootcert":"/etc/test/ca.pem"}), "verify-ca", Some("/etc/test/ca.pem"), false),
+            ("custom", json!({"sslrootcert":custom.as_str()}), "verify-ca", Some(custom.as_str()), false),
             ("inline", json!({"sslrootcert":"-----BEGIN CERTIFICATE-----\nnever-copy-this"}), "verify-ca", None, true),
             ("system", json!({"sslrootcert":"system"}), "verify-ca", None, true),
         ] {
@@ -662,15 +666,19 @@ fn ca_dependent_modes_preserve_the_effective_certificate_policy() {
         }
     }
 
+    let one = absolute_test_ca("one.pem");
+    let two = absolute_test_ca("two.pem");
     let rows = preview_file(
         &ws,
         ImportSource::Datagrip,
         "dataSources.xml",
-        r#"
+        &format!(
+            r#"
         <data-source name="ca-conflict"><driver-ref>postgresql</driver-ref>
-          <jdbc-url>jdbc:postgresql://orders.example/pg?sslmode=require&amp;sslrootcert=/etc/test/one.pem</jdbc-url>
-          <driver-properties><property name="sslrootcert" value="/etc/test/two.pem"/></driver-properties>
-        </data-source>"#,
+          <jdbc-url>jdbc:postgresql://orders.example/pg?sslmode=require&amp;sslrootcert={one}</jdbc-url>
+          <driver-properties><property name="sslrootcert" value="{two}"/></driver-properties>
+        </data-source>"#
+        ),
     );
     let review = rows[0].review.as_ref().unwrap();
     assert!(review.source_tls_not_imported);
@@ -923,4 +931,59 @@ fn mode_ca_applicability_matches_the_saved_row_and_connector() {
         }
     }
     assert!(Engine::Sqlite.spec().connection_security().is_none());
+}
+
+#[test]
+fn import_omits_relative_ca_paths() {
+    asserted_import_ca_policy("relative", "./ca.pem");
+}
+
+#[test]
+fn import_omits_the_system_selector_for_every_engine() {
+    asserted_import_ca_policy("system", "system");
+}
+
+fn absolute_test_ca(name: &str) -> String {
+    let root = if cfg!(windows) { "C:/test" } else { "/test" };
+    format!("{root}/{name}")
+}
+
+fn asserted_import_ca_policy(case: &str, omitted_ca: &str) {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let absolute =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
+    for (scheme, driver, key, mode, ca_key, exclusive) in [
+        ("jdbc:mysql", "mysql", "ssl-mode", "VERIFY_IDENTITY", "ssl-ca", true),
+        ("clickhouse", "", "sslmode", "verify-full", "sslrootcert", true),
+        ("jdbc:postgresql", "postgresql", "sslmode", "verify-full", "sslrootcert", true),
+        ("jdbc:yugabytedb", "yugabytedb", "sslmode", "verify-full", "sslrootcert", true),
+        ("jdbc:sqlserver", "sqlserver", "encrypt", "true", "trustServerCertificateCA", false),
+    ] {
+        let target = if scheme == "jdbc:sqlserver" {
+            "orders.example;database=orders;user=reader"
+        } else {
+            "reader@orders.example/orders"
+        };
+        for (reference, ca, carried) in [(case, omitted_ca, false), ("absolute", absolute, exclusive)] {
+            let alias = format!("{scheme}-{reference}").replace(':', "-");
+            let rows = preview_file(
+                &ws,
+                ImportSource::Datagrip,
+                "dataSources.xml",
+                &format!(
+                    r#"<data-source name="{alias}"><driver-ref>{driver}</driver-ref>
+                      <jdbc-url>{scheme}://{target}</jdbc-url>
+                      <driver-properties><property name="{key}" value="{mode}"/>
+                        <property name="{ca_key}" value="{ca}"/></driver-properties>
+                    </data-source>"#
+                ),
+            );
+            let review = rows[0].review.as_ref().unwrap();
+            assert_eq!(review.ca_certificate.as_deref(), carried.then_some(ca), "{scheme}, {reference}");
+            assert_eq!(review.source_tls_not_imported, !carried, "{scheme}, {reference}");
+            let stored = assert_explicit(&ws, &rows[0], key, mode);
+            assert_eq!(stored.options.get(ca_key).map(String::as_str), carried.then_some(ca), "{scheme}, {reference}");
+        }
+    }
 }

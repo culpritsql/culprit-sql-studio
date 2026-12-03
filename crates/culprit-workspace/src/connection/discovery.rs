@@ -163,9 +163,22 @@ impl Connections<'_> {
     /// the admin login with its password set later. AWS: IAM when the instance allows it, otherwise password auth with the
     /// password set later (`set_password`). Nothing secret is stored here.
     pub(crate) fn add_discovered(&self, d: &DiscoveredDatabase) -> Result<ConnectionInfo> {
-        let (stored, _) = prepare_discovered(d)?;
-        let mut saved = self.save_reviewed_rows(vec![(d.alias.clone(), stored)], &mut || {})?;
+        let mut saved = self.add_discoveries(std::iter::once(d))?;
         Ok(saved.pop().expect("the batch saved one row"))
+    }
+
+    pub(crate) fn add_discoveries<'a>(
+        &self,
+        items: impl IntoIterator<Item = &'a DiscoveredDatabase>,
+    ) -> Result<Vec<ConnectionInfo>> {
+        let rows = items
+            .into_iter()
+            .map(|candidate| {
+                let (stored, _) = prepare_discovered(candidate)?;
+                Ok((candidate.alias.clone(), stored))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.save_reviewed_rows(rows, &mut || {})
     }
 }
 

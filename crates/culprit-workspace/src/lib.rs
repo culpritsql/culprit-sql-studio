@@ -526,6 +526,14 @@ impl Workspace {
         self.connection_service().add_discovered(d)
     }
 
+    /// Save a trusted discovery selection in one transaction after preparing every row.
+    pub fn add_discoveries<'a>(
+        &self,
+        items: impl IntoIterator<Item = &'a DiscoveredDatabase>,
+    ) -> Result<Vec<ConnectionInfo>> {
+        self.connection_service().add_discoveries(items)
+    }
+
     /// Connections other tools on this machine keep (all tools when `source` is `None`), marked with the saved connection that
     /// already points at the same database. Reads metadata only; never passwords.
     pub fn import_candidates(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {

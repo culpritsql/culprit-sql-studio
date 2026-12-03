@@ -1,7 +1,7 @@
 //! Carry only TLS settings declared by the engine's connection descriptor.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
-use culprit_core::{AuthKind, ConnectionSpec, cloud::aws::RDS_CA, connection_security::ConnectionSecuritySpec};
+use culprit_core::{AuthKind, ConnectionSpec, connection_security::ConnectionSecuritySpec};
 use serde_json::Value;
 
 use super::json::Json;
@@ -55,9 +55,7 @@ impl SourceTls {
         };
         let mode =
             self.agreed(keys(&security.mode_option, &security.mode_aliases), |value| security.import_mode(value));
-        let ca = self.agreed(keys(&security.ca_option, &security.ca_aliases), |value| {
-            ca_path(value).filter(|path| !(*path == "system" && security.has_system_ca_selector()))
-        });
+        let ca = self.agreed(keys(&security.ca_option, &security.ca_aliases), ca_path);
         let hostname = self.agreed(security.hostname_option.iter().map(String::as_str), single_line);
         let trust = self.agreed(security.trust_certificate_option.iter().map(String::as_str), |value| {
             match value.trim().to_ascii_lowercase().as_str() {
@@ -146,7 +144,8 @@ fn single_line(value: &str) -> Option<&str> {
 }
 
 fn ca_path(value: &str) -> Option<&str> {
-    single_line(value).filter(|path| !path.eq_ignore_ascii_case(RDS_CA) && !path.contains("-----BEGIN "))
+    // A source-relative path or a bare selector such as system or rds cannot name an imported file.
+    single_line(value).filter(|path| Path::new(path).is_absolute() && !path.contains("-----BEGIN "))
 }
 
 fn save_option(

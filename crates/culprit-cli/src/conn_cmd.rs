@@ -198,19 +198,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                     ws.discover_aws(&args.regions, &args.terms).await?
                 }
             };
-            let mut saved = Vec::new();
-            if args.save {
-                if found.has_more || !found.warnings.is_empty() {
-                    return Err(Error::invalid(culprit_core::t!("cli.discover.incomplete"))
-                        .with_hint(culprit_core::t!("cli.discover.incomplete_hint")));
-                }
-                for d in found.items.iter().filter(|d| d.saved_as.is_none()) {
-                    if d.environment.is_production() && !args.include_production {
-                        continue;
-                    }
-                    saved.push(ws.add_discovered(d)?);
-                }
-            }
+            let saved = if args.save { save_discoveries(ws, &found, args.include_production)? } else { Vec::new() };
             out.discovered(&found, &saved);
             Ok(0)
         }
@@ -350,6 +338,23 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
     }
 }
 
+fn save_discoveries(
+    ws: &Workspace,
+    found: &culprit_workspace::DiscoveryResult,
+    include_production: bool,
+) -> culprit_core::Result<Vec<culprit_workspace::ConnectionInfo>> {
+    if found.has_more || !found.warnings.is_empty() {
+        return Err(Error::invalid(culprit_core::t!("cli.discover.incomplete"))
+            .with_hint(culprit_core::t!("cli.discover.incomplete_hint")));
+    }
+    ws.add_discoveries(
+        found
+            .items
+            .iter()
+            .filter(|row| row.saved_as.is_none() && (include_production || !row.environment.is_production())),
+    )
+}
+
 fn cleanup_result<T>(result: culprit_core::Result<T>, warning: Option<&str>) -> culprit_core::Result<T> {
     result.map_err(|error| {
         let Some(warning) = warning else { return error };
@@ -359,8 +364,62 @@ fn cleanup_result<T>(result: culprit_core::Result<T>, warning: Option<&str>) -> 
 }
 
 #[cfg(test)]
+#[path = "../tests/workspace.rs"]
+mod test_workspace;
+
+#[cfg(test)]
 mod tests {
     use culprit_workspace::connstr::has_password;
+
+    #[test]
+    fn discovery_save_checks_all_aliases_before_writing_any_row() {
+        use super::{AuthKind, Engine, Environment, NewConnection, Workspace, save_discoveries};
+        use culprit_workspace::{Cloud, DiscoveredDatabase, DiscoveryResult};
+        use std::sync::Arc;
+
+        let home = super::test_workspace::home("discovery-batch");
+        let ws = Workspace::open_in(&home.0, Arc::new(culprit_core::builtin_roster()));
+        ws.add_connection(NewConnection {
+            name: "taken".into(),
+            input: "postgres://reader@existing.example/orders".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let row = |alias: &str, host: &str| DiscoveredDatabase {
+            alias: alias.into(),
+            cloud: Cloud::Aws,
+            engine: Engine::Postgres,
+            environment: Environment::Development,
+            server: alias.into(),
+            host: host.into(),
+            database: "orders".into(),
+            location: "us-east-1".into(),
+            subscription: "123456789012".into(),
+            resource_group: String::new(),
+            port: Some(5432),
+            user: Some("reader".into()),
+            region: Some("us-east-1".into()),
+            auth: AuthKind::Password,
+            saved_as: None,
+            review: None,
+            candidate_id: None,
+        };
+        let mut found = DiscoveryResult {
+            items: vec![row("first", "first.example"), row("taken", "second.example")],
+            ..Default::default()
+        };
+        let error = save_discoveries(&ws, &found, false).unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert!(error.message.contains("taken"));
+        assert_eq!(ws.connection("taken").unwrap().host, "existing.example");
+        assert!(ws.connection("first").is_err(), "a rejected discovery batch committed its first row");
+
+        found.items[1].alias = "second".into();
+        let saved = save_discoveries(&ws, &found, false).unwrap();
+        assert_eq!(saved.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+        assert_eq!(ws.connection("first").unwrap().host, "first.example");
+        assert_eq!(ws.connection("second").unwrap().host, "second.example");
+    }
 
     #[test]
     fn cleanup_warning_survives_a_failed_follow_up() {
