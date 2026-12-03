@@ -92,6 +92,7 @@ fn name_only_counter_is_not_promoted_to_a_native_group_or_pool_identity_or_zero(
 
 #[test]
 fn sharing_withdraws_native_governor_identity_labels_and_statistics_clock_without_repairing_ownership() {
+    let roster = crate::builtin_roster();
     let (_, sample) = original();
     let exact = sample.counters[0].value.clone();
     let mut snapshot: crate::Snapshot =
@@ -103,7 +104,7 @@ fn sharing_withdraws_native_governor_identity_labels_and_statistics_clock_withou
         reason: None,
     }];
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample]);
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let samples = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
     assert_eq!(samples.len(), 1);
     assert_eq!(samples[0].counters[0].value, exact);

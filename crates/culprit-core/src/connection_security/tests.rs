@@ -26,18 +26,23 @@ fn applying_settings_refuses_a_mismatched_admitted_engine_without_mutating_the_s
 
 #[test]
 fn every_provider_describes_its_security_and_defaults() {
-    for engine in Engine::ALL {
+    let roster = crate::builtin_roster();
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
         let mut remote = spec(engine);
-        let Some(facts) = engine.spec().connection_security() else {
-            assert!(!engine.has_server());
-            assert!(connection_security(&remote).is_none());
+        let Some(facts) = fixture_owner.spec().connection_security() else {
+            assert!(!fixture_owner.spec().abilities().sessions);
+            assert!(crate::test_support::connection(&roster, &remote).connection_security().is_none());
             continue;
         };
-        let info = connection_security(&remote).unwrap();
+        let info = crate::test_support::connection(&roster, &remote).connection_security().unwrap();
         let default = facts.mode(&info.effective_mode).unwrap();
         assert!(default.verifies_identity && !default.allows_plaintext, "{engine:?}");
         remote.host = "localhost".into();
-        assert_eq!(connection_security(&remote).unwrap().default_mode, facts.local_default_mode);
+        assert_eq!(
+            crate::test_support::connection(&roster, &remote).connection_security().unwrap().default_mode,
+            facts.local_default_mode
+        );
         for mode in &facts.modes {
             assert_eq!(facts.mode(&mode.value.to_ascii_lowercase()).unwrap().value, mode.value);
         }
@@ -46,7 +51,9 @@ fn every_provider_describes_its_security_and_defaults() {
 
 #[test]
 fn import_weaker_policy_compares_every_descriptor_mode_pair() {
-    for engine in Engine::ALL {
+    let roster = crate::builtin_roster();
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
         let expected: &[(&str, u8)] = match engine {
             Engine::Mssql => &[("false", 1), ("true", 4), ("strict", 4)],
             Engine::Postgres | Engine::Yugabyte => {
@@ -58,7 +65,7 @@ fn import_weaker_policy_compares_every_descriptor_mode_pair() {
             Engine::Clickhouse => &[("disable", 0), ("verify-full", 4)],
             Engine::Sqlite => &[],
         };
-        let Some(security) = engine.spec().connection_security() else {
+        let Some(security) = fixture_owner.spec().connection_security() else {
             assert!(expected.is_empty(), "{engine:?}");
             continue;
         };
@@ -80,6 +87,7 @@ fn import_weaker_policy_compares_every_descriptor_mode_pair() {
 
 #[test]
 fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
+    let roster = crate::builtin_roster();
     let cases = [
         (Engine::Mssql, "encrypt", "true", "trustServerCertificateCA"),
         (Engine::Postgres, "sslmode", "verify-full", "sslrootcert"),
@@ -88,7 +96,11 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
         (Engine::Clickhouse, "sslmode", "verify-full", "sslrootcert"),
     ];
     assert_eq!(
-        Engine::ALL.into_iter().filter(|engine| engine.spec().connection_security().is_some()).collect::<Vec<_>>(),
+        roster
+            .engines()
+            .filter(|engine| engine.spec().connection_security().is_some())
+            .map(crate::ResolvedEngine::id)
+            .collect::<Vec<_>>(),
         cases.map(|(engine, _, _, _)| engine),
     );
     for (engine, mode_key, mode, ca_key) in cases {
@@ -99,15 +111,16 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
             ("region".into(), "eu-west-1".into()),
         ]);
         let supports_hostname = engine == Engine::Mssql;
-        apply_connection_security(
-            &mut connection,
-            &ConnectionSecurity {
+        {
+            let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+            ConnectionSecurity {
                 mode: Some(mode.to_ascii_lowercase()),
                 ca_certificate: Some(" reviewed-ca.pem ".into()),
                 trust_server_certificate: false,
                 certificate_hostname: supports_hostname.then(|| " db.example.com ".into()),
-            },
-        )
+            }
+            .apply_in(&mut connection, owner)
+        }
         .unwrap();
         let mut expected = BTreeMap::from([
             (mode_key.into(), mode.into()),
@@ -119,15 +132,16 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
         }
         assert_eq!(connection.options, expected, "{engine:?}");
         if supports_hostname {
-            apply_connection_security(
-                &mut connection,
-                &ConnectionSecurity {
+            {
+                let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+                ConnectionSecurity {
                     mode: Some(mode.into()),
                     trust_server_certificate: true,
                     certificate_hostname: Some("db.example.com".into()),
                     ..Default::default()
-                },
-            )
+                }
+                .apply_in(&mut connection, owner)
+            }
             .unwrap();
             expected.remove(ca_key);
             expected.insert("trustServerCertificate".into(), "true".into());
@@ -138,8 +152,10 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
 
 #[test]
 fn present_empty_security_clears_explicit_options_for_each_descriptor() {
-    for engine in Engine::ALL {
-        let Some(facts) = engine.spec().connection_security() else { continue };
+    let roster = crate::builtin_roster();
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
+        let Some(facts) = fixture_owner.spec().connection_security() else { continue };
         let mut connection = spec(engine);
         for alias in facts
             .mode_aliases
@@ -151,10 +167,14 @@ fn present_empty_security_clears_explicit_options_for_each_descriptor() {
             connection.options.insert(alias.to_ascii_uppercase(), "previous".into());
         }
         connection.options.insert("region".into(), "eu-west-1".into());
-        apply_connection_security(&mut connection, &ConnectionSecurity::default()).unwrap();
+        {
+            let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+            ConnectionSecurity::default().apply_in(&mut connection, owner)
+        }
+        .unwrap();
 
         assert_eq!(connection.options, BTreeMap::from([("region".into(), "eu-west-1".into())]), "{engine:?}");
-        let security = connection_security(&connection).unwrap();
+        let security = crate::test_support::connection(&roster, &connection).connection_security().unwrap();
         assert_eq!(security.settings, ConnectionSecurity::default(), "{engine:?}");
         assert_eq!(security.effective_mode, facts.default_mode, "{engine:?}");
     }
@@ -162,9 +182,11 @@ fn present_empty_security_clears_explicit_options_for_each_descriptor() {
 
 #[test]
 fn certificate_options_are_refused_in_every_mode_without_them() {
+    let roster = crate::builtin_roster();
     let mut checked_modes = 0;
-    for engine in Engine::ALL {
-        let Some(facts) = engine.spec().connection_security() else { continue };
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
+        let Some(facts) = fixture_owner.spec().connection_security() else { continue };
         for mode in facts.modes.iter().filter(|mode| !mode.certificate_options) {
             checked_modes += 1;
             let mut connection = spec(engine);
@@ -190,7 +212,11 @@ fn certificate_options_are_refused_in_every_mode_without_them() {
             ] {
                 settings.mode = Some(mode.value.clone());
                 let context = format!("{engine:?}, {}, {field}", mode.value);
-                let error = apply_connection_security(&mut connection, &settings).expect_err(&context);
+                let error = {
+                    let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+                    settings.apply_in(&mut connection, owner)
+                }
+                .expect_err(&context);
                 let mut expected = Error::invalid(t!("core.connection_security.unsupported_certificate_options"));
                 if field == "CA path" {
                     expected = expected.with_hint(format!(
@@ -208,6 +234,7 @@ fn certificate_options_are_refused_in_every_mode_without_them() {
 
 #[test]
 fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
+    let roster = crate::builtin_roster();
     let mut connection = spec(Engine::Mysql);
     connection.options.extend([
         ("sslmode".into(), "VERIFY_IDENTITY".into()),
@@ -215,110 +242,172 @@ fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
         ("sslrootcert".into(), "old.pem".into()),
         ("region".into(), "eu-west-1".into()),
     ]);
-    assert_eq!(connection_security(&connection).unwrap().settings.mode.as_deref(), Some("VERIFY_IDENTITY"));
-    apply_connection_security(
-        &mut connection,
-        &ConnectionSecurity { mode: Some("disable".into()), ..Default::default() },
-    )
+    assert_eq!(
+        crate::test_support::connection(&roster, &connection).connection_security().unwrap().settings.mode.as_deref(),
+        Some("VERIFY_IDENTITY")
+    );
+    {
+        let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+        ConnectionSecurity { mode: Some("disable".into()), ..Default::default() }.apply_in(&mut connection, owner)
+    }
     .unwrap();
     assert_eq!(connection.option("ssl-mode"), Some("DISABLED"));
     assert_eq!(connection.options.len(), 2);
     assert_eq!(connection.option("region"), Some("eu-west-1"));
-    apply_connection_security(&mut connection, &ConnectionSecurity::default()).unwrap();
+    {
+        let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+        ConnectionSecurity::default().apply_in(&mut connection, owner)
+    }
+    .unwrap();
     assert_eq!(connection.options.len(), 1);
-    assert_eq!(connection_security(&connection).unwrap().effective_mode, "VERIFY_IDENTITY");
+    assert_eq!(
+        crate::test_support::connection(&roster, &connection).connection_security().unwrap().effective_mode,
+        "VERIFY_IDENTITY"
+    );
 }
 
 #[test]
 fn token_authentication_refuses_a_downgrade_before_mutating_options() {
+    let roster = crate::builtin_roster();
     for engine in [Engine::Mssql, Engine::Postgres, Engine::Mysql] {
         let mut connection = spec(engine);
         connection.auth = AuthKind::Entra;
         let original = connection.options.clone();
-        let facts = engine.spec().connection_security().unwrap();
+        let facts = crate::test_support::engine(&roster, &engine).spec().connection_security().unwrap();
         let insecure = facts.modes.iter().find(|mode| mode.allows_plaintext).unwrap();
-        let error = apply_connection_security(
-            &mut connection,
-            &ConnectionSecurity { mode: Some(insecure.value.clone()), ..Default::default() },
-        )
+        let error = {
+            let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+            ConnectionSecurity { mode: Some(insecure.value.clone()), ..Default::default() }
+                .apply_in(&mut connection, owner)
+        }
         .unwrap_err();
         assert!(error.message.contains("requires encryption"));
         assert_eq!(connection.options, original);
         connection.host = "localhost".into();
-        assert_eq!(connection_security(&connection).unwrap().default_mode, facts.default_mode);
+        assert_eq!(
+            crate::test_support::connection(&roster, &connection).connection_security().unwrap().default_mode,
+            facts.default_mode
+        );
     }
 }
 
 #[test]
 fn strict_sql_server_cannot_skip_certificate_verification() {
+    let roster = crate::builtin_roster();
     let mut connection = spec(Engine::Mssql);
     assert!(
-        apply_connection_security(
-            &mut connection,
-            &ConnectionSecurity { mode: Some("strict".into()), trust_server_certificate: true, ..Default::default() }
-        )
+        {
+            let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+            ConnectionSecurity { mode: Some("strict".into()), trust_server_certificate: true, ..Default::default() }
+                .apply_in(&mut connection, owner)
+        }
         .is_err()
     );
-    apply_connection_security(
-        &mut connection,
-        &ConnectionSecurity {
+    {
+        let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+        ConnectionSecurity {
             mode: Some("true".into()),
             trust_server_certificate: true,
             certificate_hostname: Some("db.internal".into()),
             ..Default::default()
-        },
-    )
+        }
+        .apply_in(&mut connection, owner)
+    }
     .unwrap();
     assert_eq!(connection.option("trustServerCertificate"), Some("true"));
-    assert_eq!(connection_security(&connection).unwrap().settings.certificate_hostname.as_deref(), Some("db.internal"));
+    assert_eq!(
+        crate::test_support::connection(&roster, &connection)
+            .connection_security()
+            .unwrap()
+            .settings
+            .certificate_hostname
+            .as_deref(),
+        Some("db.internal")
+    );
 }
 
 #[test]
 fn unrecognized_saved_modes_remain_visible_and_can_be_repaired() {
+    let roster = crate::builtin_roster();
     let mut connection = spec(Engine::Postgres);
     connection.options.insert("sslmode".into(), "unsupported".into());
-    assert_eq!(connection_security(&connection).unwrap().settings.mode.as_deref(), Some("unsupported"));
+    assert_eq!(
+        crate::test_support::connection(&roster, &connection).connection_security().unwrap().settings.mode.as_deref(),
+        Some("unsupported")
+    );
     assert!(
-        apply_connection_security(
-            &mut connection,
-            &ConnectionSecurity { mode: Some("unsupported".into()), ..Default::default() }
-        )
+        {
+            let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+            ConnectionSecurity { mode: Some("unsupported".into()), ..Default::default() }
+                .apply_in(&mut connection, owner)
+        }
         .is_err()
     );
-    apply_connection_security(&mut connection, &ConnectionSecurity::default()).unwrap();
-    assert_eq!(connection_security(&connection).unwrap().effective_mode, "verify-full");
+    {
+        let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+        ConnectionSecurity::default().apply_in(&mut connection, owner)
+    }
+    .unwrap();
+    assert_eq!(
+        crate::test_support::connection(&roster, &connection).connection_security().unwrap().effective_mode,
+        "verify-full"
+    );
 }
 
 #[test]
 fn file_connections_refuse_network_security_settings() {
+    let roster = crate::builtin_roster();
     let mut connection = spec(Engine::Sqlite);
-    assert!(apply_connection_security(&mut connection, &ConnectionSecurity::default()).is_ok());
     assert!(
-        apply_connection_security(
-            &mut connection,
-            &ConnectionSecurity { mode: Some("disabled".into()), ..Default::default() }
-        )
+        {
+            let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+            ConnectionSecurity::default().apply_in(&mut connection, owner)
+        }
+        .is_ok()
+    );
+    assert!(
+        {
+            let owner = crate::test_support::engine(&roster, &connection.engine.unwrap());
+            ConnectionSecurity { mode: Some("disabled".into()), ..Default::default() }.apply_in(&mut connection, owner)
+        }
         .is_err()
     );
 }
 
 #[test]
 fn imported_trust_flags_use_the_same_boolean_semantics_as_the_driver() {
+    let roster = crate::builtin_roster();
     let mut connection = spec(Engine::Mssql);
     for value in ["true", "YES", "1", "on", "mandatory", "strict"] {
         connection.options.insert("trustServerCertificate".into(), value.into());
-        assert!(connection_security(&connection).unwrap().settings.trust_server_certificate, "{value}");
+        assert!(
+            crate::test_support::connection(&roster, &connection)
+                .connection_security()
+                .unwrap()
+                .settings
+                .trust_server_certificate,
+            "{value}"
+        );
     }
     for value in ["false", "no", "0", "unsupported"] {
         connection.options.insert("trustServerCertificate".into(), value.into());
-        assert!(!connection_security(&connection).unwrap().settings.trust_server_certificate, "{value}");
+        assert!(
+            !crate::test_support::connection(&roster, &connection)
+                .connection_security()
+                .unwrap()
+                .settings
+                .trust_server_certificate,
+            "{value}"
+        );
     }
 }
 
 #[test]
 fn structured_ca_settings_are_refused_only_in_modes_that_ignore_the_file() {
-    for engine in crate::Engine::ALL {
-        let Some(security) = engine.spec().connection_security() else { continue };
+    let roster = crate::builtin_roster();
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
+        let Some(security) = fixture_owner.spec().connection_security() else { continue };
         for mode in &security.modes {
             let mut spec = ConnectionSpec { engine: Some(engine), host: "db.example".into(), ..Default::default() };
             let settings = crate::ConnectionSecurity {
@@ -342,6 +431,7 @@ fn structured_ca_settings_are_refused_only_in_modes_that_ignore_the_file() {
 
 #[test]
 fn profile_declares_chain_verification_for_every_tls_mode() {
+    let roster = crate::builtin_roster();
     let profiles: [(Engine, &[(&str, bool)]); 6] = [
         (Engine::Mssql, &[("false", false), ("true", false), ("strict", false)]),
         (
@@ -365,9 +455,12 @@ fn profile_declares_chain_verification_for_every_tls_mode() {
         (Engine::Sqlite, &[]),
         (Engine::Clickhouse, &[("verify-full", false), ("disable", false)]),
     ];
-    assert_eq!(profiles.map(|(engine, _)| engine), Engine::ALL);
+    assert_eq!(
+        profiles.map(|(engine, _)| engine).to_vec(),
+        roster.engines().map(crate::ResolvedEngine::id).collect::<Vec<_>>()
+    );
     for (engine, expected) in profiles {
-        let security = engine.spec().connection_security();
+        let security = crate::test_support::engine(&roster, &engine).spec().connection_security();
         assert_eq!(security.is_none(), expected.is_empty(), "{engine:?}");
         if let Some(security) = security {
             let actual: Vec<_> = security.modes.iter().map(|mode| (mode.value.as_str(), mode.verifies_chain)).collect();

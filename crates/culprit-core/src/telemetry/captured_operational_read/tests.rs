@@ -74,6 +74,7 @@ fn bind_original(
     complete: bool,
     identity: CaptureIdentity,
 ) -> CapturedOperationalRead {
+    let roster = crate::builtin_roster();
     let capture = DiagnosticCaptureRef {
         capture: identity.clone(),
         manifest_sha256: digest(b"original-immutable-manifest"),
@@ -83,8 +84,13 @@ fn bind_original(
         .iter()
         .enumerate()
         .map(|(ordinal, row)| {
-            let exported =
-                ExportedRecord::new(&description, &identity, TelemetryRecord::Operational(row.clone())).unwrap();
+            let exported = ExportedRecord::new_in(
+                &description,
+                &identity,
+                TelemetryRecord::Operational(row.clone()),
+                crate::test_support::engine(&roster, &description.target.engine()),
+            )
+            .unwrap();
             CapturedSnapshotPosition::from_export(&exported, ordinal as u32).unwrap()
         })
         .collect();
@@ -359,6 +365,7 @@ fn the_generic_carrier_preserves_other_operational_snapshot_domains_without_gran
 
 #[test]
 fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_counters() {
+    let roster = crate::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let live = NativeCounterSet {
@@ -379,7 +386,7 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![live]);
     crate::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(read())));
     let before = serde_json::to_vec(&crate::facts::mssql::memory_clerks(&snapshot)).unwrap();
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(crate::facts::mssql::memory_clerks(&shared).is_none());
     let live = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
     assert_eq!(live.len(), 1);
@@ -397,7 +404,7 @@ fn sharing_drops_the_whole_original_carrier_and_retains_only_independent_live_co
     }
     let source = shared.sources.iter().find(|source| source.source == crate::source_id::MEMORY_CLERKS).unwrap();
     assert_eq!(source.state, SourceState::Unavailable);
-    let repeated = crate::redact::redact_snapshot(&shared);
+    let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert!(crate::facts::mssql::memory_clerks(&repeated).is_none());
     assert_eq!(
         repeated

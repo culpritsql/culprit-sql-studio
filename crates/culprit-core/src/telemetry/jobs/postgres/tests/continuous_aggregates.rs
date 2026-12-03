@@ -38,12 +38,19 @@ fn fixture() -> (CollectionDescription, crate::Observation) {
 }
 #[test]
 fn configuration_retains_native_nulls_and_qualified_labels_with_exact_current_source_coverage() {
+    let roster = crate::builtin_roster();
     let (source, row) = fixture();
     let read = TimescaleJobsSnapshot::from_source(&source, vec![row.clone()]).unwrap();
     assert!(read.is_valid());
     let record = TelemetryRecord::Operational(row);
     let capture = CaptureIdentity { observation_id: "original-aggregate".into(), revision: None };
-    let original = ExportedRecord::new(&source, &capture, record).unwrap();
+    let original = ExportedRecord::new_in(
+        &source,
+        &capture,
+        record,
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert_eq!(serde_json::from_value::<ExportedRecord>(serde_json::to_value(&original).unwrap()).unwrap(), original);
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
@@ -56,6 +63,7 @@ fn configuration_retains_native_nulls_and_qualified_labels_with_exact_current_so
 }
 #[test]
 fn catalog_points_cannot_borrow_an_unavailable_view_other_engine_or_ordinary_operational_source() {
+    let roster = crate::builtin_roster();
     let (source, row) = fixture();
     for change in ["denied", "time", "engine", "ordinary"] {
         let mut source = source.clone();
@@ -106,10 +114,11 @@ fn catalog_points_cannot_borrow_an_unavailable_view_other_engine_or_ordinary_ope
         }
         assert!(TimescaleJobsSnapshot::from_source(&source, vec![row.clone()]).is_err(), "{change}");
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &source,
                 &CaptureIdentity { observation_id: "original-aggregate".into(), revision: None },
-                TelemetryRecord::Operational(row.clone())
+                TelemetryRecord::Operational(row.clone()),
+                crate::test_support::engine(&roster, &source.target.engine())
             )
             .is_err(),
             "{change}"

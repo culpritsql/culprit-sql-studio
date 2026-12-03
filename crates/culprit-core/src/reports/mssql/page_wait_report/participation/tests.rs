@@ -13,6 +13,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(owner_contexts: usize) -> Self {
+        let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
         let mut waiter = request("42");
         let resource = ObservedWaitResource {
             kind: WaitResourceKind::MemoryPage,
@@ -33,7 +34,10 @@ impl Fixture {
             owner.key.request.as_mut().unwrap().id = request_index.to_string();
             owner.statement_identity = Some(NativeIdentity::new(format!("owner-statement-{request_index}")));
             owner.command = Some(if request_index == 0 { "INSERT" } else { "SELECT" }.into());
-            owner.statement = DefinitionPayload::sql("private owner SQL 9264", crate::Engine::Mssql);
+            owner.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+                "private owner SQL 9264",
+                crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+            );
             rows.push(owner);
         }
         let mut source = source(rows.len());

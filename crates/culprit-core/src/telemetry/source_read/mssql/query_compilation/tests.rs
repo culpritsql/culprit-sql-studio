@@ -22,6 +22,7 @@ impl Originals {
         )
     }
     fn replace_points(&mut self, points: Vec<MssqlQueryCompilation>, complete: bool) {
+        let roster = crate::builtin_roster();
         let SourceObservation::Snapshot { snapshot, .. } = &mut self.source.observation else { panic!() };
         snapshot.records = points.len() as u32;
         snapshot.sources = vec![StateSourceCoverage::observed(
@@ -33,7 +34,7 @@ impl Originals {
             .into_iter()
             .enumerate()
             .map(|(ordinal, point)| {
-                let row = ExportedRecord::new(
+                let row = ExportedRecord::new_in(
                     &self.source,
                     &self.capture.capture,
                     TelemetryRecord::Operational(crate::Observation::sample(
@@ -43,6 +44,7 @@ impl Originals {
                             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(point)),
                         )),
                     )),
+                    crate::test_support::engine(&roster, &self.source.target.engine()),
                 )
                 .unwrap();
                 (
@@ -87,6 +89,7 @@ fn point() -> MssqlQueryCompilation {
     }
 }
 fn originals() -> Originals {
+    let roster = crate::builtin_roster();
     let mut context = crate::telemetry::native_read_context::tests::read_context();
     let CollectionTarget::Database(database) = &mut context.target else { panic!() };
     database.incarnation = Some("owned-native-logical-database".into());
@@ -138,7 +141,7 @@ fn originals() -> Originals {
             sequence: "1".into(),
         }),
     };
-    let original = ExportedRecord::new(
+    let original = ExportedRecord::new_in(
         &original_source,
         &capture,
         TelemetryRecord::QueryRuntime(RuntimeMeasurement {
@@ -149,6 +152,7 @@ fn originals() -> Originals {
             first_execution_at: None,
             last_execution_at: None,
         }),
+        crate::test_support::engine(&roster, &original_source.target.engine()),
     )
     .unwrap();
     let basis =

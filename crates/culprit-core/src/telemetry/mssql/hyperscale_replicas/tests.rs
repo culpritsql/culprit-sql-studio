@@ -86,6 +86,7 @@ fn original_replication_header_admits_only_the_matching_bounded_snapshot_request
 }
 #[test]
 fn topology_preserves_remote_database_ids_nullable_edges_unknown_codes_and_original_header() {
+    let roster = crate::builtin_roster();
     let original = source();
     for variant in ["remote", "local", "local-null-id", "null", "future", "zero"] {
         let mut point = point();
@@ -119,7 +120,14 @@ fn topology_preserves_remote_database_ids_nullable_edges_unknown_codes_and_origi
         assert_eq!(serde_json::from_value::<ReplicationSnapshot>(serde_json::to_value(&read).unwrap()).unwrap(), read);
         let capture = CaptureIdentity { observation_id: "original-capture".into(), revision: None };
         assert_eq!(
-            ExportedRecord::new(&original, &capture, TelemetryRecord::Replication(row.clone())).unwrap().record,
+            ExportedRecord::new_in(
+                &original,
+                &capture,
+                TelemetryRecord::Replication(row.clone()),
+                crate::test_support::engine(&roster, &original.target.engine())
+            )
+            .unwrap()
+            .record,
             TelemetryRecord::Replication(row)
         );
     }

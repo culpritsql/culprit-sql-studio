@@ -10,6 +10,7 @@ struct Fixture {
     execution: SourceReadExecutionScope,
 }
 fn fixture(snapshot_protector: bool) -> Fixture {
+    let roster = crate::builtin_roster();
     let mut context = super::super::super::native_read_context::tests::read_context();
     context.target = DatabaseIdentity::server(Engine::Mssql, "sample", "owned.invalid", 1433, None).into();
     let source = CollectionDescription {
@@ -44,7 +45,7 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         versioning_age_seconds: snapshot_protector.then(|| "300".into()),
     };
     let capture = capture("cleanup-original");
-    let original = ExportedRecord::new(
+    let original = ExportedRecord::new_in(
         &source,
         &capture,
         TelemetryRecord::Operational(crate::Observation::sample(
@@ -57,6 +58,7 @@ fn fixture(snapshot_protector: bool) -> Fixture {
                 }),
             )),
         )),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
     let reference =
@@ -92,8 +94,12 @@ fn capture(id: &str) -> CaptureIdentity {
     }
 }
 fn task(execution: u32) -> TaskSpaceObservation {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
     let mut request = super::super::super::activity::tests::request("42");
-    request.statement = DefinitionPayload::sql("SELECT value FROM dbo.items WHERE id=9274", Engine::Mssql);
+    request.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+        "SELECT value FROM dbo.items WHERE id=9274",
+        crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+    );
     request.statement_identity = Some(NativeIdentity::new("original-statement-handle"));
     TaskSpaceObservation {
         source: crate::source_id::TASK_SPACE.into(),
@@ -127,6 +133,7 @@ fn result(
     tasks: Vec<TaskSpaceObservation>,
     state: crate::SourceState,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ExportedRecord)>) {
+    let roster = crate::builtin_roster();
     let execution = NativeReadContext {
         target: fixture.source.target.clone(),
         partition: fixture.source.partition.clone(),
@@ -177,7 +184,13 @@ fn result(
                     Box::new(task),
                 ))),
             ));
-            let row = ExportedRecord::new(&source, &capture, record).unwrap();
+            let row = ExportedRecord::new_in(
+                &source,
+                &capture,
+                record,
+                crate::test_support::engine(&roster, &source.target.engine()),
+            )
+            .unwrap();
             let reference = DiagnosticEvidenceRef::from_export(&source, &manifest, &row, ordinal as u32).unwrap();
             (reference, row)
         })
@@ -239,6 +252,7 @@ fn local_scope_uses_original_native_generation_without_inventing_global_history_
 }
 #[test]
 fn historical_unknown_or_changed_role_is_not_repaired_by_new_execution_authority() {
+    let roster = crate::builtin_roster();
     let original = fixture(true);
     let mut historical = original.source.clone();
     historical.observation = SourceObservation::plain_snapshot(historical.observation.snapshot().unwrap().clone());
@@ -249,7 +263,13 @@ fn historical_unknown_or_changed_role_is_not_repaired_by_new_execution_authority
     current.database_writable = Some(false);
     let current = SourceReadExecutionScope::from_context(original.focus.question, &current).unwrap();
     assert!(current.matches_original_context(&before));
-    let row = ExportedRecord::new(&historical, &original.original.capture, original.original.record.clone()).unwrap();
+    let row = ExportedRecord::new_in(
+        &historical,
+        &original.original.capture,
+        original.original.record.clone(),
+        crate::test_support::engine(&roster, &historical.target.engine()),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&historical, &digest(b"unknown-role-original-manifest"), &row, 0).unwrap();
     let input = DiagnosticOriginalRow { reference: &reference, record: &row.record };
@@ -424,6 +444,7 @@ fn observed_boundary(
     at: &str,
     previous: Option<&DiagnosticCheckpoint>,
 ) -> (CollectionDescription, ExportedRecord, DiagnosticObservationUpdate) {
+    let roster = crate::builtin_roster();
     let mut source = seed.source.clone();
     let SourceObservation::Snapshot { snapshot, header: Some(SnapshotCaptureHeader::LocalResource { .. }), .. } =
         &mut source.observation
@@ -446,7 +467,13 @@ fn observed_boundary(
     horizon.oldest_confirmed.as_mut().unwrap().age_seconds = age.map(str::to_owned);
     let mut capture = seed.original.capture.clone();
     capture.observation_id = format!("cleanup-age-{}", age.unwrap_or("unknown"));
-    let row = ExportedRecord::new(&source, &capture, record).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &capture,
+        record,
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(capture.observation_id.as_bytes()), &row, 0).unwrap();
     let update = observe_diagnostic_original(

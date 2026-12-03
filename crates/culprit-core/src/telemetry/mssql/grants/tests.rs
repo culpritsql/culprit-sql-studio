@@ -3,6 +3,7 @@ use crate::telemetry::MssqlDataset;
 use crate::{DatabaseIdentity, Engine, ResetMarker};
 
 fn row(generation: &str) -> StatementGrantStatistics {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
     let statement = "SELECT payload FROM dbo.orders";
     StatementGrantStatistics {
         context: CachedStatementContext {
@@ -21,7 +22,10 @@ fn row(generation: &str) -> StatementGrantStatistics {
             source_text_bytes: Some((statement.encode_utf16().count() * 2).to_string()),
             source_text_complete: true,
         },
-        statement: DefinitionPayload::sql(statement, Engine::Mssql),
+        statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
+            statement,
+            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+        ),
         available_columns: vec!["total_grant_kb".into(), "total_used_grant_kb".into()],
         executions: Some("40".into()),
         last_execution_without_offset: Some("2020-01-01T10:01:00.0070000".into()),

@@ -192,6 +192,7 @@ fn final_original_serde_preserves_native_context_and_public_or_pending_shapes_do
 }
 #[test]
 fn settings_rows_stay_in_the_same_declared_stream_and_scope() {
+    let roster = crate::builtin_roster();
     let mut completion = completion(true);
     let SourceCompletion::Snapshot { snapshot, .. } = &mut completion else { panic!() };
     snapshot.records = 1;
@@ -215,8 +216,14 @@ fn settings_rows_stay_in_the_same_declared_stream_and_scope() {
         default_value: None,
         default_source: SettingDefaultSource::Unknown,
     });
-    assert!(record.for_export(&original, original.target.engine().spec()).is_ok());
-    assert!(record.for_export(&final_source, final_source.target.engine().spec()).is_ok());
+    assert!(
+        record.for_export(&original, crate::test_support::engine(&roster, &original.target.engine()).spec()).is_ok()
+    );
+    assert!(
+        record
+            .for_export(&final_source, crate::test_support::engine(&roster, &final_source.target.engine()).spec())
+            .is_ok()
+    );
     assert!(!final_source.observation.accepts_snapshot_record(TelemetryStream::OperationalSamples, "pg_settings"));
     assert!(!final_source.observation.accepts_snapshot_record(TelemetryStream::SettingObservations, "foreign"));
 }

@@ -1083,7 +1083,9 @@ mod tests {
 
     #[test]
     fn connection_option_tables_pin_every_accepted_key() {
-        for engine in Engine::ALL {
+        let roster = crate::builtin_roster();
+        for fixture_owner in roster.engines() {
+            let engine = fixture_owner.id();
             let expected: &[(&str, &str)] = match engine {
                 Engine::Clickhouse => &[
                     ("culpritendpoints", "culprit_endpoints"),
@@ -1094,7 +1096,7 @@ mod tests {
                 Engine::Postgres => &[("culpritaggregatefreshness", "culprit_aggregate_freshness")],
                 Engine::Mssql | Engine::Mysql | Engine::Sqlite | Engine::Yugabyte => &[],
             };
-            let profile = engine.spec();
+            let profile = fixture_owner.spec();
             let mut actual = profile.connection.connection_options.to_vec();
             actual.sort_unstable();
             assert_eq!(actual, expected, "{engine}: connection option table");

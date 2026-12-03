@@ -215,6 +215,7 @@ fn assert_unavailable(snapshot: &Snapshot) -> SourceOutcome {
     marker.clone()
 }
 fn assert_rejected_before_masking(original: Box<TimescaleJobsSnapshot>) {
+    let roster = crate::builtin_roster();
     assert!(!original.is_valid_read(false));
     assert_eq!(
         redact_jobs(original.clone()).unwrap_err().detail,
@@ -222,9 +223,9 @@ fn assert_rejected_before_masking(original: Box<TimescaleJobsSnapshot>) {
     );
     let snapshot = snapshot(original);
     let before = serde_json::to_value(&snapshot).unwrap();
-    let shared = redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let marker = assert_unavailable(&shared);
-    let shared_again = redact_snapshot(&shared);
+    let shared_again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(assert_unavailable(&shared_again), marker, "repeated sharing keeps the same explicit native gap");
     assert_eq!(serde_json::to_value(&snapshot).unwrap(), before, "sharing never rewrites the original native carrier");
 }
@@ -342,6 +343,7 @@ fn genuine_partial_state_and_run_rosters_keep_original_counts_without_becoming_c
 
 #[test]
 fn unknown_status_text_is_masked_without_changing_classification_counts_or_source_clocks() {
+    let roster = crate::builtin_roster();
     let credential = "postgres://reader:JOBS-REDACTION-PRIVATE@private-host.invalid/jobs";
     let path = "/srv/tenants/JOBS-REDACTION-PRIVATE/job-status";
     let mut original = read();
@@ -390,13 +392,17 @@ fn unknown_status_text_is_masked_without_changing_classification_counts_or_sourc
     assert_eq!(redact_jobs(shared.clone()).unwrap(), shared);
     assert_eq!(serde_json::to_value(&original).unwrap(), before, "sharing never rewrites native input");
 
-    let shared_snapshot = redact_snapshot(&snapshot(original));
+    let shared_snapshot =
+        crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot(original))).unwrap();
     let text = serde_json::to_string(&shared_snapshot).unwrap();
     for private in [PRIVATE, credential, path] {
         assert!(!text.contains(private), "{private}");
     }
     assert_eq!(
-        serde_json::to_value(redact_snapshot(&shared_snapshot)).unwrap(),
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared_snapshot)).unwrap()
+        )
+        .unwrap(),
         serde_json::to_value(shared_snapshot).unwrap()
     );
 }

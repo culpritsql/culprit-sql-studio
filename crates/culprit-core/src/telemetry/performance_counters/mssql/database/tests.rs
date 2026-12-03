@@ -77,13 +77,15 @@ fn sample() -> NativeCounterSet {
     }
 }
 fn export(source: &CollectionDescription, sample: NativeCounterSet) -> Result<ExportedRecord> {
-    ExportedRecord::new(
+    let roster = crate::builtin_roster();
+    ExportedRecord::new_in(
         source,
         &CaptureIdentity { observation_id: "original-db-counters".into(), revision: None },
         TelemetryRecord::Operational(crate::Observation::from_counters(
             crate::source_id::PERFORMANCE_COUNTERS,
             sample,
         )?),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
 }
 #[test]

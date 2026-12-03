@@ -507,10 +507,11 @@ mod tests {
 
     #[test]
     fn a_scan_a_limit_stopped_is_not_the_worst_estimate() {
+        let roster = crate::builtin_roster();
         // The scan's 50,000 rows are its estimate for a full run; the Limit took 10 and stopped it.
         let mut limit = node(0, 10.0, 10.0, 10.0, 1.0, vec![node(1, 9.0, 50_000.0, 10.0, 9.0, vec![])]);
         limit.op = "Limit".into();
-        let s = actual_summary(&plan(limit)).unwrap();
+        let s = crate::actual::actual_summary_in(crate::test_support::plan(&roster, &plan(limit))).unwrap();
         assert_eq!((s.worst_estimate_node, s.worst_estimate), (None, None));
     }
 
@@ -576,21 +577,27 @@ mod tests {
 
     #[test]
     fn rows_only_actuals_do_not_report_unknown_timings_as_zero() {
+        let roster = crate::builtin_roster();
         let mut p = plan(node(0, 0.0, 1.0, 1.0, 1.0, vec![]));
         p.facts_mut().cpu_ms = Some(0.0);
         p.facts_mut().memory_granted_kb = Some(1024.0);
-        let actual = actual_summary(&p).unwrap();
+        let actual = crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap();
         assert!(!actual.timed);
         assert_eq!((actual.elapsed_ms, actual.cpu_ms, actual.slowest_node), (None, None, None));
         assert_eq!(actual.rows, Some(1.0));
         assert_eq!((actual.memory_granted_kb, actual.memory_used_kb), (Some(1024.0), None));
         assert_eq!(actual.spill_pages, None);
         p.root.act_time_ms = Some(10.0);
-        assert_eq!(actual_summary(&p).unwrap().cpu_ms, Some(0.0), "a timed run can measure zero CPU");
+        assert_eq!(
+            crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap().cpu_ms,
+            Some(0.0),
+            "a timed run can measure zero CPU"
+        );
     }
 
     #[test]
     fn actual_summary_ties_follow_tree_order_and_keep_trigger_time_separate() {
+        let roster = crate::builtin_roster();
         let mut p = plan(node(
             0,
             10.0,
@@ -602,7 +609,7 @@ mod tests {
         p.facts_mut().trigger_timings =
             vec![TriggerTiming { name: "audit".into(), relation: None, time_ms: 120.5, calls: Some(10.0) }];
         for _ in 0..10 {
-            let actual = actual_summary(&p).unwrap();
+            let actual = crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap();
             assert_eq!(actual.slowest_node, Some(2));
             assert_eq!(actual.operator_time_ms, Some(10.0));
             assert_eq!(actual.elapsed_ms, Some(10.0));
@@ -613,17 +620,18 @@ mod tests {
 
     #[test]
     fn actual_worker_distribution_requires_real_nonnegative_counts() {
+        let roster = crate::builtin_roster();
         let mut p = plan(node(0, 10.0, 1.0, 1.0, 1.0, vec![]));
         p.root.runtime = Some(NodeRuntime { thread_rows: vec![95_000.0, 5_000.0], ..Default::default() });
-        let skew = actual_summary(&p).unwrap().skew.unwrap();
+        let skew = crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap().skew.unwrap();
         assert_eq!((skew.node, skew.threads, skew.busiest), (0, 2, 0.95));
         p.root.runtime.as_mut().unwrap().thread_rows[1] = -1.0;
-        assert!(actual_summary(&p).unwrap().skew.is_none());
+        assert!(crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap().skew.is_none());
         // Times no clock can read are unknown as they're read, never a measured value.
         let mut read = serde_json::to_value(crate::PlanFacts::default()).unwrap();
         (read["elapsed_ms"], read["cpu_ms"]) = ((-5.0).into(), (-1.0).into());
         *p.facts_mut() = serde_json::from_value(read).unwrap();
-        let actual = actual_summary(&p).unwrap();
+        let actual = crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap();
         assert_eq!(actual.elapsed_ms, Some(10.0));
         assert_eq!(actual.cpu_ms, None);
     }

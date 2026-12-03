@@ -62,6 +62,7 @@ fn row(point: MssqlSuspectPageHistory) -> crate::Observation {
 }
 #[test]
 fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_id() {
+    let roster = crate::builtin_roster();
     let source = fixture_source();
     let row = row(point());
     assert!(row.is_valid());
@@ -70,11 +71,17 @@ fn retained_repaired_rows_are_distinct_from_active_errors_and_bind_one_original_
     assert_eq!(read.observation.as_ref().unwrap().retained_count(), Some(3));
     assert!(source.partition_is_consistent());
     let record = TelemetryRecord::Operational(row);
-    ExportedRecord::new(&source, &CaptureIdentity { observation_id: "original".into(), revision: None }, record)
-        .unwrap();
+    ExportedRecord::new_in(
+        &source,
+        &CaptureIdentity { observation_id: "original".into(), revision: None },
+        record,
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
 }
 #[test]
 fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_original_authority() {
+    let roster = crate::builtin_roster();
     for change in ["id", "database", "clock", "role", "source", "dataset", "member", "epoch", "vendor"] {
         let mut source = fixture_source();
         let mut value = point();
@@ -116,10 +123,11 @@ fn foreign_ids_roles_source_families_clocks_and_missing_epochs_cannot_acquire_or
             row.source = crate::source_id::LOG_CAPACITY.into();
         }
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &source,
                 &CaptureIdentity { observation_id: "original".into(), revision: None },
-                TelemetryRecord::Operational(row)
+                TelemetryRecord::Operational(row),
+                crate::test_support::engine(&roster, &source.target.engine())
             )
             .is_err(),
             "{change}"
@@ -157,6 +165,7 @@ fn null_or_absent_history_is_unknown_and_duplicate_or_impossible_counts_are_reje
 }
 #[test]
 fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
+    let roster = crate::builtin_roster();
     let source = fixture_source();
     let row = row(point());
     let read = SuspectPageHistoryRead::from_source(&source, &[&row], true).unwrap();
@@ -165,11 +174,17 @@ fn sharing_withdraws_the_entire_original_history_and_is_idempotent() {
             .unwrap();
     crate::facts::mssql::set_suspect_pages(&mut snapshot, Some(Box::new(read)));
     snapshot.sources.clear();
-    let redacted = crate::redact::redact_snapshot(&snapshot);
+    let redacted = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(crate::facts::mssql::suspect_pages(&redacted).is_none());
     let source = redacted.sources.iter().find(|source| source.source == crate::source_id::SUSPECT_PAGES).unwrap();
     assert_eq!(source.state, SourceState::Unavailable);
     let json = serde_json::to_value(&redacted).unwrap();
-    assert_eq!(json, serde_json::to_value(crate::redact::redact_snapshot(&redacted)).unwrap());
+    assert_eq!(
+        json,
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &redacted)).unwrap()
+        )
+        .unwrap()
+    );
     assert!(!json.to_string().contains("private-process"));
 }

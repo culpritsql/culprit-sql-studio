@@ -173,6 +173,7 @@ fn tempdb_source() -> CollectionDescription {
 }
 #[test]
 fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds() {
+    let roster = crate::builtin_roster();
     let original = tempdb_source();
     let row = tempdb_row();
     let SourceObservation::Snapshot {
@@ -203,7 +204,10 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
     let foreign_scope = crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecoveryScope);
     let mut generic = original.clone();
     generic.observation = SourceObservation::engine_snapshot(snapshot.clone(), foreign_scope);
-    let error = TelemetryRecord::Operational(row).for_export(&generic, generic.target.engine().spec()).err().unwrap();
+    let error = TelemetryRecord::Operational(row)
+        .for_export(&generic, crate::test_support::engine(&roster, &generic.target.engine()).spec())
+        .err()
+        .unwrap();
     assert_eq!(
         error.diagnostic().unwrap().locator(),
         Some("telemetry.export.scoped_operational_fallback_excludes_pool")
@@ -211,13 +215,15 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
 }
 #[test]
 fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_original_and_storage_contracts() {
+    let roster = crate::builtin_roster();
     let source = tempdb_source();
     let row = tempdb_row();
     assert!(MssqlPoolOperationalRead { source: source.clone(), observations: vec![row.clone()] }.is_valid());
-    ExportedRecord::new(
+    ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "pool-tempdb-original".into(), revision: None },
         TelemetryRecord::Operational(row.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
     let read = StorageRead::from_source(&source, vec![row], true).unwrap();
@@ -240,6 +246,7 @@ fn pool_tempdb_preserves_shared_population_and_exact_native_authority_through_or
 }
 #[test]
 fn a_selected_database_label_different_population_or_missing_pool_authority_cannot_mint_pool_allocation() {
+    let roster = crate::builtin_roster();
     let source = tempdb_source();
     for change in 0..7 {
         let mut row = tempdb_row();
@@ -262,10 +269,11 @@ fn a_selected_database_label_different_population_or_missing_pool_authority_cann
             _ => unreachable!(),
         }
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &source,
                 &CaptureIdentity { observation_id: "refused-pool-allocation".into(), revision: None },
-                TelemetryRecord::Operational(row)
+                TelemetryRecord::Operational(row),
+                crate::test_support::engine(&roster, &source.target.engine())
             )
             .is_err(),
             "{change}"
@@ -294,10 +302,11 @@ fn a_selected_database_label_different_population_or_missing_pool_authority_cann
             _ => unreachable!(),
         }
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &original,
                 &CaptureIdentity { observation_id: "refused-pool-owner".into(), revision: None },
-                TelemetryRecord::Operational(tempdb_row())
+                TelemetryRecord::Operational(tempdb_row()),
+                crate::test_support::engine(&roster, &original.target.engine())
             )
             .is_err(),
             "{change}"

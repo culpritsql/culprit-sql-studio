@@ -196,10 +196,17 @@ fn capture() -> CaptureIdentity {
 
 #[test]
 fn canonical_export_rejects_known_conflicting_capabilities_before_any_receipt_can_be_issued() {
+    let roster = crate::builtin_roster();
     let (source, row) = original_runtime();
     let capture = capture();
     let record = TelemetryRecord::QueryRuntime(row);
-    let exported = ExportedRecord::new(&source, &capture, record.clone()).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &capture,
+        record.clone(),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert_eq!(exported.record, record);
     for refusal in [PageServerReadAvailability::NotApplicable, PageServerReadAvailability::Unavailable] {
         let mut contradictory = source.clone();
@@ -217,7 +224,14 @@ fn canonical_export_rejects_known_conflicting_capabilities_before_any_receipt_ca
         )
         .unwrap();
         assert!(parent.bind(&contradictory).is_ok(), "the supplied source bytes and original row count agree");
-        let error = ExportedRecord::new(&contradictory, &capture, record.clone()).err().unwrap();
+        let error = ExportedRecord::new_in(
+            &contradictory,
+            &capture,
+            record.clone(),
+            crate::test_support::engine(&roster, &contradictory.target.engine()),
+        )
+        .err()
+        .unwrap();
         assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.runtime_page_reads_match"));
         assert!(
             CapturedRecordReference::from_export(&parent, &contradictory, &exported, 0).is_err(),
@@ -228,15 +242,28 @@ fn canonical_export_rejects_known_conflicting_capabilities_before_any_receipt_ca
 
 #[test]
 fn canonical_export_preserves_native_null_zero_missing_and_unknown_as_distinct_original_states() {
+    let roster = crate::builtin_roster();
     let (mut source, mut row) = original_runtime();
     let capture = capture();
     row.page_server_reads = Some(Box::new(PageServerReadStatistics {
         availability: PageServerReadAvailability::Available,
         ..Default::default()
     }));
-    let native_null = ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row.clone())).unwrap();
+    let native_null = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::QueryRuntime(row.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     row.page_server_reads.as_mut().unwrap().last_pages = Some("0".into());
-    let zero = ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row.clone())).unwrap();
+    let zero = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::QueryRuntime(row.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert_ne!(native_null.payload_sha256().unwrap(), zero.payload_sha256().unwrap());
     assert!(
         matches!(&native_null.record, TelemetryRecord::QueryRuntime(row) if row.page_server_reads.as_ref().is_some_and(|statistics| !statistics.has_values()))
@@ -247,29 +274,59 @@ fn canonical_export_preserves_native_null_zero_missing_and_unknown_as_distinct_o
 
     capability(&mut source, Some(PageServerReadAvailability::Unknown));
     row.page_server_reads = Some(Box::new(PageServerReadStatistics::default()));
-    let unknown = ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row.clone())).unwrap();
+    let unknown = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::QueryRuntime(row.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert!(
         matches!(&unknown.record, TelemetryRecord::QueryRuntime(row) if row.page_server_reads.as_ref().unwrap().availability==PageServerReadAvailability::Unknown)
     );
     capability(&mut source, Some(PageServerReadAvailability::Available));
     assert!(
-        ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row.clone())).is_err(),
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::QueryRuntime(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_err(),
         "known source and Unknown row are not silently repaired into native-null Available"
     );
     row.page_server_reads = None;
     assert!(
-        ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row.clone())).is_err(),
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::QueryRuntime(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_err(),
         "a positively declared capability cannot erase its recorded field"
     );
     capability(&mut source, None);
-    let missing = ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row.clone())).unwrap();
+    let missing = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::QueryRuntime(row.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert!(matches!(&missing.record, TelemetryRecord::QueryRuntime(row) if row.page_server_reads.is_none()));
     row.page_server_reads = Some(Box::new(PageServerReadStatistics {
         availability: PageServerReadAvailability::Available,
         ..Default::default()
     }));
     assert!(
-        ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row.clone())).is_err(),
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::QueryRuntime(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_err(),
         "an undeclared capability cannot borrow a native-null verdict"
     );
     capability(&mut source, Some(PageServerReadAvailability::Unavailable));
@@ -277,7 +334,13 @@ fn canonical_export_preserves_native_null_zero_missing_and_unknown_as_distinct_o
         availability: PageServerReadAvailability::Unavailable,
         ..Default::default()
     }));
-    let unavailable = ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row)).unwrap();
+    let unavailable = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::QueryRuntime(row),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert!(
         matches!(&unavailable.record, TelemetryRecord::QueryRuntime(row) if row.page_server_reads.as_ref().unwrap().availability==PageServerReadAvailability::Unavailable)
     );

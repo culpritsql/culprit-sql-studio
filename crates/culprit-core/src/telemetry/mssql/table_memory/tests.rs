@@ -55,6 +55,7 @@ fn source() -> CollectionDescription {
 }
 #[test]
 fn independent_native_kibibytes_preserve_wide_zero_null_and_capture_identity() {
+    let roster = crate::builtin_roster();
     let point = point();
     let source = source();
     assert!(point.is_valid());
@@ -67,14 +68,20 @@ fn independent_native_kibibytes_preserve_wide_zero_null_and_capture_identity() {
             Box::new(point.clone()),
         ))),
     ));
-    let original = ExportedRecord::new(
+    let original = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "original".into(), revision: None },
         row.clone(),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
-    let later =
-        ExportedRecord::new(&source, &CaptureIdentity { observation_id: "later".into(), revision: None }, row).unwrap();
+    let later = ExportedRecord::new_in(
+        &source,
+        &CaptureIdentity { observation_id: "later".into(), revision: None },
+        row,
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert_ne!(original.record_id, later.record_id);
     assert_eq!(point.allocated_table_kibibytes.as_deref(), Some("9007199254740993"));
     assert_eq!(point.used_table_kibibytes.as_deref(), Some("0"));
@@ -115,6 +122,7 @@ fn required_nullable_measurements_and_native_feature_facts_cannot_be_defaulted()
 }
 #[test]
 fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
+    let roster = crate::builtin_roster();
     for change in [
         "object",
         "database",
@@ -173,8 +181,13 @@ fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
             ))),
         ));
         assert!(
-            ExportedRecord::new(&source, &CaptureIdentity { observation_id: "original".into(), revision: None }, row)
-                .is_err(),
+            ExportedRecord::new_in(
+                &source,
+                &CaptureIdentity { observation_id: "original".into(), revision: None },
+                row,
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .is_err(),
             "{change}"
         );
     }
@@ -235,6 +248,7 @@ fn missing_permission_and_unsupported_metadata_preserve_a_valid_unavailable_head
 }
 
 fn captured(source: CollectionDescription, point: MssqlTableMemory, id: &str) -> CapturedOperationalRead {
+    let roster = crate::builtin_roster();
     let identity = CaptureIdentity {
         observation_id: id.repeat(32),
         revision: Some(CaptureRevision { outbox_id: "b".repeat(32), owner_epoch: "3".into(), sequence: "4".into() }),
@@ -251,7 +265,13 @@ fn captured(source: CollectionDescription, point: MssqlTableMemory, id: &str) ->
             Box::new(point),
         ))),
     );
-    let exported = ExportedRecord::new(&source, &identity, TelemetryRecord::Operational(row.clone())).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &identity,
+        TelemetryRecord::Operational(row.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     CapturedOperationalRead::captured(
         source,
         capture,
@@ -315,6 +335,7 @@ fn original_collection_coexists_by_native_object_generation_member_and_capture_a
 }
 #[test]
 fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_owner_or_native_quantities() {
+    let roster = crate::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -326,7 +347,7 @@ fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_
         ],
     );
     let before = serde_json::to_value(crate::facts::mssql::table_memory(&snapshot)).unwrap();
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert_eq!(crate::facts::mssql::table_memory(&shared).len(), 2);
     assert!(
         crate::facts::mssql::table_memory(&shared)
@@ -340,7 +361,9 @@ fn sharing_withdraws_each_original_indivisibly_and_is_idempotent_without_source_
         assert!(!text.contains(private), "{private}");
     }
     assert_eq!(
-        crate::facts::mssql::table_memory(&crate::redact::redact_snapshot(&shared)),
+        crate::facts::mssql::table_memory(
+            &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        ),
         crate::facts::mssql::table_memory(&shared)
     );
     assert_eq!(serde_json::to_value(crate::facts::mssql::table_memory(&snapshot)).unwrap(), before);

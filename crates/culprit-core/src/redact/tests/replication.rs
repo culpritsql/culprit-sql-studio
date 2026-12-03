@@ -166,13 +166,21 @@ fn shared_read(snapshot: &Snapshot) -> &ReplicationSnapshot {
 }
 
 fn assert_private_and_idempotent(original: &Snapshot, shared: &Snapshot) {
+    let roster = crate::builtin_roster();
     assert!(serde_json::to_string(original).unwrap().contains(PRIVATE), "the original must exercise private fields");
     assert!(!serde_json::to_string(shared).unwrap().contains(PRIVATE));
-    assert_eq!(serde_json::to_value(shared).unwrap(), serde_json::to_value(redact_snapshot(shared)).unwrap());
+    assert_eq!(
+        serde_json::to_value(shared).unwrap(),
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, shared)).unwrap()
+        )
+        .unwrap()
+    );
 }
 
 #[test]
 fn availability_and_geo_names_and_complete_urls_are_private_without_changing_native_facts() {
+    let roster = crate::builtin_roster();
     let rows = vec![
         ReplicationObservation {
             source: "availability-replicas".into(),
@@ -191,7 +199,7 @@ fn availability_and_geo_names_and_complete_urls_are_private_without_changing_nat
     assert!(read.is_valid());
     let original = snapshot(Engine::Mssql, read);
     let before = serde_json::to_value(&original).unwrap();
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     assert_eq!(before, serde_json::to_value(&original).unwrap(), "sharing cannot modify original captured facts");
     let original_read = shared_read(&original);
@@ -267,6 +275,7 @@ fn native_sample_mut(row: &mut ReplicationObservation) -> &mut NativeReplication
 
 #[test]
 fn native_links_rekey_consistently_without_losing_measurements_source_outcomes_or_visibility() {
+    let roster = crate::builtin_roster();
     let mut sender = native_row(
         "pg_stat_replication",
         "REPLICATION-PRIVATE-pid",
@@ -336,7 +345,7 @@ fn native_links_rekey_consistently_without_losing_measurements_source_outcomes_o
     read.sources.push(StateSourceCoverage::unavailable("denied-family".into(), ErrorCode::PermissionDenied, None));
     assert!(read.is_valid());
     let original = snapshot(Engine::Postgres, read);
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     let input = shared_read(&original);
     let read = shared_read(&shared);
@@ -379,6 +388,7 @@ fn native_links_rekey_consistently_without_losing_measurements_source_outcomes_o
 
 #[test]
 fn mysql_channel_files_and_filters_are_private_while_native_codes_clocks_and_counter_semantics_remain_exact() {
+    let roster = crate::builtin_roster();
     let mut row = native_row(
         "replication-channels",
         "\"REPLICATION-PRIVATE-channel\"",
@@ -436,7 +446,7 @@ fn mysql_channel_files_and_filters_are_private_while_native_codes_clocks_and_cou
     let read = carrier(context, vec![row, default]);
     assert!(read.is_valid());
     let original = snapshot(Engine::Mysql, read);
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     let input = shared_read(&original);
     let read = shared_read(&shared);
@@ -471,6 +481,7 @@ fn mysql_channel_files_and_filters_are_private_while_native_codes_clocks_and_cou
 
 #[test]
 fn unknown_properties_and_counter_owner_labels_cannot_smuggle_endpoints_through_known_measurement_fields() {
+    let roster = crate::builtin_roster();
     let mut row = native_row(
         "pg_replication_slots",
         "REPLICATION-PRIVATE-slot",
@@ -491,7 +502,7 @@ fn unknown_properties_and_counter_owner_labels_cannot_smuggle_endpoints_through_
     let read = carrier(native_context(Engine::Postgres), vec![row]);
     assert!(read.is_valid());
     let original = snapshot(Engine::Postgres, read);
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     let read = shared_read(&shared);
     assert!(read.is_valid());
@@ -510,6 +521,7 @@ fn unknown_properties_and_counter_owner_labels_cannot_smuggle_endpoints_through_
 
 #[test]
 fn unavailable_sources_and_missing_archive_rows_keep_their_original_counts_and_unknown_scope() {
+    let roster = crate::builtin_roster();
     let mut read = carrier(
         ObservationReadContext::Collector { observed_from: FROM.into(), observed_until: UNTIL.into() },
         vec![native_row(
@@ -522,7 +534,7 @@ fn unavailable_sources_and_missing_archive_rows_keep_their_original_counts_and_u
     read.sources.push(StateSourceCoverage::unavailable("denied-family".into(), ErrorCode::PermissionDenied, None));
     assert!(read.is_valid_read(false) && !read.is_valid());
     let original = snapshot(Engine::Postgres, read);
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     let read = shared_read(&shared);
     assert!(read.is_valid_read(false) && !read.is_valid());
@@ -534,6 +546,7 @@ fn unavailable_sources_and_missing_archive_rows_keep_their_original_counts_and_u
 
 #[test]
 fn an_unavailable_native_source_cannot_gain_a_member_generation_or_positive_points_during_sharing() {
+    let roster = crate::builtin_roster();
     let mut context = native_context(Engine::Mssql);
     let ObservationReadContext::Native { context: native } = &mut context else { panic!() };
     native.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
@@ -550,7 +563,7 @@ fn an_unavailable_native_source_cannot_gain_a_member_generation_or_positive_poin
     };
     assert!(read.is_valid());
     let original = snapshot(Engine::Mssql, read);
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert_private_and_idempotent(&original, &shared);
     let read = shared_read(&shared);
     assert!(read.is_valid());
@@ -563,12 +576,13 @@ fn an_unavailable_native_source_cannot_gain_a_member_generation_or_positive_poin
 
 #[test]
 fn an_invalid_original_native_key_is_withheld_instead_of_becoming_valid_through_rekeying() {
+    let roster = crate::builtin_roster();
     let mut row = native_row("pg_replication_slots", "REPLICATION-PRIVATE-slot", &[("kind", "slot")]);
     native_sample_mut(&mut row).key = "0".repeat(64);
     let read = carrier(native_context(Engine::Postgres), vec![row]);
     assert!(!read.is_valid_read(false));
     let original = snapshot(Engine::Postgres, read);
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().replication.is_none());
     assert_private_and_idempotent(&original, &shared);
     assert!(!shared_read(&original).is_valid_read(false), "sharing does not repair the original receipt/key mismatch");
@@ -576,6 +590,7 @@ fn an_invalid_original_native_key_is_withheld_instead_of_becoming_valid_through_
 
 #[test]
 fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preserving_other_replication_history() {
+    let roster = crate::builtin_roster();
     let mut context = native_context(Engine::Mssql);
     let ObservationReadContext::Native { context: native } = &mut context else { panic!() };
     let local = "91487244-730d-4b83-8e49-d482241c7288";
@@ -618,7 +633,7 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
     read.mssql_scope = Some(Box::new(MssqlReplicationScope { database_id: 7, replica_id: local.into() }));
     assert!(read.is_valid());
     let original = snapshot(Engine::Mssql, read);
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let redacted = shared_read(&shared);
     assert!(redacted.is_valid());
     assert!(redacted.mssql_scope.is_none());
@@ -636,6 +651,7 @@ fn sharing_withdraws_indivisible_hyperscale_native_scope_and_points_while_preser
 
 #[test]
 fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_turning_it_into_healthy_zero() {
+    let roster = crate::builtin_roster();
     let mut context = native_context(Engine::Mssql);
     let ObservationReadContext::Native { context: native } = &mut context else { panic!() };
     let replica_id = "91487244-730d-4b83-8e49-d482241c7288";
@@ -666,7 +682,7 @@ fn sharing_withdraws_azure_local_progress_and_indivisible_native_scope_without_t
     read.mssql_scope = Some(Box::new(MssqlReplicationScope { database_id: 7, replica_id: replica_id.into() }));
     assert!(read.is_valid());
     let original = snapshot(Engine::Mssql, read);
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let read = shared_read(&shared);
     assert!(read.is_valid());
     assert!(read.mssql_scope.is_none());

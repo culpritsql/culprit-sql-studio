@@ -128,12 +128,19 @@ fn description(read: &MssqlAgentJobsSnapshot) -> CollectionDescription {
 }
 #[test]
 fn canonical_native_groups_keep_local_tokens_nullable_values_and_original_counts_without_current_definition_binding() {
+    let roster = crate::builtin_roster();
     let read = read();
     assert!(read.is_valid_read(true));
     let source = description(&read);
     let capture = CaptureIdentity { observation_id: "agent-core-capture".into(), revision: None };
     for row in &read.observations {
-        let exported = ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row.clone())).unwrap();
+        let exported = ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .unwrap();
         assert_eq!(exported.record, TelemetryRecord::Operational(row.clone()));
     }
     let restored = MssqlAgentJobsSnapshot::from_source(&source, read.observations.clone()).unwrap();
@@ -239,13 +246,14 @@ fn incomplete_archive_bodies_preserve_original_source_population_and_never_becom
 }
 #[test]
 fn sharing_withholds_immutable_agent_identities_and_retains_one_repeatable_explicit_gap() {
+    let roster = crate::builtin_roster();
     let read = read();
     let before = read.clone();
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     crate::facts::mssql::set_agent_jobs(&mut snapshot, Some((Box::new(read), true)));
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(crate::facts::mssql::agent_jobs(&shared).is_none());
     let marker = shared.sources.iter().find(|source| source.source == MSSQL_AGENT_JOBS_SOURCE).unwrap();
     assert_eq!(marker.state, SourceState::Unavailable);
@@ -254,7 +262,7 @@ fn sharing_withholds_immutable_agent_identities_and_retains_one_repeatable_expli
         Some(crate::message!("view.mssql_agent_jobs.sharing_withheld"))
     );
     assert!(!serde_json::to_string(&shared).unwrap().contains("PRIVATE-"));
-    let repeated = crate::redact::redact_snapshot(&shared);
+    let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(repeated.sources.iter().find(|source| source.source == MSSQL_AGENT_JOBS_SOURCE), Some(marker));
     let (original, _) = crate::facts::mssql::agent_jobs(&snapshot).unwrap();
     assert_eq!(original, &before);

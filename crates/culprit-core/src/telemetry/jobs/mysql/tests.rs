@@ -89,6 +89,7 @@ fn original_native_owner_context_and_null_last_start_roundtrip_without_a_result_
 }
 #[test]
 fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coherent_coverage() {
+    let roster = crate::builtin_roster();
     let read = read();
     let original = source(&read);
     for wrong in ["vendor", "member", "epoch", "dataset", "source", "schema", "clock"] {
@@ -154,10 +155,11 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
             _ => unreachable!(),
         }
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &source,
                 &CaptureIdentity { observation_id: "original".into(), revision: None },
-                TelemetryRecord::Operational(row)
+                TelemetryRecord::Operational(row),
+                crate::test_support::engine(&roster, &source.target.engine())
             )
             .is_err(),
             "{wrong}"

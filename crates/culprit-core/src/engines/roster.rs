@@ -264,10 +264,12 @@ mod tests {
 
     #[test]
     fn handle_equality_and_hash_use_only_the_id() {
+        let roster = crate::builtin_roster();
         let handle = builtin_roster().resolve(&Engine::Sqlite).unwrap();
         let copied = handle;
         // A forged profile is possible inside this owner only. Exercise the law independently of the profile address.
-        let other_profile = ResolvedEngine { profile: Engine::Mysql.spec(), ..handle };
+        let other_profile =
+            ResolvedEngine { profile: crate::test_support::engine(&roster, &Engine::Mysql).spec(), ..handle };
         assert!(!std::ptr::eq(handle.profile, other_profile.profile));
         assert_eq!(copied, other_profile);
         assert_eq!(HashSet::from([handle, other_profile]).len(), 1);

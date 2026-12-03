@@ -17,7 +17,8 @@ mod tests {
     use super::*;
     #[test]
     fn every_engine_retains_its_own_supported_endpoint_semantics() {
-        for engine in crate::Engine::ALL {
+        let roster = crate::builtin_roster();
+        for engine in roster.engines().map(crate::ResolvedEngine::id) {
             assert_eq!(
                 crate::native_spec(engine).execution_task_wait("PAGEIOLATCH_SH"),
                 (engine == crate::Engine::Mssql).then_some(Kind::BufferRead)

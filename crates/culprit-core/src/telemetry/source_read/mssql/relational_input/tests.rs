@@ -43,6 +43,7 @@ fn fixture() -> Fixture {
     fixture_with_updateability(true)
 }
 fn fixture_with_updateability(database_writable: bool) -> Fixture {
+    let roster = crate::builtin_roster();
     let mut context = crate::telemetry::native_read_context::tests::read_context();
     context.target = DatabaseIdentity::server(Engine::Mssql, "sample", "owned.invalid", 1433, None).into();
     context.observed_from = "2020-01-01T12:00:00Z".into();
@@ -79,10 +80,11 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
             coverage: StateSourceCoverage::collected(crate::source_id::SESSIONS.into(), 1),
         }),
     };
-    let basis = ExportedRecord::new(
+    let basis = ExportedRecord::new_in(
         &basis_source,
         &capture("adverse-original", "1"),
         TelemetryRecord::Activity(Box::new(actor.clone())),
+        crate::test_support::engine(&roster, &basis_source.target.engine()),
     )
     .unwrap();
     let basis_ref =
@@ -147,10 +149,11 @@ fn fixture_with_updateability(database_writable: bool) -> Fixture {
             }),
         ),
     };
-    let work = ExportedRecord::new(
+    let work = ExportedRecord::new_in(
         &work_source,
         &capture("current-native-point", "2"),
         TelemetryRecord::Operational(point.into_observation(work_source.source.clone()).unwrap()),
+        crate::test_support::engine(&roster, &work_source.target.engine()),
     )
     .unwrap();
     let work_ref =
@@ -184,6 +187,7 @@ fn result(
     f: &Fixture,
     generation: Option<&str>,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ExportedRecord)>) {
+    let roster = crate::builtin_roster();
     let context = NativeReadContext {
         target: f.focus.target.clone(),
         partition: f.basis_source.partition.clone(),
@@ -244,7 +248,13 @@ fn result(
                 )
                 .unwrap(),
             );
-            let row = ExportedRecord::new(&source, &capture, record).unwrap();
+            let row = ExportedRecord::new_in(
+                &source,
+                &capture,
+                record,
+                crate::test_support::engine(&roster, &source.target.engine()),
+            )
+            .unwrap();
             let reference =
                 DiagnosticEvidenceRef::from_export(&source, &digest(b"retained-result-manifest"), &row, 0).unwrap();
             vec![(reference, row)]
@@ -284,6 +294,7 @@ fn adverse_original_and_exact_current_plan_share_local_scope_without_manufacture
     assert!(f.focus.matches_basis(&f.basis_source, &f.basis, &execution));
 }
 fn later_current_work_parent(f: &mut Fixture) -> (CollectionDescription, ExportedRecord, DiagnosticEvidenceRef) {
+    let roster = crate::builtin_roster();
     let mut later_source = f.basis_source.clone();
     let SourceObservation::Activity { snapshot, header: None, scope: None } = &mut later_source.observation else {
         panic!()
@@ -291,8 +302,13 @@ fn later_current_work_parent(f: &mut Fixture) -> (CollectionDescription, Exporte
     snapshot.at = "2020-01-01T12:00:00.5Z".into();
     snapshot.observed_from = snapshot.at.clone();
     snapshot.observed_until = snapshot.at.clone();
-    let later =
-        ExportedRecord::new(&later_source, &capture("later-adverse-original", "2"), f.basis.record.clone()).unwrap();
+    let later = ExportedRecord::new_in(
+        &later_source,
+        &capture("later-adverse-original", "2"),
+        f.basis.record.clone(),
+        crate::test_support::engine(&roster, &later_source.target.engine()),
+    )
+    .unwrap();
     let selected =
         DiagnosticEvidenceRef::from_export(&later_source, &digest(b"later-adverse-original-manifest"), &later, 0)
             .unwrap();
@@ -306,7 +322,13 @@ fn later_current_work_parent(f: &mut Fixture) -> (CollectionDescription, Exporte
     let request = result.focus.as_mut().unwrap();
     request.parent = selected.clone();
     request.original_observed_at = "2020-01-01T12:00:00.5Z".into();
-    f.work = ExportedRecord::new(&f.work_source, &capture("current-native-point", "3"), f.work.record.clone()).unwrap();
+    f.work = ExportedRecord::new_in(
+        &f.work_source,
+        &capture("current-native-point", "3"),
+        f.work.record.clone(),
+        crate::test_support::engine(&roster, &f.work_source.target.engine()),
+    )
+    .unwrap();
     f.work_ref =
         DiagnosticEvidenceRef::from_export(&f.work_source, &digest(b"later-current-native-manifest"), &f.work, 0)
             .unwrap();
@@ -494,6 +516,7 @@ fn readonly_long_running_primary_completion_preserves_its_exact_independent_chil
 
 #[test]
 fn readonly_original_can_nominate_recovery_context_before_any_primary_result_without_borrowing_role_or_member() {
+    let roster = crate::builtin_roster();
     let f = fixture_with_updateability(false);
     let original = DiagnosticEpisode::start(
         DiagnosticScope::from_source(&f.basis_source).unwrap(),
@@ -583,7 +606,13 @@ fn readonly_original_can_nominate_recovery_context_before_any_primary_result_wit
             };
             frame.coverage = StateSourceCoverage::observed(source.source.clone(), frame.observations, false);
         }
-        let row = ExportedRecord::new(&source, &f.basis.capture, f.basis.record.clone()).unwrap();
+        let row = ExportedRecord::new_in(
+            &source,
+            &f.basis.capture,
+            f.basis.record.clone(),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .unwrap();
         let reference = DiagnosticEvidenceRef::from_export(
             &source,
             &digest(format!("missing-native-{missing}").as_bytes()),

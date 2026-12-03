@@ -27,13 +27,16 @@ fn snapshot() -> TaskSpaceSnapshot {
     }
 }
 fn checked() -> TaskSpaceObservation {
+    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
     let mut row = observation();
     row.before_check =
         Some(TaskRequestCheck { observed_at: "2026-11-13T10:00:00.3Z".into(), state: TaskRequestState::SameStatement });
     row.after_check =
         Some(TaskRequestCheck { observed_at: "2026-11-13T10:00:00.7Z".into(), state: TaskRequestState::SameStatement });
-    row.request.as_mut().unwrap().statement =
-        DefinitionPayload::sql("SELECT value FROM dbo.orders WHERE id=42", crate::Engine::Mssql);
+    row.request.as_mut().unwrap().statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+        "SELECT value FROM dbo.orders WHERE id=42",
+        crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+    );
     row.statement_identity = Some(NativeIdentity::new("native-sql-handle"));
     row.plan_identity = Some(NativeIdentity::new("native-plan-handle"));
     row
@@ -205,6 +208,7 @@ fn task_outer_source_and_key_are_bound_and_payload_inventory_points_to_the_exact
 
 #[test]
 fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_counter_evidence() {
+    let roster = crate::builtin_roster();
     let mut scan: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut row = checked();
@@ -223,7 +227,7 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
     let mut evidence = snapshot();
     evidence.observations = vec![row.clone()];
     crate::facts::mssql::set_task_space(&mut scan, Some(evidence));
-    let shared = crate::redact::redact_snapshot(&scan);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &scan)).unwrap();
     let task = &crate::facts::mssql::task_space(&shared).unwrap().observations[0];
     assert!(!serde_json::to_string(&shared).unwrap().contains("-canary"));
     assert!(task.request.as_ref().unwrap().client.is_none());
@@ -233,6 +237,9 @@ fn snapshot_sharing_sanitizes_task_client_and_sql_without_changing_collected_cou
     assert_eq!(crate::facts::mssql::task_space(&scan).unwrap().observations[0], row);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
-        serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap()
     );
 }

@@ -70,6 +70,7 @@ pub(super) fn copy_snapshot() -> CurrentRequestWorkSnapshot {
 
 #[test]
 fn native_copy_counts_zero_total_and_query_relation_survive_exact_export_and_readback() {
+    let roster = crate::builtin_roster();
     let input = copy_snapshot();
     assert!(input.is_valid());
     let recovered: CurrentRequestWorkSnapshot = serde_json::from_slice(&serde_json::to_vec(&input).unwrap()).unwrap();
@@ -81,10 +82,11 @@ fn native_copy_counts_zero_total_and_query_relation_survive_exact_export_and_rea
     assert_eq!(progress.tuples_skipped, None);
     assert_eq!(progress.relation_oid, "0");
     let descriptor = source(&input);
-    let row = ExportedRecord::new(
+    let row = ExportedRecord::new_in(
         &descriptor,
         &CaptureIdentity { observation_id: "copy-point".into(), revision: None },
         TelemetryRecord::Operational(input.observations[0].clone()),
+        crate::test_support::engine(&roster, &descriptor.target.engine()),
     )
     .unwrap();
     assert!(row.record.is_valid());

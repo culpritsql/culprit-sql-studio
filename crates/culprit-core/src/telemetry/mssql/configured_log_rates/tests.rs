@@ -45,6 +45,7 @@ fn exact_native_rates_keep_zero_null_and_distinct_scopes_without_approximation()
 
 #[test]
 fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limits() {
+    let roster = crate::builtin_roster();
     let source = source();
     let original = TelemetryRecord::Operational(crate::Observation::engine_sample(
         CONFIGURED_LOG_RATES_SOURCE,
@@ -59,7 +60,13 @@ fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limi
             sequence: "1".into(),
         }),
     };
-    let exported = ExportedRecord::new(&source, &capture, original).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &capture,
+        original,
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"original manifest"), &exported, 0).unwrap();
     reference.validate_canonical_record(&source, &exported.record).unwrap();
     let mut changed = exported.record.clone();

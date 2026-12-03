@@ -123,6 +123,7 @@ fn shared_target_authority_precedes_the_wait_without_moving_the_original_request
 
 #[test]
 fn export_binds_a_valid_shared_page_to_its_own_authenticated_owner_and_native_epoch() {
+    let roster = crate::builtin_roster();
     let row = shared_observation();
     let capture = CaptureIdentity { observation_id: "shared-page-export".into(), revision: None };
     let record = TelemetryRecord::Operational(crate::Observation::sample(
@@ -132,7 +133,15 @@ fn export_binds_a_valid_shared_page_to_its_own_authenticated_owner_and_native_ep
             row.clone(),
         )))),
     ));
-    assert!(ExportedRecord::new(&source(&row), &capture, record.clone()).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source(&row),
+            &capture,
+            record.clone(),
+            crate::test_support::engine(&roster, &source(&row).target.engine())
+        )
+        .is_ok()
+    );
     for changed in ["owner", "epoch", "bounds"] {
         let mut description = source(&row);
         match changed {
@@ -160,7 +169,16 @@ fn export_binds_a_valid_shared_page_to_its_own_authenticated_owner_and_native_ep
             _ => unreachable!(),
         }
         assert!(row.is_valid(), "the original point remains valid independently of {changed}");
-        assert!(ExportedRecord::new(&description, &capture, record.clone()).is_err(), "{changed}");
+        assert!(
+            ExportedRecord::new_in(
+                &description,
+                &capture,
+                record.clone(),
+                crate::test_support::engine(&roster, &description.target.engine())
+            )
+            .is_err(),
+            "{changed}"
+        );
     }
 }
 
@@ -237,13 +255,14 @@ fn shared_scope_and_original_native_bounds_must_match_the_actual_capture_not_an_
 
 #[test]
 fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identities_idempotently() {
+    let roster = crate::builtin_roster();
     let mut original: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     let mut pages = snapshot();
     pages.observations = vec![shared_observation()];
     crate::facts::mssql::set_page_waits(&mut original, Some(pages.clone()));
-    let shared = crate::redact::redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let public = crate::facts::mssql::page_waits(&shared).unwrap();
     assert!(public.is_valid());
     assert_eq!(
@@ -267,12 +286,13 @@ fn sharing_a_shared_page_snapshot_redacts_resource_authority_and_rebinds_identit
     {
         assert!(!encoded.contains(canary), "{canary}");
     }
-    let twice = crate::redact::redact_snapshot(&shared);
+    let twice = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(crate::facts::mssql::page_waits(&twice), Some(public));
 }
 
 #[test]
 fn a_tempdb_primary_epoch_maps_only_native_intrinsic_pages_without_a_file_guid_or_header_version() {
+    let roster = crate::builtin_roster();
     for kind in [PageWaitTargetKind::Pfs, PageWaitTargetKind::Gam, PageWaitTargetKind::Sgam] {
         for header_version in [None, Some(1)] {
             let mut row = primary_file_observation(kind);
@@ -305,7 +325,15 @@ fn a_tempdb_primary_epoch_maps_only_native_intrinsic_pages_without_a_file_guid_o
                 ))),
             ));
             let capture = CaptureIdentity { observation_id: "tempdb-primary-epoch".into(), revision: None };
-            assert!(ExportedRecord::new(&source(&row), &capture, record).is_ok());
+            assert!(
+                ExportedRecord::new_in(
+                    &source(&row),
+                    &capture,
+                    record,
+                    crate::test_support::engine(&roster, &source(&row).target.engine())
+                )
+                .is_ok()
+            );
         }
     }
     assert!(shared_observation().is_valid(), "the original GUID-based contract remains unchanged");
@@ -469,6 +497,7 @@ fn primary_file_database_epoch_qualifiers_cannot_be_substituted_without_rebindin
 
 #[test]
 fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_authority_idempotently() {
+    let roster = crate::builtin_roster();
     let mut original: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -478,7 +507,7 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
         .map(primary_file_observation)
         .collect();
     crate::facts::mssql::set_page_waits(&mut original, Some(pages.clone()));
-    let shared = crate::redact::redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let public = crate::facts::mssql::page_waits(&shared).unwrap();
     assert!(public.is_valid());
     assert_eq!(crate::facts::mssql::page_waits(&original), Some(&pages));
@@ -500,11 +529,17 @@ fn sharing_primary_file_witnesses_keeps_structural_facts_and_redacts_native_auth
     {
         assert!(!encoded.contains(canary), "{canary}");
     }
-    assert_eq!(crate::facts::mssql::page_waits(&crate::redact::redact_snapshot(&shared)), Some(public));
+    assert_eq!(
+        crate::facts::mssql::page_waits(
+            &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        ),
+        Some(public)
+    );
 }
 
 #[test]
 fn sharing_cannot_launder_a_primary_file_witness_after_its_basis_was_swapped() {
+    let roster = crate::builtin_roster();
     for basis in [PageTargetIdentityBasis::DatabaseIncarnation, PageTargetIdentityBasis::LocalDatabaseFileEpoch] {
         let mut original: crate::Snapshot =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
@@ -515,7 +550,7 @@ fn sharing_cannot_launder_a_primary_file_witness_after_its_basis_was_swapped() {
         let mut pages = snapshot();
         pages.observations = vec![row];
         crate::facts::mssql::set_page_waits(&mut original, Some(pages));
-        let shared = crate::redact::redact_snapshot(&original);
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         let row = &crate::facts::mssql::page_waits(&shared).unwrap().observations[0];
         assert!(row.target.is_none());
         assert_eq!(row.resolution, PageWaitResolution::UnverifiedSource);

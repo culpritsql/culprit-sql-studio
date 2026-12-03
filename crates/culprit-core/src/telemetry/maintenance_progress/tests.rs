@@ -164,6 +164,7 @@ fn nonfinite_native_delay_and_non_oid_child_references_are_not_valid_progress_ev
 }
 
 fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
+    let roster = crate::builtin_roster();
     let point = pg_point(snapshot);
     let mut original = super::super::activity::tests::request("42");
     original.key = point.actor.clone();
@@ -198,7 +199,13 @@ fn focus(snapshot: &MaintenanceProgressSnapshot) -> ActivityRequestFocus {
             sequence: "1".into(),
         }),
     };
-    let exported = ExportedRecord::new(&source, &capture, original.clone().into()).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &capture,
+        original.clone().into(),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     let parent = DiagnosticEvidenceRef::from_export(&source, &digest(b"original manifest"), &exported, 0).unwrap();
     ActivityRequestFocus {
         parent,
@@ -399,6 +406,7 @@ fn unverified_original_scope_never_bypasses_a_known_target_member_or_role_confli
 
 #[test]
 fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_binding_or_clocks() {
+    let roster = crate::builtin_roster();
     let mut point = snapshot();
     point.result.focus = Some(Box::new(focus(&point)));
     point.result.binding = FocusedRequestBinding::Matched;
@@ -411,7 +419,7 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/postgres-demo.json")).unwrap();
     crate::facts::postgres::set_maintenance_progress_read(&mut snapshot, Some(point.clone()));
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let retained = shared.maintenance_progress().unwrap();
     assert!(retained.is_valid());
     assert_eq!(retained.context.observed_from, point.context.observed_from);
@@ -421,7 +429,10 @@ fn snapshot_sharing_redacts_native_owner_and_original_sql_without_breaking_bindi
     assert!(!body.contains("private-canary"));
     assert!(!body.contains("owned.invalid"));
     assert_eq!(
-        serde_json::to_string(&crate::redact::redact_snapshot(&shared)).unwrap(),
+        serde_json::to_string(
+            &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap(),
         serde_json::to_string(&shared).unwrap()
     );
 }

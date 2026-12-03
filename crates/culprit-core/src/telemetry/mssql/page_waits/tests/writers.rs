@@ -56,6 +56,8 @@ fn reference(key: NativeRecordIdentity, stream: TelemetryStream, ordinal: u32) -
 
 pub(in crate::telemetry::mssql::page_waits) fn fixture()
 -> (PageWaitWriterFocus, NativeReadContext, PageWaitWriterObservation) {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &Engine::Mssql);
     let mut page = observation();
     let target = page.target.as_mut().unwrap();
     let object = target.object.as_mut().unwrap();
@@ -95,7 +97,8 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
     let mut request = page.request.clone();
     request.key.session.id = "43".into();
     request.wait = None;
-    request.statement = DefinitionPayload::sql("INSERT INTO dbo.orders VALUES (1)", Engine::Mssql);
+    request.statement =
+        crate::telemetry::DefinitionPayload::sql_with_grammar("INSERT INTO dbo.orders VALUES (1)", mssql.grammar());
     request.command = Some("INSERT".into());
     let candidate = PageWaitWriterRequest {
         parent: reference(
@@ -129,7 +132,7 @@ pub(in crate::telemetry::mssql::page_waits) fn fixture()
         request_state: PageWaitRequestState::SameStatement,
         request: Some(request),
         plan_identity: Some(NativeIdentity::new("native-plan")),
-        plan: DefinitionPayload::plan("<ShowPlanXML/>", Engine::Mssql),
+        plan: crate::telemetry::DefinitionPayload::plan_in("<ShowPlanXML/>", mssql.plan_policy()),
         relation: PageWriterRelation::TargetObjectWrite,
         binding: None,
     };
@@ -221,6 +224,7 @@ fn writer_session_authority_requires_both_waiter_and_every_candidate_generation(
 
 #[test]
 fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_authority() {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
     let (focus, context, row) = fixture();
     for field in ["member", "epoch", "role", "database"] {
         let mut changed = context.clone();
@@ -259,7 +263,12 @@ fn writer_scope_request_and_native_binding_tampering_cannot_borrow_original_auth
                 changed.candidates[0].binding.as_mut().unwrap().native_plan_sha256 = digest(b"other-native-plan")
             }
             "node" => changed.candidates[0].binding.as_mut().unwrap().accesses[0].node_id = 8,
-            "payload" => changed.candidates[0].plan = DefinitionPayload::plan("<other/>", Engine::Mssql),
+            "payload" => {
+                changed.candidates[0].plan = crate::telemetry::DefinitionPayload::plan_in(
+                    "<other/>",
+                    crate::test_support::engine(&roster, &Engine::Mssql).plan_policy(),
+                )
+            }
             "target" => changed
                 .page
                 .as_mut()
@@ -382,6 +391,7 @@ fn no_writer_target_state_can_borrow_a_valid_shared_mapping() {
 
 #[test]
 fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_refused() {
+    let roster = crate::builtin_roster();
     let (_, _, row) = fixture();
     let mut page = *row.page.unwrap();
     page.target =
@@ -417,7 +427,15 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
         )))),
     ));
     let capture = CaptureIdentity { observation_id: "independently-qualified-shared-page".into(), revision: None };
-    assert!(ExportedRecord::new(&source, &capture, record).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            record,
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_ok()
+    );
 }
 
 #[test]

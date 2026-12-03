@@ -17,10 +17,16 @@ fn ready(episode: &DiagnosticEpisode, baseline: &Baseline) -> ActivityWaitFocus 
 
 /// Fixture changes describe another authenticated native capture, rather than modifying a row under its old receipt.
 fn rebind(baseline: &mut Baseline) {
+    let roster = crate::builtin_roster();
     baseline.1.source_scope_id = baseline.0.captured_range().unwrap().scope_id;
     for (ordinal, (reference, row)) in baseline.2.iter_mut().enumerate() {
-        let exported =
-            ExportedRecord::new(&baseline.0, &baseline.1.capture, TelemetryRecord::from(row.clone())).unwrap();
+        let exported = ExportedRecord::new_in(
+            &baseline.0,
+            &baseline.1.capture,
+            TelemetryRecord::from(row.clone()),
+            crate::test_support::engine(&roster, &baseline.0.target.engine()),
+        )
+        .unwrap();
         *reference =
             DiagnosticEvidenceRef::from_export(&baseline.0, &baseline.1.manifest_sha256, &exported, ordinal as u32)
                 .unwrap();

@@ -161,6 +161,7 @@ mod tests;
 #[cfg(test)]
 #[test]
 fn scoped_session_action_checks_structure_before_the_claimed_engine_syntax() {
+    let roster = crate::builtin_roster();
     use crate::telemetry::{NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
 
     let engine = Engine::Postgres;
@@ -193,12 +194,15 @@ fn scoped_session_action_checks_structure_before_the_claimed_engine_syntax() {
         },
         action: SessionAction::Terminate,
     };
-    request.validate().unwrap();
+    request.validate_in(&roster).unwrap();
     request.validate_in(&admitted).unwrap();
     let encode = |error: crate::Error| serde_json::to_value(error).unwrap();
     let absent = encode(excluded.require(&engine).unwrap_err());
     request.target.activity.session.id = "invalid-pid".into();
-    let invalid_syntax = encode(request.validate().unwrap_err());
+    let invalid_syntax = serde_json::json!({
+        "code": "invalid_input", "message": "'invalid-pid' is not a session id", "hint": null,
+    });
+    assert_eq!(encode(request.validate_in(&roster).unwrap_err()), invalid_syntax);
     assert_eq!(encode(request.validate_in(&admitted).unwrap_err()), invalid_syntax);
     assert_eq!(encode(request.validate_in(&excluded).unwrap_err()), absent);
     request.route.connection.clear();

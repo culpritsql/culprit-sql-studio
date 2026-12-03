@@ -33,6 +33,7 @@ impl Scenario {
 }
 
 fn scenario() -> Scenario {
+    let roster = crate::builtin_roster();
     let baseline = frame(1, vec![actor()], true);
     let observed = observe(&baseline, None);
     let episode = observed.checkpoint.episodes[0].clone();
@@ -75,7 +76,7 @@ fn scenario() -> Scenario {
         )],
         properties: Default::default(),
     };
-    let cost_row = ExportedRecord::new(
+    let cost_row = ExportedRecord::new_in(
         &cost_source,
         &cost_capture,
         TelemetryRecord::Operational(crate::Observation::sample(
@@ -83,6 +84,7 @@ fn scenario() -> Scenario {
             cost.key().unwrap(),
             crate::ObservationBody::CounterSet(Box::new(cost)),
         )),
+        crate::test_support::engine(&roster, &cost_source.target.engine()),
     )
     .unwrap();
     let evidence =

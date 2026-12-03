@@ -105,6 +105,7 @@ fn equivalent_resource_text_cannot_replace_generation_member_role_or_native_cloc
 
 #[test]
 fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_comparison_is_semantic() {
+    let roster = crate::builtin_roster();
     let (mut focus, _, value) = fixture();
     let mut original = *value.page.unwrap();
     original.observed_from = focus.task.observed_at.clone();
@@ -131,7 +132,7 @@ fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_co
             }),
         ),
     };
-    let exported = ExportedRecord::new(
+    let exported = ExportedRecord::new_in(
         &source,
         &focus.page.capture,
         TelemetryRecord::Operational(crate::Observation::sample(
@@ -141,6 +142,7 @@ fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_co
                 Box::new(original.clone()),
             ))),
         )),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
     focus.page = DiagnosticEvidenceRef::from_export(&source, &focus.page.manifest_sha256, &exported, 0).unwrap();

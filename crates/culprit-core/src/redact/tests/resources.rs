@@ -27,24 +27,26 @@ fn snapshot() -> Snapshot {
 
 #[test]
 fn sharing_masks_only_genuine_native_member_ids_and_preserves_role_dimensions_and_repeat_stability() {
+    let roster = crate::builtin_roster();
     let original = snapshot();
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let detail = shared.resources[0].measurement.as_ref().unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-native-resource-member"));
     assert!(detail.replica_id.as_deref().unwrap().starts_with("redacted-"));
     assert_eq!(detail.replica_role, measurement().replica_role);
     assert_eq!(detail.metrics, measurement().metrics);
     assert!(shared.resources[0].has_consistent_measurement());
-    let repeated = redact_snapshot(&shared);
+    let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(repeated.resources[0].measurement, shared.resources[0].measurement);
     let mut unknown = original;
     unknown.resources[0].measurement.as_mut().unwrap().replica_id = None;
-    let shared = redact_snapshot(&unknown);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &unknown)).unwrap();
     assert_eq!(shared.resources[0].measurement.as_ref().unwrap().replica_id, None);
 }
 
 #[test]
 fn malformed_or_mismatched_original_details_cannot_be_repaired_by_masking_or_disappear_as_measured_empty() {
+    let roster = crate::builtin_roster();
     for mutation in ["identity", "clock", "accounting", "chart"] {
         let mut original = snapshot();
         match mutation {
@@ -58,7 +60,7 @@ fn malformed_or_mismatched_original_details_cannot_be_repaired_by_masking_or_dis
             _ => unreachable!(),
         }
         assert!(!original.resources[0].has_consistent_measurement());
-        let shared = redact_snapshot(&original);
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         assert!(shared.resources.is_empty());
         assert!(
             shared
@@ -105,6 +107,7 @@ fn all_resource_dimensions() -> ResourceMeasurement {
 
 #[test]
 fn sharing_masks_valid_private_metric_keys_and_keeps_all_canonical_dimensions_and_numeric_semantics() {
+    let roster = crate::builtin_roster();
     let mut native = all_resource_dimensions();
     let mut private = native.metrics[6].clone();
     private.key = "private_metric_secret_canary".into();
@@ -116,7 +119,7 @@ fn sharing_masks_valid_private_metric_keys_and_keeps_all_canonical_dimensions_an
     let mut original = snapshot();
     original.resources = vec![ResourceSample::from_measurement(native.clone())];
     assert!(original.resources[0].has_consistent_measurement());
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let point = &shared.resources[0];
     let measurement = point.measurement.as_ref().unwrap();
     assert_eq!(measurement.metrics.len(), 12);
@@ -134,12 +137,19 @@ fn sharing_masks_valid_private_metric_keys_and_keeps_all_canonical_dimensions_an
     assert!(measurement.is_valid() && point.has_consistent_measurement());
     assert!(!serde_json::to_string(&shared).unwrap().contains("private_metric_secret_canary"));
     assert!(serde_json::to_string(&shared).unwrap().contains(&expected_key));
-    assert_eq!(serde_json::to_value(redact_snapshot(&shared)).unwrap(), serde_json::to_value(&shared).unwrap());
+    assert_eq!(
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap(),
+        serde_json::to_value(&shared).unwrap()
+    );
     assert_eq!(original.resources[0].measurement.as_deref(), Some(&native), "sharing changes only the clone");
 }
 
 #[test]
 fn private_metric_collisions_and_invalid_original_keys_leave_the_existing_explicit_unavailable_gap() {
+    let roster = crate::builtin_roster();
     for case in ["collision", "invalid-original"] {
         let mut native = all_resource_dimensions();
         let mut private = native.metrics[6].clone();
@@ -157,7 +167,7 @@ fn private_metric_collisions_and_invalid_original_keys_leave_the_existing_explic
         let mut original = snapshot();
         original.resources = vec![ResourceSample::from_measurement(native)];
         assert_eq!(original.resources[0].has_consistent_measurement(), case == "collision");
-        let shared = redact_snapshot(&original);
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         assert!(shared.resources.is_empty(), "{case}: do not overwrite or retain a repaired partial row");
         let gap = shared.sources.iter().find(|source| source.source == source_id::RESOURCES).unwrap();
         assert_eq!(gap.state, SourceState::Unavailable);
@@ -166,12 +176,19 @@ fn private_metric_collisions_and_invalid_original_keys_leave_the_existing_explic
             Some(crate::message!("collection.invalid_source"))
         );
         assert!(!serde_json::to_string(&shared).unwrap().contains("private_metric_secret_canary"));
-        assert_eq!(serde_json::to_value(redact_snapshot(&shared)).unwrap(), serde_json::to_value(&shared).unwrap());
+        assert_eq!(
+            serde_json::to_value(
+                crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+            )
+            .unwrap(),
+            serde_json::to_value(&shared).unwrap()
+        );
     }
 }
 
 #[test]
 fn sharing_preserves_mi_interval_totals_and_withdraws_native_resource_labels() {
+    let roster = crate::builtin_roster();
     let mut row = measurement();
     row.data_io_accounting = DataIoAccounting::Unknown;
     row.at = "2020-01-01T06:00:15.000000000Z".into();
@@ -198,7 +215,7 @@ fn sharing_preserves_mi_interval_totals_and_withdraws_native_resource_labels() {
     let mut original = snapshot();
     original.resources = vec![ResourceSample::from_measurement(row.clone())];
     assert_eq!(original.resources[0].cpu_pct, None, "the database chart cannot borrow shared MI CPU");
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let encoded = serde_json::to_string(&shared).unwrap();
     for private in ["private-mi-type", "private-mi-name", "private-mi-sku", "private-mi-hardware"] {
         assert!(!encoded.contains(private), "{private}");
@@ -207,6 +224,6 @@ fn sharing_preserves_mi_interval_totals_and_withdraws_native_resource_labels() {
     assert_eq!(native.io_request.as_deref(), Some("9007199254740993"));
     assert_eq!(native.storage_space_used_mb.as_deref(), Some("9007199254740992.25"));
     assert_eq!(native.started_at, "2020-01-01T06:00:00.000000000Z");
-    let repeated = redact_snapshot(&shared);
+    let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(repeated.resources[0].measurement, shared.resources[0].measurement);
 }

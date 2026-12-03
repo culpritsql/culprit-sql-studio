@@ -130,6 +130,7 @@ fn unavailable_layout_native_null_no_stored_limit_and_zero_setting_are_not_inter
 
 #[test]
 fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_native_read_clock() {
+    let roster = crate::Roster::new([crate::Engine::Mssql, crate::Engine::Postgres]).unwrap();
     let grant = grant();
     let original = context();
     let capture = CaptureIdentity { observation_id: "original-tempdb-group".into(), revision: None };
@@ -138,7 +139,15 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
         grant.key().unwrap(),
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(grant.clone()))),
     ));
-    assert!(ExportedRecord::new(&source(original.clone()), &capture, row.clone()).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source(original.clone()),
+            &capture,
+            row.clone(),
+            crate::test_support::engine(&roster, &source(original.clone()).target.engine())
+        )
+        .is_ok()
+    );
     for invalid in ["node", "member", "epoch", "engine", "database", "clock", "dataset"] {
         let mut context = original.clone();
         match invalid {
@@ -175,6 +184,9 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
             }
             _ => {}
         }
+        if invalid == "engine" {
+            assert!(!grant.fits_context(&context));
+        }
         let mut source = source(context);
         if invalid == "dataset" {
             let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut source.observation else {
@@ -182,6 +194,15 @@ fn raw_original_admission_requires_the_same_known_mssql_instance_scope_and_nativ
             };
             snapshot.dataset = SnapshotDataset::Operational;
         }
-        assert!(ExportedRecord::new(&source, &capture, row.clone()).is_err(), "{invalid}");
+        if invalid == "engine" {
+            assert!(!grant.fits_source(&source));
+        }
+        let owner_id = if invalid == "engine" { crate::Engine::Postgres } else { crate::Engine::Mssql };
+        let error =
+            ExportedRecord::new_in(&source, &capture, row.clone(), crate::test_support::engine(&roster, &owner_id))
+                .expect_err(invalid);
+        if invalid == "engine" {
+            assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+        }
     }
 }

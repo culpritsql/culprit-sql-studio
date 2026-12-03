@@ -199,6 +199,8 @@ mod tests {
 
     #[test]
     fn identifier_case_follows_syntax_and_keywords_still_fold() {
+        let roster = crate::builtin_roster();
+        let clickhouse_grammar = crate::test_support::engine(&roster, &Engine::Clickhouse).grammar();
         for (engine, same_identifier) in [
             (Engine::Postgres, true),
             (Engine::Sqlite, true),
@@ -207,33 +209,56 @@ mod tests {
             (Engine::Clickhouse, false),
         ] {
             assert_eq!(
-                same_predicate(engine.grammar(), "Tag IS NOT NULL", "tag is not null"),
+                same_predicate(
+                    crate::test_support::engine(&roster, &engine).grammar(),
+                    "Tag IS NOT NULL",
+                    "tag is not null"
+                ),
                 same_identifier,
                 "{engine:?}"
             );
             assert!(same_predicate(
-                engine.grammar(),
+                crate::test_support::engine(&roster, &engine).grammar(),
                 "Tag > 1 AND Enabled IS NOT NULL",
                 "Tag > 1 and Enabled is not null"
             ));
         }
-        assert!(!same_predicate(Engine::Mssql.grammar(), "Tag = 1 AND [Enabled] = 1", "tag = 1 AND [Enabled] = 1"));
-        assert!(same_predicate(Engine::Sqlite.grammar(), "amount IS NOT NULL", "AMOUNT is not null"));
-        assert!(!same_predicate(Engine::Mysql.grammar(), "Orders.Tag = 1", "orders.Tag = 1"));
-        assert!(!same_predicate(Engine::Clickhouse.grammar(), "tag = AND", "tag = and"));
-        assert!(!same_predicate(Engine::Clickhouse.grammar(), "tag = and(1, 0)", "tag = AND(1, 0)"));
+        assert!(!same_predicate(
+            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+            "Tag = 1 AND [Enabled] = 1",
+            "tag = 1 AND [Enabled] = 1"
+        ));
+        assert!(same_predicate(
+            crate::test_support::engine(&roster, &Engine::Sqlite).grammar(),
+            "amount IS NOT NULL",
+            "AMOUNT is not null"
+        ));
+        assert!(!same_predicate(
+            crate::test_support::engine(&roster, &Engine::Mysql).grammar(),
+            "Orders.Tag = 1",
+            "orders.Tag = 1"
+        ));
+        assert!(!same_predicate(clickhouse_grammar, "tag = AND", "tag = and"));
+        assert!(!same_predicate(clickhouse_grammar, "tag = and(1, 0)", "tag = AND(1, 0)"));
     }
 
     #[test]
     fn spelling_changes_keep_literals_and_inner_grouping_exact() {
-        assert!(same_predicate(Engine::Sqlite.grammar(), "amount>1", " (( AMOUNT /* note */ > -- note\n 1 )) "));
-        assert!(same_predicate(Engine::Mssql.grammar(), "[Tag] = N'A'", "(([Tag]=N'A'))"));
-        assert!(!same_predicate(Engine::Sqlite.grammar(), "\"Tag\" = 'A'", "\"tag\" = 'A'"));
-        assert!(!same_predicate(Engine::Sqlite.grammar(), "a AND b", "(a) AND b"));
+        let roster = crate::builtin_roster();
+        let sqlite_grammar = crate::test_support::engine(&roster, &Engine::Sqlite).grammar();
+        assert!(same_predicate(sqlite_grammar, "amount>1", " (( AMOUNT /* note */ > -- note\n 1 )) "));
+        assert!(same_predicate(
+            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+            "[Tag] = N'A'",
+            "(([Tag]=N'A'))"
+        ));
+        assert!(!same_predicate(sqlite_grammar, "\"Tag\" = 'A'", "\"tag\" = 'A'"));
+        assert!(!same_predicate(sqlite_grammar, "a AND b", "(a) AND b"));
     }
 
     #[test]
     fn ambiguous_boundaries_and_comments_require_exact_text() {
+        let roster = crate::builtin_roster();
         for (engine, a, b) in [
             (Engine::Postgres, "tag = 'a'\n'b'", "tag = 'a' 'b'"),
             (Engine::Postgres, "a * -b", "a *- b"),
@@ -243,7 +268,7 @@ mod tests {
             (Engine::Mysql, "a > 1 /*! AND b */", "a > 1"),
             (Engine::Mysql, "a > 1 /*m! AND b */", "a > 1"),
         ] {
-            assert!(!same_predicate(engine.grammar(), a, b), "{a:?} and {b:?}");
+            assert!(!same_predicate(crate::test_support::engine(&roster, &engine).grammar(), a, b), "{a:?} and {b:?}");
         }
     }
 }

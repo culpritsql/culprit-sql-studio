@@ -87,24 +87,43 @@ fn retained(row: &TelemetryRecord) -> &QueryDefinition {
 }
 #[test]
 fn top_level_and_nested_valid_definitions_keep_their_own_original_ids_and_payload_availability() {
+    let roster = crate::builtin_roster();
     for engine in [Engine::Postgres, Engine::Mysql] {
         for nested in [false, true] {
             for complete in [false, true] {
                 let source = source(engine, nested, complete);
                 assert!(source.partition_is_consistent());
                 for sql in [
-                    DefinitionPayload::sql("SELECT value FROM items WHERE id = 9264", engine),
+                    crate::telemetry::DefinitionPayload::sql_with_grammar(
+                        "SELECT value FROM items WHERE id = 9264",
+                        crate::test_support::engine(&roster, &engine).grammar(),
+                    ),
                     DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
                     DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
                 ] {
                     let definition = definition(&source, sql);
                     let original = definition.clone();
-                    let exported = ExportedRecord::new(&source, &capture(), record(definition, nested)).unwrap();
+                    let exported = ExportedRecord::new_in(
+                        &source,
+                        &capture(),
+                        record(definition, nested),
+                        crate::test_support::engine(&roster, &source.target.engine()),
+                    )
+                    .unwrap();
                     assert_eq!(retained(&exported.record), &original);
                     assert!(original.matches_source(&source).unwrap());
                     let restored: ExportedRecord =
                         serde_json::from_slice(&serde_json::to_vec(&exported).unwrap()).unwrap();
-                    assert_eq!(ExportedRecord::new(&source, &capture(), restored.record).unwrap(), exported);
+                    assert_eq!(
+                        ExportedRecord::new_in(
+                            &source,
+                            &capture(),
+                            restored.record,
+                            crate::test_support::engine(&roster, &source.target.engine())
+                        )
+                        .unwrap(),
+                        exported
+                    );
                 }
             }
         }
@@ -112,11 +131,18 @@ fn top_level_and_nested_valid_definitions_keep_their_own_original_ids_and_payloa
 }
 #[test]
 fn copied_inner_ids_and_foreign_sources_fail_even_with_a_fresh_valid_wrapper_hash() {
+    let roster = crate::builtin_roster();
     for nested in [false, true] {
         for fault in ["source", "database", "member", "epoch", "identity", "copied-id"] {
             let original = source(Engine::Postgres, nested, true);
             let mut selected = original.clone();
-            let mut definition = definition(&original, DefinitionPayload::sql("SELECT 1", Engine::Postgres));
+            let mut definition = definition(
+                &original,
+                crate::telemetry::DefinitionPayload::sql_with_grammar(
+                    "SELECT 1",
+                    crate::test_support::engine(&roster, &Engine::Postgres).grammar(),
+                ),
+            );
             match fault {
                 "source" => selected.source = "another-definition-source".into(),
                 "database" => {
@@ -146,13 +172,20 @@ fn copied_inner_ids_and_foreign_sources_fail_even_with_a_fresh_valid_wrapper_has
             let record = record(definition.clone(), nested);
             assert!(record.is_valid(), "self-consistent content hashes are not source authorization");
             assert!(!definition.matches_source(&selected).unwrap(), "{nested}/{fault}");
-            let error = ExportedRecord::new(&selected, &capture(), record).unwrap_err();
+            let error = ExportedRecord::new_in(
+                &selected,
+                &capture(),
+                record,
+                crate::test_support::engine(&roster, &selected.target.engine()),
+            )
+            .unwrap_err();
             assert_eq!(CollectionStop::from_error(&error), CollectionStop::InvalidPage, "{nested}/{fault}");
         }
     }
 }
 #[test]
 fn missing_owner_in_partial_sources_cannot_be_repaired_by_a_known_definition_or_unavailable_payload() {
+    let roster = crate::builtin_roster();
     for nested in [false, true] {
         for missing in ["member", "epoch"] {
             let original = source(Engine::Postgres, nested, false);
@@ -171,7 +204,13 @@ fn missing_owner_in_partial_sources_cannot_be_repaired_by_a_known_definition_or_
             assert!(definition.matches_source(&changed).is_err());
             assert_eq!(
                 CollectionStop::from_error(
-                    &ExportedRecord::new(&changed, &capture(), record(definition, nested)).unwrap_err()
+                    &ExportedRecord::new_in(
+                        &changed,
+                        &capture(),
+                        record(definition, nested),
+                        crate::test_support::engine(&roster, &changed.target.engine())
+                    )
+                    .unwrap_err()
                 ),
                 CollectionStop::InvalidPage
             );

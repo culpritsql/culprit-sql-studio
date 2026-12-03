@@ -16,6 +16,7 @@ pub(super) fn memory_frame(
     rows: Vec<ActivityObservation>,
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    let roster = crate::builtin_roster();
     let (mut source, mut input, rows) = super::frame(sequence, rows, complete);
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
@@ -31,7 +32,13 @@ pub(super) fn memory_frame(
         .into_iter()
         .enumerate()
         .map(|(ordinal, (_, observation))| {
-            let row = ExportedRecord::new(&source, &input.capture, TelemetryRecord::from(observation.clone())).unwrap();
+            let row = ExportedRecord::new_in(
+                &source,
+                &input.capture,
+                TelemetryRecord::from(observation.clone()),
+                crate::test_support::engine(&roster, &source.target.engine()),
+            )
+            .unwrap();
             (
                 DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &row, ordinal as u32).unwrap(),
                 observation,
@@ -136,11 +143,12 @@ fn references(
     input: &DiagnosticCaptureRef,
     observations: Vec<ExecutionGrantObservation>,
 ) -> Vec<(DiagnosticEvidenceRef, ExecutionGrantObservation)> {
+    let roster = crate::builtin_roster();
     observations
         .into_iter()
         .enumerate()
         .map(|(ordinal, value)| {
-            let row = ExportedRecord::new(
+            let row = ExportedRecord::new_in(
                 source,
                 &input.capture,
                 TelemetryRecord::Operational(crate::Observation::engine_sample(
@@ -148,6 +156,7 @@ fn references(
                     value.key().unwrap(),
                     crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(value.clone()))),
                 )),
+                crate::test_support::engine(&roster, &source.target.engine()),
             )
             .unwrap();
             (DiagnosticEvidenceRef::from_export(source, &input.manifest_sha256, &row, ordinal as u32).unwrap(), value)
@@ -210,6 +219,7 @@ fn a_typed_execution_grant_wait_creates_a_question_without_parsing_native_wait_n
 
 #[test]
 fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claiming_recovery_or_an_owner() {
+    let roster = crate::builtin_roster();
     let observed = observe(&memory_frame(1, vec![memory_actor()], true), None);
     for granted in [false, true] {
         let (source, input, mut rows) = captured(focus(&observed), RequestMemoryMembership::Observed);
@@ -217,7 +227,7 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
             // This is a separately attested later native state, not a reason inferred for the prior wait.
             rows[0].1.state = ExecutionGrantState::Granted;
             rows[0].1.granted_without_offset = Some("2020-01-01T00:01:02".into());
-            let exported = ExportedRecord::new(
+            let exported = ExportedRecord::new_in(
                 &source,
                 &input.capture,
                 TelemetryRecord::Operational(crate::Observation::engine_sample(
@@ -227,6 +237,7 @@ fn an_exact_waiting_or_granted_point_explains_the_original_request_without_claim
                         rows[0].1.clone(),
                     ))),
                 )),
+                crate::test_support::engine(&roster, &source.target.engine()),
             )
             .unwrap();
             rows[0].0 = DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, 0).unwrap();
@@ -363,6 +374,7 @@ fn a_restored_resolved_but_owed_episode_can_reconstruct_its_exact_middle_parent(
 
 #[test]
 fn a_grant_with_another_generation_or_statement_cannot_bind_even_with_the_same_session_request_numbers() {
+    let roster = crate::builtin_roster();
     let observed = observe(&memory_frame(1, vec![memory_actor()], true), None);
     let (source, input, rows) = captured(focus(&observed), RequestMemoryMembership::Observed);
     let (_, result) = source.observation.focused_request_memory_result().unwrap();
@@ -387,14 +399,15 @@ fn a_grant_with_another_generation_or_statement_cannot_bind_even_with_the_same_s
         }
         assert!(!result.accepts_observation(&value), "{changed}");
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &source,
                 &input.capture,
                 TelemetryRecord::Operational(crate::Observation::engine_sample(
                     value.source.clone(),
                     value.key().unwrap(),
                     crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(value)))
-                ))
+                )),
+                crate::test_support::engine(&roster, &source.target.engine())
             )
             .is_err()
         );
@@ -406,14 +419,15 @@ fn a_grant_with_another_generation_or_statement_cannot_bind_even_with_the_same_s
         "the native request-database scope remains usable without a display label"
     );
     assert!(
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &source,
             &input.capture,
             TelemetryRecord::Operational(crate::Observation::engine_sample(
                 unknown_label.source.clone(),
                 unknown_label.key().unwrap(),
                 crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::ExecutionGrant(Box::new(unknown_label)))
-            ))
+            )),
+            crate::test_support::engine(&roster, &source.target.engine())
         )
         .is_ok()
     );

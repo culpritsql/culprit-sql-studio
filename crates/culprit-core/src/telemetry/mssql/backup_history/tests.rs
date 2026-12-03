@@ -91,10 +91,12 @@ fn row(point: MssqlBackupHistoryObservation) -> TelemetryRecord {
     ))
 }
 fn exported(source: &CollectionDescription, point: MssqlBackupHistoryObservation) -> Result<ExportedRecord> {
-    ExportedRecord::new(
+    let roster = crate::builtin_roster();
+    ExportedRecord::new_in(
         source,
         &CaptureIdentity { observation_id: "original-backups".into(), revision: None },
         row(point),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
 }
 #[test]
@@ -282,14 +284,16 @@ fn azure_requires_native_logical_guid_and_known_conventional_deployment_for_ever
 }
 #[test]
 fn native_backup_identity_is_stable_on_replay_but_does_not_merge_different_capture_receipts() {
+    let roster = crate::builtin_roster();
     let point = point();
     let source = source(&point);
     let first = exported(&source, point.clone()).unwrap();
     assert_eq!(first, exported(&source, point.clone()).unwrap());
-    let other = ExportedRecord::new(
+    let other = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "later-capture".into(), revision: None },
         row(point.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
     assert_ne!(first.record_id, other.record_id);

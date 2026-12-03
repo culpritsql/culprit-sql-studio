@@ -137,6 +137,7 @@ fn missing_read_rows_preserve_original_counts_and_each_source_clock_and_namespac
 
 #[test]
 fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_native_labels() {
+    let roster = crate::builtin_roster();
     let mut point = sample(Some("9007199254740993"), Some("0"));
     let member = crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef").unwrap();
     point.scope = MeasurementScope::Node;
@@ -155,7 +156,7 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();
     data.set_statement_work(Some(Box::new(input)));
-    let shared = crate::redact::redact_snapshot(&data);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &data)).unwrap();
     let retained = shared.statement_work().unwrap();
     assert!(retained.is_valid());
     let crate::ObservationBody::StatementCounters(point) = &retained.observations[0].body else { panic!() };
@@ -171,12 +172,16 @@ fn typed_node_membership_survives_opaque_sharing_without_reparsing_private_nativ
     }
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
-        serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap()
     );
 }
 
 #[test]
 fn export_admission_requires_the_original_typed_member_and_native_point_bounds() {
+    let roster = crate::builtin_roster();
     let mut point = sample(Some("1"), Some("0"));
     point.scope = MeasurementScope::Node;
     point.member = crate::engines::ysql_node_member("0123456789abcdef0123456789abcdef");
@@ -202,14 +207,30 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
     };
     let capture = CaptureIdentity { observation_id: "native-counter-capture".into(), revision: None };
     let original = TelemetryRecord::Operational(input.observations[0].clone());
-    assert!(ExportedRecord::new(&source, &capture, original.clone()).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            original.clone(),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_ok()
+    );
     let mut staged = source.clone();
     staged.observation = SourceObservation::paged(PagedSnapshotDescription {
         dataset: SnapshotDataset::StatementCounters,
         observed_from: context.observed_from.clone(),
         sources: vec![input.source.clone()],
     });
-    assert!(ExportedRecord::new(&staged, &capture, original.clone()).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &staged,
+            &capture,
+            original.clone(),
+            crate::test_support::engine(&roster, &staged.target.engine())
+        )
+        .is_ok()
+    );
     for change in ["member", "clock"] {
         let mut changed = original.clone();
         let TelemetryRecord::Operational(row) = &mut changed else { panic!() };
@@ -222,12 +243,22 @@ fn export_admission_requires_the_original_typed_member_and_native_point_bounds()
         assert!(point.is_valid());
         assert!(!point.fits_source_scope(&source));
         assert!(!point.fits_source_scope(&staged));
-        assert!(ExportedRecord::new(&source, &capture, changed).is_err(), "{change}");
+        assert!(
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                changed,
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .is_err(),
+            "{change}"
+        );
     }
 }
 
 #[test]
 fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_final_enclosure() {
+    let roster = crate::builtin_roster();
     let input = snapshot(sample(Some("1"), Some("0")));
     let context = input.context.as_ref().unwrap();
     let mut source = CollectionDescription {
@@ -243,10 +274,26 @@ fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_
     };
     let capture = CaptureIdentity { observation_id: "streamed-counter-capture".into(), revision: None };
     let mut row = input.observations[0].clone();
-    assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row.clone())).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_ok()
+    );
     let crate::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
     point.observed_at = "2020-01-01T12:00:02Z".into();
-    assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row.clone())).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_ok()
+    );
     let completion = StateSnapshotDescription {
         dataset: SnapshotDataset::StatementCounters,
         observed_from: context.observed_from.clone(),
@@ -255,22 +302,45 @@ fn a_streamed_point_requires_its_declared_dataset_and_native_lower_bound_before_
         sources: vec![input.coverage.clone()],
     };
     let completed = source.completed(SourceCompletion::plain_snapshot(completion)).unwrap().unwrap();
-    assert!(ExportedRecord::new(&completed, &capture, TelemetryRecord::Operational(row.clone())).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &completed,
+            &capture,
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &completed.target.engine())
+        )
+        .is_err()
+    );
     let crate::ObservationBody::StatementCounters(point) = &mut row.body else { panic!() };
     point.observed_at = "2020-01-01T11:59:59Z".into();
-    assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row.clone())).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_err()
+    );
     let SourceObservation::PagedSnapshot { snapshot: header, header: None, scope: None } = &mut source.observation
     else {
         panic!()
     };
     header.dataset = SnapshotDataset::Operational;
     assert!(
-        ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(input.observations[0].clone())).is_err()
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::Operational(input.observations[0].clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_err()
     );
 }
 
 #[test]
 fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_role_separately() {
+    let roster = crate::builtin_roster();
     let point = sample(Some("0"), None);
     let mut input = snapshot(point);
     let context = input.context.as_mut().unwrap();
@@ -308,7 +378,15 @@ fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_
     assert_eq!(NativeReadContext::from_snapshot(&source).unwrap().database_writable, None);
     let record = TelemetryRecord::Operational(input.observations[0].clone());
     let capture = CaptureIdentity { observation_id: "native-counter-acquisition".into(), revision: None };
-    assert!(ExportedRecord::new(&source, &capture, record.clone()).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            record.clone(),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_ok()
+    );
     let mut staged = source.clone();
     let SourceObservation::Snapshot {
         snapshot,
@@ -327,10 +405,26 @@ fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_
         execution,
         None,
     );
-    assert!(ExportedRecord::new(&staged, &capture, record.clone()).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &staged,
+            &capture,
+            record.clone(),
+            crate::test_support::engine(&roster, &staged.target.engine())
+        )
+        .is_ok()
+    );
     let mut foreign = staged;
     foreign.partition = SourcePartition::Target;
-    assert!(ExportedRecord::new(&foreign, &capture, record.clone()).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &foreign,
+            &capture,
+            record.clone(),
+            crate::test_support::engine(&roster, &foreign.target.engine())
+        )
+        .is_err()
+    );
     let mut late = source;
     let SourceObservation::Snapshot {
         snapshot,
@@ -342,5 +436,8 @@ fn acquired_counter_rows_use_their_native_member_clock_and_preserve_actual_read_
     };
     snapshot.observed_until = "2020-01-01T12:00:00.1Z".into();
     execution.observed_until.clone_from(&snapshot.observed_until);
-    assert!(ExportedRecord::new(&late, &capture, record).is_err());
+    assert!(
+        ExportedRecord::new_in(&late, &capture, record, crate::test_support::engine(&roster, &late.target.engine()))
+            .is_err()
+    );
 }

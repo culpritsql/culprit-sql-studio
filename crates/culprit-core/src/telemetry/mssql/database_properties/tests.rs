@@ -138,7 +138,8 @@ fn last_checkdb_keeps_raw_local_datetime_and_distinguishes_the_native_no_record_
 
 #[test]
 fn an_integrity_history_fact_cannot_be_borrowed_by_another_engine_or_a_missing_native_body() {
-    for engine in crate::Engine::ALL {
+    let roster = crate::builtin_roster();
+    for engine in roster.engines().map(crate::ResolvedEngine::id) {
         let mut read = read();
         read.context = ObservationReadContext::Collector {
             observed_from: "2020-01-01T12:00:00Z".into(),

@@ -62,17 +62,25 @@ mod tests {
 
     #[test]
     fn sharing_removes_private_lookup_identity_and_keeps_exact_statistics_idempotently() {
+        let roster = crate::builtin_roster();
         let original = original();
         assert!(first_summary(&original).is_valid());
-        let shared = redact_snapshot(&original);
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         assert!(!serde_json::to_string(&shared).unwrap().contains("PAGE-SERVER-PRIVATE"));
         assert!(matches!(first_summary(&shared), PageServerReadSummary::NativeFragment { native: None, .. }));
         assert_eq!(first_summary(&shared).statistics().last_pages.as_deref(), Some("9007199254740993"));
-        assert_eq!(serde_json::to_value(redact_snapshot(&shared)).unwrap(), serde_json::to_value(&shared).unwrap());
+        assert_eq!(
+            serde_json::to_value(
+                crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+            )
+            .unwrap(),
+            serde_json::to_value(&shared).unwrap()
+        );
     }
 
     #[test]
     fn redaction_does_not_repair_invalid_original_statistics_or_identity() {
+        let roster = crate::builtin_roster();
         for invalid_identity in [true, false] {
             let mut original = original();
             let plan = original
@@ -93,7 +101,7 @@ mod tests {
             } else {
                 statistics.last_pages = Some("-1".into());
             }
-            let shared = redact_snapshot(&original);
+            let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
             assert!(
                 shared
                     .workload
@@ -107,7 +115,13 @@ mod tests {
             let outcome = shared.sources.iter().find(|source| source.source == crate::source_id::QUERY_STORE).unwrap();
             assert_eq!(outcome.state, crate::SourceState::Unavailable);
             assert_eq!(outcome.reason_text(), Some(crate::t!("view.page_server_reads.invalid").as_str()));
-            assert_eq!(serde_json::to_value(redact_snapshot(&shared)).unwrap(), serde_json::to_value(&shared).unwrap());
+            assert_eq!(
+                serde_json::to_value(
+                    crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+                )
+                .unwrap(),
+                serde_json::to_value(&shared).unwrap()
+            );
         }
     }
 }

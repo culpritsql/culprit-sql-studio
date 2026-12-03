@@ -233,7 +233,8 @@ impl AnswerSource for Profile {
 }
 
 fn server_cases(engine: Engine) -> Vec<(&'static str, ServerInfo)> {
-    let source = super::server(engine, engine.label(), "unknown", vec![]);
+    let roster = crate::builtin_roster();
+    let source = super::server(engine, crate::test_support::engine(&roster, &engine).label(), "unknown", vec![]);
     let mut cases = vec![("unrecognized-version", source.clone())];
     for (name, product, version) in [
         ("mysql-just-before-invisible", "MySQL", "5.7.44-log"),
@@ -969,7 +970,7 @@ fn encode(rows: &[Answer]) -> String {
     let mut json = String::from("[\n");
     for (index, row) in rows.iter().enumerate() {
         if index != 0 {
-            if row.engine == Engine::ALL[0]
+            if row.engine == Engine::Mssql
                 && (matches!(
                     row.method.as_str(),
                     "infer_unqualified_catalog_objects" | "tables_dataset_proves_statistics_coverage"
@@ -1023,6 +1024,7 @@ fn table_write_counters_unavailable_with_replica_marker_matrix() {
 
 #[test]
 fn portable_answer_table_covers_profile_accessors() {
+    let roster = crate::builtin_roster();
     // These helpers and post-trait policies have their own callers and pins.
     const OUTSIDE_TRANSCRIPT: &[&str] = &[
         "character_types_share_fk_text_family",
@@ -1055,7 +1057,7 @@ fn portable_answer_table_covers_profile_accessors() {
         .chain(["sql_syntax"]) // The legacy tag is an EngineFacts field, independent of grammar.
         .collect();
     assert_eq!(declared.len(), 118);
-    for engine in crate::builtin_roster().engines() {
+    for engine in roster.engines() {
         let rows = crate::i18n::scope("en", || capture(engine, engine.spec()));
         let covered: BTreeSet<_> = rows.iter().map(|row| row.method.as_str()).collect();
         let unique: BTreeSet<_> = rows.iter().map(|row| (&row.method, &row.case)).collect();

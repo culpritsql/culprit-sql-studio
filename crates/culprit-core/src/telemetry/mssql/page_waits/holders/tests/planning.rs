@@ -73,6 +73,7 @@ impl Scenario {
     }
 
     fn rebind_page_as(&mut self, observation_id: &str) {
+        let roster = crate::builtin_roster();
         if let SourceObservation::Snapshot {
             header: None,
             scope:
@@ -101,7 +102,13 @@ impl Scenario {
                 Box::new(self.page.clone()),
             ))),
         ));
-        let exported = ExportedRecord::new(&self.page_source, &capture, row).unwrap();
+        let exported = ExportedRecord::new_in(
+            &self.page_source,
+            &capture,
+            row,
+            crate::test_support::engine(&roster, &self.page_source.target.engine()),
+        )
+        .unwrap();
         self.page_ref = DiagnosticEvidenceRef::from_export(
             &self.page_source,
             &digest(b"controlled original manifest"),
@@ -274,6 +281,7 @@ fn io_tasks_and_absent_statement_binding_remain_distinct_from_an_admitted_holder
 
 #[test]
 fn original_page_role_is_native_context_and_cannot_be_filled_by_an_activity_or_holder_role() {
+    let roster = crate::builtin_roster();
     let scenario = Scenario::new();
     assert_eq!(NativeReadContext::from_snapshot(&scenario.page_source).unwrap().database_writable, Some(true));
     for role in [None, Some(false)] {
@@ -315,7 +323,15 @@ fn original_page_role_is_native_context_and_cannot_be_filled_by_an_activity_or_h
             scenario.page.clone(),
         )))),
     ));
-    assert!(ExportedRecord::new(&generic, &scenario.page_ref.capture, row).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &generic,
+            &scenario.page_ref.capture,
+            row,
+            crate::test_support::engine(&roster, &generic.target.engine())
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -358,6 +374,7 @@ fn a_shared_page_header_cannot_borrow_the_application_databases_role_or_claim_a_
 
 #[test]
 fn a_paired_page_cannot_replace_its_original_with_an_identical_native_actor_from_a_different_capture() {
+    let roster = crate::builtin_roster();
     let mut scenario = Scenario::new();
     let DiagnosticFocusPlan::Ready(original_question) = scenario.plan(true).unwrap() else { panic!() };
     let DiagnosticFocus::Mssql(crate::telemetry::MssqlDiagnosticFocus::PageTaskHolders { focus: original_focus }) =
@@ -374,7 +391,13 @@ fn a_paired_page_cannot_replace_its_original_with_an_identical_native_actor_from
         }),
     };
     for (ordinal, (row, reference)) in scenario.rows.iter().zip(&mut scenario.refs).enumerate() {
-        let exported = ExportedRecord::new(&scenario.source, &capture, TelemetryRecord::from(row.clone())).unwrap();
+        let exported = ExportedRecord::new_in(
+            &scenario.source,
+            &capture,
+            TelemetryRecord::from(row.clone()),
+            crate::test_support::engine(&roster, &scenario.source.target.engine()),
+        )
+        .unwrap();
         *reference = DiagnosticEvidenceRef::from_export(
             &scenario.source,
             &digest(b"different authentic original manifest"),

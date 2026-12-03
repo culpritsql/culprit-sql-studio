@@ -2,9 +2,10 @@ use super::*;
 
 #[test]
 fn a_native_connection_counter_profile_uses_the_retained_targets_engine() {
+    let roster = crate::builtin_roster();
     let mut read = snapshot();
     let original = read.observations[0].clone();
-    for engine in Engine::ALL {
+    for engine in roster.engines().map(crate::ResolvedEngine::id) {
         read.target = DatabaseIdentity::server(engine, "fixture", "fixture.invalid", 5432, None).into();
         let profile = read.profile(&original);
         if engine == Engine::Postgres {

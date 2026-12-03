@@ -61,11 +61,20 @@ fn paged_source() -> CollectionDescription {
 
 #[test]
 fn paged_storage_accepts_native_points_after_its_start_but_does_not_claim_closed_coverage() {
+    let roster = crate::builtin_roster();
     let open = paged_source();
     let capture = CaptureIdentity { observation_id: "paged-storage-admission".into(), revision: None };
     let points = rows();
     for point in &points {
-        assert!(ExportedRecord::new(&open, &capture, TelemetryRecord::Operational(point.clone())).is_ok());
+        assert!(
+            ExportedRecord::new_in(
+                &open,
+                &capture,
+                TelemetryRecord::Operational(point.clone()),
+                crate::test_support::engine(&roster, &open.target.engine())
+            )
+            .is_ok()
+        );
     }
     assert!(!open.observation.covers_request());
     assert!(StorageRead::from_source(&open, points.clone(), true).is_err());
@@ -79,6 +88,7 @@ fn paged_storage_accepts_native_points_after_its_start_but_does_not_claim_closed
 
 #[test]
 fn storage_rows_must_fit_both_final_bounds_even_when_the_open_source_accepted_them() {
+    let roster = crate::builtin_roster();
     let capture = CaptureIdentity { observation_id: "storage-final-bounds".into(), revision: None };
     for boundary in ["before-start", "after-end", "point"] {
         let mut source = snapshot_source();
@@ -96,7 +106,13 @@ fn storage_rows_must_fit_both_final_bounds_even_when_the_open_source_accepted_th
         }
         for point in rows() {
             assert_eq!(
-                ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(point)).is_ok(),
+                ExportedRecord::new_in(
+                    &source,
+                    &capture,
+                    TelemetryRecord::Operational(point),
+                    crate::test_support::engine(&roster, &source.target.engine())
+                )
+                .is_ok(),
                 boundary == "point",
                 "{boundary}"
             );
@@ -106,6 +122,7 @@ fn storage_rows_must_fit_both_final_bounds_even_when_the_open_source_accepted_th
 
 #[test]
 fn paged_storage_refuses_points_before_start_foreign_databases_and_wrong_or_invalid_headers() {
+    let roster = crate::builtin_roster();
     let capture = CaptureIdentity { observation_id: "paged-storage-refusal".into(), revision: None };
     for change in ["before-start", "foreign-database", "wrong-dataset", "invalid-start", "undeclared-source"] {
         let mut source = paged_source();
@@ -125,7 +142,16 @@ fn paged_storage_refuses_points_before_start_foreign_databases_and_wrong_or_inva
             }
         }
         for point in rows() {
-            assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(point)).is_err(), "{change}");
+            assert!(
+                ExportedRecord::new_in(
+                    &source,
+                    &capture,
+                    TelemetryRecord::Operational(point),
+                    crate::test_support::engine(&roster, &source.target.engine())
+                )
+                .is_err(),
+                "{change}"
+            );
         }
     }
 }
@@ -209,11 +235,20 @@ fn ambiguous_allocation_parts_and_contradictory_native_file_units_are_refused() 
 
 #[test]
 fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_or_projection() {
+    let roster = crate::builtin_roster();
     let read = read();
     let source = snapshot_source();
     let capture = CaptureIdentity { observation_id: "native-storage-admission".into(), revision: None };
     let original = read.observations[1].clone();
-    assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(original.clone())).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::Operational(original.clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_ok()
+    );
     for change in [
         "filestream_allocation",
         "snapshot_allocation",
@@ -245,7 +280,16 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
             "offline_used" => file.native_state = "6".into(),
             _ => file.kind = crate::FileKind::Log,
         }
-        assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row)).is_err(), "{change}");
+        assert!(
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                TelemetryRecord::Operational(row),
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .is_err(),
+            "{change}"
+        );
     }
 }
 
@@ -277,6 +321,7 @@ fn sparse_and_missing_snapshot_flags_remain_independent_and_never_repair_native_
 
 #[test]
 fn native_database_file_rows_cannot_acquire_foreign_engine_or_shared_target_authority() {
+    let roster = crate::builtin_roster();
     let capture = CaptureIdentity { observation_id: "storage-vendor-owner".into(), revision: None };
     for engine in [crate::Engine::Postgres, crate::Engine::Mysql, crate::Engine::Yugabyte] {
         let mut read = read();
@@ -286,7 +331,13 @@ fn native_database_file_rows_cannot_acquire_foreign_engine_or_shared_target_auth
         assert!(read.target.is_valid(), "the foreign target is coherent before native-family admission");
         assert!(!read.is_valid(), "{engine:?}");
         assert!(
-            ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(rows().remove(1))).is_err(),
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                TelemetryRecord::Operational(rows().remove(1)),
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .is_err(),
             "{engine:?}"
         );
     }

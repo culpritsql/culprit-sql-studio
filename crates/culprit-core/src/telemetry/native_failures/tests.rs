@@ -106,6 +106,7 @@ fn a_shared_diagnostic_record_cannot_acquire_member_database_or_pool_ownership()
 
 #[test]
 fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_native_row() {
+    let roster = crate::builtin_roster();
     let native = row(0);
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         crate::source_id::NATIVE_FAILURES,
@@ -128,7 +129,13 @@ fn default_telemetry_export_omits_free_form_messages_before_authenticating_the_n
         }),
     };
     let capture = CaptureIdentity { observation_id: "fixture-capture".into(), revision: None };
-    let exported = ExportedRecord::new(&source, &capture, record).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &capture,
+        record,
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert!(!serde_json::to_string(&exported).unwrap().contains("private-application-value-canary"));
     let TelemetryRecord::Operational(observation) = &exported.record else { panic!() };
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(safe))) =

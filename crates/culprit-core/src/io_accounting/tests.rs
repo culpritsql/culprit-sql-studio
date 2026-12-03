@@ -88,11 +88,12 @@ fn source_reference_identity_excludes_counters_but_keeps_native_period_and_repli
 #[cfg(feature = "telemetry")]
 #[test]
 fn file_coverage_uses_its_own_period_and_localizes_independently_of_engine() {
+    let roster = crate::builtin_roster();
     let fixture = include_str!("../../../../fixtures/mssql-demo.report.json");
     let report: crate::Report = serde_json::from_str(fixture).unwrap();
     let mut file = log(FileIoContext::STORAGE);
     file.stats_reset = None;
-    for engine in crate::Engine::ALL {
+    for engine in roster.engines().map(crate::ResolvedEngine::id) {
         let mut snapshot = report.snapshot.clone();
         snapshot.server.engine = engine;
         assert_eq!(file.coverage(&snapshot), "shop, over an unknown statistics period");

@@ -7,6 +7,7 @@ use crate::{FileKind, FileScope};
 
 #[test]
 fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
+    let roster = crate::builtin_roster();
     let unavailable =
         || RecordedOperationalRead::Unavailable { reason: crate::message!("view.table_memory.sharing_withheld") };
     let samples = vec![
@@ -132,5 +133,5 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
         let decoded: Observation = serde_json::from_value(value).unwrap();
         assert_eq!(&decoded, sample);
     }
-    assert_eq!(engine_tags.len(), crate::Engine::ALL.len());
+    assert_eq!(engine_tags.len(), roster.engines().len());
 }

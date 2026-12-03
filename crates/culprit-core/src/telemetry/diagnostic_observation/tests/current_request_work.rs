@@ -20,6 +20,7 @@ fn current_frame(
     observations: Vec<ActivityObservation>,
     local: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    let roster = crate::builtin_roster();
     let (mut source, mut input, rows) = frame(sequence, observations, true);
     source.target = DatabaseIdentity::server(Engine::Mysql, "app", "fixture.invalid", 3306, None).into();
     if local {
@@ -42,8 +43,13 @@ fn current_frame(
         .into_iter()
         .enumerate()
         .map(|(ordinal, (_, observation))| {
-            let exported =
-                ExportedRecord::new(&source, &input.capture, TelemetryRecord::from(observation.clone())).unwrap();
+            let exported = ExportedRecord::new_in(
+                &source,
+                &input.capture,
+                TelemetryRecord::from(observation.clone()),
+                crate::test_support::engine(&roster, &source.target.engine()),
+            )
+            .unwrap();
             let reference =
                 DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, ordinal as u32).unwrap();
             (reference, observation)
@@ -90,6 +96,7 @@ fn result(
     membership: FocusedRequestMembership,
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, crate::Observation)>) {
+    let roster = crate::builtin_roster();
     let request = focus.original.key.request.as_ref().unwrap();
     let point = MysqlCurrentRequestWorkObservation {
         observed_at: "2020-01-01T00:02:00Z".into(),
@@ -154,7 +161,13 @@ fn result(
         vec![]
     } else {
         let row = point.into_observation(source.source.clone()).unwrap();
-        let exported = ExportedRecord::new(&source, &input.capture, TelemetryRecord::Operational(row.clone())).unwrap();
+        let exported = ExportedRecord::new_in(
+            &source,
+            &input.capture,
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .unwrap();
         vec![(DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, 0).unwrap(), row)]
     };
     (source, input, rows)
@@ -355,6 +368,7 @@ fn symptom_recovery_retains_native_work_debt_and_later_analysis_cannot_reopen_or
 
 #[test]
 fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complete_analysis() {
+    let roster = crate::builtin_roster();
     let (first, focus) = original();
     let mut captured = result(&focus, FocusedRequestBinding::Matched, FocusedRequestMembership::Observed, true);
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
@@ -384,9 +398,13 @@ fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complet
     let update = apply(&partial, &first.checkpoint);
     let mut forged = update.checkpoint.episodes[0].clone();
     forged.analysis = DiagnosticAnalysisStatus::Analyzed;
-    let exported =
-        ExportedRecord::new(&partial.0, &partial.1.capture, TelemetryRecord::Operational(partial.2[0].1.clone()))
-            .unwrap();
+    let exported = ExportedRecord::new_in(
+        &partial.0,
+        &partial.1.capture,
+        TelemetryRecord::Operational(partial.2[0].1.clone()),
+        crate::test_support::engine(&roster, &partial.0.target.engine()),
+    )
+    .unwrap();
     assert!(!forged.report.as_ref().unwrap().matches_observation(&forged, &partial.0, &exported));
 }
 

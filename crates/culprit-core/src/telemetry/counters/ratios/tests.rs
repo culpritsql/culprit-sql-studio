@@ -153,6 +153,7 @@ fn malformed_duplicate_or_unbounded_declarations_fail_original_model_validation(
 
 #[test]
 fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_labels_or_property_transcripts() {
+    let roster = crate::builtin_roster();
     let mut point = sample();
     point.identity.id = "private-cache-source-identity".into();
     point.identity.qualifiers.insert("private-qualifier-key".into(), "private-native-endpoint".into());
@@ -165,7 +166,7 @@ fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_label
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![point]);
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let sets = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
     assert!(sets[0].is_valid());
     assert_eq!(sets[0].ratios[0].percent(&sets[0]).as_deref(), Some("99.99"));
@@ -182,7 +183,7 @@ fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_label
     ] {
         assert!(!json.contains(private), "{private}");
     }
-    let twice = crate::redact::redact_snapshot(&shared);
+    let twice = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(
         serde_json::to_value(sets).unwrap(),
         serde_json::to_value(&twice.pressure.as_ref().unwrap().resource_counters).unwrap()
@@ -191,13 +192,14 @@ fn sharing_preserves_typed_pairing_and_exact_values_without_private_native_label
 
 #[test]
 fn sharing_does_not_repair_a_malformed_original_pair_or_hide_its_failure_as_empty_health() {
+    let roster = crate::builtin_roster();
     let mut point = sample();
     point.ratios[0].base = Some("private-forged-input".into());
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![point]);
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().resource_counters.is_none());
     assert!(shared.source_problem(&[crate::source_id::PERFORMANCE_COUNTERS]).is_some());
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-forged-input"));

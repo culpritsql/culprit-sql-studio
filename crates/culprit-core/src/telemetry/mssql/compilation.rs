@@ -243,11 +243,12 @@ mod tests {
 
     #[test]
     fn compilation_statement_has_one_payload_path_and_redaction_preserves_native_origin_and_identity() {
+        let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
         let mut native = observation();
         native.origin = StatementOrigin::Application;
-        native.statement = DefinitionPayload::sql(
+        native.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
             "SELECT id FROM dbo.orders WHERE id=912345 OPTION (RECOMPILE)",
-            crate::Engine::Mssql,
+            crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
         );
         let key = native.key().unwrap();
         let mut fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(

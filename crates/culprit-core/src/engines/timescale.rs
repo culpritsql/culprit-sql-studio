@@ -55,6 +55,7 @@ mod tests {
 
     #[test]
     fn managed_indexes_use_per_chunk_builds_while_regular_tables_keep_concurrent_builds() {
+        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
         let keys = vec!["device_id".into()];
         let index = NewIndex {
             target: "public.sensor_readings",
@@ -65,7 +66,7 @@ mod tests {
             filter: Some("device_id > 0"),
             online: Online::Unknown,
         };
-        let engine = Engine::Postgres.spec();
+        let engine = crate::test_support::engine(&roster, &Engine::Postgres).spec();
         let sql = engine.table_dialect(Some("hypertable")).create_index(&index).unwrap();
         assert!(!sql.contains("CONCURRENTLY"));
         assert!(sql.contains("WITH (timescaledb.transaction_per_chunk)\n    WHERE device_id > 0"));

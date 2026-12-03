@@ -66,16 +66,18 @@ fn setting(name: &str, value: Option<&str>) -> SettingObservation {
 }
 #[test]
 fn original_pool_membership_and_current_point_keep_nullable_zero_configuration_and_native_units() {
+    let roster = crate::builtin_roster();
     let source = source();
     assert!(source.partition_is_consistent());
     for name in MSSQL_POOL_SETTING_NAMES {
         for value in [None, Some("0"), Some("100")] {
             let point = setting(name, value);
             assert!(point.fits_source(&source));
-            let record = ExportedRecord::new(
+            let record = ExportedRecord::new_in(
                 &source,
                 &CaptureIdentity { observation_id: "pool-original".into(), revision: None },
                 TelemetryRecord::Setting(point),
+                crate::test_support::engine(&roster, &source.target.engine()),
             )
             .unwrap();
             assert!(record.record_id.is_some());

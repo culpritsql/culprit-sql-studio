@@ -72,10 +72,16 @@ fn scenario_with_role(peers: usize, role: Option<bool>) -> Scenario {
 }
 
 fn rebind(baseline: &mut Baseline) {
+    let roster = crate::builtin_roster();
     baseline.1.source_scope_id = baseline.0.captured_range().unwrap().scope_id;
     for (ordinal, (reference, row)) in baseline.2.iter_mut().enumerate() {
-        let exported =
-            ExportedRecord::new(&baseline.0, &baseline.1.capture, TelemetryRecord::from(row.clone())).unwrap();
+        let exported = ExportedRecord::new_in(
+            &baseline.0,
+            &baseline.1.capture,
+            TelemetryRecord::from(row.clone()),
+            crate::test_support::engine(&roster, &baseline.0.target.engine()),
+        )
+        .unwrap();
         *reference =
             DiagnosticEvidenceRef::from_export(&baseline.0, &baseline.1.manifest_sha256, &exported, ordinal as u32)
                 .unwrap();
@@ -173,6 +179,8 @@ fn writer_read(
     target_state: PageWriterTargetState,
     complete: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, DiagnosticEvidenceRef, crate::Observation) {
+    let roster = crate::builtin_roster();
+    let mssql = crate::test_support::engine(&roster, &Engine::Mssql);
     let focus = writer_focus(scenario);
     let mut page = scenario.page.clone();
     page.observed_from = "2020-01-01T00:03:00Z".into();
@@ -200,12 +208,15 @@ fn writer_read(
                     request: current.then(|| {
                         let mut request = row.1.clone();
                         request.command = Some("SELECT".into());
-                        request.statement = DefinitionPayload::sql("SELECT value FROM dbo.orders", Engine::Mssql);
+                        request.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+                            "SELECT value FROM dbo.orders",
+                            mssql.grammar(),
+                        );
                         request
                     }),
                     plan_identity: current.then(|| NativeIdentity::new("same-selected-plan")),
                     plan: if current {
-                        DefinitionPayload::plan("<ShowPlanXML/>", Engine::Mssql)
+                        crate::telemetry::DefinitionPayload::plan_in("<ShowPlanXML/>", mssql.plan_policy())
                     } else {
                         DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing }
                     },
@@ -254,7 +265,13 @@ fn writer_read(
             Box::new(point),
         ))),
     );
-    let exported = ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row.clone())).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::Operational(row.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"writer-manifest"), &exported, 0).unwrap();
     (source, reference.capture_ref(), reference, row)
 }
@@ -514,6 +531,7 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
 
 #[test]
 fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_latch_owner() {
+    let roster = crate::builtin_roster();
     let scenario = scenario(2);
     let (source, input, _, mut row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let SourceObservation::Snapshot {
@@ -532,8 +550,10 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     };
     let candidate = &mut point.candidates[1];
     candidate.request.as_mut().unwrap().command = Some("INSERT".into());
-    candidate.request.as_mut().unwrap().statement =
-        DefinitionPayload::sql("INSERT INTO dbo.orders VALUES (9264)", Engine::Mssql);
+    candidate.request.as_mut().unwrap().statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+        "INSERT INTO dbo.orders VALUES (9264)",
+        crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+    );
     candidate.relation = PageWriterRelation::TargetObjectWrite;
     candidate.binding = Some(
         MssqlPageWritePlanProof::new(
@@ -545,7 +565,13 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
         )
         .unwrap(),
     );
-    let exported = ExportedRecord::new(&source, &input.capture, TelemetryRecord::Operational(row.clone())).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &input.capture,
+        TelemetryRecord::Operational(row.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, 0).unwrap();
     let update = analyze_diagnostic_page_writers(
         &source,

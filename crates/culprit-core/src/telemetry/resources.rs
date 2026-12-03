@@ -233,6 +233,7 @@ mod tests {
     }
     #[test]
     fn canonical_receipt_matching_preserves_exact_payload_bytes_and_native_scope() {
+        let roster = crate::builtin_roster();
         let source = source();
         let capture = CaptureIdentity {
             observation_id: "canonical-resource-read".into(),
@@ -242,7 +243,13 @@ mod tests {
                 sequence: "1".into(),
             }),
         };
-        let original = ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(sample())).unwrap();
+        let original = ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::ResourceSample(sample()),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .unwrap();
         let reference =
             DiagnosticEvidenceRef::from_export(&source, &digest(b"original manifest"), &original, 0).unwrap();
         reference.validate_canonical_record(&source, &original.record).unwrap();
@@ -264,9 +271,16 @@ mod tests {
 
     #[test]
     fn overlapping_windows_and_timestamp_offsets_preserve_resource_measurement_identity() {
+        let roster = crate::builtin_roster();
         let source = source();
         let capture = CaptureIdentity { observation_id: "first".into(), revision: None };
-        let original = ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(sample())).unwrap();
+        let original = ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::ResourceSample(sample()),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .unwrap();
         let mut overlap = source.clone();
         let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } =
             &mut overlap.observation
@@ -276,21 +290,31 @@ mod tests {
         history.from = "2020-01-01T05:59:00Z".into();
         let mut row = sample();
         row.at = "2020-01-01T08:00:15+02:00".into();
-        let repeated = ExportedRecord::new(
+        let repeated = ExportedRecord::new_in(
             &overlap,
             &CaptureIdentity { observation_id: "second".into(), revision: None },
             TelemetryRecord::ResourceSample(row),
+            crate::test_support::engine(&roster, &overlap.target.engine()),
         )
         .unwrap();
         assert_eq!(original.record_id, repeated.record_id);
         assert_ne!(original.batch_id, repeated.batch_id);
         let mut row = sample();
         row.at = "2020-01-01T06:01:00Z".into();
-        assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(row)).is_err());
+        assert!(
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                TelemetryRecord::ResourceSample(row),
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn absent_replica_and_unpromised_period_remain_unknown_instead_of_a_primary_or_default_interval() {
+        let roster = crate::builtin_roster();
         let mut source = source();
         let SourceObservation::SampleHistory { header: SampleHistoryHeader::Retained(history), scope: None } =
             &mut source.observation
@@ -302,9 +326,21 @@ mod tests {
         let mut record = sample();
         record.replica_id = None;
         assert!(record.is_valid());
-        let absent = ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(record.clone())).unwrap();
+        let absent = ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::ResourceSample(record.clone()),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .unwrap();
         record.replica_id = Some("native-member".into());
-        let present = ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(record.clone())).unwrap();
+        let present = ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::ResourceSample(record.clone()),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .unwrap();
         assert_ne!(absent.record_id, present.record_id);
         record.replica_id = Some(String::new());
         assert!(!record.is_valid());
@@ -339,7 +375,13 @@ mod tests {
 
     #[test]
     fn same_clock_role_changes_never_mint_new_member_identity_or_reuse_original_payload_proof() {
-        let source = source();
+        let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+        let owner = crate::test_support::engine(&roster, &crate::Engine::Mssql);
+        let source = CollectionDescription {
+            target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "fixture", "fixture.invalid", 1433, None)
+                .into(),
+            ..source()
+        };
         let capture = CaptureIdentity {
             observation_id: "role-facts".into(),
             revision: Some(CaptureRevision {
@@ -351,14 +393,16 @@ mod tests {
         let mut native = sample();
         native.replica_id = None;
         native.replica_role = Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary));
-        let original = ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(native.clone())).unwrap();
+        let original =
+            ExportedRecord::new_in(&source, &capture, TelemetryRecord::ResourceSample(native.clone()), owner).unwrap();
         let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"native manifest"), &original, 0).unwrap();
         for role in
             [None, Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::NamedReplica))]
         {
             native.replica_role = role;
             let changed =
-                ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(native.clone())).unwrap();
+                ExportedRecord::new_in(&source, &capture, TelemetryRecord::ResourceSample(native.clone()), owner)
+                    .unwrap();
             assert_eq!(changed.record_id, original.record_id, "a role is not a new native owner");
             assert_ne!(changed.record, original.record);
             assert!(reference.validate_canonical_record(&source, &changed.record).is_err());
@@ -366,6 +410,21 @@ mod tests {
             assert_eq!(changed.replica_id, None);
             assert_eq!(changed.replica_role, role);
         }
+    }
+
+    #[test]
+    fn postgres_resource_capture_refuses_a_sql_server_replica_role() {
+        let roster = crate::Roster::new([crate::Engine::Mssql, crate::Engine::Postgres]).unwrap();
+        let postgres = crate::test_support::engine(&roster, &crate::Engine::Postgres);
+        let source = source();
+        let capture = CaptureIdentity { observation_id: "role-facts".into(), revision: None };
+        let mut native = sample();
+        native.replica_id = None;
+        ExportedRecord::new_in(&source, &capture, TelemetryRecord::ResourceSample(native.clone()), postgres).unwrap();
+        native.replica_role = Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary));
+        let error =
+            ExportedRecord::new_in(&source, &capture, TelemetryRecord::ResourceSample(native), postgres).unwrap_err();
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
     }
 
     #[test]
@@ -457,7 +516,8 @@ mod tests {
 
     #[test]
     fn measured_subject_is_independent_from_its_limit_denominator_across_every_engine() {
-        for engine in crate::Engine::ALL {
+        let roster = crate::builtin_roster();
+        for engine in roster.engines().map(crate::ResolvedEngine::id) {
             let database =
                 CollectionTarget::Database(DatabaseIdentity::server(engine, "db", "fixture.invalid", 1, None));
             let pool = CollectionTarget::Shared(SharedResourceIdentity {

@@ -46,6 +46,7 @@ fn context() -> PlanParameterContext {
 
 #[test]
 fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_before_redaction() {
+    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
     let source = source();
     let mut definition = super::super::retained_tests::retained();
     definition.redact(crate::Engine::Mssql);
@@ -64,7 +65,10 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
             "sql-handle" => definition.context.identity.sql_handle = "0x0400".into(),
             "native-body" => definition.batch_plan.native_sha256 = Some(digest(b"other original XML")),
             "redacted-body" => {
-                definition.batch_plan.payload = DefinitionPayload::plan("<ShowPlanXML/>", crate::Engine::Mssql)
+                definition.batch_plan.payload = crate::telemetry::DefinitionPayload::plan_in(
+                    "<ShowPlanXML/>",
+                    crate::test_support::engine(&roster, &crate::Engine::Mssql).plan_policy(),
+                )
             }
             "facts" => definition.parameter_context_proof.as_mut().unwrap().context.uses[0].node_id += 1,
             "source" => source.source = "another-source".into(),

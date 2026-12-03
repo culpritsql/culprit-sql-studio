@@ -35,15 +35,19 @@ const TYPES: &[(&str, &str)] = &[
 
 #[test]
 fn typed_parameter_types_remove_every_supported_database_qualifier_without_losing_native_sizes() {
+    let roster = crate::builtin_roster();
     for (data_type, expected) in TYPES {
         let original = with_parameter("@customer", data_type);
-        let shared = redact_plan(&original);
+        let shared = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &original));
         let context = shared.facts().parameter_context.as_ref().unwrap();
         assert!(context.is_valid());
         assert_eq!(context.parameters[0].data_type.as_deref(), Some(*expected), "{data_type}");
         assert_eq!(context.parameters[0].comparison, Comparison::DifferentRepresentation);
         assert!(!serde_json::to_string(&shared).unwrap().contains("private_database_canary"));
-        assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(redact_plan(&shared)).unwrap());
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::to_value(crate::redact::redact_plan_in(crate::test_support::plan(&roster, &shared))).unwrap()
+        );
         assert_eq!(
             original.facts().parameter_context.as_ref().unwrap().parameters[0].data_type.as_deref(),
             Some(*data_type)
@@ -53,20 +57,24 @@ fn typed_parameter_types_remove_every_supported_database_qualifier_without_losin
 
 #[test]
 fn native_xml_and_typed_parameter_context_share_one_qualified_type_privacy_policy() {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let mssql_plan_policy = crate::test_support::engine(&roster, &Engine::Mssql).plan_policy();
     for (data_type, expected) in TYPES {
         let xml = format!(
             r#"<ColumnReference Column="@customer" ParameterDataType='{data_type}' ParameterCompiledValue="(4)" ParameterRuntimeValue="(5)"/>"#
         );
-        let shared = redact_native(&xml, Engine::Mssql);
+        let shared = crate::redact::redact_native_in(&xml, mssql_plan_policy);
         assert!(!shared.contains("private_database_canary"), "{shared}");
         let retained = super::super::plan::test_xml_attribute(&shared, "ColumnReference", "ParameterDataType").unwrap();
         assert_eq!(retained, *expected);
-        assert_eq!(redact_native(&shared, Engine::Mssql), shared);
+        assert_eq!(crate::redact::redact_native_in(&shared, mssql_plan_policy), shared);
     }
 }
 
 #[test]
 fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
+    let roster = crate::builtin_roster();
+    let mssql_plan_policy = crate::test_support::engine(&roster, &Engine::Mssql).plan_policy();
     let mut types = [
         "private_database_canary..CustomerType",
         "[private_database_canary.dbo.CustomerType",
@@ -77,36 +85,42 @@ fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
     .to_vec();
     types.push(format!("private_database_canary.\"{}\".\"{}\"", "]".repeat(128), "]".repeat(128)));
     for data_type in types {
-        let shared = redact_plan(&with_parameter("@customer", &data_type));
+        let shared =
+            crate::redact::redact_plan_in(crate::test_support::plan(&roster, &with_parameter("@customer", &data_type)));
         let context = shared.facts().parameter_context.as_ref().unwrap();
         assert!(context.is_valid());
         assert_eq!(context.parameters[0].data_type, None);
         let xml = format!(r#"<ColumnReference ParameterDataType='{data_type}'/>"#);
-        let shared_xml = redact_native(&xml, Engine::Mssql);
+        let shared_xml = crate::redact::redact_native_in(&xml, mssql_plan_policy);
         assert!(!shared_xml.contains("private_database_canary"));
         let retained =
             super::super::plan::test_xml_attribute(&shared_xml, "ColumnReference", "ParameterDataType").unwrap();
         assert!(retained.is_empty());
-        assert_eq!(redact_native(&shared_xml, Engine::Mssql), shared_xml);
+        assert_eq!(crate::redact::redact_native_in(&shared_xml, mssql_plan_policy), shared_xml);
     }
 }
 
 #[test]
 fn filtering_an_unchanged_invalid_name_also_withdraws_its_comparison_authority() {
+    let roster = crate::builtin_roster();
     for name in [Some("@invalid name".to_string()), None] {
         let mut original = with_parameter("@customer", "int");
         original.facts_mut().parameter_context.as_mut().unwrap().parameters[0].name = name;
-        let shared = redact_plan(&original);
+        let shared = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &original));
         let context = shared.facts().parameter_context.as_ref().unwrap();
         assert_eq!(context.parameters[0].name, None);
         assert_eq!(context.parameters[0].comparison, Comparison::Unavailable);
         assert!(context.is_valid());
-        assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(redact_plan(&shared)).unwrap());
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::to_value(crate::redact::redact_plan_in(crate::test_support::plan(&roster, &shared))).unwrap()
+        );
     }
 }
 
 #[test]
 fn integer_equivalence_is_kept_only_with_unchanged_name_and_declaration_and_sharing_is_idempotent() {
+    let roster = crate::builtin_roster();
     for (name, data_type, kept) in [
         ("@customer", "int", true),
         ("@invalid name", "int", false),
@@ -117,7 +131,7 @@ fn integer_equivalence_is_kept_only_with_unchanged_name_and_declaration_and_shar
         let context = original.facts_mut().parameter_context.as_mut().unwrap();
         context.retrieved_from_cache = Some(true);
         context.parameters[0].integer_values_equal = Some(false);
-        let shared = redact_plan(&original);
+        let shared = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &original));
         let context = shared.facts().parameter_context.as_ref().unwrap();
         assert!(context.is_valid());
         assert_eq!(context.parameters[0].integer_values_equal, kept.then_some(false));
@@ -126,7 +140,10 @@ fn integer_equivalence_is_kept_only_with_unchanged_name_and_declaration_and_shar
             Some(true),
             "the independent selected-statement verdict contains no literal"
         );
-        assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(redact_plan(&shared)).unwrap());
+        assert_eq!(
+            serde_json::to_value(&shared).unwrap(),
+            serde_json::to_value(crate::redact::redact_plan_in(crate::test_support::plan(&roster, &shared))).unwrap()
+        );
         assert!(!serde_json::to_string(&shared).unwrap().contains("private_database_canary"));
     }
 }

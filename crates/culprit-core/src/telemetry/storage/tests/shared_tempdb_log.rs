@@ -34,12 +34,19 @@ fn row() -> crate::Observation {
 
 #[test]
 fn original_shared_owner_and_exact_log_values_survive_export_and_offline_storage_replay() {
+    let roster = crate::builtin_roster();
     let source = source();
     let capture = CaptureIdentity { observation_id: "shared-tempdb-log".into(), revision: None };
     for name in [Some("tempdb".into()), None] {
         let mut row = row();
         row_space_mut(&mut row).native_name = name.clone();
-        let exported = ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row.clone())).unwrap();
+        let exported = ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .unwrap();
         let read = StorageRead::from_source(&source, vec![row], true).unwrap();
         let encoded = serde_json::to_string(&exported).unwrap();
         assert!(encoded.contains("shared-tempdb-transaction-log"));
@@ -56,6 +63,7 @@ fn original_shared_owner_and_exact_log_values_survive_export_and_offline_storage
 
 #[test]
 fn database_routes_unknown_epochs_and_other_shared_kinds_never_acquire_tempdb_log_authority() {
+    let roster = crate::builtin_roster();
     for invalid in
         ["database", "target-partition", "missing-member", "missing-epoch", "other-member", "pool", "node", "engine"]
     {
@@ -91,12 +99,22 @@ fn database_routes_unknown_epochs_and_other_shared_kinds_never_acquire_tempdb_lo
         assert!(!row_space(&row()).fits_source(&source), "{invalid}");
         assert!(StorageRead::from_source(&source, vec![row()], true).is_err(), "{invalid}");
         let capture = CaptureIdentity { observation_id: "shared-tempdb-log-owner-refusal".into(), revision: None };
-        assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row())).is_err(), "{invalid}");
+        assert!(
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                TelemetryRecord::Operational(row()),
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .is_err(),
+            "{invalid}"
+        );
     }
 }
 
 #[test]
 fn raw_shared_log_refuses_other_families_even_with_coherently_changed_original_coverage() {
+    let roster = crate::builtin_roster();
     let capture = CaptureIdentity { observation_id: "shared-tempdb-log-source-refusal".into(), revision: None };
     for family in [crate::source_id::TEMP_CAPACITY, crate::source_id::FILE_CAPACITY] {
         let mut source = source();
@@ -109,7 +127,15 @@ fn raw_shared_log_refuses_other_families_even_with_coherently_changed_original_c
         row.source = family.into();
         assert!(source.partition_is_consistent());
         assert!(!row.is_valid());
-        assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row.clone())).is_err());
+        assert!(
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                TelemetryRecord::Operational(row.clone()),
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .is_err()
+        );
         assert!(StorageRead::from_source(&source, vec![row], true).is_err());
     }
 }

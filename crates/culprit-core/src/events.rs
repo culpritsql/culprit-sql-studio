@@ -540,7 +540,7 @@ fn clip(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, compare};
+    use crate::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
     use crate::model::{Engine, TimelineSource};
 
     fn stats(runs: f64, mean: f64) -> PeriodStats {
@@ -548,6 +548,7 @@ mod tests {
     }
 
     fn changes(queries: Vec<QueryPeriods>) -> Changes {
+        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
         let mut recent_total = PeriodStats::default();
         let mut baseline_total = PeriodStats::default();
         for q in &queries {
@@ -567,7 +568,12 @@ mod tests {
             unavailable: None,
             periods_from_scans: None,
         };
-        compare("shop", Engine::Postgres, data, &CompareOptions::default())
+        crate::changes::compare_in(
+            "shop",
+            crate::test_support::engine(&roster, &Engine::Postgres),
+            data,
+            &CompareOptions::default(),
+        )
     }
 
     fn query(id: &str, text: &str, b: Option<PeriodStats>, r: Option<PeriodStats>) -> QueryPeriods {
@@ -656,6 +662,7 @@ mod tests {
 
     #[test]
     fn an_index_dropped_from_the_table_a_query_reads_explains_it() {
+        let roster = crate::builtin_roster();
         let mut c = changes(vec![
             query(
                 "orders",
@@ -678,7 +685,10 @@ mod tests {
             .minor(),
             ChangeEvent::new(EventKind::Mark, EventSource::Mark, "deploy", "2026-10-11T02:00:00Z", "deploy v1.4.1"),
         ];
-        correlate(&mut c, events);
+        {
+            let owner = crate::test_support::engine(&roster, &c.engine);
+            crate::events::correlate_in(&mut c, events, owner).unwrap()
+        };
         let orders = c.queries.iter().find(|q| q.query_id == "orders").unwrap();
         assert_eq!(orders.context.len(), 1);
         assert!(orders.context[0].strong);
@@ -692,6 +702,7 @@ mod tests {
 
     #[test]
     fn throttling_explains_slower_runs_with_the_same_plan_only() {
+        let roster = crate::builtin_roster();
         let mut same = query("same", "SELECT 1 FROM t", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0)));
         same.plans = vec![PlanPeriods {
             id: "a".into(),
@@ -718,7 +729,10 @@ mod tests {
             "CPU credits ran out",
         )
         .until("2026-10-11T14:10:00Z");
-        correlate(&mut c, vec![throttle]);
+        {
+            let owner = crate::test_support::engine(&roster, &c.engine);
+            crate::events::correlate_in(&mut c, vec![throttle], owner).unwrap()
+        };
         let same = c.queries.iter().find(|q| q.query_id == "same").unwrap();
         assert_eq!(same.context.len(), 1);
         assert!(same.headline.contains("CPU credits ran out from Sun 13:00 UTC to 14:10 UTC"), "{}", same.headline);
@@ -730,6 +744,7 @@ mod tests {
     // come from locales/en.json.
     #[test]
     fn events_say_what_changed_in_english() {
+        let roster = crate::builtin_roster();
         let at = "2026-10-11T12:00:00Z";
         let kinds = [
             EventKind::Mark,
@@ -810,7 +825,10 @@ mod tests {
             Some(stats(100.0, 2.0)),
             Some(stats(100.0, 9.0)),
         )]);
-        correlate(&mut c, vec![dropped("public.orders", "2026-10-11T12:00:00Z")]);
+        {
+            let owner = crate::test_support::engine(&roster, &c.engine);
+            crate::events::correlate_in(&mut c, vec![dropped("public.orders", "2026-10-11T12:00:00Z")], owner).unwrap()
+        };
         out.push(c.queries[0].headline.clone());
         out.push(c.summary.clone());
         let got = out.join("\n");
@@ -861,6 +879,7 @@ Database time per hour rose 4.5×: 50 ms → 225 ms. 1 query got slower. Around 
 
     #[test]
     fn events_after_the_change_dont_explain_it() {
+        let roster = crate::builtin_roster();
         let mut q = query("q", "SELECT * FROM orders", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0)));
         q.plans = vec![
             PlanPeriods { id: "a".into(), baseline: Some(stats(100.0, 2.0)), ..Default::default() },
@@ -872,16 +891,22 @@ Database time per hour rose 4.5×: 50 ms → 225 ms. 1 query got slower. Around 
             },
         ];
         let mut c = changes(vec![q]);
-        correlate(
-            &mut c,
-            vec![ChangeEvent::new(EventKind::Mark, EventSource::Mark, "late", "2026-10-11T15:00:00Z", "rollback")],
-        );
+        {
+            let owner = crate::test_support::engine(&roster, &c.engine);
+            crate::events::correlate_in(
+                &mut c,
+                vec![ChangeEvent::new(EventKind::Mark, EventSource::Mark, "late", "2026-10-11T15:00:00Z", "rollback")],
+                owner,
+            )
+            .unwrap()
+        };
         assert!(c.queries[0].context.is_empty(), "the plan changed at 12:30, before the mark");
         assert_eq!(c.events.len(), 1, "it is still listed for the period");
     }
 
     #[test]
     fn imported_native_events_are_visible_but_cannot_establish_query_cause_by_overlap_or_object_name() {
+        let roster = crate::builtin_roster();
         let mut changes =
             changes(vec![query("q", "SELECT * FROM orders", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0)))]);
         let mut imported = ChangeEvent::new(
@@ -896,13 +921,17 @@ Database time per hour rose 4.5×: 50 ms → 225 ms. 1 query got slower. Around 
         let mut forged_kind = imported.clone();
         forged_kind.kind = EventKind::Table;
         assert!(link(&forged_kind, &changes.queries[0], &["orders".into()], None, (0.0, f64::MAX)).is_none());
-        correlate(&mut changes, vec![imported.clone()]);
+        {
+            let owner = crate::test_support::engine(&roster, &changes.engine);
+            crate::events::correlate_in(&mut changes, vec![imported.clone()], owner).unwrap()
+        };
         assert!(changes.queries[0].context.is_empty());
         assert_eq!(changes.events, [imported]);
     }
 
     #[test]
     fn new_queries_line_up_with_deploys_and_procedures_with_their_queries() {
+        let roster = crate::builtin_roster();
         let mut proc = query("proc", "EXEC dbo.GetOrders @id", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0)));
         proc.object_name = Some("dbo.GetOrders".into());
         let mut c = changes(vec![query("new", "SELECT * FROM invoices", None, Some(stats(400.0, 3.0))), proc]);
@@ -918,7 +947,10 @@ Database time per hour rose 4.5×: 50 ms → 225 ms. 1 query got slower. Around 
             .object("dbo.GetOrders")
             .action(EventAction::Changed),
         ];
-        correlate(&mut c, events);
+        {
+            let owner = crate::test_support::engine(&roster, &c.engine);
+            crate::events::correlate_in(&mut c, events, owner).unwrap()
+        };
         let new = c.queries.iter().find(|q| q.query_id == "new").unwrap();
         assert_eq!(new.context[0].event, "mark:deploy:2026-10-11T11:50:00Z");
         let proc = c.queries.iter().find(|q| q.query_id == "proc").unwrap();

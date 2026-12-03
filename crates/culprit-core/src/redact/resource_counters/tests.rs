@@ -72,11 +72,12 @@ fn snapshot(points: Vec<NativeCounterSet>) -> Snapshot {
 
 #[test]
 fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap() {
+    let roster = crate::builtin_roster();
     let original = snapshot(vec![clerk(), other()]);
     assert!(
         original.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap().iter().all(NativeCounterSet::is_valid)
     );
-    let shared = crate::redact::redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let rows = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
     assert_eq!(rows.len(), 1);
     assert!(rows[0].is_valid());
@@ -90,7 +91,7 @@ fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap(
         source.reason.as_ref().and_then(crate::LocalizedText::source).cloned(),
         Some(crate::message!("collected.memory_clerks.sharing_withheld"))
     );
-    let again = crate::redact::redact_snapshot(&shared);
+    let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     let source_again = again.sources.iter().find(|source| source.source == crate::source_id::MEMORY_CLERKS).unwrap();
     assert_eq!(
         source_again.reason.as_ref().and_then(crate::LocalizedText::source).cloned(),
@@ -106,11 +107,14 @@ fn clerk_withholding_keeps_unrelated_exact_counters_and_a_repeatable_family_gap(
 
 #[test]
 fn malformed_clerk_keys_are_withheld_before_masking_without_poisoning_unrelated_counters() {
+    let roster = crate::builtin_roster();
     let mut malformed = clerk();
     malformed.counters.push(malformed.counters[0].clone());
     malformed.properties.insert("private_property_canary".into(), "private_value_canary".into());
     assert!(!malformed.is_valid());
-    let shared = crate::redact::redact_snapshot(&snapshot(vec![malformed, other()]));
+    let shared =
+        crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot(vec![malformed, other()])))
+            .unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("_canary"));
     let rows = shared.pressure.as_ref().unwrap().resource_counters.as_ref().unwrap();
     assert_eq!(rows.len(), 1);

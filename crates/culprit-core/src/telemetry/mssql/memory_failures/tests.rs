@@ -200,6 +200,7 @@ fn identical_retained_rows_remain_distinct_only_within_their_capture_positions()
 
 #[test]
 fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
+    let roster = crate::builtin_roster();
     let native = observation();
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         crate::source_id::MEMORY_FAILURES,
@@ -209,16 +210,18 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
         ))),
     ));
     assert!(record.is_valid());
-    let first = ExportedRecord::new(
+    let first = ExportedRecord::new_in(
         &source(1),
         &CaptureIdentity { observation_id: "first-capture".into(), revision: None },
         record.clone(),
+        crate::test_support::engine(&roster, &source(1).target.engine()),
     )
     .unwrap();
-    let next = ExportedRecord::new(
+    let next = ExportedRecord::new_in(
         &source(1),
         &CaptureIdentity { observation_id: "next-capture".into(), revision: None },
         record,
+        crate::test_support::engine(&roster, &source(1).target.engine()),
     )
     .unwrap();
     assert_ne!(first.record_id, next.record_id, "the buffer snapshot is not an exactly-once event feed");
@@ -234,6 +237,7 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
 
 #[test]
 fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failure_rows() {
+    let roster = crate::builtin_roster();
     let native = observation();
     let mut row = crate::Observation::sample(
         crate::source_id::MEMORY_FAILURES,
@@ -261,13 +265,28 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
     assert!(row.is_valid(), "source names are not native fact semantics");
     let capture = CaptureIdentity { observation_id: "embedded-memory-capture".into(), revision: None };
     let record = TelemetryRecord::Operational(row.clone());
-    assert!(ExportedRecord::new(&source(1), &capture, record.clone()).is_err(), "the source was not declared");
+    assert!(
+        ExportedRecord::new_in(
+            &source(1),
+            &capture,
+            record.clone(),
+            crate::test_support::engine(&roster, &source(1).target.engine())
+        )
+        .is_err(),
+        "the source was not declared"
+    );
     let mut declared = source(1);
     let SourceObservation::Snapshot { snapshot, header: None, scope: None } = &mut declared.observation else {
         panic!()
     };
     snapshot.sources[0].source = row.source.to_string();
-    let exported = ExportedRecord::new(&declared, &capture, record.clone()).unwrap();
+    let exported = ExportedRecord::new_in(
+        &declared,
+        &capture,
+        record.clone(),
+        crate::test_support::engine(&roster, &declared.target.engine()),
+    )
+    .unwrap();
     assert_eq!(exported.record, record, "the exact declared native source is preserved");
 }
 
@@ -292,6 +311,7 @@ fn hosting_scope_never_falls_back_to_the_selected_database() {
 
 #[test]
 fn sharing_hides_physical_pool_identity_without_changing_native_memory_failure_evidence() {
+    let roster = crate::builtin_roster();
     let mut captured = snapshot(vec![observation()]);
     captured.scope = MeasurementScope::Pool;
     let mut pool = resource(SharedResourceKind::Pool);
@@ -304,7 +324,7 @@ fn sharing_hides_physical_pool_identity_without_changing_native_memory_failure_e
             .unwrap();
     crate::facts::mssql::set_memory_failures(&mut original, Some(captured.clone()));
 
-    let shared = crate::redact::redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));
     let evidence = crate::facts::mssql::memory_failures(&shared).unwrap();
@@ -329,7 +349,10 @@ fn sharing_hides_physical_pool_identity_without_changing_native_memory_failure_e
     assert_eq!(crate::facts::mssql::memory_failures(&original).unwrap(), &captured);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
-        serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap()
     );
 }
 

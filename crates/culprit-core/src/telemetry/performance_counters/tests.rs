@@ -3,7 +3,8 @@ use crate::Engine;
 
 #[test]
 fn engine_contracts_are_explicit_and_the_fixed_requested_roster_fits_the_existing_native_ceiling() {
-    for engine in Engine::ALL {
+    let roster = crate::builtin_roster();
+    for engine in roster.engines().map(crate::ResolvedEngine::id) {
         let Some(profile) = crate::native_spec(engine).performance_counters() else { continue };
         assert_eq!(engine, Engine::Mssql);
         assert_eq!(profile.fields.len(), 34);

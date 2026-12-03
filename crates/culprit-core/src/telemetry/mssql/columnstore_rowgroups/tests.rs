@@ -70,6 +70,7 @@ fn source(point: &MssqlColumnstoreRowgroup) -> CollectionDescription {
 }
 #[test]
 fn exact_quantities_nulls_zero_and_original_source_roundtrip_without_rowgroup_continuity() {
+    let roster = crate::builtin_roster();
     let point = point();
     let source = source(&point);
     let record = TelemetryRecord::Operational(crate::Observation::sample(
@@ -79,15 +80,20 @@ fn exact_quantities_nulls_zero_and_original_source_roundtrip_without_rowgroup_co
             crate::facts::MssqlFact::MssqlColumnstoreRowgroup(Box::new(point.clone())),
         )),
     ));
-    let first = ExportedRecord::new(
+    let first = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "original".into(), revision: None },
         record.clone(),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
-    let later =
-        ExportedRecord::new(&source, &CaptureIdentity { observation_id: "later".into(), revision: None }, record)
-            .unwrap();
+    let later = ExportedRecord::new_in(
+        &source,
+        &CaptureIdentity { observation_id: "later".into(), revision: None },
+        record,
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert_ne!(first.record_id, later.record_id);
     assert_eq!(serde_json::from_value::<ExportedRecord>(serde_json::to_value(&first).unwrap()).unwrap(), first);
     assert!(point.fits_source(&source));

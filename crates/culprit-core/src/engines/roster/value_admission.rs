@@ -72,8 +72,9 @@ mod tests {
 
     #[test]
     fn the_id_leaf_preserves_the_public_refusal_for_each_id() {
+        let roster = crate::builtin_roster();
         let empty = Roster::new([]).unwrap();
-        for id in Engine::ALL {
+        for id in roster.engines().map(crate::ResolvedEngine::id) {
             assert_eq!(empty.admit_value(&id), Err(refused(&empty, id)));
         }
     }

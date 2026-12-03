@@ -114,19 +114,25 @@ fn hints_never_repair_hidden_scope_ambiguous_aliases_or_invalid_join_shapes() {
 
 #[test]
 fn the_existing_lexer_retains_exact_literal_fragments_and_all_other_views_keep_their_safety_policy() {
-    use crate::sql::lexer::{literal_fragments, literal_free_readings};
+    let roster = crate::builtin_roster();
+    let mssql_grammar = crate::test_support::engine(&roster, &Engine::Mssql).grammar();
+    let postgres_grammar = crate::test_support::engine(&roster, &Engine::Postgres).grammar();
+    use crate::sql::lexer::{literal_fragments_for_grammar, literal_free_readings_for_grammar};
     assert_eq!(
-        literal_fragments("USE HINT(/*'not a literal'*/'QUERY_PLAN_PROFILE')", Engine::Mssql),
+        literal_fragments_for_grammar("USE HINT(/*'not a literal'*/'QUERY_PLAN_PROFILE')", mssql_grammar),
         Some(vec!["'QUERY_PLAN_PROFILE'"])
     );
-    assert!(literal_fragments("USE HINT(\"QUERY_PLAN_PROFILE\")", Engine::Mssql).is_none());
-    assert!(literal_free_readings("MAXDOP '1'", Engine::Mssql).is_none());
-    assert!(literal_free_readings("MAXDOP 1 /*'comment only'*/", Engine::Mssql).is_some());
-    assert_eq!(literal_fragments("SELECT E'escaped\\value'", Engine::Postgres), Some(vec!["E'escaped\\value'"]));
-    assert_eq!(literal_fragments("SELECT $$quoted$$", Engine::Postgres), Some(vec!["$$quoted$$"]));
-    for engine in Engine::ALL {
-        assert!(literal_free_readings("SELECT 'value'", engine).is_none());
-        assert!(literal_free_readings("SELECT 1 /* 'comment' */", engine).is_some());
+    assert!(literal_fragments_for_grammar("USE HINT(\"QUERY_PLAN_PROFILE\")", mssql_grammar).is_none());
+    assert!(literal_free_readings_for_grammar("MAXDOP '1'", mssql_grammar).is_none());
+    assert!(literal_free_readings_for_grammar("MAXDOP 1 /*'comment only'*/", mssql_grammar).is_some());
+    assert_eq!(
+        literal_fragments_for_grammar("SELECT E'escaped\\value'", postgres_grammar),
+        Some(vec!["E'escaped\\value'"])
+    );
+    assert_eq!(literal_fragments_for_grammar("SELECT $$quoted$$", postgres_grammar), Some(vec!["$$quoted$$"]));
+    for fixture_owner in roster.engines() {
+        assert!(literal_free_readings_for_grammar("SELECT 'value'", fixture_owner.grammar()).is_none());
+        assert!(literal_free_readings_for_grammar("SELECT 1 /* 'comment' */", fixture_owner.grammar()).is_some());
     }
 }
 

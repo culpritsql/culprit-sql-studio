@@ -7,6 +7,7 @@ struct Original {
 }
 impl Original {
     fn runtime(resolved: bool, rows: u32) -> Self {
+        let roster = crate::builtin_roster();
         let source = CollectionDescription {
             target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "app", "fixture.invalid", 1433, None).into(),
             partition: SourcePartition::Target,
@@ -46,7 +47,7 @@ impl Original {
         } else {
             StatementReferences::default()
         };
-        let row = ExportedRecord::new(
+        let row = ExportedRecord::new_in(
             &source,
             &capture,
             TelemetryRecord::QueryRuntime(RuntimeMeasurement {
@@ -57,6 +58,7 @@ impl Original {
                 first_execution_at: Some("2020-01-01T00:01:00.123456789Z".into()),
                 last_execution_at: None,
             }),
+            crate::test_support::engine(&roster, &source.target.engine()),
         )
         .unwrap();
         let parent = CapturedReadRef::new(
@@ -197,9 +199,10 @@ fn original_export_envelopes_are_validated_before_an_informational_position_is_r
 
 #[test]
 fn unresolved_waits_keep_their_original_unit_and_position_too() {
+    let roster = crate::builtin_roster();
     let mut original = Original::runtime(false, 1);
     original.parent.streams[0].stream = TelemetryStream::QueryWaits;
-    original.row = ExportedRecord::new(
+    original.row = ExportedRecord::new_in(
         &original.source,
         &original.parent.capture,
         TelemetryRecord::QueryWaits(WaitMeasurement {
@@ -219,6 +222,7 @@ fn unresolved_waits_keep_their_original_unit_and_position_too() {
             category_description: None,
             outcome_description: None,
         }),
+        crate::test_support::engine(&roster, &original.source.target.engine()),
     )
     .unwrap();
     let reference = original.reference(0).unwrap();

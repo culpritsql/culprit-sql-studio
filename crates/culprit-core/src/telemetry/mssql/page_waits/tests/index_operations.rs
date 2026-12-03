@@ -132,6 +132,7 @@ fn a_point_cannot_borrow_another_database_partition_catalog_or_clock() {
 
 #[test]
 fn sharing_strips_private_catalog_qualifiers_for_linked_and_unlinked_points_without_mutating_capture() {
+    let roster = crate::builtin_roster();
     for linked in [true, false] {
         let mut original: crate::Snapshot =
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
@@ -146,7 +147,7 @@ fn sharing_strips_private_catalog_qualifiers_for_linked_and_unlinked_points_with
         let mut evidence = snapshot();
         evidence.observations = vec![row];
         crate::facts::mssql::set_page_waits(&mut original, Some(evidence.clone()));
-        let shared = crate::redact::redact_snapshot(&original);
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         assert!(!serde_json::to_string(&shared).unwrap().contains("point-private-canary"));
         let shared = crate::facts::mssql::page_waits(&shared).unwrap();
         assert!(shared.is_valid(), "linked={linked}");

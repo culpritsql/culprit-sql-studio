@@ -202,3 +202,26 @@ fn optional_reset_visibility_changes_statement_source_consistency_without_changi
     assert!(original.same_activity_source(&changed));
     assert_eq!(original.activity_epoch(), changed.activity_epoch());
 }
+
+#[test]
+fn absent_statement_text_has_unknown_origin_and_no_template() {
+    let metadata = metadata();
+    let source = CollectionDescription {
+        partition: metadata.completed_action_context(&metadata).unwrap().partition,
+        target: metadata.database.clone().into(),
+        source: SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::paged(PagedSnapshotDescription {
+            dataset: SnapshotDataset::StatementDefinitions,
+            observed_from: metadata.probe.now.clone(),
+            sources: vec![SOURCE.into()],
+        }),
+    };
+    for (bytes, reason) in [(None, PayloadUnavailable::Missing), (Some("1025"), PayloadUnavailable::Oversized)] {
+        let native = row(&[("sql", None), ("source_text_bytes", bytes)]);
+        let decoded = definition(&native, &metadata, &source, 1024).unwrap();
+        assert_eq!(decoded.origin, StatementOrigin::Unknown);
+        assert_eq!(decoded.monitoring_template_id, None);
+        assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason });
+    }
+}

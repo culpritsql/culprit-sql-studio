@@ -3,6 +3,8 @@ use super::*;
 use crate::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
 fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
+    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &crate::Engine::Mssql);
     let mut point = super::super::tests::point();
     let sql = "SELECT r.id FROM @Rows r";
     let xml = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT r.id FROM @Rows r" QueryHash="0x0123456789ABCDEF"><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" LogicalOp="Table Scan" Parallel="false" EstimateRows="1"><TableScan><Object Table="[@Rows]" Alias="[r]"/></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
@@ -22,13 +24,13 @@ fn bound_point(known: bool) -> MssqlCurrentExecutionProfilePoint {
         source_text_bytes: Some((sql.len() * 2).to_string()),
         source_text_complete: true,
     });
-    point.statement = DefinitionPayload::sql(sql, crate::Engine::Mssql);
+    point.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(sql, mssql.grammar());
     let work = point.work.as_mut().unwrap();
     work.current_plan = MssqlCurrentRequestPlan::Observed {
         observed_from: "2020-01-01T12:00:00.56Z".into(),
         observed_until: "2020-01-01T12:00:00.79Z".into(),
         context: context.clone(),
-        plan: DefinitionPayload::plan(xml, crate::Engine::Mssql),
+        plan: crate::telemetry::DefinitionPayload::plan_in(xml, mssql.plan_policy()),
     };
     let MssqlExecutionProfiles::Observed { operators, .. } = &mut point.profiles else { panic!() };
     let MssqlCurrentRequestPlan::Observed { plan: DefinitionPayload::Available { sha256, .. }, .. } =
@@ -123,6 +125,8 @@ fn unknown_type_and_unavailable_profiling_preserve_full_input_context_but_missin
 }
 #[test]
 fn original_parent_owner_clock_cache_and_payload_substitution_cannot_reuse_a_positive_type_proof() {
+    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &crate::Engine::Mssql);
     for defect in
         ["parent", "owner", "clock", "cache", "module", "statement", "plan", "native-hash", "node", "missing-proof"]
     {
@@ -134,14 +138,17 @@ fn original_parent_owner_clock_cache_and_payload_substitution_cannot_reuse_a_pos
             "cache" => point.relational_inputs.as_mut().unwrap().context.identity.plan_generation = "5".into(),
             "module" => point.relational_inputs.as_mut().unwrap().module_parameters.as_mut().unwrap().object_id = 1002,
             "statement" => {
-                point.statement = DefinitionPayload::sql("SELECT r.id FROM @Rows r WHERE r.id>0", crate::Engine::Mssql)
+                point.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+                    "SELECT r.id FROM @Rows r WHERE r.id>0",
+                    mssql.grammar(),
+                )
             }
             "plan" => {
                 let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut point.work.as_mut().unwrap().current_plan
                 else {
                     panic!()
                 };
-                *plan = DefinitionPayload::plan("<ShowPlanXML/>", crate::Engine::Mssql);
+                *plan = crate::telemetry::DefinitionPayload::plan_in("<ShowPlanXML/>", mssql.plan_policy());
             }
             "native-hash" => {
                 point.relational_inputs.as_mut().unwrap().plan_native_sha256 = digest(b"another-original-plan")

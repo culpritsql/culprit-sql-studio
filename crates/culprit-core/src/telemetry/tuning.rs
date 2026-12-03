@@ -90,11 +90,18 @@ mod tests {
     }
     #[test]
     fn export_redacts_native_sql_preserves_exact_counts_and_requires_the_correct_source_profile() {
+        let roster = crate::builtin_roster();
         let mut source = source();
         let capture = CaptureIdentity { observation_id: "fixture-capture".into(), revision: None };
         let row =
             TelemetryRecord::Tuning(TuningObservation { source: crate::source_id::QUERY_HINTS.into(), fact: hint() });
-        let exported = ExportedRecord::new(&source, &capture, row.clone()).unwrap();
+        let exported = ExportedRecord::new_in(
+            &source,
+            &capture,
+            row.clone(),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .unwrap();
         let json = serde_json::to_string(&exported).unwrap();
         assert!(!json.contains("private-tuning-canary"));
         assert!(json.contains("9007199254740993"));
@@ -113,10 +120,28 @@ mod tests {
             panic!("hint")
         };
         value.scope = crate::QueryStoreScope::ReplicaGroup { id: "2".into() };
-        assert_ne!(exported.record_id, ExportedRecord::new(&source, &capture, second).unwrap().record_id);
+        assert_ne!(
+            exported.record_id,
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                second,
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .unwrap()
+            .record_id
+        );
         let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!("snapshot") };
         snapshot.dataset = SnapshotDataset::Settings;
-        assert!(ExportedRecord::new(&source, &capture, row).is_err());
+        assert!(
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                row,
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .is_err()
+        );
     }
     #[test]
     fn forced_plan_scopes_preserve_unknowns_and_cannot_share_a_native_key() {

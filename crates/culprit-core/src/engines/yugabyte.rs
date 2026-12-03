@@ -249,17 +249,19 @@ mod tests {
     use super::*;
     #[test]
     fn session_identity_validation_keeps_native_scope_and_rejects_malformed_targets() {
+        let roster = crate::builtin_roster();
+        let yugabyte_profile = crate::test_support::engine(&roster, &Engine::Yugabyte).spec();
         let node = "3d2d9e10-555b-4ae2-a683-a8402505e416";
         for started in ["2026-10-23T21:00:00.123456Z", "2026-10-23T21:00:00+03:00", "2026-10-23 21:00:00.123456+00"] {
             let id = format!("{node}/42/{started}");
-            assert!(Engine::Yugabyte.spec().validate_session_id(&id).is_ok());
+            assert!(yugabyte_profile.validate_session_id(&id).is_ok());
             let (parsed, pid, at) = session_target(&id).unwrap();
             assert_eq!(parsed, node.replace('-', ""));
             assert_eq!(pid, 42);
             assert_eq!(at, started);
             for other in [Engine::Postgres, Engine::Mssql, Engine::Mysql] {
-                assert!(other.spec().validate_session_id(&id).is_err());
-                assert!(other.spec().validate_session_id("42").is_ok());
+                assert!(crate::test_support::engine(&roster, &other).spec().validate_session_id(&id).is_err());
+                assert!(crate::test_support::engine(&roster, &other).spec().validate_session_id("42").is_ok());
             }
         }
         for id in [
@@ -273,7 +275,7 @@ mod tests {
             "x/42/2026-10-23T21:00:00Z".into(),
             "x/".repeat(1000),
         ] {
-            assert!(Engine::Yugabyte.spec().validate_session_id(&id).is_err(), "{id}");
+            assert!(yugabyte_profile.validate_session_id(&id).is_err(), "{id}");
             assert!(Yugabyte.end_session(&id).is_none());
         }
     }

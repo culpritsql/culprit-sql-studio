@@ -60,6 +60,7 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
 
 #[test]
 fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_gap() {
+    let roster = crate::builtin_roster();
     for case in ["invalid", "collision"] {
         let mut read = read();
         if case == "invalid" {
@@ -74,7 +75,7 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
         let mut snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.pressure.get_or_insert_with(Default::default).wait_counters = Some(read);
-        let shared = crate::redact::redact_snapshot(&snapshot);
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
         assert!(shared.pressure.as_ref().unwrap().wait_counters.is_none());
         let gap = shared.sources.iter().find(|source| source.source == crate::source_id::WAITS).unwrap();
         assert_eq!(gap.state, SourceState::Unavailable);
@@ -86,7 +87,10 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
         assert!(!encoded.contains("private-source-canary"));
         assert!(!encoded.contains("private-reset-canary"));
         assert_eq!(
-            serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap(),
+            serde_json::to_value(
+                crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+            )
+            .unwrap(),
             serde_json::to_value(&shared).unwrap()
         );
     }
@@ -94,6 +98,7 @@ fn invalid_originals_and_masking_collisions_are_withheld_with_a_stable_explicit_
 
 #[test]
 fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
+    let roster = crate::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut read = read();
     let source = CollectionDescription {
@@ -124,7 +129,7 @@ fn source_outcomes_and_native_context_use_existing_snapshot_privacy_policy() {
         reason: None,
     });
     snapshot.pressure.get_or_insert_with(Default::default).wait_counters = Some(read);
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let read = shared.pressure.as_ref().unwrap().wait_counters.as_ref().unwrap();
     assert!(read.is_valid_for(Engine::Mssql));
     assert!(shared.sources.iter().any(|source| source.source == read.sources[0].source));

@@ -893,7 +893,8 @@ mod tests {
 
     #[test]
     fn unimplemented_requested_shared_details_stay_unavailable_without_withdrawing_other_evidence() {
-        for engine in crate::Engine::ALL.iter().copied() {
+        let roster = crate::builtin_roster();
+        for engine in roster.engines().map(crate::ResolvedEngine::id) {
             let mut coverage = Coverage::with(vec![Capability::TableStats], vec![]);
             coverage.shared_resource_details_unavailable(engine);
             let outcomes = coverage.outcomes();

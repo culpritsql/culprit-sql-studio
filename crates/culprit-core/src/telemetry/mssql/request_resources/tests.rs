@@ -200,6 +200,7 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
 
 #[test]
 fn sharing_request_memory_removes_client_identity_and_literals_without_changing_the_collected_evidence() {
+    let roster = crate::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut value = grant();
@@ -223,7 +224,7 @@ fn sharing_request_memory_removes_client_identity_and_literals_without_changing_
         observations: vec![value.clone()],
     });
 
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));
     let shared_grant = &shared.pressure.as_ref().unwrap().request_memory.as_ref().unwrap().observations[0];
@@ -235,7 +236,10 @@ fn sharing_request_memory_removes_client_identity_and_literals_without_changing_
     assert_eq!(snapshot.pressure.as_ref().unwrap().request_memory.as_ref().unwrap().observations[0], value);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
-        serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap()
     );
 }
 

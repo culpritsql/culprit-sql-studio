@@ -142,8 +142,12 @@ fn native_key_unknown_values_remain_unknown_and_oversized_or_duplicate_attribute
 
 #[test]
 fn available_sql_requires_the_original_complete_nonzero_handle_context() {
+    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
     let mut row = statement(0);
-    row.statement = DefinitionPayload::sql("SELECT id FROM dbo.orders", crate::Engine::Mssql);
+    row.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+        "SELECT id FROM dbo.orders",
+        crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+    );
     assert!(!row.is_valid());
     row.context.source_text_complete = true;
     row.context.source_text_bytes = Some("52".into());
@@ -157,6 +161,7 @@ fn available_sql_requires_the_original_complete_nonzero_handle_context() {
 
 #[test]
 fn a_focus_admits_only_original_incarnations_while_new_text_availability_stays_independent() {
+    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
     let focus = focus();
     let original = entry();
     assert!(focus.accepts_entry(&original));
@@ -177,7 +182,10 @@ fn a_focus_admits_only_original_incarnations_while_new_text_availability_stays_i
     let mut current = original.clone();
     current.statements[0].context.source_text_bytes = Some("52".into());
     current.statements[0].context.source_text_complete = true;
-    current.statements[0].statement = DefinitionPayload::sql("SELECT id FROM dbo.orders", crate::Engine::Mssql);
+    current.statements[0].statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+        "SELECT id FROM dbo.orders",
+        crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+    );
     assert!(focus.accepts_entry(&current));
     assert!(!focus.statements[0].source_text_complete, "new metadata never rewrites original provenance");
     let mut known = focus;

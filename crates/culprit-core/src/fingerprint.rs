@@ -170,8 +170,15 @@ mod tests {
 
     #[test]
     fn a_signed_number_is_one_value_and_subtraction_stays_subtraction() {
+        let roster = crate::builtin_roster();
         for engine in [Engine::Postgres, Engine::Mssql, Engine::Sqlite, Engine::Yugabyte] {
-            let key = |sql: &str| super::fingerprint(sql, engine).key;
+            let key = |sql: &str| {
+                crate::fingerprint::fingerprint_for_grammar(
+                    sql,
+                    crate::test_support::engine(&roster, &engine).grammar(),
+                )
+                .key
+            };
             assert_eq!(key("SELECT * FROM t WHERE n = -1"), key("SELECT * FROM t WHERE n = 5"), "{engine:?}");
             assert_eq!(key("SELECT -1"), key("SELECT 2"), "{engine:?}");
             assert_eq!(
@@ -187,11 +194,21 @@ mod tests {
             );
             assert_eq!(key("SELECT @x - 1"), key("SELECT @x - 2"), "{engine:?}");
             assert_eq!(
-                super::fingerprint("SELECT * FROM t WHERE n = -1", engine).display,
+                crate::fingerprint::fingerprint_for_grammar(
+                    "SELECT * FROM t WHERE n = -1",
+                    crate::test_support::engine(&roster, &engine).grammar()
+                )
+                .display,
                 "SELECT * FROM t WHERE n = ?"
             );
         }
-        let mysql = |sql: &str| super::fingerprint(sql, Engine::Mysql).key;
+        let mysql = |sql: &str| {
+            crate::fingerprint::fingerprint_for_grammar(
+                sql,
+                crate::test_support::engine(&roster, &Engine::Mysql).grammar(),
+            )
+            .key
+        };
         assert_ne!(
             mysql("SELECT * FROM t WHERE n = -1"),
             mysql("SELECT * FROM t WHERE n = 1"),
@@ -201,23 +218,35 @@ mod tests {
 
     #[test]
     fn a_double_quoted_word_is_a_name_outside_mysql() {
-        let a = fingerprint(
+        let roster = crate::builtin_roster();
+        let sqlite_grammar = crate::test_support::engine(&roster, &Engine::Sqlite).grammar();
+        let a = crate::fingerprint::fingerprint_for_grammar(
             r#"SELECT "products".* FROM "products" WHERE "products"."category_id" = 3 LIMIT 20"#,
-            Engine::Sqlite,
+            sqlite_grammar,
         );
-        let b = fingerprint(
+        let b = crate::fingerprint::fingerprint_for_grammar(
             r#"SELECT "products".* FROM "products" WHERE "products"."category_id" = 9 LIMIT 20"#,
-            Engine::Sqlite,
+            sqlite_grammar,
         );
         assert_eq!(a.key, b.key);
         assert_eq!(a.display, r#"SELECT "products".* FROM "products" WHERE "products"."category_id" = ? LIMIT ?"#);
         // In MySQL the same quotes are strings.
-        assert_eq!(fingerprint(r#"SELECT "a""#, Engine::Mysql).key, "select ?");
+        assert_eq!(
+            crate::fingerprint::fingerprint_for_grammar(
+                r#"SELECT "a""#,
+                crate::test_support::engine(&roster, &Engine::Mysql).grammar()
+            )
+            .key,
+            "select ?"
+        );
     }
 
     #[test]
     fn placeholders_are_values() {
-        let key = |s: &str, e| fingerprint(s, e).key;
+        let roster = crate::builtin_roster();
+        let key = |s: &str, e| {
+            crate::fingerprint::fingerprint_for_grammar(s, crate::test_support::engine(&roster, &e).grammar()).key
+        };
         assert_eq!(
             key("SELECT * FROM t WHERE a = ? AND b = ?2", Engine::Sqlite),
             key("SELECT * FROM t WHERE a = 1 AND b = 'x'", Engine::Sqlite)
@@ -242,44 +271,84 @@ mod tests {
 
     #[test]
     fn mysql_fingerprints_normalize_native_interval_unit_prefixes() {
+        let roster = crate::builtin_roster();
+        let mysql_grammar = crate::test_support::engine(&roster, &Engine::Mysql).grammar();
         let sql = "SELECT INTERVAL 3 SQL_TSI_DAY";
-        assert_eq!(fingerprint(sql, Engine::Mysql).key, fingerprint("SELECT INTERVAL 3 DAY", Engine::Mysql).key);
-        assert_eq!(fingerprint(sql, Engine::Postgres).key, "select interval ? sql_tsi_day");
+        assert_eq!(
+            crate::fingerprint::fingerprint_for_grammar(sql, mysql_grammar).key,
+            crate::fingerprint::fingerprint_for_grammar("SELECT INTERVAL 3 DAY", mysql_grammar).key
+        );
+        assert_eq!(
+            crate::fingerprint::fingerprint_for_grammar(
+                sql,
+                crate::test_support::engine(&roster, &Engine::Postgres).grammar()
+            )
+            .key,
+            "select interval ? sql_tsi_day"
+        );
     }
 
     #[test]
     fn lists_of_any_length_are_one_shape() {
-        let key = |s: &str| fingerprint(s, Engine::Sqlite).key;
+        let roster = crate::Roster::new([Engine::Sqlite]).unwrap();
+        let key = |s: &str| {
+            crate::fingerprint::fingerprint_for_grammar(
+                s,
+                crate::test_support::engine(&roster, &Engine::Sqlite).grammar(),
+            )
+            .key
+        };
         assert_eq!(key("SELECT * FROM t WHERE id IN (1, 2, 3)"), key("SELECT * FROM t WHERE id IN (?, ?)"));
     }
 
     #[test]
     fn dollar_quoted_strings_nested_comments_and_escaped_identifiers_are_normalized() {
+        let roster = crate::builtin_roster();
+        let clickhouse_grammar = crate::test_support::engine(&roster, &Engine::Clickhouse).grammar();
         for engine in [Engine::Postgres, Engine::Yugabyte, Engine::Clickhouse] {
-            let a = fingerprint("SELECT $$secret_alpha$$, $tag$secret beta$tag$ FROM \"my\"\"table\"", engine);
-            let b = fingerprint("SELECT 'other', $tag$different$tag$ FROM \"my\"\"table\"", engine);
+            let a = crate::fingerprint::fingerprint_for_grammar(
+                "SELECT $$secret_alpha$$, $tag$secret beta$tag$ FROM \"my\"\"table\"",
+                crate::test_support::engine(&roster, &engine).grammar(),
+            );
+            let b = crate::fingerprint::fingerprint_for_grammar(
+                "SELECT 'other', $tag$different$tag$ FROM \"my\"\"table\"",
+                crate::test_support::engine(&roster, &engine).grammar(),
+            );
             assert_eq!(a.key, b.key, "{engine:?}");
             assert!(!a.key.contains("secret"), "{engine:?}");
             assert!(!a.display.contains("secret"), "{engine:?}");
             assert!(a.display.contains("\"my\"\"table\""), "{engine:?}");
 
-            let nested = fingerprint("SELECT /* outer /* inner */ still_comment_canary */ a FROM t", engine);
+            let nested = crate::fingerprint::fingerprint_for_grammar(
+                "SELECT /* outer /* inner */ still_comment_canary */ a FROM t",
+                crate::test_support::engine(&roster, &engine).grammar(),
+            );
             assert!(!nested.key.contains("still_comment_canary"), "{engine:?}");
             assert!(!nested.display.contains("still_comment_canary"), "{engine:?}");
         }
         // ClickHouse allows backslash-escaped backticks inside delimited identifiers.
-        let ch_a = fingerprint(r"SELECT `col\`SELECT 'secret'` FROM t WHERE x = 'alpha'", Engine::Clickhouse);
-        let ch_b = fingerprint(r"SELECT `col\`SELECT 'secret'` FROM t WHERE x = 'beta'", Engine::Clickhouse);
+        let ch_a = crate::fingerprint::fingerprint_for_grammar(
+            r"SELECT `col\`SELECT 'secret'` FROM t WHERE x = 'alpha'",
+            clickhouse_grammar,
+        );
+        let ch_b = crate::fingerprint::fingerprint_for_grammar(
+            r"SELECT `col\`SELECT 'secret'` FROM t WHERE x = 'beta'",
+            clickhouse_grammar,
+        );
         assert_eq!(ch_a.key, ch_b.key);
         assert!(!ch_a.key.contains("alpha") && !ch_a.display.contains("alpha"));
         assert!(ch_a.display.contains(r"`col\`SELECT 'secret'`"));
 
-        let cr = fingerprint("SELECT a FROM t -- comment\rWHERE id = 42", Engine::Postgres);
+        let cr = crate::fingerprint::fingerprint_for_grammar(
+            "SELECT a FROM t -- comment\rWHERE id = 42",
+            crate::test_support::engine(&roster, &Engine::Postgres).grammar(),
+        );
         assert_eq!(cr.key, "select a from t where id = ?");
     }
 
     #[test]
     fn fuzz_fingerprint_never_panics_or_leaks_planted_literals() {
+        let roster = crate::builtin_roster();
         const TOKENS: &[&str] = &[
             "SELECT",
             "FROM",
@@ -323,8 +392,9 @@ mod tests {
                 sql.push_str(TOKENS[idx]);
                 sql.push(' ');
             }
-            for engine in Engine::ALL {
-                let fp = fingerprint(&sql, engine);
+            for fixture_owner in roster.engines() {
+                let engine = fixture_owner.id();
+                let fp = crate::fingerprint::fingerprint_for_grammar(&sql, fixture_owner.grammar());
                 for canary in [
                     "PLANTED_STR_CANARY",
                     "PLANTED_NSTR_CANARY",
@@ -343,11 +413,17 @@ mod tests {
                 let dollar_sql = format!(
                     "{sql} WHERE payload = $tag$PLANTED_DOLLAR_CANARY$tag$ AND body =$$PLANTED_DOLLAR2$$ AND x = 'it\\'s' AND y = 'PLANTED_DOLLAR3'"
                 );
-                let fp = fingerprint(&dollar_sql, dollar_engine);
+                let fp = crate::fingerprint::fingerprint_for_grammar(
+                    &dollar_sql,
+                    crate::test_support::engine(&roster, &dollar_engine).grammar(),
+                );
                 assert!(!fp.key.contains("planted_dollar"), "{dollar_engine:?}");
                 assert!(!fp.display.contains("PLANTED_DOLLAR"), "{dollar_engine:?}");
             }
-            let my_fp = fingerprint("SELECT 'C:\\path\\', ' PLANTED_MYSQL_NO_BS'", Engine::Mysql);
+            let my_fp = crate::fingerprint::fingerprint_for_grammar(
+                "SELECT 'C:\\path\\', ' PLANTED_MYSQL_NO_BS'",
+                crate::test_support::engine(&roster, &Engine::Mysql).grammar(),
+            );
             assert!(!my_fp.key.contains("planted_mysql_no_bs"));
             assert!(!my_fp.display.contains("PLANTED_MYSQL_NO_BS"));
         }

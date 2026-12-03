@@ -140,22 +140,24 @@ fn unknown_updateability_is_preserved_without_substituting_for_native_actor_iden
 
 #[test]
 fn request_requires_an_original_named_route_and_signal_result_does_not_claim_completion() {
+    let roster = crate::builtin_roster();
     let mut request = SessionActionRequest {
         route: SessionActionRoute { connection: "staging".into(), revision: crate::telemetry::digest(b"saved-route") },
         target: target(),
         action: SessionAction::Cancel,
     };
-    request.validate().unwrap();
+    request.validate_in(&roster).unwrap();
     request.route.revision = "a-connection-name-is-not-a-route-revision".into();
-    assert!(request.validate().is_err());
+    assert!(request.validate_in(&roster).is_err());
     request.route.revision = crate::telemetry::digest(b"saved-route");
     request.route.connection.clear();
-    assert!(request.validate().is_err());
+    assert!(request.validate_in(&roster).is_err());
     assert_eq!(serde_json::to_string(&SessionActionOutcome::SignalSent).unwrap(), "\"signal-sent\"");
 }
 
 #[test]
 fn selecting_from_live_preserves_the_original_route_and_refuses_ambiguous_or_unqualified_rows() {
+    let roster = crate::builtin_roster();
     let route = SessionActionRoute { connection: "staging".into(), revision: crate::telemetry::digest(b"route") };
     let row: Session = serde_json::from_value(serde_json::json!({
         "id": "42", "state": "active", "action_target": target()
@@ -173,10 +175,10 @@ fn selecting_from_live_preserves_the_original_route_and_refuses_ambiguous_or_unq
         session_action_route: Some(route.clone()),
         blocking: None,
     };
-    let request = original.action_request("42", SessionAction::Cancel).unwrap();
+    let request = original.action_request_in("42", SessionAction::Cancel, &roster).unwrap();
     assert_eq!(request.route, route);
     assert_eq!(request.target, row.action_target.clone().unwrap());
-    assert!(original.action_request("43", SessionAction::Cancel).is_err());
+    assert!(original.action_request_in("43", SessionAction::Cancel, &roster).is_err());
     for change in 0..5 {
         let mut live = original.clone();
         match change {
@@ -187,6 +189,6 @@ fn selecting_from_live_preserves_the_original_route_and_refuses_ambiguous_or_unq
             _ => live.sessions[0].id = "another-actor".into(),
         }
         let selected = live.sessions[0].id.clone();
-        assert!(live.action_request(&selected, SessionAction::Cancel).is_err(), "change {change}");
+        assert!(live.action_request_in(&selected, SessionAction::Cancel, &roster).is_err(), "change {change}");
     }
 }

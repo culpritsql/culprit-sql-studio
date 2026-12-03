@@ -68,10 +68,19 @@ fn native_permission_boundary_and_null_status_remain_explicit() {
 }
 #[test]
 fn raw_export_binds_vendor_dataset_original_owner_and_native_bounds() {
+    let roster = crate::builtin_roster();
     let original = point();
     let source = description(&original);
     let capture = CaptureIdentity { observation_id: "cdc-original".into(), revision: None };
-    assert!(ExportedRecord::new(&source, &capture, row(original.clone())).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            row(original.clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_ok()
+    );
     for change in ["dataset", "member", "bounds"] {
         let mut foreign = source.clone();
         match change {
@@ -98,7 +107,16 @@ fn raw_export_binds_vendor_dataset_original_owner_and_native_bounds() {
                 header.observed_until = "2020-01-01T12:00:02Z".into();
             }
         }
-        assert!(ExportedRecord::new(&foreign, &capture, row(original.clone())).is_err(), "{change}");
+        assert!(
+            ExportedRecord::new_in(
+                &foreign,
+                &capture,
+                row(original.clone()),
+                crate::test_support::engine(&roster, &foreign.target.engine())
+            )
+            .is_err(),
+            "{change}"
+        );
     }
     let mut foreign = original.clone();
     let CollectionTarget::Database(database) = &mut foreign.context.target else { unreachable!() };
@@ -121,6 +139,7 @@ fn raw_export_binds_vendor_dataset_original_owner_and_native_bounds() {
 }
 #[test]
 fn original_position_preserves_duplicate_errors_without_cross_capture_event_identity() {
+    let roster = crate::builtin_roster();
     let mut point = point();
     point.data = MssqlCdcData::Error(MssqlCdcError {
         session_id: 0,
@@ -143,16 +162,18 @@ fn original_position_preserves_duplicate_errors_without_cross_capture_event_iden
     };
     header.records = 2;
     header.sources.iter_mut().find(|coverage| coverage.source == point.source()).unwrap().records = 2;
-    let a = ExportedRecord::new(
+    let a = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "first-capture".into(), revision: None },
         first.clone(),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
-    let b = ExportedRecord::new(
+    let b = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "later-capture".into(), revision: None },
         first,
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
     assert_ne!(a.record_id, b.record_id, "a reused native scan ID never becomes a unique error event feed");

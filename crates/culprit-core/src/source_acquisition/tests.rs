@@ -3,6 +3,7 @@ use crate::{Engine, SourceOverheadEvidence};
 // Preserve the exact adversarial value rather than rounding its decimal spelling.
 const ROUNDTRIP_ELAPSED_MS: f64 = f64::from_bits(0x4020_3271_bcdb_be01);
 fn original() -> CapturedSourceAcquisition {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
     let evidence = SourceOverheadEvidence {
         capture: CaptureIdentity {
             observation_id: "a".repeat(32),
@@ -25,7 +26,10 @@ fn original() -> CapturedSourceAcquisition {
             untracked_tasks: 0,
             templates: vec![ReadQueryMetrics {
                 template_id: digest(b"native template"),
-                statement: DefinitionPayload::sql("SELECT N'private-sql-canary'", Engine::Mssql),
+                statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
+                    "SELECT N'private-sql-canary'",
+                    crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+                ),
                 completed_tasks: 1,
                 failures: 1,
                 timeouts: 0,
@@ -87,6 +91,8 @@ fn adversarial_floating_elapsed_values_roundtrip_with_their_consistency_fingerpr
 }
 #[test]
 fn altered_summary_preview_native_body_and_missing_nullable_slots_cannot_restore_a_valid_saved_original() {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let mssql_grammar = crate::test_support::engine(&roster, &Engine::Mssql).grammar();
     for mutation in ["clock", "count", "elapsed", "manifest", "sql", "native", "missing"] {
         let original = original();
         let mut value = serde_json::to_value(&original).unwrap();
@@ -97,7 +103,11 @@ fn altered_summary_preview_native_body_and_missing_nullable_slots_cannot_restore
             "manifest" => value["manifest_sha256"] = serde_json::json!(digest(b"other original")),
             "sql" => {
                 value["summary"]["read_metrics"]["templates"][0]["statement"] =
-                    serde_json::to_value(DefinitionPayload::sql("SELECT N'foreign-sql-canary'", Engine::Mssql)).unwrap()
+                    serde_json::to_value(crate::telemetry::DefinitionPayload::sql_with_grammar(
+                        "SELECT N'foreign-sql-canary'",
+                        mssql_grammar,
+                    ))
+                    .unwrap()
             }
             "native" => {
                 value["summary"]["read_metrics"]["private_native_context"] = serde_json::json!({"host":"private"})
@@ -113,7 +123,7 @@ fn altered_summary_preview_native_body_and_missing_nullable_slots_cannot_restore
     }
     let mut changed = original();
     changed.summary.read_metrics.as_mut().unwrap().templates[0].statement =
-        DefinitionPayload::sql("SELECT 1", Engine::Mssql);
+        crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", mssql_grammar);
     assert!(
         CapturedSourceAcquisition::captured(changed.manifest_sha256, changed.seal, changed.summary).is_err(),
         "a recomputed consistency hash cannot make a forbidden preview curated"

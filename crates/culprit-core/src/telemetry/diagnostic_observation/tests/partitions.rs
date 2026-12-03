@@ -17,6 +17,7 @@ fn local_frame(
     partition: SourcePartition,
     rows: Vec<ActivityObservation>,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    let roster = crate::builtin_roster();
     let qualified = partition.is_qualified();
     let mut frame = frame(sequence, rows, qualified);
     let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut frame.0.observation else {
@@ -27,7 +28,13 @@ fn local_frame(
     frame.0.partition = partition;
     frame.1.source_scope_id = frame.0.captured_range().unwrap().scope_id;
     for (ordinal, (reference, row)) in frame.2.iter_mut().enumerate() {
-        let exported = ExportedRecord::new(&frame.0, &frame.1.capture, TelemetryRecord::from(row.clone())).unwrap();
+        let exported = ExportedRecord::new_in(
+            &frame.0,
+            &frame.1.capture,
+            TelemetryRecord::from(row.clone()),
+            crate::test_support::engine(&roster, &frame.0.target.engine()),
+        )
+        .unwrap();
         *reference =
             DiagnosticEvidenceRef::from_export(&frame.0, &frame.1.manifest_sha256, &exported, ordinal as u32).unwrap();
     }

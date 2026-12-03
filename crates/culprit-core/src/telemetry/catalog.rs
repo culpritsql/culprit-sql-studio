@@ -214,15 +214,19 @@ mod tests {
     use super::*;
     #[test]
     fn catalog_expressions_keep_native_versions_and_bound_bodies() {
-        let first = CatalogExpression::sql("(N'first-secret')", crate::Engine::Mssql, MAX_CATALOG_EXPRESSION_BYTES);
-        let second = CatalogExpression::sql("(N'second-secret')", crate::Engine::Mssql, MAX_CATALOG_EXPRESSION_BYTES);
+        let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+        let mssql_grammar = crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar();
+        let first =
+            CatalogExpression::sql_for_grammar("(N'first-secret')", mssql_grammar, MAX_CATALOG_EXPRESSION_BYTES);
+        let second =
+            CatalogExpression::sql_for_grammar("(N'second-secret')", mssql_grammar, MAX_CATALOG_EXPRESSION_BYTES);
         assert!(first.is_valid() && second.is_valid());
         assert_eq!(first.payload, second.payload);
         assert_ne!(first.native_sha256, second.native_sha256);
         assert!(!serde_json::to_string(&first).unwrap().contains("first-secret"));
-        let oversized = CatalogExpression::sql(
+        let oversized = CatalogExpression::sql_for_grammar(
             &"x".repeat(MAX_CATALOG_EXPRESSION_BYTES + 1),
-            crate::Engine::Mssql,
+            mssql_grammar,
             MAX_CATALOG_EXPRESSION_BYTES,
         );
         assert!(oversized.is_valid());
@@ -230,10 +234,15 @@ mod tests {
     }
     #[test]
     fn redaction_growth_cannot_exceed_the_requested_or_absolute_body_limit() {
+        let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
         for limit in [MAX_CATALOG_EXPRESSION_BYTES, 1024] {
             let raw = "''+".repeat((limit - 2) / 3) + "''";
             assert!(raw.len() <= limit);
-            let expression = CatalogExpression::sql(&raw, crate::Engine::Mssql, limit);
+            let expression = CatalogExpression::sql_for_grammar(
+                &raw,
+                crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+                limit,
+            );
             assert!(expression.is_valid());
             assert!(matches!(
                 expression.payload,

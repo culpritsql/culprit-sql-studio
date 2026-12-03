@@ -46,6 +46,7 @@ fn read() -> Box<StatementCounterSnapshot> {
 
 #[test]
 fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_key_replacement() {
+    let roster = crate::builtin_roster();
     for change in ["empty-query", "contradictory-key", "invalid-member", "count", "source"] {
         let mut original = read();
         assert!(original.is_valid());
@@ -94,7 +95,7 @@ fn malformed_native_carriers_cannot_become_valid_through_masking_or_canonical_ke
             serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
                 .unwrap();
         snapshot.set_statement_work(Some(original));
-        let shared = crate::redact::redact_snapshot(&snapshot);
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
         let unavailable = shared.statement_work().expect("invalid evidence stays explicitly unavailable");
         assert!(unavailable.is_valid());
         assert_eq!(unavailable.coverage.state, SourceState::Unavailable);

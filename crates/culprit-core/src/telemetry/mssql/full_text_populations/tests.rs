@@ -138,14 +138,16 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
 
 #[test]
 fn original_nullable_runtime_rows_and_availability_survive_the_same_authenticated_record_boundary() {
+    let roster = crate::builtin_roster();
     for case in FullTextPopulationCase::ALL {
         let (source, rows) = full_text_population_evidence(case);
         assert!(full_text_population_context(&source).is_ok(), "{case:?}");
         for record in rows {
-            let encoded = ExportedRecord::new(
+            let encoded = ExportedRecord::new_in(
                 &source,
                 &CaptureIdentity { observation_id: "original-fts".into(), revision: None },
                 record,
+                crate::test_support::engine(&roster, &source.target.engine()),
             )
             .unwrap();
             let json = serde_json::to_value(&encoded).unwrap();

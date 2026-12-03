@@ -43,10 +43,12 @@ fn record(source: &CollectionDescription, row: PageTaskHolderObservation) -> Res
 }
 
 fn export(source: &CollectionDescription, row: PageTaskHolderObservation) -> Result<ExportedRecord> {
-    ExportedRecord::new(
+    let roster = crate::builtin_roster();
+    ExportedRecord::new_in(
         source,
         &CaptureIdentity { observation_id: "selected-task-holder".into(), revision: None },
         record(source, row)?,
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
 }
 
@@ -141,6 +143,7 @@ fn plain_snapshot_shared_scope_wrong_role_owner_clock_or_source_cannot_admit_hol
 
 #[test]
 fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sources() {
+    let roster = crate::builtin_roster();
     let (focus, context, row) = fixture();
     let mut holder_source = description(&focus, &context);
     holder_source.source = "logical-holder-recipe".into();
@@ -162,7 +165,13 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     point.page.as_mut().unwrap().source = undeclared.source.to_string();
     assert!(undeclared.is_valid(), "the row is independently valid but absent from native coverage");
     assert!(
-        ExportedRecord::new(&holder_source, &exported.capture, TelemetryRecord::Operational(undeclared)).is_err(),
+        ExportedRecord::new_in(
+            &holder_source,
+            &exported.capture,
+            TelemetryRecord::Operational(undeclared),
+            crate::test_support::engine(&roster, &holder_source.target.engine())
+        )
+        .is_err(),
         "the logical namespace cannot grant native row membership"
     );
 
@@ -185,7 +194,15 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
         page.key().unwrap(),
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))),
     );
-    assert!(ExportedRecord::new(&page_source, &exported.capture, TelemetryRecord::Operational(native.clone())).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &page_source,
+            &exported.capture,
+            TelemetryRecord::Operational(native.clone()),
+            crate::test_support::engine(&roster, &page_source.target.engine())
+        )
+        .is_ok()
+    );
     let mut undeclared = native;
     undeclared.source = page_source.source.clone().into();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))) =
@@ -197,7 +214,13 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     undeclared.key = page.key().unwrap();
     assert!(undeclared.is_valid(), "a well-formed row still needs native coverage membership");
     assert!(
-        ExportedRecord::new(&page_source, &exported.capture, TelemetryRecord::Operational(undeclared)).is_err(),
+        ExportedRecord::new_in(
+            &page_source,
+            &exported.capture,
+            TelemetryRecord::Operational(undeclared),
+            crate::test_support::engine(&roster, &page_source.target.engine())
+        )
+        .is_err(),
         "an ordinary page row also requires its exact declared native source"
     );
 }

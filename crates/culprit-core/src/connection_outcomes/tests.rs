@@ -129,9 +129,10 @@ fn complete_and_partial_decodes_preserve_original_native_header_and_unmapped_row
 
 #[test]
 fn metric_vocabulary_is_explicit_for_every_engine_and_unknown_sources_never_borrow_it() {
+    let roster = crate::builtin_roster();
     let read = snapshot();
     let native = &read.observations[0].counters;
-    for engine in Engine::ALL {
+    for engine in roster.engines().map(crate::ResolvedEngine::id) {
         assert!(crate::native_spec(engine).connection_outcome_profile("unknown-native-source", native).is_none());
         if engine != Engine::Postgres {
             assert!(crate::native_spec(engine).connection_outcome_profile("pg_stat_database", native).is_none());

@@ -10,23 +10,40 @@ pub(super) mod portable_profile_parity;
 
 #[test]
 fn setting_literals_preserve_existing_advice_values() {
+    let roster = crate::builtin_roster();
     let pg = server(Engine::Postgres, "PostgreSQL", "17", vec![]);
     for value in ["1", "0.1", "1.1", "50", "64", "200", "4096", "20000", "50000", "4194304", ".5", "1."] {
-        let sql = pg.engine.spec().change_setting(pg.engine.spec().server_policy(&pg), "example.cost", value).sql;
+        let sql = crate::test_support::engine(&roster, &pg.engine)
+            .spec()
+            .change_setting(
+                crate::test_support::engine(&roster, &pg.engine).spec().server_policy(&pg),
+                "example.cost",
+                value,
+            )
+            .sql;
         assert_eq!(sql, Some(format!("ALTER SYSTEM SET example.cost = {value};\nSELECT pg_reload_conf();")));
     }
     for value in
         ["on", "ON", "top", "4MB", "64MB", "8GB", "2.5s", "800ms", "TABLE", "FILE,TABLE", "", ".", "1.2.3", "-1", "1e2"]
     {
-        let sql = pg.engine.spec().change_setting(pg.engine.spec().server_policy(&pg), "application_name", value).sql;
+        let sql = crate::test_support::engine(&roster, &pg.engine)
+            .spec()
+            .change_setting(
+                crate::test_support::engine(&roster, &pg.engine).spec().server_policy(&pg),
+                "application_name",
+                value,
+            )
+            .sql;
         assert_eq!(sql, Some(format!("ALTER SYSTEM SET application_name = '{value}';\nSELECT pg_reload_conf();")));
     }
 }
 
 #[test]
 fn setting_advice_uses_each_engines_public_statement_formatter() {
-    for engine in Engine::ALL {
-        let info = server(engine, engine.spec().label(), "8.4", vec![]);
+    let roster = crate::builtin_roster();
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
+        let info = server(engine, fixture_owner.spec().label(), "8.4", vec![]);
         let (name, value, expected) = match engine {
             Engine::Postgres => (
                 "application_name",
@@ -42,24 +59,38 @@ fn setting_advice_uses_each_engines_public_statement_formatter() {
             Engine::Clickhouse => ("setting", r"reader's\", None),
         };
         assert_eq!(
-            engine.spec().change_setting(engine.spec().server_policy(&info), name, value).sql.as_deref(),
+            fixture_owner.spec().change_setting(fixture_owner.spec().server_policy(&info), name, value).sql.as_deref(),
             expected,
             "{engine:?}"
         );
     }
     let maria = server(Engine::Mysql, "MariaDB", "11.4-MariaDB", vec![]);
-    let sql =
-        maria.engine.spec().change_setting(maria.engine.spec().server_policy(&maria), "log_output", "a\0b\u{1a}").sql;
+    let sql = crate::test_support::engine(&roster, &maria.engine)
+        .spec()
+        .change_setting(
+            crate::test_support::engine(&roster, &maria.engine).spec().server_policy(&maria),
+            "log_output",
+            "a\0b\u{1a}",
+        )
+        .sql;
     assert_eq!(sql.as_deref(), Some("SET GLOBAL log_output = _utf8mb4 X'6100621a';"));
     let ms = server(Engine::Mssql, "SQL Server", "16", vec![]);
-    let sql = ms.engine.spec().change_setting(ms.engine.spec().server_policy(&ms), "option", r"reader's\").sql;
+    let sql = crate::test_support::engine(&roster, &ms.engine)
+        .spec()
+        .change_setting(
+            crate::test_support::engine(&roster, &ms.engine).spec().server_policy(&ms),
+            "option",
+            r"reader's\",
+        )
+        .sql;
     assert_eq!(sql.as_deref(), Some("EXEC sp_configure 'option', 'reader''s\\';\nRECONFIGURE;"));
 }
 
 #[test]
 fn yugabyte_setting_advice_quotes_the_selected_database() {
+    let roster = crate::builtin_roster();
     let mut info = server(Engine::Yugabyte, "YugabyteDB", "2026.1", vec![]);
-    let profile = info.engine.spec();
+    let profile = crate::test_support::engine(&roster, &info.engine).spec();
     for (database, expected) in [
         ("archive", "ALTER DATABASE archive SET work_mem = '4MB';"),
         ("quarterly-archive\"west", "ALTER DATABASE \"quarterly-archive\"\"west\" SET work_mem = '4MB';"),
@@ -72,9 +103,10 @@ fn yugabyte_setting_advice_quotes_the_selected_database() {
 
 #[test]
 fn mysql_performance_schema_wait_report_names_mysql() {
+    let roster = crate::builtin_roster();
     crate::i18n::scope("en", || {
         let info = server(Engine::Mysql, "MySQL 8.4", "8.4.2", vec![Capability::PerformanceSchema]);
-        let profile = info.engine.spec();
+        let profile = crate::test_support::engine(&roster, &info.engine).spec();
         let server = profile.server_policy(&info);
         for (uptime_hours, expected) in [
             (None, "performance_schema totals since MySQL started"),
@@ -90,8 +122,9 @@ fn mysql_performance_schema_wait_report_names_mysql() {
 
 #[test]
 fn postgres_setting_advice_withholds_sql_only_where_the_value_cannot_be_written() {
+    let roster = crate::builtin_roster();
     let pg = server(Engine::Postgres, "PostgreSQL", "17", vec![]);
-    let spec = pg.engine.spec();
+    let spec = crate::test_support::engine(&roster, &pg.engine).spec();
     for change in [
         spec.change_setting(spec.server_policy(&pg), "application_name", "x\0y"),
         spec.database_setting(spec.server_policy(&pg), "work_mem", "x\0y").unwrap(),
@@ -107,6 +140,7 @@ fn postgres_setting_advice_withholds_sql_only_where_the_value_cannot_be_written(
 
 #[test]
 fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fallback() {
+    let roster = crate::builtin_roster();
     use crate::telemetry::NativeQueryIdentity;
     let identity = NativeQueryIdentity {
         query_id: "-42".into(),
@@ -118,7 +152,7 @@ fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fal
         ]
         .into(),
     };
-    for engine in Engine::ALL {
+    for engine in roster.engines().map(crate::ResolvedEngine::id) {
         let expected =
             (engine == Engine::Yugabyte).then(|| ysql_node_member("0123456789abcdef0123456789abcdef").unwrap());
         assert_eq!(crate::native_spec(engine).statement_counter_member(&identity), expected, "{engine:?}");
@@ -157,6 +191,7 @@ fn statement_counter_members_are_source_facts_without_a_postgres_or_endpoint_fal
 
 #[test]
 fn live_actor_labels_use_explicit_engine_facts_without_changing_native_activity_keys() {
+    let roster = crate::builtin_roster();
     use SessionIdFormat::*;
     let cases = [
         (Engine::Mssql, NativeId),
@@ -166,16 +201,16 @@ fn live_actor_labels_use_explicit_engine_facts_without_changing_native_activity_
         (Engine::Sqlite, NativeId),
         (Engine::Clickhouse, NativeId),
     ];
-    assert_eq!(cases.map(|case| case.0), Engine::ALL);
+    assert_eq!(cases.map(|case| case.0).to_vec(), roster.engines().map(crate::ResolvedEngine::id).collect::<Vec<_>>());
     let identity = crate::telemetry::NativeActivityIdentity {
         id: "native-node/42".into(),
         generation: "2026-11-15T12:00:00Z".into(),
     };
     for (engine, expected) in cases {
-        assert_eq!(engine.spec().session_id_format(), expected);
-        assert_eq!(engine.facts().session_id_format, expected);
+        assert_eq!(crate::test_support::engine(&roster, &engine).spec().session_id_format(), expected);
+        assert_eq!(crate::test_support::engine(&roster, &engine).facts().session_id_format, expected);
         assert_eq!(
-            engine.spec().live_session_id(&identity.id, &identity.generation),
+            crate::test_support::engine(&roster, &engine).spec().live_session_id(&identity.id, &identity.generation),
             expected.display(&identity.id, &identity.generation)
         );
     }
@@ -189,6 +224,7 @@ fn live_actor_labels_use_explicit_engine_facts_without_changing_native_activity_
 
 #[test]
 fn cleanup_evidence_semantics_are_required_for_every_engine_and_shared_with_frontend_facts() {
+    let roster = crate::builtin_roster();
     use CleanupEvidence::*;
     let cases = [
         (Engine::Mssql, LoggedAndVersionedTransactions),
@@ -198,20 +234,25 @@ fn cleanup_evidence_semantics_are_required_for_every_engine_and_shared_with_fron
         (Engine::Sqlite, FileLock),
         (Engine::Clickhouse, Unavailable),
     ];
-    assert_eq!(cases.map(|case| case.0), Engine::ALL, "new engines must declare their native cleanup evidence");
+    assert_eq!(
+        cases.map(|case| case.0).to_vec(),
+        roster.engines().map(crate::ResolvedEngine::id).collect::<Vec<_>>(),
+        "new engines must declare their native cleanup evidence"
+    );
     for (engine, expected) in cases {
-        assert_eq!(engine.spec().cleanup_evidence(), expected, "{engine:?}");
-        assert_eq!(engine.facts().cleanup_evidence, expected, "{engine:?}");
+        assert_eq!(crate::test_support::engine(&roster, &engine).spec().cleanup_evidence(), expected, "{engine:?}");
+        assert_eq!(crate::test_support::engine(&roster, &engine).facts().cleanup_evidence, expected, "{engine:?}");
     }
     assert_ne!(
-        Engine::Postgres.spec().cleanup_evidence(),
-        Engine::Yugabyte.spec().cleanup_evidence(),
+        crate::test_support::engine(&roster, &Engine::Postgres).spec().cleanup_evidence(),
+        crate::test_support::engine(&roster, &Engine::Yugabyte).spec().cleanup_evidence(),
         "shared SQL grammar does not imply shared storage horizons"
     );
 }
 
 #[test]
 fn constraint_semantics_are_explicit_for_every_engine() {
+    let roster = crate::builtin_roster();
     use ConstraintValidation::*;
     let cases = [
         (Engine::Mssql, OptimizerTrust),
@@ -221,25 +262,31 @@ fn constraint_semantics_are_explicit_for_every_engine() {
         (Engine::Sqlite, Unsupported),
         (Engine::Clickhouse, Unsupported),
     ];
-    assert_eq!(cases.map(|c| c.0), Engine::ALL, "Declare native semantics for each new engine");
+    assert_eq!(
+        cases.map(|c| c.0).to_vec(),
+        roster.engines().map(crate::ResolvedEngine::id).collect::<Vec<_>>(),
+        "Declare native semantics for each new engine"
+    );
     for (engine, constraints) in cases {
-        let spec = engine.spec();
+        let spec = crate::test_support::engine(&roster, &engine).spec();
         assert_eq!(spec.constraint_validation(), constraints, "{engine:?}");
-        let facts = engine.facts();
+        let facts = crate::test_support::engine(&roster, &engine).facts();
         assert_eq!(facts.constraint_validation, constraints);
     }
 }
 
 #[test]
 fn partition_tail_semantics_are_explicit_for_every_engine_and_shared_with_frontend_facts() {
-    for engine in Engine::ALL {
+    let roster = crate::builtin_roster();
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
         let expected = match engine {
             Engine::Mssql => PartitionTail::Unbounded,
             Engine::Postgres | Engine::Mysql | Engine::Yugabyte => PartitionTail::FromCatalog,
             Engine::Sqlite | Engine::Clickhouse => PartitionTail::Unsupported,
         };
-        assert_eq!(engine.spec().partition_tail(), expected);
-        assert_eq!(engine.facts().partition_tail, expected);
+        assert_eq!(fixture_owner.spec().partition_tail(), expected);
+        assert_eq!(fixture_owner.facts().partition_tail, expected);
     }
 }
 use crate::i18n::{Arg, t};
@@ -269,9 +316,10 @@ fn say(text: &str, args: &[(&str, Arg)]) -> String {
 use crate::model::Capability;
 
 /// Every word an engine says, one line each.
-fn words(engine: Engine) -> Vec<String> {
-    let spec = engine.spec();
-    let facts = engine.facts();
+fn words(owner: crate::ResolvedEngine) -> Vec<String> {
+    let engine = owner.id();
+    let spec = owner.spec();
+    let facts = owner.facts();
     let label = spec.label();
     let mut out = Vec::new();
     let mut line = |what: &str, text: String| out.push(format!("{engine:?}.{what}: {text}"));
@@ -294,7 +342,7 @@ fn words(engine: Engine) -> Vec<String> {
         }
     }
     for ability in crate::model::Ability::ALL {
-        let e = engine.refused(ability);
+        let e = super::refusal_error(spec, ability);
         line(&format!("refused.{}", wire_name(&ability)), e.message);
         if let Some(hint) = e.hint {
             line(&format!("refused.{}.hint", wire_name(&ability)), hint);
@@ -365,7 +413,8 @@ fn words(engine: Engine) -> Vec<String> {
 
 #[test]
 fn every_engine_says_its_facts_and_advice_in_english() {
-    let mut all: Vec<String> = Engine::ALL.into_iter().flat_map(words).collect();
+    let roster = crate::builtin_roster();
+    let mut all: Vec<String> = roster.engines().flat_map(words).collect();
     all.push(format!("Yugabyte.session_target: {}", crate::engines::ysql_session_target("42").unwrap_err().message));
     let actual = all.join("\n");
     assert_eq!(actual, EXPECTED);
@@ -375,6 +424,7 @@ fn every_engine_says_its_facts_and_advice_in_english() {
 // its reads count and what a write's rows mean, each said by a message English has, with the id messages select on.
 #[test]
 fn every_engine_declares_its_vocabulary_as_messages_and_ids() {
+    let roster = crate::builtin_roster();
     use PlanningStep::{Compiling, Planning};
     use ReadUnit::{Pages, RowsExamined};
     use WriteLog::{TransactionLog, Wal};
@@ -387,21 +437,28 @@ fn every_engine_declares_its_vocabulary_as_messages_and_ids() {
         (Engine::Sqlite, Planning, TransactionLog, Pages, Some(Returned)),
         (Engine::Clickhouse, Planning, WriteLog::Unavailable, ReadUnit::RowsRead, None),
     ];
-    assert_eq!(cases.map(|c| c.0), Engine::ALL, "Declare the vocabulary of each new engine explicitly");
+    assert_eq!(
+        cases.map(|c| c.0).to_vec(),
+        roster.engines().map(crate::ResolvedEngine::id).collect::<Vec<_>>(),
+        "Declare the vocabulary of each new engine explicitly"
+    );
     let english = crate::i18n::english();
     for (engine, planning, log, reads, rows) in cases {
-        let m = engine.spec().statement_metrics();
+        let m = crate::test_support::engine(&roster, &engine).spec().statement_metrics();
         assert_eq!((m.planning, m.log, m.reads, m.write_rows), (planning, log, reads, rows), "{engine:?}");
         assert_eq!(m.write_rows_label.as_deref(), rows.map(|r| t(r.per_run_key(), &[])).as_deref());
         // Every word the app reads from its facts is a message English has.
-        let facts = engine.facts();
+        let facts = crate::test_support::engine(&roster, &engine).facts();
         let notes = [&m.missing_costs_note, &m.errors_note, &m.runtime_histogram_note, &m.runtime_cache_note];
         let keys = [&m.planning_label, &m.reads_label, &m.log_name, &m.log_label, &m.runtime_note]
             .into_iter()
             .map(|k| k.to_string())
             .chain(notes.into_iter().flatten().map(|k| k.to_string()))
             .chain(facts.products.iter().map(|p| p.plan_format.clone()))
-            .chain([facts.connect.accepts.clone(), engine.spec().estimated_plans_label().to_string()])
+            .chain([
+                facts.connect.accepts.clone(),
+                crate::test_support::engine(&roster, &engine).spec().estimated_plans_label().to_string(),
+            ])
             .chain(facts.limitations.iter().cloned())
             .chain(facts.refusals.values().flat_map(|r| [Some(r.message.clone()), r.hint.clone()]).flatten());
         for key in keys {
@@ -846,21 +903,24 @@ Yugabyte.session_target: Select a node-qualified YSQL session from Live"#;
 
 #[test]
 fn setting_defaults_are_explicit_engine_facts() {
-    for engine in Engine::ALL {
+    let roster = crate::builtin_roster();
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
         for (name, default) in [
             ("cost threshold for parallelism", "5"),
             ("max degree of parallelism", "0"),
             ("optimize for ad hoc workloads", "0"),
             ("max server memory (MB)", "2147483647"),
         ] {
-            assert_eq!(engine.spec().default_setting_value(name), (engine == Engine::Mssql).then_some(default));
+            assert_eq!(fixture_owner.spec().default_setting_value(name), (engine == Engine::Mssql).then_some(default));
         }
-        assert_eq!(engine.spec().default_setting_value("unrecognized setting"), None);
+        assert_eq!(fixture_owner.spec().default_setting_value("unrecognized setting"), None);
     }
 }
 
 #[test]
 fn evidence_presentation_has_explicit_native_semantics_for_every_engine() {
+    let roster = crate::builtin_roster();
     use super::presentation::StatisticsFreshness::*;
     let cases = [
         (Engine::Mssql, PerObject, true, true, true),
@@ -870,9 +930,9 @@ fn evidence_presentation_has_explicit_native_semantics_for_every_engine() {
         (Engine::Sqlite, Unavailable, false, false, false),
         (Engine::Clickhouse, Unavailable, true, false, false),
     ];
-    assert_eq!(cases.map(|c| c.0), Engine::ALL);
+    assert_eq!(cases.map(|c| c.0).to_vec(), roster.engines().map(crate::ResolvedEngine::id).collect::<Vec<_>>());
     for (engine, statistics, windowed, deadlocks, retained) in cases {
-        let facts = engine.facts().evidence_presentation;
+        let facts = crate::test_support::engine(&roster, &engine).facts().evidence_presentation;
         assert_eq!(facts.statistics_freshness, statistics);
         assert_eq!(facts.statistics_absence_known, engine == Engine::Postgres);
         assert_eq!(
@@ -894,15 +954,18 @@ fn evidence_presentation_has_explicit_native_semantics_for_every_engine() {
 
 #[test]
 fn integrity_history_provenance_is_native_and_other_engines_have_no_sql_server_fallback() {
-    for engine in Engine::ALL {
+    let roster = crate::builtin_roster();
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
         let expected = (engine == Engine::Mssql).then_some(key!("core.engines.mssql.integrity_history"));
-        assert_eq!(engine.spec().integrity_history_note(), expected, "{engine:?}");
-        assert_eq!(engine.facts().integrity_history_note.as_deref(), expected, "{engine:?}");
+        assert_eq!(fixture_owner.spec().integrity_history_note(), expected, "{engine:?}");
+        assert_eq!(fixture_owner.facts().integrity_history_note.as_deref(), expected, "{engine:?}");
     }
 }
 
 #[test]
 fn every_engine_declares_the_same_source_free_default_port_for_native_clients_and_generated_consumers() {
+    let roster = crate::builtin_roster();
     let expected = [
         (Engine::Mssql, Some(1433)),
         (Engine::Postgres, Some(5432)),
@@ -911,11 +974,12 @@ fn every_engine_declares_the_same_source_free_default_port_for_native_clients_an
         (Engine::Sqlite, None),
         (Engine::Clickhouse, Some(8443)),
     ];
-    assert_eq!(expected.len(), Engine::ALL.len());
-    for engine in Engine::ALL {
+    assert_eq!(expected.len(), roster.engines().len());
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
         let port = expected.iter().find_map(|(candidate, port)| (*candidate == engine).then_some(*port)).unwrap();
-        assert_eq!(engine.spec().default_port(), port, "{engine:?}");
-        assert_eq!(engine.facts().default_port, port, "{engine:?}");
+        assert_eq!(fixture_owner.spec().default_port(), port, "{engine:?}");
+        assert_eq!(fixture_owner.facts().default_port, port, "{engine:?}");
         if let Some(port) = port {
             assert!(port > 0);
         }
@@ -1029,19 +1093,21 @@ fn native_buffer_and_redo_synchronization_waits_keep_their_instrument_class() {
 
 #[test]
 fn every_builtin_editor_catalog_uses_tagged_reads_and_quotes_supplemental_table_names() {
-    for engine in Engine::ALL {
+    let roster = crate::builtin_roster();
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
         let catalog = crate::native_spec(engine).editor_catalog_queries().expect("a built-in editor catalog");
         for sql in [catalog.columns, catalog.databases] {
             assert!(sql.starts_with("/* culprit */ SELECT"), "{engine:?}");
-            assert!(crate::sql::reads_only(sql, engine), "{engine:?}: {sql}");
+            assert!(crate::sql::reads_only_for_grammar(sql, fixture_owner), "{engine:?}: {sql}");
         }
         if let Some(extra) = catalog.supplemental {
             assert!(extra.list_tables.starts_with("/* culprit */ SELECT"));
-            assert!(crate::sql::reads_only(extra.list_tables, engine), "{engine:?}");
+            assert!(crate::sql::reads_only_for_grammar(extra.list_tables, fixture_owner), "{engine:?}");
             let sql = (extra.columns_for)("table'with quote");
             assert!(sql.starts_with("/* culprit */ SELECT"));
             assert!(sql.contains("'table''with quote'"));
-            assert!(crate::sql::reads_only(&sql, engine), "{engine:?}: {sql}");
+            assert!(crate::sql::reads_only_for_grammar(&sql, fixture_owner), "{engine:?}: {sql}");
         }
     }
 }

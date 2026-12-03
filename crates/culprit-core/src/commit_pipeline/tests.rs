@@ -14,7 +14,8 @@ fn set(source: &str, key: &str, unit: CounterUnit) -> NativeCounterSet {
 }
 #[test]
 fn exact_native_event_type_and_spelling_distinguish_commit_stages_across_every_engine() {
-    for engine in Engine::ALL {
+    let roster = crate::builtin_roster();
+    for engine in roster.engines().map(crate::ResolvedEngine::id) {
         for (native, kind) in [
             ("WRITELOG", CommitPipelineStage::LocalLogFlush),
             ("LOGBUFFER", CommitPipelineStage::LogBufferSpace),
@@ -84,9 +85,10 @@ fn pg18_wal_io_uses_the_explicit_wal_object_and_preserves_exact_native_units_nat
 }
 #[test]
 fn shared_redo_bytes_and_buffer_wait_counts_are_distinct_and_other_provider_names_grant_no_meaning() {
+    let roster = crate::builtin_roster();
     let bytes = set("global-status", "Innodb_os_log_written", CounterUnit::Bytes);
     let waits = set("global-status", "Innodb_log_waits", CounterUnit::Count);
-    for engine in Engine::ALL {
+    for engine in roster.engines().map(crate::ResolvedEngine::id) {
         assert_eq!(
             crate::native_spec(engine).commit_counter_kind("global-status", &bytes, &bytes.counters[0]),
             (engine == Engine::Mysql).then_some(CommitPipelineCounterKind::WrittenBytes)

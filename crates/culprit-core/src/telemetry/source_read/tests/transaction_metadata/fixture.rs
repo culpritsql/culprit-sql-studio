@@ -24,7 +24,14 @@ pub(super) fn exported(
     row: TelemetryRecord,
     sequence: u64,
 ) -> (ExportedRecord, DiagnosticEvidenceRef) {
-    let row = ExportedRecord::new(source, &capture(sequence), row).unwrap();
+    let roster = crate::builtin_roster();
+    let row = ExportedRecord::new_in(
+        source,
+        &capture(sequence),
+        row,
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(source, &digest(sequence.to_string().as_bytes()), &row, 0).unwrap();
     (row, reference)

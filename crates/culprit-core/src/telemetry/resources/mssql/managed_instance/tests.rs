@@ -174,6 +174,7 @@ fn historical_intervals_never_inherit_current_observer_member_role_or_process() 
 }
 #[test]
 fn only_the_original_known_mi_reader_can_bind_the_selected_history_source() {
+    let roster = crate::builtin_roster();
     for mutation in ["engine", "target", "member", "epoch", "clock", "edition", "partition", "source"] {
         let mut changed = source();
         match mutation {
@@ -212,7 +213,13 @@ fn only_the_original_known_mi_reader_can_bind_the_selected_history_source() {
         assert!(!changed.partition_is_consistent(), "{mutation}");
         let capture = CaptureIdentity { observation_id: "mi-original".into(), revision: None };
         assert!(
-            ExportedRecord::new(&changed, &capture, TelemetryRecord::ResourceSample(measurement())).is_err(),
+            ExportedRecord::new_in(
+                &changed,
+                &capture,
+                TelemetryRecord::ResourceSample(measurement()),
+                crate::test_support::engine(&roster, &changed.target.engine())
+            )
+            .is_err(),
             "{mutation}"
         );
     }
@@ -238,6 +245,7 @@ fn prefix_lookahead_and_delayed_empty_history_remain_explicitly_partial() {
 }
 #[test]
 fn original_receipts_preserve_full_native_rows_and_withdraw_mutated_interval_facts() {
+    let roster = crate::builtin_roster();
     let source = source();
     let capture = CaptureIdentity {
         observation_id: "mi-original".into(),
@@ -247,7 +255,13 @@ fn original_receipts_preserve_full_native_rows_and_withdraw_mutated_interval_fac
             sequence: "1".into(),
         }),
     };
-    let original = ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(measurement())).unwrap();
+    let original = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::ResourceSample(measurement()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"original-mi-manifest"), &original, 0).unwrap();
     reference.validate_canonical_record(&source, &original.record).unwrap();
@@ -266,12 +280,19 @@ fn original_receipts_preserve_full_native_rows_and_withdraw_mutated_interval_fac
         nominal_period_ms: Some(15_000),
     });
     assert!(
-        ExportedRecord::new(&unrelated, &capture, original.record).is_err(),
+        ExportedRecord::new_in(
+            &unrelated,
+            &capture,
+            original.record,
+            crate::test_support::engine(&roster, &unrelated.target.engine())
+        )
+        .is_err(),
         "the ordinary resource header cannot adopt MI interval facts"
     );
 }
 
 fn captured_read() -> CapturedManagedInstanceResourceRead {
+    let roster = crate::builtin_roster();
     let source = source();
     let capture = CaptureIdentity {
         observation_id: "mi-saved-original".into(),
@@ -281,7 +302,13 @@ fn captured_read() -> CapturedManagedInstanceResourceRead {
             sequence: "1".into(),
         }),
     };
-    let row = ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(measurement())).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::ResourceSample(measurement()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     CapturedManagedInstanceResourceRead::captured(
         source.clone(),
         DiagnosticCaptureRef {

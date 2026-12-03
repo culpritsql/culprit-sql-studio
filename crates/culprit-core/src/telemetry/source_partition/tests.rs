@@ -123,6 +123,7 @@ fn target_history_has_one_database_namespace_independent_of_native_replica_cohor
 
 #[test]
 fn unknown_local_authority_keeps_partial_points_capture_local_and_denies_stable_definition_or_history_identity() {
+    let roster = crate::builtin_roster();
     for partition in [
         SourcePartition::InstanceLocal { member: None, epoch: None },
         SourcePartition::InstanceLocal { member: Some(member("member-a")), epoch: None },
@@ -135,8 +136,20 @@ fn unknown_local_authority_keeps_partial_points_capture_local_and_denies_stable_
             native.partition.same_member(&native.partition),
             matches!(&native.partition, SourcePartition::InstanceLocal { member: Some(_), .. })
         );
-        let first = ExportedRecord::new(&native, &capture("1"), TelemetryRecord::from(row())).unwrap();
-        let later = ExportedRecord::new(&native, &capture("2"), TelemetryRecord::from(row())).unwrap();
+        let first = ExportedRecord::new_in(
+            &native,
+            &capture("1"),
+            TelemetryRecord::from(row()),
+            crate::test_support::engine(&roster, &native.target.engine()),
+        )
+        .unwrap();
+        let later = ExportedRecord::new_in(
+            &native,
+            &capture("2"),
+            TelemetryRecord::from(row()),
+            crate::test_support::engine(&roster, &native.target.engine()),
+        )
+        .unwrap();
         assert_ne!(first.record_id, later.record_id, "collector revisions isolate otherwise unidentified raw points");
         let query = NativeQueryIdentity { query_id: "7".into(), qualifiers: Default::default() };
         assert!(query.definition_id(&native).is_err());
@@ -149,7 +162,15 @@ fn unknown_local_authority_keeps_partial_points_capture_local_and_denies_stable_
         frame.coverage.state = SourceState::Collected;
         frame.coverage.complete_scope = true;
         assert!(!forged.partition_is_consistent());
-        assert!(ExportedRecord::new(&forged, &capture("1"), TelemetryRecord::from(row())).is_err());
+        assert!(
+            ExportedRecord::new_in(
+                &forged,
+                &capture("1"),
+                TelemetryRecord::from(row()),
+                crate::test_support::engine(&roster, &forged.target.engine())
+            )
+            .is_err()
+        );
     }
 }
 

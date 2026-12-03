@@ -244,6 +244,7 @@ fn empty_evaluation_keeps_approved_labels_and_unknown_names_after_serialization(
 }
 #[test]
 fn local_output_is_not_a_native_recipe_and_unknown_target_never_becomes_current_authority() {
+    let roster = crate::builtin_roster();
     assert!(TelemetryCollection::DerivedDiagnosis.is_local_output());
     assert!(TelemetryCollection::Diagnostics.is_local_output());
     assert!(!TelemetryCollection::Activity.is_local_output());
@@ -260,10 +261,11 @@ fn local_output_is_not_a_native_recipe_and_unknown_target_never_becomes_current_
     let mut source = source;
     source.observation = SourceObservation::DerivedDiagnosis(Box::new(header));
     assert!(
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &source,
             &capture("derived").capture,
-            TelemetryRecord::DerivedIncident(Box::new(row.clone()))
+            TelemetryRecord::DerivedIncident(Box::new(row.clone())),
+            crate::test_support::engine(&roster, &source.target.engine())
         )
         .is_ok()
     );
@@ -290,10 +292,14 @@ fn local_output_is_not_a_native_recipe_and_unknown_target_never_becomes_current_
         (wrong_scope, "telemetry.export.derived_incident_target_scope_matches"),
         (row, "telemetry.export.derived_incident_database_matches"),
     ] {
-        let error =
-            ExportedRecord::new(&source, &capture("derived").capture, TelemetryRecord::DerivedIncident(Box::new(row)))
-                .err()
-                .unwrap();
+        let error = ExportedRecord::new_in(
+            &source,
+            &capture("derived").capture,
+            TelemetryRecord::DerivedIncident(Box::new(row)),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .err()
+        .unwrap();
         let rule = error.diagnostic().unwrap().locator().unwrap();
         assert_eq!(rule, expected);
         assert!(names.insert(rule.to_owned()), "{rule}");
@@ -424,6 +430,7 @@ fn missing_context_selection_changes_analysis_identity_without_turning_a_retry_i
 
 #[test]
 fn established_actor_roles_require_their_typed_native_identity_and_never_promote_observed_sql() {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
     let owner = ActivityWaitOwner::Session { id: "43".into(), generation: Some("native-owner-generation".into()) };
     let culprit = DerivedIncidentQuery {
         causal_role: Some(DerivedCausalRole::new(DerivedCausalRoleKind::NativeBlockingOwner)),
@@ -441,7 +448,10 @@ fn established_actor_roles_require_their_typed_native_identity_and_never_promote
     assert_eq!(encoded["culprit_queries"][0]["causal_role"]["kind"], "native-blocking-owner");
     let decoded: DerivedIncident = serde_json::from_value(encoded).unwrap();
     assert_eq!(decoded, row);
-    row.culprit_queries[0].sql = DefinitionPayload::sql("SELECT 'observed-current-only'", Engine::Mssql);
+    row.culprit_queries[0].sql = crate::telemetry::DefinitionPayload::sql_with_grammar(
+        "SELECT 'observed-current-only'",
+        crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+    );
     assert!(!row.is_valid(), "a native blocking actor does not prove the statement that acquired the lock");
     row.culprit_queries = vec![culprit.clone()];
     row.affected_queries = vec![culprit];
@@ -606,6 +616,7 @@ fn zero_job_events_keep_the_single_original_assessment_and_cannot_impersonate_a_
 
 #[test]
 fn shared_worker_query_retains_member_and_native_database_label_without_target_or_sql_causal_authority() {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
     let actor = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "native-login".into() },
         request: Some(NativeActivityIdentity { id: "0".into(), generation: "native-request".into() }),
@@ -634,7 +645,10 @@ fn shared_worker_query_retains_member_and_native_database_label_without_target_o
     let copy: DerivedIncidentQuery = serde_json::from_slice(&serde_json::to_vec(&query).unwrap()).unwrap();
     assert_eq!(copy, query);
     assert!(copy.identity.as_ref().unwrap().shared_scope_label().unwrap().contains("foreign <db>"));
-    query.sql = DefinitionPayload::sql("SELECT 1", Engine::Mssql);
+    query.sql = crate::telemetry::DefinitionPayload::sql_with_grammar(
+        "SELECT 1",
+        crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+    );
     assert!(!query.is_valid(), "resource assignment never proves acquiring SQL");
     query.sql = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
     let Some(DerivedQueryIdentity::SharedActivity { member_id, .. }) = &mut query.identity else { panic!() };

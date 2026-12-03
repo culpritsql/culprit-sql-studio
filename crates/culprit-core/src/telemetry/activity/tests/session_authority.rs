@@ -132,12 +132,16 @@ fn recorded_negative_context_withdraws_authority_without_invalidating_or_rewriti
 
 #[test]
 fn a_canonical_idle_transaction_keeps_topology_but_cannot_supply_blocker_context_or_an_idle_incident() {
+    let roster = crate::builtin_roster();
     for (state, login) in
         [("Sleeping", LOGIN), ("Dormant", LOGIN), ("Preconnect", LOGIN), ("Sleeping", "1900-01-01T00:00:00.0000000")]
     {
         let mut head = idle("42");
         native_session_context(&mut head, state, login);
-        head.statement = DefinitionPayload::sql("UPDATE sample SET amount = 4", crate::Engine::Mssql);
+        head.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+            "UPDATE sample SET amount = 4",
+            crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+        );
         let mut waiter = request("43");
         blocked(
             &mut waiter,
@@ -161,7 +165,15 @@ fn a_canonical_idle_transaction_keeps_topology_but_cannot_supply_blocker_context
         let established = head.has_session_generation_authority();
         assert_eq!(selected.blocking[0].owner_observed, established);
         assert_eq!(selected.conditions.contains_key(&head.key), established);
-        let report = blocking::analyze_activity(&frame).unwrap().unwrap();
+        let report = {
+            let frame = &frame;
+            crate::blocking::analyze_activity_in(
+                frame,
+                crate::test_support::engine(&roster, &frame.source().target.engine()),
+            )
+        }
+        .unwrap()
+        .unwrap();
         let chain = &report.chains[0];
         assert_eq!(chain.head, "42");
         assert_eq!(

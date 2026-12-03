@@ -393,7 +393,8 @@ impl ObservationBody {
 
     #[cfg(test)]
     pub(crate) fn redact(&mut self, engine: crate::Engine) {
-        self.redact_sample(engine, engine.grammar());
+        let roster = crate::builtin_roster();
+        self.redact_sample(engine, crate::test_support::engine(&roster, &engine).grammar());
     }
 
     pub(crate) fn redact_sample(&mut self, engine: crate::Engine, grammar: &crate::dialect::GrammarProfile) {

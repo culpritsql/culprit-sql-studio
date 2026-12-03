@@ -70,10 +70,19 @@ fn either_documented_permission_preserves_false_null_and_unknown_separately() {
 }
 #[test]
 fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_native_clock() {
+    let roster = crate::Roster::new([crate::Engine::Mssql, crate::Engine::Postgres]).unwrap();
     let original = point();
     let valid = source(&original);
     let capture = CaptureIdentity { observation_id: "change-feed-original".into(), revision: None };
-    assert!(ExportedRecord::new(&valid, &capture, row(original.clone())).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &valid,
+            &capture,
+            row(original.clone()),
+            crate::test_support::engine(&roster, &valid.target.engine())
+        )
+        .is_ok()
+    );
     for mutation in ["cdc", "vendor", "member", "bounds", "reset", "point-clock", "position"] {
         let mut s = valid.clone();
         let mut p = original.clone();
@@ -110,6 +119,9 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
             "point-clock" => p.observed_at = "2020-01-01T12:00:02Z".into(),
             _ => p.position = 2,
         }
+        if mutation == "vendor" {
+            assert!(!p.is_valid());
+        }
         let bad = TelemetryRecord::Operational(crate::Observation::sample(
             p.source(),
             format!("change-feed:{}:{}", p.source(), p.position),
@@ -117,7 +129,12 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
                 Box::new(p),
             ))),
         ));
-        assert!(ExportedRecord::new(&s, &capture, bad).is_err(), "{mutation}");
+        let owner_id = if mutation == "vendor" { crate::Engine::Postgres } else { crate::Engine::Mssql };
+        let error = ExportedRecord::new_in(&s, &capture, bad, crate::test_support::engine(&roster, &owner_id))
+            .expect_err(mutation);
+        if mutation == "vendor" {
+            assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+        }
     }
 }
 #[test]

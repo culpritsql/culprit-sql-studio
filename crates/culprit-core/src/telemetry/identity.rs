@@ -482,11 +482,12 @@ mod tests {
     }
 
     fn export_runtime(first: Option<&str>, last: Option<&str>) -> crate::Result<ExportedRecord> {
+        let roster = crate::builtin_roster();
         let source = source();
         let TelemetryRecord::QueryWaits(wait) = wait(&source) else { panic!("native identity fixture") };
         let mut key = wait.key;
         key.native.qualifiers.insert("native-local-generation".into(), "2020-01-01T05:00:00.1234567".into());
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &source,
             &CaptureIdentity { observation_id: "runtime-capture".into(), revision: None },
             TelemetryRecord::QueryRuntime(crate::telemetry::RuntimeMeasurement {
@@ -501,6 +502,7 @@ mod tests {
                 first_execution_at: first.map(str::to_owned),
                 last_execution_at: last.map(str::to_owned),
             }),
+            crate::test_support::engine(&roster, &source.target.engine()),
         )
     }
 
@@ -557,11 +559,13 @@ mod tests {
 
     #[test]
     fn replay_and_an_endpoint_rename_preserve_ids_with_native_database_identity() {
+        let roster = crate::builtin_roster();
         let source = source();
-        let first = ExportedRecord::new(
+        let first = ExportedRecord::new_in(
             &source,
             &CaptureIdentity { observation_id: "first-capture".into(), revision: None },
             wait(&source),
+            crate::test_support::engine(&roster, &source.target.engine()),
         )
         .unwrap();
         let mut renamed = source.clone();
@@ -572,10 +576,11 @@ mod tests {
         if let super::super::SourceObservation::QueryHistory(history) = &mut renamed.observation {
             history.interval.from = "2020-01-01T08:00:00+02:00".into();
         }
-        let replay = ExportedRecord::new(
+        let replay = ExportedRecord::new_in(
             &renamed,
             &CaptureIdentity { observation_id: "another-capture".into(), revision: None },
             wait(&renamed),
+            crate::test_support::engine(&roster, &renamed.target.engine()),
         )
         .unwrap();
         assert_eq!(first.record_id, replay.record_id);
@@ -600,16 +605,22 @@ mod tests {
     }
     #[test]
     fn unresolved_measurements_do_not_receive_a_trusted_record_id() {
+        let roster = crate::builtin_roster();
         let source = source();
         let mut record = wait(&source);
         if let TelemetryRecord::QueryWaits(row) = &mut record {
             row.key.references.plan.as_mut().unwrap().definition_id = None;
         }
         assert!(
-            ExportedRecord::new(&source, &CaptureIdentity { observation_id: "capture".into(), revision: None }, record)
-                .unwrap()
-                .record_id
-                .is_none()
+            ExportedRecord::new_in(
+                &source,
+                &CaptureIdentity { observation_id: "capture".into(), revision: None },
+                record,
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .unwrap()
+            .record_id
+            .is_none()
         );
     }
 }

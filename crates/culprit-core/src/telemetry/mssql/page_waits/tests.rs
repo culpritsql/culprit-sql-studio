@@ -447,6 +447,7 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
 
 #[test]
 fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_changing_collected_evidence() {
+    let roster = crate::builtin_roster();
     let mut original: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -464,7 +465,7 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
         host: Some("page-host-canary".into()),
     });
     crate::facts::mssql::set_page_waits(&mut original, Some(evidence.clone()));
-    let shared = crate::redact::redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("-canary"));
     assert!(!serialized.contains("native-database-guid"));
@@ -479,7 +480,10 @@ fn snapshot_sharing_strips_page_wait_clients_and_physical_metadata_without_chang
     assert_eq!(crate::facts::mssql::page_waits(&original).unwrap(), &evidence);
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
-        serde_json::to_value(crate::redact::redact_snapshot(&shared)).unwrap()
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap()
     );
 }
 

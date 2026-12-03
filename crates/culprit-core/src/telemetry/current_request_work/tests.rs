@@ -2,6 +2,7 @@ use super::*;
 pub(in crate::telemetry) mod mssql;
 
 fn mysql_point() -> MysqlCurrentRequestWorkObservation {
+    let roster = crate::Roster::new([Engine::Mysql]).unwrap();
     let session = NativeActivityIdentity { id: "42".into(), generation: "73".into() };
     let request = NativeActivityIdentity { id: "91".into(), generation: "0".into() };
     let statement_identity = crate::engines::mysql_activity_statement_identity(&session, &request).unwrap();
@@ -11,7 +12,10 @@ fn mysql_point() -> MysqlCurrentRequestWorkObservation {
         database: "sample".into(),
         scope: ActivityScopeBasis::RequestDatabase,
         statement_identity,
-        statement: DefinitionPayload::sql("SELECT value FROM sample.items", Engine::Mysql),
+        statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
+            "SELECT value FROM sample.items",
+            crate::test_support::engine(&roster, &Engine::Mysql).grammar(),
+        ),
         work: Box::new(MysqlCurrentRequestWork {
             thread_id: "73".into(),
             statement_event_id: "91".into(),
@@ -106,6 +110,7 @@ pub(in crate::telemetry) fn focus(
     input: &CurrentRequestWorkSnapshot,
     partition: SourcePartition,
 ) -> ActivityRequestFocus {
+    let roster = crate::builtin_roster();
     let (actor, scope, statement_identity, statement) = match &input.observations[0].body {
         crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
             crate::facts::MysqlFact::CurrentRequestWork(p),
@@ -150,7 +155,13 @@ pub(in crate::telemetry) fn focus(
             sequence: "1".into(),
         }),
     };
-    let exported = ExportedRecord::new(&original_source, &capture, original.clone().into()).unwrap();
+    let exported = ExportedRecord::new_in(
+        &original_source,
+        &capture,
+        original.clone().into(),
+        crate::test_support::engine(&roster, &original_source.target.engine()),
+    )
+    .unwrap();
     let parent =
         DiagnosticEvidenceRef::from_export(&original_source, &digest(b"original manifest"), &exported, 0).unwrap();
     ActivityRequestFocus {
@@ -267,6 +278,7 @@ fn readback_gaps_preserve_the_native_membership_and_foreign_or_session_context_i
 
 #[test]
 fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
+    let roster = crate::builtin_roster();
     let mut input = snapshot();
     let private = "SELECT 'private-literal' FROM sample.items";
     edit_mysql_row(&mut input, |point| {
@@ -277,10 +289,11 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
         };
     });
     let point = mysql_row(&input).clone();
-    let exported = ExportedRecord::new(
+    let exported = ExportedRecord::new_in(
         &source(&input),
         &CaptureIdentity { observation_id: "current-work".into(), revision: None },
         TelemetryRecord::Operational(point.clone().into_observation(input.source.clone()).unwrap()),
+        crate::test_support::engine(&roster, &source(&input).target.engine()),
     )
     .unwrap();
     let encoded = serde_json::to_string(&exported).unwrap();
@@ -316,6 +329,7 @@ pub(in crate::telemetry) fn focused_snapshot_request_fixture() -> (CollectionDes
 
 #[test]
 fn current_work_export_reports_source_admission_fact_kind_and_owner_separately() {
+    let roster = crate::builtin_roster();
     use crate::{
         Observation, ObservationBody,
         facts::{EngineFact, PostgresFact},
@@ -323,7 +337,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     let mut input = snapshot();
     let source = source(&input);
     let valid = TelemetryRecord::Operational(input.observations[0].clone());
-    assert!(valid.for_export(&source, source.target.engine().spec()).is_ok());
+    assert!(valid.for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec()).is_ok());
 
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
@@ -372,7 +386,10 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
         (wrong_kind, "telemetry.export.current_request_work_fact_kind"),
         (other_owner, "telemetry.export.current_request_work_matches_source"),
     ] {
-        let error = TelemetryRecord::Operational(row).for_export(&source, source.target.engine().spec()).err().unwrap();
+        let error = TelemetryRecord::Operational(row)
+            .for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .err()
+            .unwrap();
         let rule = error.diagnostic().unwrap().locator().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");

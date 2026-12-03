@@ -213,6 +213,7 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
 
 #[test]
 fn source_binding_requires_this_question_dataset_clock_and_native_member_without_snapshot_fallback() {
+    let roster = crate::builtin_roster();
     let point = point();
     let source = CollectionDescription {
         target: point.context.target.clone(),
@@ -240,11 +241,27 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
         )),
     ));
     let capture = CaptureIdentity { observation_id: "controlled-worker-point".into(), revision: None };
-    assert!(ExportedRecord::new(&source, &capture, record.clone()).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            record.clone(),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_ok()
+    );
     let mut wrong = source.clone();
     let SourceObservation::Snapshot { snapshot, .. } = &mut wrong.observation else { panic!() };
     snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::QueryCompilation);
-    assert!(ExportedRecord::new(&wrong, &capture, record.clone()).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &wrong,
+            &capture,
+            record.clone(),
+            crate::test_support::engine(&roster, &wrong.target.engine())
+        )
+        .is_err()
+    );
     let mut wrong = source.clone();
     let SourceObservation::Snapshot {
         header: Some(SnapshotCaptureHeader::SourceRead(SourceReadHeader { execution, .. })),
@@ -254,7 +271,15 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
         panic!()
     };
     execution.observed_until = "2020-01-01T12:00:02Z".into();
-    assert!(ExportedRecord::new(&wrong, &capture, record.clone()).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &wrong,
+            &capture,
+            record.clone(),
+            crate::test_support::engine(&roster, &wrong.target.engine())
+        )
+        .is_err()
+    );
     let mut wrong = source;
     let snapshot = wrong.observation.snapshot().unwrap().clone();
     wrong.observation = SourceObservation::plain_snapshot(snapshot);

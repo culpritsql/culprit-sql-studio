@@ -40,6 +40,7 @@ fn attempted_failed_and_aborted_established_connections_are_distinct_server_popu
 
 #[test]
 fn source_schema_and_engine_ownership_do_not_fall_back_from_lookalike_names() {
+    let roster = crate::builtin_roster();
     let native = row("Connections", 0, CounterNature::Cumulative);
     assert!(crate::native_spec(Engine::Mysql).connection_outcome_profile("session-status", &native).is_none());
     assert!(
@@ -47,7 +48,7 @@ fn source_schema_and_engine_ownership_do_not_fall_back_from_lookalike_names() {
             .connection_outcome_profile("global-status", &row("Questions", 0, CounterNature::Cumulative))
             .is_none()
     );
-    for engine in Engine::ALL {
+    for engine in roster.engines().map(crate::ResolvedEngine::id) {
         assert_eq!(
             crate::native_spec(engine).connection_outcome_profile("global-status", &native).is_some(),
             engine == Engine::Mysql,

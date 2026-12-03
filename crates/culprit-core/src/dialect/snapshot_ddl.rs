@@ -276,3 +276,7 @@ fn table_ddl_refs(
 
     TableDdl::from_items(&table.schema, &table.name, has_original, items)
 }
+
+#[cfg(all(test, feature = "telemetry"))]
+#[path = "tests/catalog_ddls.rs"]
+mod catalog_tests;

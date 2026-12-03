@@ -29,6 +29,7 @@ fn captured(
     focus: ActivityRequestFocus,
     observed: bool,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, crate::Observation)>) {
+    let roster = crate::builtin_roster();
     let at = "2020-01-01T00:02:00Z";
     let mut rows = Vec::new();
     if observed {
@@ -98,8 +99,13 @@ fn captured(
         .into_iter()
         .enumerate()
         .map(|(ordinal, row)| {
-            let exported =
-                ExportedRecord::new(&source, &input.capture, TelemetryRecord::Operational(row.clone())).unwrap();
+            let exported = ExportedRecord::new_in(
+                &source,
+                &input.capture,
+                TelemetryRecord::Operational(row.clone()),
+                crate::test_support::engine(&roster, &source.target.engine()),
+            )
+            .unwrap();
             (
                 DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, ordinal as u32).unwrap(),
                 row,

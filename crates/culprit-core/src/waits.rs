@@ -746,8 +746,10 @@ mod tests {
     // Each category's label and meaning on every engine, word for word: they come from locales/en.json.
     #[test]
     fn categories_say_what_they_hold_in_english() {
+        let roster = crate::builtin_roster();
         let mut out = Vec::new();
-        for engine in Engine::ALL {
+        for fixture_owner in roster.engines() {
+            let engine = fixture_owner.id();
             for key in [
                 "rpc",
                 "storage",
@@ -764,11 +766,11 @@ mod tests {
                 "compilation",
                 "other",
             ] {
-                let (label, meaning) = category_info(key, engine);
+                let (label, meaning) = crate::waits::category_info_in(key, fixture_owner.spec());
                 out.push(format!("{engine:?} {key}: {label} | {meaning}"));
                 // Its gist is the meaning's first sentence, word for word as a tile has always said it.
                 let first = meaning.find(". ").map_or(meaning.as_str(), |end| &meaning[..=end]);
-                assert_eq!(category_gist(key, engine), first, "{engine:?} {key}");
+                assert_eq!(crate::waits::category_gist_in(key, fixture_owner.spec()), first, "{engine:?} {key}");
             }
         }
         let got = out.join("\n");
@@ -863,6 +865,7 @@ Clickhouse other: Everything else | ClickHouse reports query duration and work c
 
     #[test]
     fn engine_categories_share_keys() {
+        let roster = crate::Roster::new([Engine::Postgres]).unwrap();
         assert_eq!(category_key("Network"), "network");
         assert_eq!(category_key("Tran Log IO"), "log");
         assert_eq!(category_key("Log Rate Governor"), "log-governance");
@@ -870,6 +873,9 @@ Clickhouse other: Everything else | ClickHouse reports query duration and work c
         assert_eq!(category_key("LWLock"), "latch");
         assert_eq!(category_key("Table IO"), "rows");
         assert_eq!(category_key("Idle"), "other");
-        assert_eq!(category_info("network", Engine::Postgres).0, "Sending results");
+        assert_eq!(
+            crate::waits::category_info_in("network", crate::test_support::engine(&roster, &Engine::Postgres).spec()).0,
+            "Sending results"
+        );
     }
 }

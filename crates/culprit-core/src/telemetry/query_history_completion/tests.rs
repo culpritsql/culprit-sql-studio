@@ -234,6 +234,7 @@ fn observed_membership_cannot_change_original_interval_waits_properties_or_nativ
 }
 #[test]
 fn native_record_ids_payload_hashes_and_original_canonical_rows_survive_only_header_completion() {
+    let roster = crate::builtin_roster();
     let before = source();
     let after = finish(&before, observed(&before)).unwrap().unwrap();
     let query = NativeQueryIdentity {
@@ -250,7 +251,10 @@ fn native_record_ids_payload_hashes_and_original_canonical_rows_survive_only_hea
         context_available: false,
         source_text_bytes: None,
         variant_family: None,
-        sql: DefinitionPayload::sql("SELECT count_value FROM dbo.native_table", Engine::Mssql),
+        sql: crate::telemetry::DefinitionPayload::sql_with_grammar(
+            "SELECT count_value FROM dbo.native_table",
+            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+        ),
     });
     let runtime = TelemetryRecord::QueryRuntime(RuntimeMeasurement {
         key: NativeMeasurementKey {
@@ -275,8 +279,20 @@ fn native_record_ids_payload_hashes_and_original_canonical_rows_survive_only_hea
     });
     let capture = CaptureIdentity { observation_id: "controlled-header-completion".into(), revision: None };
     for record in [definition, runtime.clone()] {
-        let original = ExportedRecord::new(&before, &capture, record).unwrap();
-        let replay = ExportedRecord::new(&after, &capture, original.record.clone()).unwrap();
+        let original = ExportedRecord::new_in(
+            &before,
+            &capture,
+            record,
+            crate::test_support::engine(&roster, &before.target.engine()),
+        )
+        .unwrap();
+        let replay = ExportedRecord::new_in(
+            &after,
+            &capture,
+            original.record.clone(),
+            crate::test_support::engine(&roster, &after.target.engine()),
+        )
+        .unwrap();
         assert_eq!(original, replay);
         assert_eq!(original.record_id, replay.record_id);
         assert_eq!(original.payload_sha256().unwrap(), replay.payload_sha256().unwrap());
@@ -285,9 +301,18 @@ fn native_record_ids_payload_hashes_and_original_canonical_rows_survive_only_hea
     let mut invalid = runtime;
     let TelemetryRecord::QueryRuntime(row) = &mut invalid else { panic!() };
     row.first_execution_at = Some("invalid-original-native-clock".into());
-    assert!(ExportedRecord::new(&before, &capture, invalid.clone()).is_err());
     assert!(
-        ExportedRecord::new(&after, &capture, invalid).is_err(),
+        ExportedRecord::new_in(
+            &before,
+            &capture,
+            invalid.clone(),
+            crate::test_support::engine(&roster, &before.target.engine())
+        )
+        .is_err()
+    );
+    assert!(
+        ExportedRecord::new_in(&after, &capture, invalid, crate::test_support::engine(&roster, &after.target.engine()))
+            .is_err(),
         "final metadata cannot repair an invalid original row"
     );
 }

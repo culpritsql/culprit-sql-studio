@@ -369,6 +369,7 @@ mod tests {
     use super::*;
 
     fn observation() -> PostgresLogFailureObservation {
+        let roster = crate::Roster::new([crate::Engine::Postgres]).unwrap();
         PostgresLogFailureObservation {
             position: 0,
             timestamp: "2026-11-13 12:00:01.123 UTC".into(),
@@ -385,9 +386,9 @@ mod tests {
             query_id: Some("-9007199254740993".into()),
             leader_process_id: Some("0".into()),
             backend_type: Some("client backend".into()),
-            statement: DefinitionPayload::sql(
+            statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
                 "SELECT 'private-token' FROM items WHERE id = 42",
-                crate::Engine::Postgres,
+                crate::test_support::engine(&roster, &crate::Engine::Postgres).grammar(),
             ),
             deadlock: None,
         }

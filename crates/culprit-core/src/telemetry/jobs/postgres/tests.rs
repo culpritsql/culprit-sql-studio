@@ -103,13 +103,15 @@ fn unfinished_runs_and_null_pids_never_become_native_failure_or_worker_proof() {
 }
 #[test]
 fn exact_original_view_window_and_source_are_required_at_export_even_with_no_rows() {
+    let roster = crate::builtin_roster();
     let row = row(run());
     let original = source(std::slice::from_ref(&row));
     assert!(
-        ExportedRecord::new(
+        ExportedRecord::new_in(
             &original,
             &CaptureIdentity { observation_id: "jobs-fixture".into(), revision: None },
-            TelemetryRecord::Operational(row.clone())
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &original.target.engine())
         )
         .is_ok()
     );
@@ -180,10 +182,11 @@ fn exact_original_view_window_and_source_are_required_at_export_even_with_no_row
             }
         }
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &changed,
                 &CaptureIdentity { observation_id: "jobs-fixture".into(), revision: None },
-                TelemetryRecord::Operational(row.clone())
+                TelemetryRecord::Operational(row.clone()),
+                crate::test_support::engine(&roster, &changed.target.engine())
             )
             .is_err(),
             "{defect}"
@@ -278,6 +281,7 @@ fn state() -> TimescaleJobState {
 
 #[test]
 fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact_native_measurements() {
+    let roster = crate::builtin_roster();
     let point = state();
     let row = crate::Observation::sample(
         TIMESCALE_JOBS_SOURCE,
@@ -302,7 +306,7 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
     crate::facts::postgres::set_timescale_jobs(&mut snapshot, Some((Box::new(original.clone()), true)));
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let (read, shared_complete) = crate::facts::postgres::timescale_jobs(&shared).unwrap();
     assert!(read.is_valid_read(shared_complete));
     let json = serde_json::to_string(read).unwrap();
@@ -314,7 +318,7 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
     assert!(json.contains("9007199254740993"));
     assert!(json.contains("1 mon"));
     assert!(json.contains("negative-infinity"));
-    let reshared = crate::redact::redact_snapshot(&shared);
+    let reshared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(
         serde_json::to_value(read).unwrap(),
         serde_json::to_value(crate::facts::postgres::timescale_jobs(&reshared).unwrap().0).unwrap()

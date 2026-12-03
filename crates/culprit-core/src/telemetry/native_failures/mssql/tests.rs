@@ -1,5 +1,6 @@
 use super::*;
 fn row() -> MssqlExtendedEventObservation {
+    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
     MssqlExtendedEventObservation {
         position: 0,
         kind: MssqlExtendedEventKind::Attention { native_duration: Some(u64::MAX.to_string()) },
@@ -16,7 +17,10 @@ fn row() -> MssqlExtendedEventObservation {
             user: Some("private-user".into()),
             host: Some("private-host".into()),
         }),
-        statement: DefinitionPayload::sql("SELECT 'private-literal' WHERE id=42", crate::Engine::Mssql),
+        statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
+            "SELECT 'private-literal' WHERE id=42",
+            crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+        ),
     }
 }
 #[test]

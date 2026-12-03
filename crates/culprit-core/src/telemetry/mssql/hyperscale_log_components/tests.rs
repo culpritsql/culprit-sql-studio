@@ -52,9 +52,10 @@ fn exact_signed_native_values_and_independent_offset_free_report_clock_survive_r
 }
 #[test]
 fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
+    let roster = crate::builtin_roster();
     let source = source();
     let original = TelemetryRecord::Operational(row(point()));
-    let exported = ExportedRecord::new(
+    let exported = ExportedRecord::new_in(
         &source,
         &CaptureIdentity {
             observation_id: "native-hs-components".into(),
@@ -65,6 +66,7 @@ fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
             }),
         },
         original,
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"original manifest"), &exported, 0).unwrap();
@@ -108,6 +110,7 @@ fn body_completion_native_partial_and_duplicate_component_identity_are_independe
 }
 #[test]
 fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_gap() {
+    let roster = crate::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
@@ -126,8 +129,13 @@ fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_
         manifest_sha256: digest(b"original manifest"),
         source_scope_id: description.captured_range().unwrap().scope_id,
     };
-    let exported =
-        ExportedRecord::new(&description, &identity, TelemetryRecord::Operational(observation.clone())).unwrap();
+    let exported = ExportedRecord::new_in(
+        &description,
+        &identity,
+        TelemetryRecord::Operational(observation.clone()),
+        crate::test_support::engine(&roster, &description.target.engine()),
+    )
+    .unwrap();
     let position = CapturedSnapshotPosition::from_export(&exported, 0).unwrap();
     crate::facts::mssql::set_hyperscale_log_components(
         &mut snapshot,
@@ -135,7 +143,7 @@ fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_
             CapturedOperationalRead::captured(description, reference, vec![position], vec![observation], true).unwrap(),
         )),
     );
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let text = serde_json::to_string(&shared).unwrap();
     assert!(crate::facts::mssql::hyperscale_log_components(&shared).is_none());
     assert!(!text.contains("11111111-2222-3333-4444-555555555555"));
@@ -143,6 +151,6 @@ fn snapshot_sharing_withholds_private_component_topology_and_keeps_the_explicit_
         shared.sources.iter().any(|source| source.source == HYPERSCALE_LOG_COMPONENTS_SOURCE
             && source.state == crate::SourceState::Unavailable)
     );
-    let again = crate::redact::redact_snapshot(&shared);
+    let again = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert_eq!(serde_json::to_value(shared).unwrap(), serde_json::to_value(again).unwrap());
 }

@@ -138,6 +138,7 @@ fn partial_missing_session_and_duplicate_native_values_remain_explicit_without_e
 
 #[test]
 fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_as_authority() {
+    let roster = crate::Roster::new([Engine::Postgres]).unwrap();
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.identity = Some(database());
@@ -149,8 +150,10 @@ fn sharing_withholds_native_cohort_and_owner_without_relabeling_display_values_a
         default_value: None,
         scope: "server".into(),
     });
+    assert_eq!(crate::ResolvedSnapshot::resolve(&snapshot, &roster).err(), Some(crate::EngineRefusal::InvalidSource));
+    snapshot.server.database.clone_from(&database().database);
     assert!(snapshot.postgres_configuration().unwrap().setting("autovacuum").is_some());
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let read = crate::facts::postgres::settings_read(&shared).unwrap();
     assert!(read.observations.is_empty());
     assert!(matches!(

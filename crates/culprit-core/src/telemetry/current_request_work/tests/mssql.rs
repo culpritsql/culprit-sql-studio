@@ -24,6 +24,7 @@ fn edit_mssql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut Ms
 }
 
 pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
     let mut input = snapshot();
     input.profile = CurrentRequestWorkProfile::MssqlRequest;
     input.source = crate::source_id::MSSQL_CURRENT_REQUEST_WORK.into();
@@ -41,7 +42,10 @@ pub(in crate::telemetry) fn input() -> CurrentRequestWorkSnapshot {
         database: "sample".into(),
         scope: ActivityScopeBasis::RequestDatabase,
         statement_identity: mssql_request_statement_identity("AABB", 0, -1, 7).unwrap(),
-        statement: DefinitionPayload::sql("SELECT value FROM sample.items", Engine::Mssql),
+        statement: crate::telemetry::DefinitionPayload::sql_with_grammar(
+            "SELECT value FROM sample.items",
+            crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+        ),
         work: Box::new(MssqlCurrentRequestWork {
             native_database_id: 7,
             checked_until: "2020-01-01T12:00:00.9Z".into(),
@@ -113,6 +117,7 @@ fn native_request_work_profile_accepts_only_original_request_database_locators_w
 
 #[test]
 fn selected_cache_payload_keeps_both_payload_owners_and_requires_ordered_request_cache_endpoints() {
+    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
     let mut input = input();
     edit_mssql_row(&mut input, |row| {
         row.work.request_plan =
@@ -136,9 +141,9 @@ fn selected_cache_payload_keeps_both_payload_owners_and_requires_ordered_request
                 source_text_bytes: None,
                 source_text_complete: false,
             }),
-            plan: DefinitionPayload::plan(
+            plan: crate::telemetry::DefinitionPayload::plan_in(
                 r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 1"/></Statements></Batch></BatchSequence></ShowPlanXML>"#,
-                crate::Engine::Mssql,
+                crate::test_support::engine(&roster, &crate::Engine::Mssql).plan_policy(),
             ),
         };
     });

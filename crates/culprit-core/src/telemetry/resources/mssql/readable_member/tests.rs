@@ -52,14 +52,31 @@ fn sample() -> ResourceMeasurement {
 }
 #[test]
 fn readable_history_roundtrip_preserves_separate_current_reader_and_unknown_historical_ownership() {
+    let roster = crate::builtin_roster();
     let source = source();
     assert!(source.partition_is_consistent());
     let capture = CaptureIdentity { observation_id: "controlled-readable-history".into(), revision: None };
-    let original = ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(sample())).unwrap();
+    let original = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::ResourceSample(sample()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     let encoded = serde_json::to_string(&source).unwrap();
     let decoded: CollectionDescription = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, source);
-    assert_eq!(original.record_id, ExportedRecord::new(&decoded, &capture, original.record.clone()).unwrap().record_id);
+    assert_eq!(
+        original.record_id,
+        ExportedRecord::new_in(
+            &decoded,
+            &capture,
+            original.record.clone(),
+            crate::test_support::engine(&roster, &decoded.target.engine())
+        )
+        .unwrap()
+        .record_id
+    );
     assert_eq!(source.observation.native_coverage_state().unwrap(), Some(crate::SourceState::Partial));
     let SourceObservation::SampleHistory {
         scope: Some(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlReadableResources(history))),
@@ -73,6 +90,7 @@ fn readable_history_roundtrip_preserves_separate_current_reader_and_unknown_hist
 }
 #[test]
 fn current_member_primary_role_scope_alias_and_sample_identity_cannot_repair_historical_unknowns() {
+    let roster = crate::builtin_roster();
     let source = source();
     let capture = CaptureIdentity { observation_id: "controlled-readable-history".into(), revision: None };
     for role in [
@@ -82,11 +100,27 @@ fn current_member_primary_role_scope_alias_and_sample_identity_cannot_repair_his
     ] {
         let mut row = sample();
         row.replica_role = role;
-        assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(row)).is_err());
+        assert!(
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                TelemetryRecord::ResourceSample(row),
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .is_err()
+        );
     }
     let mut row = sample();
     row.replica_id = Some("91487244-730d-4b83-8e49-d482241c7288".into());
-    assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::ResourceSample(row)).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::ResourceSample(row),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_err()
+    );
     let mut alias = source.clone();
     alias.source = crate::source_id::RESOURCES.into();
     assert!(!alias.partition_is_consistent());
@@ -130,13 +164,32 @@ fn native_window_bounds_do_not_invent_sample_continuity_or_erase_retention_and_f
 
 #[test]
 fn capture_observation_identity_never_aliases_same_clock_members_or_claims_distinct_native_executions() {
+    let roster = crate::builtin_roster();
     let source = source();
     let first = CaptureIdentity { observation_id: "first-read".into(), revision: None };
     let next = CaptureIdentity { observation_id: "next-read".into(), revision: None };
     let row = TelemetryRecord::ResourceSample(sample());
-    let a = ExportedRecord::new(&source, &first, row.clone()).unwrap();
-    let repeated = ExportedRecord::new(&source, &first, row.clone()).unwrap();
-    let b = ExportedRecord::new(&source, &next, row.clone()).unwrap();
+    let a = ExportedRecord::new_in(
+        &source,
+        &first,
+        row.clone(),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
+    let repeated = ExportedRecord::new_in(
+        &source,
+        &first,
+        row.clone(),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
+    let b = ExportedRecord::new_in(
+        &source,
+        &next,
+        row.clone(),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert_eq!(a.record_id, repeated.record_id);
     assert_ne!(a.record_id, b.record_id);
     assert_eq!(a.record.native_identity(), b.record.native_identity());
@@ -161,27 +214,31 @@ fn capture_observation_identity_never_aliases_same_clock_members_or_claims_disti
         }),
         epoch: Some("b".repeat(64)),
     };
-    let c = ExportedRecord::new(&other, &next, row).unwrap();
+    let c = ExportedRecord::new_in(&other, &next, row, crate::test_support::engine(&roster, &other.target.engine()))
+        .unwrap();
     assert_ne!(a.record_id, c.record_id);
 }
 #[test]
 fn original_primary_resource_sample_identity_remains_independent_of_capture_replay() {
+    let roster = crate::builtin_roster();
     let mut source = source();
     let history = source.observation.sample_history().unwrap().clone();
     source.source = crate::source_id::RESOURCES.into();
     source.observation = SourceObservation::retained_samples(history);
     let mut sample = sample();
     sample.replica_role = Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary));
-    let a = ExportedRecord::new(
+    let a = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "primary-first".into(), revision: None },
         TelemetryRecord::ResourceSample(sample.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
-    let b = ExportedRecord::new(
+    let b = ExportedRecord::new_in(
         &source,
         &CaptureIdentity { observation_id: "primary-repeat".into(), revision: None },
         TelemetryRecord::ResourceSample(sample),
+        crate::test_support::engine(&roster, &source.target.engine()),
     )
     .unwrap();
     assert_eq!(a.record_id, b.record_id);

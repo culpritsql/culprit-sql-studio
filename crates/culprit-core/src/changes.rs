@@ -914,9 +914,10 @@ mod telemetry_changes {
 
         #[test]
         fn statuses_follow_the_rules() {
-            let changes = compare(
+            let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+            let changes = crate::changes::compare_in(
                 "shop",
-                Engine::Mssql,
+                crate::test_support::engine(&roster, &Engine::Mssql),
                 data(
                     vec![
                         query("slower", Some(stats(100.0, 2.0)), Some(stats(120.0, 8.2))),
@@ -949,27 +950,45 @@ mod telemetry_changes {
 
         #[test]
         fn a_missing_baseline_is_never_zero() {
+            let roster = crate::Roster::new([Engine::Mssql]).unwrap();
             let only_recent = vec![query("new", None, Some(stats(50.0, 3.0)))];
-            let changes = compare("shop", Engine::Mssql, data(only_recent, 0.2), &CompareOptions::default());
+            let changes = crate::changes::compare_in(
+                "shop",
+                crate::test_support::engine(&roster, &Engine::Mssql),
+                data(only_recent, 0.2),
+                &CompareOptions::default(),
+            );
             assert_eq!(changes.queries[0].status, ChangeStatus::NotComparable);
             assert!(changes.notes[0].contains("20%"), "{:?}", changes.notes);
         }
 
         #[test]
         fn untracked_queries_are_not_comparable() {
+            let roster = crate::Roster::new([Engine::Postgres]).unwrap();
             let mut q = query("seen-late", None, Some(stats(80.0, 3.0)));
             q.untracked = Some("Culprit's earlier scans didn't track it".into());
-            let changes = compare("shop", Engine::Postgres, data(vec![q], 1.0), &CompareOptions::default());
+            let changes = crate::changes::compare_in(
+                "shop",
+                crate::test_support::engine(&roster, &Engine::Postgres),
+                data(vec![q], 1.0),
+                &CompareOptions::default(),
+            );
             assert_eq!(changes.queries[0].status, ChangeStatus::NotComparable);
             assert!(changes.queries[0].headline.contains("didn't track it"), "{}", changes.queries[0].headline);
         }
 
         #[test]
         fn short_periods_report_what_was_measured() {
+            let roster = crate::Roster::new([Engine::Postgres]).unwrap();
             let mut d = data(vec![query("q", Some(stats(100.0, 1.0)), Some(stats(100.0, 3.0)))], 1.0);
             d.baseline = Period { start: "2026-10-11T10:00:00Z".into(), end: "2026-10-11T10:00:02Z".into() };
             d.recent = Period { start: "2026-10-11T10:00:02Z".into(), end: "2026-10-11T10:00:05Z".into() };
-            let changes = compare("shop", Engine::Postgres, d, &CompareOptions::default());
+            let changes = crate::changes::compare_in(
+                "shop",
+                crate::test_support::engine(&roster, &Engine::Postgres),
+                d,
+                &CompareOptions::default(),
+            );
             assert!(changes.summary.contains("for the time covered"), "{}", changes.summary);
             assert!(!changes.summary.contains("per hour"), "{}", changes.summary);
         }
@@ -977,6 +996,8 @@ mod telemetry_changes {
         // What a comparison says about every kind of query and the whole workload, word for word: from locales/en.json.
         #[test]
         fn changes_say_what_happened_in_english() {
+            let roster = crate::builtin_roster();
+            let postgres = crate::test_support::engine(&roster, &Engine::Postgres);
             let mut out = Vec::new();
             for status in [
                 ChangeStatus::Regressed,
@@ -1051,40 +1072,64 @@ mod telemetry_changes {
                 (Engine::Mysql, TimelineSource::SlowLog),
             ] {
                 for c in &cases {
-                    out.push(format!("{engine:?} {source:?} {:?}: {}", c.status, headline(c, engine, source, 10.0)));
+                    out.push(format!(
+                        "{engine:?} {source:?} {:?}: {}",
+                        c.status,
+                        crate::changes::headline_in(
+                            c,
+                            crate::test_support::engine(&roster, &engine).spec(),
+                            source,
+                            10.0
+                        )
+                    ));
                 }
             }
             // The whole workload, with each source's coverage and each trend.
             for source in [TimelineSource::QueryStore, TimelineSource::Scans, TimelineSource::SlowLog] {
                 let mut d = data(vec![query("q", Some(stats(100.0, 1.0)), Some(stats(100.0, 3.0)))], 0.4);
                 d.source = source;
-                let c = compare("shop", Engine::Postgres, d, &CompareOptions::default());
+                let c = crate::changes::compare_in("shop", postgres, d, &CompareOptions::default());
                 out.push(format!("{source:?}: {} | {}", c.summary, c.notes.join(" | ")));
             }
             let mut d = data(vec![], 1.0);
             d.unavailable = Some("Culprit has one scan in the baseline period; it needs two.".into());
-            out.push(compare("shop", Engine::Postgres, d, &CompareOptions::default()).summary);
-            out.push(compare("shop", Engine::Postgres, data(vec![], 1.0), &CompareOptions::default()).summary);
+            out.push(crate::changes::compare_in("shop", postgres, d, &CompareOptions::default()).summary);
+            out.push(
+                crate::changes::compare_in("shop", postgres, data(vec![], 1.0), &CompareOptions::default()).summary,
+            );
             let only_recent = vec![query("n", None, Some(stats(100.0, 3.0)))];
-            out.push(compare("shop", Engine::Postgres, data(only_recent, 1.0), &CompareOptions::default()).summary);
+            out.push(
+                crate::changes::compare_in("shop", postgres, data(only_recent, 1.0), &CompareOptions::default())
+                    .summary,
+            );
             let mut queries = vec![
                 query("s1", Some(stats(100.0, 2.0)), Some(stats(100.0, 8.0))),
                 query("s2", Some(stats(100.0, 2.0)), Some(stats(100.0, 9.0))),
                 query("f1", Some(stats(100.0, 40.0)), Some(stats(100.0, 10.0))),
                 query("n1", None, Some(stats(100.0, 3.0))),
             ];
-            out.push(compare("shop", Engine::Postgres, data(queries.clone(), 1.0), &CompareOptions::default()).summary);
+            out.push(
+                crate::changes::compare_in("shop", postgres, data(queries.clone(), 1.0), &CompareOptions::default())
+                    .summary,
+            );
             queries.push(query("n2", None, Some(stats(100.0, 3.0))));
             queries.remove(1);
-            out.push(compare("shop", Engine::Postgres, data(queries.clone(), 1.0), &CompareOptions::default()).summary);
+            out.push(
+                crate::changes::compare_in("shop", postgres, data(queries.clone(), 1.0), &CompareOptions::default())
+                    .summary,
+            );
             let falls = vec![query("f", Some(stats(100.0, 40.0)), Some(stats(100.0, 4.0)))];
-            out.push(compare("shop", Engine::Postgres, data(falls, 1.0), &CompareOptions::default()).summary);
+            out.push(
+                crate::changes::compare_in("shop", postgres, data(falls, 1.0), &CompareOptions::default()).summary,
+            );
             let steady = vec![query("u", Some(stats(100.0, 4.0)), Some(stats(100.0, 4.2)))];
-            out.push(compare("shop", Engine::Postgres, data(steady, 1.0), &CompareOptions::default()).summary);
+            out.push(
+                crate::changes::compare_in("shop", postgres, data(steady, 1.0), &CompareOptions::default()).summary,
+            );
             let mut short = data(vec![query("q", Some(stats(100.0, 1.0)), Some(stats(100.0, 3.0)))], 1.0);
             short.baseline = Period { start: "2026-10-11T10:00:00Z".into(), end: "2026-10-11T10:00:02Z".into() };
             short.recent = Period { start: "2026-10-11T10:00:02Z".into(), end: "2026-10-11T10:40:05Z".into() };
-            out.push(compare("shop", Engine::Postgres, short, &CompareOptions::default()).summary);
+            out.push(crate::changes::compare_in("shop", postgres, short, &CompareOptions::default()).summary);
             for ms in [0.004, 0.5, 5.0, 50.0, 5_000.0] {
                 out.push(format!("{ms}: {}", run_time(ms)));
             }
@@ -1190,6 +1235,8 @@ not a time: not a time | not a time
 
         #[test]
         fn plan_switches_are_named() {
+            let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+            let mssql = crate::test_support::engine(&roster, &Engine::Mssql);
             let mut q = query("q", Some(stats(100.0, 2.0)), Some(stats(100.0, 8.6)));
             q.plans = vec![
                 PlanPeriods {
@@ -1207,7 +1254,7 @@ not a time: not a time | not a time
                     first_recent: Some("2026-10-13T14:05:00Z".into()),
                 },
             ];
-            let changes = compare("shop", Engine::Mssql, data(vec![q], 1.0), &CompareOptions::default());
+            let changes = crate::changes::compare_in("shop", mssql, data(vec![q], 1.0), &CompareOptions::default());
             assert_eq!(
                 changes.queries[0].headline,
                 "Got 4.3× slower (2.0 ms → 8.6 ms per run) on Tue 14:05 UTC, when SQL Server switched from plan 815 to plan 685 (Index Seek on customers → Index Scan on customers)."
@@ -1219,16 +1266,22 @@ not a time: not a time | not a time
                 recent: Some(stats(100.0, 8.0)),
                 ..Default::default()
             }];
-            let changes = compare("shop", Engine::Mssql, data(vec![same], 1.0), &CompareOptions::default());
+            let changes = crate::changes::compare_in("shop", mssql, data(vec![same], 1.0), &CompareOptions::default());
             assert!(changes.queries[0].same_plan);
             assert!(changes.queries[0].headline.contains("with the same plan"));
         }
 
         #[test]
         fn native_intervals_keep_their_own_unobserved_query_and_coverage_meaning() {
+            let roster = crate::Roster::new([Engine::Postgres]).unwrap();
             let mut measured = data(vec![query("unobserved", None, Some(stats(100.0, 3.0)))], 0.4);
             measured.source = TimelineSource::NativeIntervals;
-            let changes = compare("", Engine::Postgres, measured, &CompareOptions::default());
+            let changes = crate::changes::compare_in(
+                "",
+                crate::test_support::engine(&roster, &Engine::Postgres),
+                measured,
+                &CompareOptions::default(),
+            );
             assert_eq!(changes.source, TimelineSource::NativeIntervals);
             let [query] = changes.queries.as_slice() else { panic!() };
             assert_eq!(query.status, ChangeStatus::NotComparable);

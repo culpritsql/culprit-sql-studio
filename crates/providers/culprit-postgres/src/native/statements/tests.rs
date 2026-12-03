@@ -348,6 +348,8 @@ fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_
             assert_eq!(decoded.sql.is_available(), unavailable.is_none());
             if let Some(reason) = unavailable {
                 assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason });
+                assert_eq!(decoded.origin, StatementOrigin::Unknown);
+                assert_eq!(decoded.monitoring_template_id, None);
             }
             let record = TelemetryRecord::ObjectDefinition(
                 ObjectDefinitionRecord::new(

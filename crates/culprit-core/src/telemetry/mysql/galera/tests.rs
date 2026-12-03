@@ -98,6 +98,7 @@ fn native_point_preserves_wide_totals_current_queues_nulls_and_required_availabi
 }
 #[test]
 fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_source() {
+    let roster = crate::Roster::new([crate::Engine::Postgres, crate::Engine::Mysql]).unwrap();
     for change in [
         "database",
         "member",
@@ -160,15 +161,20 @@ fn raw_original_refuses_foreign_owner_epoch_clock_configuration_dataset_and_sour
                 }
             }
         }
-        assert!(
-            ExportedRecord::new(
-                &source,
-                &CaptureIdentity { observation_id: "original".into(), revision: None },
-                record(point())
-            )
-            .is_err(),
-            "{change}"
-        );
+        if change == "engine" {
+            assert!(galera_context(&source).is_err());
+        }
+        let owner_id = if change == "engine" { crate::Engine::Postgres } else { crate::Engine::Mysql };
+        let error = ExportedRecord::new_in(
+            &source,
+            &CaptureIdentity { observation_id: "original".into(), revision: None },
+            record(point()),
+            crate::test_support::engine(&roster, &owner_id),
+        )
+        .expect_err(change);
+        if change == "engine" {
+            assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+        }
     }
 }
 #[test]

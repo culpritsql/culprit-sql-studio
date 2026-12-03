@@ -3,12 +3,19 @@ use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
 
 pub(super) fn original_log_wait() -> Original {
+    let roster = crate::builtin_roster();
     let mut value = original();
     let TelemetryRecord::Activity(actor) = &mut value.row.record else { panic!() };
     actor.wait.as_mut().unwrap().class = Some(ActivityWaitClass::LogRateGovernance);
     actor.wait.as_mut().unwrap().native_type = Some("LOG_RATE_GOVERNOR".into());
     let capture = CaptureIdentity { observation_id: "original-log-governance-wait".into(), ..value.row.capture };
-    value.row = ExportedRecord::new(&value.source, &capture, value.row.record).unwrap();
+    value.row = ExportedRecord::new_in(
+        &value.source,
+        &capture,
+        value.row.record,
+        crate::test_support::engine(&roster, &value.source.target.engine()),
+    )
+    .unwrap();
     let reference =
         DiagnosticEvidenceRef::from_export(&value.source, &digest(b"original-log-manifest"), &value.row, 0).unwrap();
     let TelemetryRecord::Activity(actor) = &value.row.record else { panic!() };
@@ -170,6 +177,7 @@ fn actual_wait_survives_resolution_and_completion_retires_the_single_owed_questi
 
 #[test]
 fn only_source_classified_request_waits_create_log_incidents_not_matching_display_names() {
+    let roster = crate::builtin_roster();
     for classified in [true, false] {
         let value = original_log_wait();
         let mut row = value.row;
@@ -177,7 +185,13 @@ fn only_source_classified_request_waits_create_log_incidents_not_matching_displa
         if !classified {
             actor.wait.as_mut().unwrap().class = None;
         }
-        let exported = ExportedRecord::new(&value.source, &row.capture, row.record).unwrap();
+        let exported = ExportedRecord::new_in(
+            &value.source,
+            &row.capture,
+            row.record,
+            crate::test_support::engine(&roster, &value.source.target.engine()),
+        )
+        .unwrap();
         let reference =
             DiagnosticEvidenceRef::from_export(&value.source, &digest(b"observed-log-input"), &exported, 0).unwrap();
         let TelemetryRecord::Activity(actor) = &exported.record else { panic!() };

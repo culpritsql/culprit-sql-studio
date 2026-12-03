@@ -107,6 +107,7 @@ fn borrowed(rows: &[ActivityObservation]) -> Vec<ActivityFrameRow<'_>> {
 
 #[test]
 fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transaction() {
+    let roster = crate::builtin_roster();
     let (source, result, rows) = fixture(true);
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
     assert!(result.accepts_frame(&frame));
@@ -142,10 +143,11 @@ fn qualified_native_frame_preserves_every_owner_and_unresolved_prepared_transact
     }
     for row in &rows {
         assert!(
-            ExportedRecord::new(
+            ExportedRecord::new_in(
                 &source,
                 &CaptureIdentity { observation_id: "captured-blocking".into(), revision: None },
-                row.clone().into()
+                row.clone().into(),
+                crate::test_support::engine(&roster, &source.target.engine())
             )
             .is_ok()
         );
@@ -301,6 +303,7 @@ fn native_lock_wait_without_a_duration_plans_one_question_and_a_timed_symptom_do
 }
 
 fn current_references(source: &CollectionDescription, rows: &[ActivityObservation]) -> Vec<DiagnosticEvidenceRef> {
+    let roster = crate::builtin_roster();
     let capture = CaptureIdentity {
         observation_id: "later-focused-blocking-native-read".into(),
         revision: Some(CaptureRevision {
@@ -312,7 +315,13 @@ fn current_references(source: &CollectionDescription, rows: &[ActivityObservatio
     rows.iter()
         .enumerate()
         .map(|(ordinal, row)| {
-            let exported = ExportedRecord::new(source, &capture, row.clone().into()).unwrap();
+            let exported = ExportedRecord::new_in(
+                source,
+                &capture,
+                row.clone().into(),
+                crate::test_support::engine(&roster, &source.target.engine()),
+            )
+            .unwrap();
             DiagnosticEvidenceRef::from_export(
                 source,
                 &digest(b"later-focused-blocking-manifest"),
@@ -326,6 +335,7 @@ fn current_references(source: &CollectionDescription, rows: &[ActivityObservatio
 
 #[test]
 fn a_genuinely_qualified_original_plans_one_question_and_retains_every_explanation_receipt() {
+    let roster = crate::builtin_roster();
     let (source, result, mut rows) = fixture(true);
     rows[0].wait.as_mut().unwrap().owners.retain(|owner| matches!(owner, ActivityWaitOwner::Session { .. }));
     let (original, checkpoint) = original_checkpoint(&result.focus);
@@ -362,11 +372,19 @@ fn a_genuinely_qualified_original_plans_one_question_and_retains_every_explanati
     assert_eq!(report.references().count(), 2);
     assert!(update.revisions[0].inputs.contains(&result.focus.parent));
     assert!(references.iter().all(|reference| update.revisions[0].inputs.contains(reference)));
-    assert!(report.matches_observation(
-        episode,
-        &source,
-        &ExportedRecord::new(&source, &references[0].capture, rows[0].clone().into()).unwrap()
-    ));
+    assert!(
+        report.matches_observation(
+            episode,
+            &source,
+            &ExportedRecord::new_in(
+                &source,
+                &references[0].capture,
+                rows[0].clone().into(),
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .unwrap()
+        )
+    );
 }
 
 #[test]
@@ -407,6 +425,7 @@ fn unverified_original_scope_never_becomes_a_matched_incident_through_later_curr
 
 #[test]
 fn final_disappearance_and_unknown_owners_preserve_owed_history_without_recovery_or_borrowed_context() {
+    let roster = crate::builtin_roster();
     let (mut source, focus_result, rows) = fixture(true);
     let (_, checkpoint) = original_checkpoint(&focus_result.focus);
     let SourceObservation::Activity { header: Some(ActivityCaptureHeader::FocusedBlocking { result }), .. } =
@@ -435,10 +454,15 @@ fn final_disappearance_and_unknown_owners_preserve_owed_history_without_recovery
     assert_eq!(episode.lifecycle, DiagnosticLifecycle::Active);
     assert!(episode.recovery.is_none());
     assert!(episode.report.as_ref().unwrap().matches_blocking_input(episode, &source, references.iter().zip(&rows)));
-    let graph =
-        crate::blocking::analyze_activity(&ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap())
-            .unwrap()
-            .unwrap();
+    let graph = {
+        let frame = &ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
+        crate::blocking::analyze_activity_in(
+            frame,
+            crate::test_support::engine(&roster, &frame.source().target.engine()),
+        )
+    }
+    .unwrap()
+    .unwrap();
     let prepared = graph
         .chains
         .iter()
@@ -455,6 +479,7 @@ fn final_disappearance_and_unknown_owners_preserve_owed_history_without_recovery
 
 #[test]
 fn typed_graph_keys_survive_decoration_when_known_and_unknown_owners_share_a_display_pid() {
+    let roster = crate::builtin_roster();
     let (source, result, mut rows) = fixture(true);
     rows[0].wait.as_mut().unwrap().owners.retain(|owner| matches!(owner, ActivityWaitOwner::Session { .. }));
     rows[1].key.request = rows[0].key.request.clone();
@@ -474,7 +499,15 @@ fn typed_graph_keys_survive_decoration_when_known_and_unknown_owners_share_a_dis
     });
     let frame = ActivityFrameEvidence::new(&source, &borrowed(&rows), true).unwrap();
     assert!(result.accepts_frame(&frame));
-    let graph = crate::blocking::analyze_activity(&frame).unwrap().unwrap();
+    let graph = {
+        let frame = &frame;
+        crate::blocking::analyze_activity_in(
+            frame,
+            crate::test_support::engine(&roster, &frame.source().target.engine()),
+        )
+    }
+    .unwrap()
+    .unwrap();
     let [chain] = graph.chains.as_slice() else { panic!("one native chain through an unresolved generation") };
     assert_eq!(chain.tree.session, "43");
     assert_eq!(chain.tree.children[0].session, "43");
@@ -489,6 +522,7 @@ fn typed_graph_keys_survive_decoration_when_known_and_unknown_owners_share_a_dis
 
 #[test]
 fn a_same_session_relationship_keeps_both_requests_but_never_selects_an_owner_request_or_completes_analysis() {
+    let roster = crate::builtin_roster();
     let (mut source, _, mut rows) = fixture(true);
     let waiter = rows[0].key.session.clone();
     rows[0].wait.as_mut().unwrap().owners =
@@ -513,7 +547,18 @@ fn a_same_session_relationship_keeps_both_requests_but_never_selects_an_owner_re
     assert!(relationships[0].reports_waiter_session_id());
     assert!(relationships[0].owner_observed);
     assert!(!result.has_complete_owner_context(&frame));
-    assert!(crate::blocking::analyze_activity(&frame).unwrap().is_none(), "no invented cross-request owner chain");
+    assert!(
+        {
+            let frame = &frame;
+            crate::blocking::analyze_activity_in(
+                frame,
+                crate::test_support::engine(&roster, &frame.source().target.engine()),
+            )
+        }
+        .unwrap()
+        .is_none(),
+        "no invented cross-request owner chain"
+    );
     let references = current_references(&source, &rows);
     let observed = rows
         .iter()

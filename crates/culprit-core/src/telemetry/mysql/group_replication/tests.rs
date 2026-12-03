@@ -63,6 +63,7 @@ fn row(point: MysqlGroupReplicationPoint) -> TelemetryRecord {
 }
 #[test]
 fn native_group_points_keep_wide_integer_null_zero_and_independent_member_identity() {
+    let roster = crate::builtin_roster();
     let point = point();
     let source = source();
     assert!(point.fits_source(&source));
@@ -71,7 +72,13 @@ fn native_group_points_keep_wide_integer_null_zero_and_independent_member_identi
         point
     );
     let capture = CaptureIdentity { observation_id: "original".into(), revision: None };
-    let exported = ExportedRecord::new(&source, &capture, row(point.clone())).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &capture,
+        row(point.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert_eq!(exported.record, row(point));
     assert_eq!(NativeReadContext::from_snapshot(&source).unwrap().database_writable, None);
     assert!(source.target.database().is_none());
@@ -92,6 +99,7 @@ fn malformed_counters_and_missing_required_nullable_fields_cannot_become_zero() 
 }
 #[test]
 fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_family() {
+    let roster = crate::Roster::new([crate::Engine::Postgres, crate::Engine::Mysql]).unwrap();
     for change in
         ["target", "member", "epoch", "engine", "group", "clock", "plugin", "layout", "dataset", "generic", "source"]
     {
@@ -141,15 +149,20 @@ fn raw_export_refuses_foreign_group_scope_member_epoch_clock_layout_and_native_f
                 }
             }
         }
-        assert!(
-            ExportedRecord::new(
-                &source,
-                &CaptureIdentity { observation_id: "original".into(), revision: None },
-                row(point())
-            )
-            .is_err(),
-            "{change}"
-        );
+        if change == "engine" {
+            assert!(group_replication_context(&source).is_err());
+        }
+        let owner_id = if change == "engine" { crate::Engine::Postgres } else { crate::Engine::Mysql };
+        let error = ExportedRecord::new_in(
+            &source,
+            &CaptureIdentity { observation_id: "original".into(), revision: None },
+            row(point()),
+            crate::test_support::engine(&roster, &owner_id),
+        )
+        .expect_err(change);
+        if change == "engine" {
+            assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+        }
     }
 }
 #[test]
@@ -172,6 +185,7 @@ fn known_shared_instance_selection_is_required_without_database_scope_from_names
 }
 #[test]
 fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_healthy_zero() {
+    let roster = crate::builtin_roster();
     let mut snapshot: crate::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mysql-demo.json")))
             .unwrap();
@@ -179,12 +193,14 @@ fn sharing_withdraws_each_original_instead_of_preserving_native_ownership_or_a_h
         &mut snapshot,
         vec![RecordedOperationalRead::Unavailable { reason: crate::message!("view.group_replication.invalid") }],
     );
-    let shared = crate::redact::redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(
         matches!(&crate::facts::mysql::group_replication(&shared)[0],RecordedOperationalRead::Unavailable{reason} if reason==&crate::message!("view.group_replication.sharing_withheld"))
     );
     assert_eq!(
-        crate::facts::mysql::group_replication(&crate::redact::redact_snapshot(&shared)),
+        crate::facts::mysql::group_replication(
+            &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        ),
         crate::facts::mysql::group_replication(&shared)
     );
 }

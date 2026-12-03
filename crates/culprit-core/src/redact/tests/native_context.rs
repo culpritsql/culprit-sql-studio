@@ -142,6 +142,7 @@ fn current_grant(context: &NativeReadContext) -> RequestMemorySnapshot {
 
 #[test]
 fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_shared_snapshots() {
+    let roster = crate::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let context = private_context(&snapshot);
     assert!(context.is_valid());
@@ -197,7 +198,7 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         "the fixture must exercise the new leak surfaces"
     );
 
-    let shared = redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let serialized = serde_json::to_value(&shared).unwrap();
     assert!(!serialized.to_string().to_ascii_lowercase().contains("new-private"));
     let query = shared.queries().iter().find(|query| query.id == query_id).unwrap();
@@ -224,11 +225,18 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
     assert_eq!(shared_requests.context.target, shared_read.description.target);
     assert_eq!(shared_requests.context.partition, shared_read.description.partition);
     assert_eq!(shared_requests.context.database_writable, Some(false));
-    assert_eq!(serialized, serde_json::to_value(redact_snapshot(&shared)).unwrap());
+    assert_eq!(
+        serialized,
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap()
+    );
 }
 
 #[test]
 fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_positive_measurements() {
+    let roster = crate::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut context = private_context(&snapshot);
     context.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
@@ -238,7 +246,7 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
     let pressure = snapshot.pressure.get_or_insert_default();
     pressure.grants = vec![read.clone()];
     pressure.request_memory = Some(requests);
-    let shared = redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let pressure = shared.pressure.as_ref().unwrap();
     assert!(matches!(
         pressure.grants[0].description.partition,
@@ -254,6 +262,7 @@ fn sharing_keeps_unknown_source_owners_unknown_and_retains_their_independent_pos
 
 #[test]
 fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts() {
+    let fixture_roster = crate::builtin_roster();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let read = grant_read(&private_context(&snapshot));
     let report: serde_json::Value =
@@ -266,7 +275,10 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
         identity: read.observations[0].context.identity.clone(),
     });
     assert!(serde_json::to_string(&finding).unwrap().contains("NEW-PRIVATE"));
-    let shared = redact_finding(&finding, Engine::Mssql);
+    let shared = crate::redact::redact_finding_for_grammar(
+        &finding,
+        crate::test_support::engine(&fixture_roster, &Engine::Mssql).grammar(),
+    );
     assert!(shared.facts.statement_grant.is_none());
     assert!(!serde_json::to_string(&shared).unwrap().to_ascii_lowercase().contains("new-private"));
     assert_eq!(shared.metrics.len(), finding.metrics.len());

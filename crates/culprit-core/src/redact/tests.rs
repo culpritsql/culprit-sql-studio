@@ -10,6 +10,7 @@ mod showplan;
 
 #[test]
 fn recorded_messages_and_capability_actions_do_not_retain_private_collector_details() {
+    let roster = crate::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let message = crate::message!("engine.query_log.stopped", why = "private-collector-canary");
     snapshot.notes.push(crate::CollectorNote::recorded("query log", message.clone()));
@@ -23,7 +24,7 @@ fn recorded_messages_and_capability_actions_do_not_retain_private_collector_deta
         crate::message!("engine.query_log.stopped", why = "private-collector-canary"),
         "SELECT 'private-collector-canary'",
     ));
-    let mut shared = redact_snapshot(&snapshot);
+    let mut shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     shared.render_recorded_messages();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-collector-canary"));
     assert!(shared.server.missing.iter().all(|m| m.action.is_none()));
@@ -31,6 +32,7 @@ fn recorded_messages_and_capability_actions_do_not_retain_private_collector_deta
 
 #[test]
 fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
+    let roster = crate::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
     let node = crate::facts::yugabyte::node_resources(&snapshot).unwrap().nodes[0].node.clone();
     let scope = format!("node {node}, role 4294000001 only");
@@ -71,7 +73,7 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
         5433,
         None,
     ));
-    let shared = redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let text = serde_json::to_string(&shared).unwrap();
     assert!(!text.contains(&node) && !text.contains("4294000001"));
     let masked = &crate::facts::yugabyte::node_resources(&shared).unwrap().nodes[0].node;
@@ -84,13 +86,23 @@ fn distributed_scope_redaction_is_complete_correlated_and_idempotent() {
     assert!(h.period.nodes.contains(masked) && h.events.iter().all(|e| e.node.as_ref() == Some(masked)));
     let h = crate::facts::yugabyte::termination_history(&shared).unwrap();
     assert!(h.nodes.contains(masked) && h.events.iter().all(|e| e.node.as_ref() == Some(masked)));
-    assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(redact_snapshot(&shared)).unwrap());
+    assert_eq!(
+        serde_json::to_value(&shared).unwrap(),
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap()
+    );
 }
 
 #[test]
 fn ysql_literals_are_redacted_without_losing_parameters_or_subplan_references() {
+    let roster = crate::builtin_roster();
     let sql = "SELECT $$private-canary$$, $tag$it's private-canary$tag$, 'private-canary', $1";
-    assert_eq!(redact_sql(sql, Engine::Yugabyte), "SELECT '?', '?', '?', $1");
+    assert_eq!(
+        crate::redact::redact_sql_for_grammar(sql, crate::test_support::engine(&roster, &Engine::Yugabyte).grammar()),
+        "SELECT '?', '?', '?', $1"
+    );
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.json")).unwrap();
     snapshot.tables[0].definition = Some(format!("CREATE VIEW sample AS {sql}"));
     snapshot.columns[0].default = Some("$tag$it's private-canary$tag$".into());
@@ -100,7 +112,7 @@ fn ysql_literals_are_redacted_without_losing_parameters_or_subplan_references() 
     let plan = q.plan.as_mut().unwrap();
     plan.statement = Some(sql.into());
     plan.root.predicate = Some("EXISTS(SubPlan 1) AND value=$tag$it's private-canary$tag$ AND n=42".into());
-    let shared = redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-canary"));
     let q = &shared.workload.as_ref().unwrap().queries[0];
     assert!(q.text.ends_with("$1"));
@@ -109,6 +121,7 @@ fn ysql_literals_are_redacted_without_losing_parameters_or_subplan_references() 
 
 #[test]
 fn retained_plan_bodies_are_redacted_with_their_parent_snapshot() {
+    let roster = crate::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let q = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
     let mut cached = q.plan.clone().unwrap();
@@ -121,7 +134,7 @@ fn retained_plan_bodies_are_redacted_with_their_parent_snapshot() {
         captured_plan_id: Some("-123".into()),
         captured_plan: Some(cached),
     });
-    let redacted = redact_snapshot(&snapshot);
+    let redacted = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(!serde_json::to_string(&redacted).unwrap().contains("PLANTED-cache"));
     let cached = redacted.queries().iter().find_map(|q| q.plan_history.as_ref()?.captured_plan.as_ref()).unwrap();
     assert!(cached.raw.is_none());
@@ -204,6 +217,7 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
 
 #[test]
 fn core_review_finding_masks_literals_under_each_possible_owner() {
+    let fixture_roster = crate::builtin_roster();
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
@@ -220,9 +234,17 @@ fn core_review_finding_masks_literals_under_each_possible_owner() {
     query.plan = Some(plan);
     query.plan_history = None;
 
-    let postgres = serde_json::to_string(&redact_finding(&finding, Engine::Postgres)).unwrap();
+    let postgres = serde_json::to_string(&crate::redact::redact_finding_for_grammar(
+        &finding,
+        crate::test_support::engine(&fixture_roster, &Engine::Postgres).grammar(),
+    ))
+    .unwrap();
     assert!(!postgres.contains("foreign-finding-marker"));
-    let saved = serde_json::to_string(&redact_finding(&finding, Engine::Mssql)).unwrap();
+    let saved = serde_json::to_string(&crate::redact::redact_finding_for_grammar(
+        &finding,
+        crate::test_support::engine(&fixture_roster, &Engine::Mssql).grammar(),
+    ))
+    .unwrap();
     assert!(saved.contains("foreign-finding-marker"));
     assert!(!saved.contains("snapshot-finding-marker"));
 
@@ -306,6 +328,7 @@ fn scoped_snapshot_redaction_refuses_excluded_plans() {
 
 #[test]
 fn a_redacted_snapshot_keeps_no_planted_value() {
+    let roster = crate::builtin_roster();
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
     let mut snapshot: Snapshot = serde_json::from_str(&text).expect("snapshot");
@@ -355,7 +378,10 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
         }))
         .expect("deadlocks"),
     );
-    let out = serde_json::to_string(&redact_snapshot(&snapshot)).expect("json");
+    let out = serde_json::to_string(
+        &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap(),
+    )
+    .expect("json");
     assert!(
         !out.contains("PLANTED"),
         "{}",
@@ -365,102 +391,148 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
 
 #[test]
 fn prose_keeps_its_words_and_loses_the_values_it_quotes() {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let mssql_grammar = crate::test_support::engine(&roster, &Engine::Mssql).grammar();
     let summary = "Plan 7 isn't the fast one: it was compiled for `@p0 = N'9b9143e3-90c5-f111-bf5b-000d3aacaa10', @p1 = (42)` \
                    and filters on `[status] = N'active'`.";
-    let out = redact_prose(summary, Engine::Mssql);
+    let out = crate::redact::redact_prose_for_grammar(summary, mssql_grammar);
     assert!(out.starts_with("Plan 7 isn't the fast one"), "{out}");
     assert!(out.contains("compiled for `@p0 = N'?', …`"), "{out}");
     assert!(out.contains("`[status] = N'?'`"), "{out}");
     assert!(!out.contains("9b9143e3") && !out.contains("active") && !out.contains("42"), "{out}");
     // One parameter, or a list that still says something, stays as it is.
-    assert_eq!(redact_prose("`@p0 = ?`", Engine::Mssql), "`@p0 = ?`");
-    assert_eq!(redact_prose("`nvarchar(4000), @p1 = ?`", Engine::Mssql), "`nvarchar(4000), @p1 = ?`");
+    assert_eq!(crate::redact::redact_prose_for_grammar("`@p0 = ?`", mssql_grammar), "`@p0 = ?`");
+    assert_eq!(
+        crate::redact::redact_prose_for_grammar("`nvarchar(4000), @p1 = ?`", mssql_grammar),
+        "`nvarchar(4000), @p1 = ?`"
+    );
 }
 
 #[test]
 fn a_value_holding_a_backtick_cannot_unmask_the_values_after_it() {
-    let out = redact_prose("compiled for `@p0 = N'a`b', @p1 = N'secret', @p2 = 4242`. Then `x = 'y'`.", Engine::Mssql);
+    let roster = crate::builtin_roster();
+    let mssql_grammar = crate::test_support::engine(&roster, &Engine::Mssql).grammar();
+    let out = crate::redact::redact_prose_for_grammar(
+        "compiled for `@p0 = N'a`b', @p1 = N'secret', @p2 = 4242`. Then `x = 'y'`.",
+        mssql_grammar,
+    );
     assert!(!out.contains("secret") && !out.contains("4242") && !out.contains("a`b"), "{out}");
     // A literal that never closes hides everything after it.
-    let out = redact_prose("compiled for `@p0 = 1, @p1 = N'secret and more", Engine::Mssql);
+    let out = crate::redact::redact_prose_for_grammar("compiled for `@p0 = 1, @p1 = N'secret and more", mssql_grammar);
     assert!(!out.contains("secret") && !out.contains("more"), "{out}");
     // A doubled quote is part of its value.
-    let out = redact_prose("`@p0 = N'it''s secret'` done", Engine::Mssql);
+    let out = crate::redact::redact_prose_for_grammar("`@p0 = N'it''s secret'` done", mssql_grammar);
     assert!(!out.contains("secret") && out.ends_with("done"), "{out}");
     // GUIDs go wherever they are; apostrophes and words stay.
-    let out = redact_prose("tenant 9b9143e3-90c5-f111-bf5b-000d3aacaa10 isn't the plan's problem", Engine::Mssql);
+    let out = crate::redact::redact_prose_for_grammar(
+        "tenant 9b9143e3-90c5-f111-bf5b-000d3aacaa10 isn't the plan's problem",
+        mssql_grammar,
+    );
     assert_eq!(out, "tenant ? isn't the plan's problem");
     // MySQL escapes quotes with backslashes.
-    let out = redact_prose(r"`status = 'it\'s `secret`'` done", Engine::Mysql);
+    let out = crate::redact::redact_prose_for_grammar(
+        r"`status = 'it\'s `secret`'` done",
+        crate::test_support::engine(&roster, &Engine::Mysql).grammar(),
+    );
     assert!(!out.contains("secret"), "{out}");
 }
 
 #[test]
 fn sql_server_literals_go_names_and_markers_stay() {
-    let r = redact_sql(
+    let roster = crate::builtin_roster();
+    let mssql_grammar = crate::test_support::engine(&roster, &Engine::Mssql).grammar();
+    let r = crate::redact::redact_sql_for_grammar(
         "SELECT TOP (5) [id] FROM [shop].[orders] WHERE [email] = N'ann@example.com' AND total > 12.5 AND id = @P1 -- vip\n",
-        Engine::Mssql,
+        mssql_grammar,
     );
     assert_eq!(r, "SELECT TOP (?) [id] FROM [shop].[orders] WHERE [email] = N'?' AND total > ? AND id = @P1 -- …\n");
     assert_eq!(
-        redact_sql(
+        crate::redact::redact_sql_for_grammar(
             "[db].[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(200),[@P1],0) AND [x]=(42)",
-            Engine::Mssql
+            mssql_grammar
         ),
         "[db].[shop].[customers].[email]=CONVERT_IMPLICIT(nvarchar(200),[@P1],?) AND [x]=(?)"
     );
-    assert_eq!(redact_sql("WHERE [it's] = 'it''s' AND b = 0x1F", Engine::Mssql), "WHERE [it's] = '?' AND b = ?");
+    assert_eq!(
+        crate::redact::redact_sql_for_grammar("WHERE [it's] = 'it''s' AND b = 0x1F", mssql_grammar),
+        "WHERE [it's] = '?' AND b = ?"
+    );
     // A LIKE pattern keeps its wildcard shape, never its text.
     assert_eq!(
-        redact_sql("email LIKE '%@example.com' AND name LIKE 'Al%' AND note LIKE '%x%' AND c = '%'", Engine::Mysql),
+        crate::redact::redact_sql_for_grammar(
+            "email LIKE '%@example.com' AND name LIKE 'Al%' AND note LIKE '%x%' AND c = '%'",
+            crate::test_support::engine(&roster, &Engine::Mysql).grammar()
+        ),
         "email LIKE '%?' AND name LIKE '?%' AND note LIKE '%?%' AND c = '%?'"
     );
-    assert_eq!(redact_sql("WHERE n LIKE N'%smith'", Engine::Mssql), "WHERE n LIKE N'%?'");
+    assert_eq!(crate::redact::redact_sql_for_grammar("WHERE n LIKE N'%smith'", mssql_grammar), "WHERE n LIKE N'%?'");
     assert_eq!(
-        redact_sql("CAST(a AS decimal(12,2)) /* customer 42 */", Engine::Mssql),
+        crate::redact::redact_sql_for_grammar("CAST(a AS decimal(12,2)) /* customer 42 */", mssql_grammar),
         "CAST(a AS decimal(12,2)) /* … */"
     );
 }
 
 #[test]
 fn postgres_literals_go_names_and_markers_stay() {
+    let roster = crate::Roster::new([Engine::Postgres]).unwrap();
+    let postgres_grammar = crate::test_support::engine(&roster, &Engine::Postgres).grammar();
     assert_eq!(
-        redact_sql("SELECT \"Id\" FROM orders WHERE status = 'open'::text AND id = $1 AND n > 3", Engine::Postgres),
+        crate::redact::redact_sql_for_grammar(
+            "SELECT \"Id\" FROM orders WHERE status = 'open'::text AND id = $1 AND n > 3",
+            postgres_grammar
+        ),
         "SELECT \"Id\" FROM orders WHERE status = '?'::text AND id = $1 AND n > ?"
     );
     assert_eq!(
-        redact_sql("note = E'it\\'s' OR note = $$a 'b' c$$ OR x = $tag$q$tag$", Engine::Postgres),
+        crate::redact::redact_sql_for_grammar(
+            "note = E'it\\'s' OR note = $$a 'b' c$$ OR x = $tag$q$tag$",
+            postgres_grammar
+        ),
         "note = E'?' OR note = '?' OR x = '?'"
     );
     assert_eq!(
-        redact_sql("created_at > (now() - '7 days'::interval)", Engine::Postgres),
+        crate::redact::redact_sql_for_grammar("created_at > (now() - '7 days'::interval)", postgres_grammar),
         "created_at > (now() - '?'::interval)"
     );
-    assert_eq!(redact_sql("name::character varying(20)", Engine::Postgres), "name::character varying(20)");
+    assert_eq!(
+        crate::redact::redact_sql_for_grammar("name::character varying(20)", postgres_grammar),
+        "name::character varying(20)"
+    );
 }
 
 #[test]
 fn mysql_literals_go_names_and_markers_stay() {
+    let roster = crate::builtin_roster();
+    let mysql_grammar = crate::test_support::engine(&roster, &Engine::Mysql).grammar();
     assert_eq!(
-        redact_sql(
+        crate::redact::redact_sql_for_grammar(
             "SELECT `id` FROM orders WHERE note = \"a \\\" b\" AND s = 'x' AND id = ? AND n = 7 # tail",
-            Engine::Mysql
+            mysql_grammar
         ),
         "SELECT `id` FROM orders WHERE note = \"?\" AND s = '?' AND id = ? AND n = ? # …"
     );
-    assert_eq!(redact_sql("(`shop`.`orders`.`customer_id` = 7)", Engine::Mysql), "(`shop`.`orders`.`customer_id` = ?)");
-    assert_eq!(redact_sql("SELECT 1--2", Engine::Mysql), "SELECT ?--?");
-    assert_eq!(redact_sql("SELECT /*+ NO_INDEX(o) */ 1", Engine::Mysql), "SELECT /*+ NO_INDEX(o) */ ?");
     assert_eq!(
-        redact_sql_in_mode(
+        crate::redact::redact_sql_for_grammar("(`shop`.`orders`.`customer_id` = 7)", mysql_grammar),
+        "(`shop`.`orders`.`customer_id` = ?)"
+    );
+    assert_eq!(crate::redact::redact_sql_for_grammar("SELECT 1--2", mysql_grammar), "SELECT ?--?");
+    assert_eq!(
+        crate::redact::redact_sql_for_grammar("SELECT /*+ NO_INDEX(o) */ 1", mysql_grammar),
+        "SELECT /*+ NO_INDEX(o) */ ?"
+    );
+    assert_eq!(
+        crate::redact::redact_sql_in_mode_for_grammar(
             "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = 'secret'",
-            Engine::Mysql,
+            mysql_grammar,
             true
         ),
         "SELECT \"orders\".\"customer_id\" FROM \"orders\" WHERE status = '?'"
     );
     assert_eq!(
-        redact_sql(r"SELECT `col\`name` FROM t WHERE body = $$secret$$", Engine::Clickhouse),
+        crate::redact::redact_sql_for_grammar(
+            r"SELECT `col\`name` FROM t WHERE body = $$secret$$",
+            crate::test_support::engine(&roster, &Engine::Clickhouse).grammar()
+        ),
         r"SELECT `col\`name` FROM t WHERE body = '?'"
     );
 }
@@ -479,29 +551,40 @@ fn database_names_drop_from_four_part_names() {
 
 #[test]
 fn identifiers_with_digits_survive() {
+    let roster = crate::builtin_roster();
     for engine in [Engine::Mssql, Engine::Postgres, Engine::Mysql] {
-        assert_eq!(redact_sql("SELECT t1.col2 FROM ix_2024 t1", engine), "SELECT t1.col2 FROM ix_2024 t1");
+        assert_eq!(
+            crate::redact::redact_sql_for_grammar(
+                "SELECT t1.col2 FROM ix_2024 t1",
+                crate::test_support::engine(&roster, &engine).grammar()
+            ),
+            "SELECT t1.col2 FROM ix_2024 t1"
+        );
     }
 }
 
 #[test]
 fn showplan_attributes_are_redacted_and_stay_valid_xml() {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let mssql_plan_policy = crate::test_support::engine(&roster, &Engine::Mssql).plan_policy();
     let xml = r#"<StmtSimple StatementText="SELECT a FROM t WHERE b = N&apos;x&apos; AND c = 5" StatementId="1"><ColumnReference Column="@p1" ParameterCompiledValue="N&apos;abc&apos;" /><ScalarOperator ScalarString="[t].[b]=(42)"/></StmtSimple>"#;
-    let out = redact_native(xml, Engine::Mssql);
+    let out = crate::redact::redact_native_in(xml, mssql_plan_policy);
     assert!(out.contains(r#"StatementText="SELECT a FROM t WHERE b = N&apos;?&apos; AND c = ?""#), "{out}");
     assert!(out.contains(r#"ParameterCompiledValue="N&apos;?&apos;""#));
     assert!(out.contains(r#"ScalarString="[t].[b]=(?)""#));
     assert!(out.contains(r#"StatementId="1""#));
     let named = r#"<Object Database="[shop_prod]" Schema="[dbo]" Table="[orders]" /><ScalarOperator ScalarString="[shop_prod].[dbo].[orders].[id]=(1)"/>"#;
-    let out = redact_native(named, Engine::Mssql);
+    let out = crate::redact::redact_native_in(named, mssql_plan_policy);
     assert!(!out.contains("shop_prod"), "{out}");
     assert!(out.contains(r#"Database="[database]""#) && out.contains(r#"ScalarString="[dbo].[orders].[id]=(?)""#));
 }
 
 #[test]
 fn text_plans_keep_their_figures() {
+    let roster = crate::builtin_roster();
     let pg = "Index Scan using ix on orders o  (cost=0.42..8.44 rows=1 width=4)\n  Index Cond: (customer_id = 42)\n  Filter: (status = 'open'::text)\n  Rows Removed by Filter: 12\nPlanning Time: 0.2 ms";
-    let out = redact_native(pg, Engine::Postgres);
+    let out =
+        crate::redact::redact_native_in(pg, crate::test_support::engine(&roster, &Engine::Postgres).plan_policy());
     assert!(out.contains("(cost=0.42..8.44 rows=1 width=4)"));
     assert!(out.contains("Index Cond: (customer_id = ?)"));
     assert!(out.contains("Filter: (status = '?'::text)"));
@@ -509,15 +592,16 @@ fn text_plans_keep_their_figures() {
     assert!(out.contains("Planning Time: 0.2 ms"));
     let my = "-> Filter: (o.customer_id = 7)  (cost=0.35 rows=1) (actual time=0.1..0.1 rows=1 loops=1)";
     assert_eq!(
-        redact_native(my, Engine::Mysql),
+        crate::redact::redact_native_in(my, crate::test_support::engine(&roster, &Engine::Mysql).plan_policy()),
         "-> Filter: (o.customer_id = ?)  (cost=0.35 rows=1) (actual time=0.1..0.1 rows=1 loops=1)"
     );
 }
 
 #[test]
 fn json_plans_keep_measurements() {
+    let roster = crate::Roster::new([Engine::Mysql]).unwrap();
     let raw = r#"{"query_block": {"cost_info": {"query_cost": "1.25"}, "table": {"table_name": "orders", "attached_condition": "(`o`.`status` = 'open')"}}}"#;
-    let out = redact_native(raw, Engine::Mysql);
+    let out = crate::redact::redact_native_in(raw, crate::test_support::engine(&roster, &Engine::Mysql).plan_policy());
     assert!(out.contains("\"query_cost\": \"1.25\""));
     assert!(out.contains("(`o`.`status` = '?')"));
     assert!(out.contains("\"table_name\": \"orders\""));
@@ -527,18 +611,24 @@ fn json_plans_keep_measurements() {
 // as it does in the original.
 #[test]
 fn query_hints_keep_their_numbers() {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let mssql_grammar = crate::test_support::engine(&roster, &Engine::Mssql).grammar();
     assert_eq!(
-        redact_sql("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", Engine::Mssql),
+        crate::redact::redact_sql_for_grammar("SELECT * FROM t WHERE id = 5 OPTION (MAXDOP 1, FAST 10)", mssql_grammar),
         "SELECT * FROM t WHERE id = ? OPTION (MAXDOP 1, FAST 10)"
     );
-    assert_eq!(redact_sql("SELECT TOP 5 x FROM t WHERE y > 3", Engine::Mssql), "SELECT TOP ? x FROM t WHERE y > ?");
+    assert_eq!(
+        crate::redact::redact_sql_for_grammar("SELECT TOP 5 x FROM t WHERE y > 3", mssql_grammar),
+        "SELECT TOP ? x FROM t WHERE y > ?"
+    );
 }
 
 // MySQL writes sizes with a unit ("106M" read per join): a measurement, not a literal to mask as "?M".
 #[test]
 fn a_number_with_a_unit_is_a_measurement() {
+    let roster = crate::Roster::new([Engine::Mysql]).unwrap();
     let raw = r#"{"query_block": {"table": {"table_name": "orders", "cost_info": {"data_read_per_join": "106M", "read_cost": "12.50"}, "attached_condition": "(`o`.`code` = '106M')"}}}"#;
-    let out = redact_native(raw, Engine::Mysql);
+    let out = crate::redact::redact_native_in(raw, crate::test_support::engine(&roster, &Engine::Mysql).plan_policy());
     assert!(out.contains("\"data_read_per_join\": \"106M\""), "{out}");
     assert!(out.contains("(`o`.`code` = '?')"), "{out}");
     for kept in ["106M", "3.5K", "1G", "8kB", "0.5 ms", "10%", "1.25"] {
@@ -593,27 +683,46 @@ fn endpoint_tokens_are_repeatable_and_never_merge_different_databases() {
 
 #[test]
 fn sharing_keeps_public_deadlock_limits_without_private_collector_details() {
-    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    for (engine, public_detail) in
-        [(Engine::Postgres, "server log"), (Engine::Mysql, "most recent deadlock"), (Engine::Mssql, "details omitted")]
-    {
-        snapshot.server.engine = engine;
+    for (engine, fixture, public_detail) in [
+        (Engine::Postgres, include_str!("../../../../fixtures/postgres-demo.json"), "server log"),
+        (Engine::Mysql, include_str!("../../../../fixtures/mysql-demo.json"), "most recent deadlock"),
+        (Engine::Mssql, include_str!("../../../../fixtures/mssql-demo.json"), "details omitted"),
+    ] {
+        let roster = crate::Roster::new([engine]).unwrap();
+        let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
         snapshot.deadlocks = Some(crate::DeadlockReport {
             note: Some("Collection failed on private-collector-endpoint".into()),
             ..Default::default()
         });
-        let shared = redact_snapshot(&snapshot);
+        let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
         let note = shared.deadlocks.as_ref().unwrap().note.as_deref().unwrap();
         assert!(note.contains(public_detail));
         assert!(!note.contains("private-collector-endpoint"));
-        assert_eq!(redact_snapshot(&shared).deadlocks.as_ref().unwrap().note.as_deref(), Some(note));
+        assert_eq!(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared))
+                .unwrap()
+                .deadlocks
+                .as_ref()
+                .unwrap()
+                .note
+                .as_deref(),
+            Some(note)
+        );
         snapshot.deadlocks.as_mut().unwrap().note = None;
-        assert!(redact_snapshot(&snapshot).deadlocks.unwrap().note.is_none());
+        assert!(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot))
+                .unwrap()
+                .deadlocks
+                .unwrap()
+                .note
+                .is_none()
+        );
     }
 }
 
 #[test]
 fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references() {
+    let roster = crate::builtin_roster();
     use crate::{BaselinePurpose, BaselineReference, CountBaseline, ScanReference};
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     snapshot.bind_identity(crate::DatabaseIdentity::server(
@@ -662,18 +771,25 @@ fn shared_snapshots_scrub_catalog_literals_and_all_retained_endpoint_references(
         }],
         ..Default::default()
     });
-    let shared = redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let output = serde_json::to_string(&shared).unwrap();
     assert!(!output.contains("private-endpoint-canary"));
     assert!(!output.contains("literal-value-canary"));
     assert!(output.contains("'2026-10-01'") && output.contains("'2026-11-01'"), "{output}");
     assert_eq!(shared.server.database, snapshot.server.database, "database labels are intentional digest metadata");
     assert_eq!(shared.evictions_before.as_ref().unwrap().count, snapshot.evictions_before.as_ref().unwrap().count);
-    assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(redact_snapshot(&shared)).unwrap());
+    assert_eq!(
+        serde_json::to_value(&shared).unwrap(),
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap()
+    );
 }
 
 #[test]
 fn population_selection_remains_correlated_without_sharing_native_replica_metadata() {
+    let roster = crate::builtin_roster();
     use crate::{RuntimePopulation, RuntimePopulationCatalog, SnapshotOptions, telemetry::NativeIdentity};
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let selected = NativeIdentity::new("private-group-canary");
@@ -691,7 +807,7 @@ fn population_selection_remains_correlated_without_sharing_native_replica_metada
             native_properties: [("native-name".into(), "private-endpoint-canary".into())].into(),
         }],
     });
-    let shared = redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let encoded = serde_json::to_string(&shared).unwrap();
     assert!(
         !encoded.contains("private-group-canary")
@@ -702,27 +818,48 @@ fn population_selection_remains_correlated_without_sharing_native_replica_metada
     let mut measurement = snapshot.workload_measurement().unwrap();
     redact_measurement(&mut measurement);
     assert_eq!(measurement.population, shared.workload.as_ref().unwrap().population);
-    assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(redact_snapshot(&shared)).unwrap());
+    assert_eq!(
+        serde_json::to_value(&shared).unwrap(),
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap()
+    );
 }
 
 #[test]
 fn sharing_preserves_safe_native_unpartitioned_proof_without_inventing_it() {
+    let roster = crate::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let catalog = snapshot.workload.as_ref().unwrap().population_catalog.clone().unwrap();
     assert!(catalog.is_valid() && !catalog.partitioned && catalog.populations.is_empty());
-    let shared = redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert_eq!(shared.workload.as_ref().unwrap().population_catalog, Some(catalog));
     snapshot.workload.as_mut().unwrap().population_catalog = None;
-    assert!(redact_snapshot(&snapshot).workload.as_ref().unwrap().population_catalog.is_none());
+    assert!(
+        crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot))
+            .unwrap()
+            .workload
+            .as_ref()
+            .unwrap()
+            .population_catalog
+            .is_none()
+    );
 }
 
 #[test]
 fn top_level_population_discovery_never_shares_private_catalog_names_or_invents_unpartitioned_proof() {
+    let roster = crate::builtin_roster();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let safe = snapshot.workload.as_ref().unwrap().population_catalog.clone().unwrap();
     snapshot.workload = None;
     snapshot.runtime_populations = Some(safe.clone());
-    assert_eq!(redact_snapshot(&snapshot).runtime_populations, Some(safe));
+    assert_eq!(
+        crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot))
+            .unwrap()
+            .runtime_populations,
+        Some(safe)
+    );
     let catalog = snapshot.runtime_populations.as_mut().unwrap();
     catalog.partitioned = true;
     catalog.populations.push(crate::RuntimePopulation {
@@ -730,19 +867,31 @@ fn top_level_population_discovery_never_shares_private_catalog_names_or_invents_
         label: crate::i18n::Message::from("private-top-level-member"),
         native_properties: [("replica_name".into(), "private-top-level-endpoint".into())].into(),
     });
-    let shared = redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(shared.runtime_populations.is_none());
     let encoded = serde_json::to_string(&shared).unwrap();
     for private in ["private-top-level-group", "private-top-level-member", "private-top-level-endpoint"] {
         assert!(!encoded.contains(private));
     }
-    assert_eq!(serde_json::to_value(&shared).unwrap(), serde_json::to_value(redact_snapshot(&shared)).unwrap());
+    assert_eq!(
+        serde_json::to_value(&shared).unwrap(),
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap()
+    );
     snapshot.runtime_populations = None;
-    assert!(redact_snapshot(&snapshot).runtime_populations.is_none());
+    assert!(
+        crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot))
+            .unwrap()
+            .runtime_populations
+            .is_none()
+    );
 }
 
 #[test]
 fn plan_facts_and_plugin_fix_sql_share_the_same_redaction_boundary() {
+    let roster = crate::builtin_roster();
     let mut report: crate::Report =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let plan = report.snapshot.workload.as_mut().unwrap().queries.iter_mut().find_map(|q| q.plan.as_mut()).unwrap();
@@ -752,7 +901,8 @@ fn plan_facts_and_plugin_fix_sql_share_the_same_redaction_boundary() {
     facts.output_columns = Some(vec![value.into()]);
     facts.columns_without_statistics = vec![value.into()];
     facts.user_functions = vec!["[plan-database-canary].[dbo].[function_name]".into()];
-    let redacted = serde_json::to_string(&redact_plan(plan)).unwrap();
+    let redacted =
+        serde_json::to_string(&crate::redact::redact_plan_in(crate::test_support::plan(&roster, plan))).unwrap();
     assert!(!redacted.contains("plan-database-canary"));
     assert!(!redacted.contains("literal-value-canary"));
     let finding = &mut report.findings[0];
@@ -764,20 +914,25 @@ fn plan_facts_and_plugin_fix_sql_share_the_same_redaction_boundary() {
         sql: Some("CREATE INDEX ix ON dbo.t (x) WHERE tenant = 'literal-value-canary'".into()),
         cost: None,
     });
-    let shared = redact_finding(finding, Engine::Mssql);
+    let shared = crate::redact::redact_finding_for_grammar(
+        finding,
+        crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+    );
     assert!(shared.facts.statement.is_none());
     assert!(!serde_json::to_string(&shared).unwrap().contains("literal-value-canary"));
 }
 
 #[test]
 fn native_xml_redaction_handles_xml_syntax_and_fails_closed() {
+    let roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let mssql_plan_policy = crate::test_support::engine(&roster, &Engine::Mssql).plan_policy();
     for quote in ['\'', '"'] {
         let xml = format!("<?xml version=\"1.0\"?>\n<StmtSimple\n\tStatementText \n= {quote}SELECT * FROM t WHERE token = &apos;PLANTED-secret&apos;{quote}>
 <ColumnReference ParameterCompiledValue={quote}&apos;PLANTED-value&apos;{quote}/>
 <Object Database={quote}[PLANTED-database]{quote} Server={quote}[PLANTED-host]{quote}/>
 <!-- PLANTED-comment --></StmtSimple>");
-        let out = redact_native(&xml, Engine::Mssql);
-        assert!(!redact_native(&format!("\u{feff}{xml}"), Engine::Mssql).contains("PLANTED"));
+        let out = crate::redact::redact_native_in(&xml, mssql_plan_policy);
+        assert!(!crate::redact::redact_native_in(&format!("\u{feff}{xml}"), mssql_plan_policy).contains("PLANTED"));
         assert!(!out.contains("PLANTED"), "{out}");
         assert!(out.starts_with("<?xml version=\"1.0\"?>"));
         assert_eq!(
@@ -792,55 +947,88 @@ fn native_xml_redaction_handles_xml_syntax_and_fails_closed() {
         "<StmtSimple><?pi PLANTED?></StmtSimple>",
         "<StmtSimple>SELECT * FROM t WHERE token = 'PLANTED'</StmtSimple>",
     ] {
-        assert!(!redact_native(xml, Engine::Mssql).contains("PLANTED"), "{xml}");
+        assert!(!crate::redact::redact_native_in(xml, mssql_plan_policy).contains("PLANTED"), "{xml}");
     }
 }
 
 #[test]
 fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
+    let roster = crate::builtin_roster();
+    let mysql = crate::test_support::engine(&roster, &Engine::Mysql);
     for engine in [Engine::Postgres, Engine::Yugabyte, Engine::Mssql] {
-        let nested = redact_sql("SELECT /* outer /* inner */ PLANTED_NESTED_CANARY */ 1 FROM orders", engine);
+        let nested = crate::redact::redact_sql_for_grammar(
+            "SELECT /* outer /* inner */ PLANTED_NESTED_CANARY */ 1 FROM orders",
+            crate::test_support::engine(&roster, &engine).grammar(),
+        );
         assert!(!nested.contains("PLANTED_NESTED_CANARY"), "{engine:?}: {nested}");
     }
-    for engine in Engine::ALL {
-        let cr =
-            redact_sql("SELECT a FROM orders -- PLANTED_COMMENT_CANARY\rWHERE secret = 'PLANTED_AFTER_CR'", engine);
+    for fixture_owner in roster.engines() {
+        let engine = fixture_owner.id();
+        let cr = crate::redact::redact_sql_for_grammar(
+            "SELECT a FROM orders -- PLANTED_COMMENT_CANARY\rWHERE secret = 'PLANTED_AFTER_CR'",
+            fixture_owner.grammar(),
+        );
         assert!(!cr.contains("PLANTED_COMMENT_CANARY"), "{engine:?}: {cr}");
         assert!(!cr.contains("PLANTED_AFTER_CR"), "{engine:?}: {cr}");
-        let unclosed_hint = redact_sql("SELECT /*+ IndexScan(orders) 'PLANTED_HINT_SECRET'", engine);
+        let unclosed_hint = crate::redact::redact_sql_for_grammar(
+            "SELECT /*+ IndexScan(orders) 'PLANTED_HINT_SECRET'",
+            fixture_owner.grammar(),
+        );
         assert!(!unclosed_hint.contains("PLANTED_HINT_SECRET"), "{engine:?}: {unclosed_hint}");
-        let quoted_hint = redact_sql("SELECT /*+ IndexScan(orders) 'PLANTED_QUOTED_HINT' */ 1", engine);
+        let quoted_hint = crate::redact::redact_sql_for_grammar(
+            "SELECT /*+ IndexScan(orders) 'PLANTED_QUOTED_HINT' */ 1",
+            fixture_owner.grammar(),
+        );
         assert!(!quoted_hint.contains("PLANTED_QUOTED_HINT"), "{engine:?}: {quoted_hint}");
-        assert_eq!(redact_sql("SELECT 'secret%a", engine), "SELECT '?'");
-        assert_eq!(redact_sql("SELECT 'secret%", engine), "SELECT '?%'");
-        assert_eq!(redact_sql("SELECT '%secret%a", engine), "SELECT '%?'");
-        let e_col = redact_sql("SELECT e, 'abc\\' FROM t WHERE secret = 'PLANTED_E_COL'", engine);
+        assert_eq!(crate::redact::redact_sql_for_grammar("SELECT 'secret%a", fixture_owner.grammar()), "SELECT '?'");
+        assert_eq!(crate::redact::redact_sql_for_grammar("SELECT 'secret%", fixture_owner.grammar()), "SELECT '?%'");
+        assert_eq!(crate::redact::redact_sql_for_grammar("SELECT '%secret%a", fixture_owner.grammar()), "SELECT '%?'");
+        let e_col = crate::redact::redact_sql_for_grammar(
+            "SELECT e, 'abc\\' FROM t WHERE secret = 'PLANTED_E_COL'",
+            fixture_owner.grammar(),
+        );
         assert!(!e_col.contains("PLANTED_E_COL"), "{engine:?}: {e_col}");
-        let legacy_esc = redact_sql("SELECT 'it\\'s', 'PLANTED_LEGACY_ESC'", engine);
+        let legacy_esc =
+            crate::redact::redact_sql_for_grammar("SELECT 'it\\'s', 'PLANTED_LEGACY_ESC'", fixture_owner.grammar());
         assert!(!legacy_esc.contains("PLANTED_LEGACY_ESC"), "{engine:?}: {legacy_esc}");
-        let no_bs_esc = redact_sql("SELECT 'C:\\path\\', ' PLANTED_NO_BS_ESC'", engine);
+        let no_bs_esc =
+            crate::redact::redact_sql_for_grammar("SELECT 'C:\\path\\', ' PLANTED_NO_BS_ESC'", fixture_owner.grammar());
         assert!(!no_bs_esc.contains("PLANTED_NO_BS_ESC"), "{engine:?}: {no_bs_esc}");
-        let prose_no_bs =
-            redact_prose("Plan 7 isn't slow: `SELECT 'C:\\path\\', ' PLANTED_PROSE_NO_BS'` isn't fast", engine);
+        let prose_no_bs = crate::redact::redact_prose_for_grammar(
+            "Plan 7 isn't slow: `SELECT 'C:\\path\\', ' PLANTED_PROSE_NO_BS'` isn't fast",
+            fixture_owner.grammar(),
+        );
         assert!(!prose_no_bs.contains("PLANTED_PROSE_NO_BS"), "{engine:?}: {prose_no_bs}");
     }
-    let mysql_dq_backtick = redact_prose("Query `SELECT \"a`b\", \"PLANTED_MYSQL_DQ\"` done", Engine::Mysql);
+    let mysql_dq_backtick =
+        crate::redact::redact_prose_for_grammar("Query `SELECT \"a`b\", \"PLANTED_MYSQL_DQ\"` done", mysql.grammar());
     assert!(!mysql_dq_backtick.contains("PLANTED_MYSQL_DQ"), "{mysql_dq_backtick}");
-    let sqlite_ident_quote =
-        redact_sql("SELECT [user's id], `item's id` FROM t WHERE s = 'PLANTED_SQLITE_IDENT'", Engine::Sqlite);
+    let sqlite_ident_quote = crate::redact::redact_sql_for_grammar(
+        "SELECT [user's id], `item's id` FROM t WHERE s = 'PLANTED_SQLITE_IDENT'",
+        crate::test_support::engine(&roster, &Engine::Sqlite).grammar(),
+    );
     assert!(!sqlite_ident_quote.contains("PLANTED_SQLITE_IDENT"), "{sqlite_ident_quote}");
-    let mssql_prose_bracket = redact_prose("Query `SELECT [user's `id`], 'PLANTED_MSSQL_BRACKET'` done", Engine::Mssql);
+    let mssql_prose_bracket = crate::redact::redact_prose_for_grammar(
+        "Query `SELECT [user's `id`], 'PLANTED_MSSQL_BRACKET'` done",
+        crate::test_support::engine(&roster, &Engine::Mssql).grammar(),
+    );
     assert!(!mssql_prose_bracket.contains("PLANTED_MSSQL_BRACKET"), "{mssql_prose_bracket}");
-    let bom_json = redact_native(
+    let bom_json = crate::redact::redact_native_in(
         "\u{feff}{\"query_block\":{\"table\":{\"attached_condition\":\"(id = 987654321 AND s = 'PLANTED_BOM_JSON')\"}}}",
-        Engine::Mysql,
+        mysql.plan_policy(),
     );
     assert!(!bom_json.contains("987654321") && !bom_json.contains("PLANTED_BOM_JSON"), "{bom_json}");
     for engine in [Engine::Postgres, Engine::Yugabyte] {
-        let prose = redact_prose("Predicate used $$PLANTED_PROSE_DOLLAR$$ and $tag$PLANTED_PROSE_TAG$tag$.", engine);
+        let prose = crate::redact::redact_prose_for_grammar(
+            "Predicate used $$PLANTED_PROSE_DOLLAR$$ and $tag$PLANTED_PROSE_TAG$tag$.",
+            crate::test_support::engine(&roster, &engine).grammar(),
+        );
         assert!(!prose.contains("PLANTED_PROSE_DOLLAR"));
         assert!(!prose.contains("PLANTED_PROSE_TAG"));
-        let adjacent_dollar = redact_sql("SELECT$$PLANTED_ADJ_DOLLAR$$, $1$$PLANTED_PARAM_DOLLAR$$", engine);
+        let adjacent_dollar = crate::redact::redact_sql_for_grammar(
+            "SELECT$$PLANTED_ADJ_DOLLAR$$, $1$$PLANTED_PARAM_DOLLAR$$",
+            crate::test_support::engine(&roster, &engine).grammar(),
+        );
         assert!(!adjacent_dollar.contains("PLANTED_ADJ_DOLLAR"), "{engine:?}: {adjacent_dollar}");
         assert!(!adjacent_dollar.contains("PLANTED_PARAM_DOLLAR"), "{engine:?}: {adjacent_dollar}");
     }
@@ -875,13 +1063,17 @@ fn fuzz_redact_sql_and_prose_are_idempotent_and_never_leak_planted_literals() {
             sql.push(' ');
         }
         let _ = strip_database(&sql);
-        for engine in Engine::ALL {
-            let once = redact_sql(&sql, engine);
-            let twice = redact_sql(&once, engine);
+        for fixture_owner in roster.engines() {
+            let engine = fixture_owner.id();
+            let once = crate::redact::redact_sql_for_grammar(&sql, fixture_owner.grammar());
+            let twice = crate::redact::redact_sql_for_grammar(&once, fixture_owner.grammar());
             assert_eq!(once, twice, "redact_sql must be idempotent on {engine:?}: {sql:?}");
 
-            let prose_once = redact_prose(&format!("Query `{sql}` with 'PLANTED_OUTSIDE_SPAN'"), engine);
-            let prose_twice = redact_prose(&prose_once, engine);
+            let prose_once = crate::redact::redact_prose_for_grammar(
+                &format!("Query `{sql}` with 'PLANTED_OUTSIDE_SPAN'"),
+                fixture_owner.grammar(),
+            );
+            let prose_twice = crate::redact::redact_prose_for_grammar(&prose_once, fixture_owner.grammar());
             assert_eq!(prose_once, prose_twice, "redact_prose must be idempotent on {engine:?}");
             assert!(!prose_once.contains("PLANTED_OUTSIDE_SPAN"));
 
@@ -907,13 +1099,21 @@ mod instance_resources;
 
 #[test]
 fn clickhouse_archives_remove_heredocs_escaped_strings_comments_and_raw_insert_payloads() {
+    let roster = crate::Roster::new([Engine::Clickhouse]).unwrap();
     for statement in [
         "SELECT $doc$PLANTED_DATA$doc$ FROM events",
         r"SELECT 'it\'s PLANTED_DATA' FROM events",
         "SELECT n FROM events # PLANTED_DATA",
         "INSERT INTO events FORMAT TSV\nPLANTED_DATA",
     ] {
-        assert!(!redact_sql(statement, Engine::Clickhouse).contains("PLANTED_DATA"), "{statement}");
+        assert!(
+            !crate::redact::redact_sql_for_grammar(
+                statement,
+                crate::test_support::engine(&roster, &Engine::Clickhouse).grammar()
+            )
+            .contains("PLANTED_DATA"),
+            "{statement}"
+        );
     }
 }
 

@@ -4,6 +4,7 @@ use crate::{Actionability, Category, Confidence, Engine, Finding, Severity, Subj
 
 #[test]
 fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived_rows() {
+    let roster = crate::builtin_roster();
     let source = CollectionDescription {
         target: DatabaseIdentity::server(Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
         partition: SourcePartition::Target,
@@ -80,9 +81,14 @@ fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived
             "telemetry.export.derived_change_source_is_derived_diagnosis",
         ),
     ] {
-        let outer = record.for_export(&source, source.target.engine().spec()).err().unwrap();
+        let outer = record
+            .for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .err()
+            .unwrap();
         assert_eq!(outer.diagnostic().unwrap().locator(), Some("telemetry.export.stream_allowed"));
-        let error = record.normalize_for_source(&source, source.target.engine().spec()).unwrap_err();
+        let error = record
+            .normalize_for_source(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .unwrap_err();
         assert_eq!(error.diagnostic().unwrap().locator(), Some(expected));
     }
 }

@@ -29,6 +29,7 @@ pub(crate) fn source(rows: usize) -> CollectionDescription {
 }
 
 pub(crate) fn references(source: &CollectionDescription, rows: &[ActivityObservation]) -> Vec<DiagnosticEvidenceRef> {
+    let roster = crate::builtin_roster();
     let capture = CaptureIdentity {
         observation_id: "original-activity-capture".into(),
         revision: Some(CaptureRevision {
@@ -40,7 +41,13 @@ pub(crate) fn references(source: &CollectionDescription, rows: &[ActivityObserva
     rows.iter()
         .enumerate()
         .map(|(ordinal, row)| {
-            let exported = ExportedRecord::new(source, &capture, TelemetryRecord::from(row.clone())).unwrap();
+            let exported = ExportedRecord::new_in(
+                source,
+                &capture,
+                TelemetryRecord::from(row.clone()),
+                crate::test_support::engine(&roster, &source.target.engine()),
+            )
+            .unwrap();
             DiagnosticEvidenceRef::from_export(source, &digest(b"original manifest"), &exported, ordinal as u32)
                 .unwrap()
         })
@@ -173,6 +180,7 @@ pub(crate) fn idle_connection() -> ActivityObservation {
 
 #[test]
 fn ordinary_canonical_export_retains_idle_connection_and_authenticates_the_same_original_body() {
+    let roster = crate::builtin_roster();
     let original = idle_connection();
     let mut source = source(1);
     let SourceObservation::Activity { snapshot: header, header: None, scope: None } = &mut source.observation else {
@@ -187,12 +195,24 @@ fn ordinary_canonical_export_retains_idle_connection_and_authenticates_the_same_
             sequence: "1".into(),
         }),
     };
-    let exported = ExportedRecord::new(&source, &capture, original.clone().into()).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &capture,
+        original.clone().into(),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     let TelemetryRecord::Activity(retained) = &exported.record else { unreachable!() };
     assert_eq!(retained.as_ref(), &original);
     let reference = DiagnosticEvidenceRef::from_export(&source, &digest(b"original manifest"), &exported, 0).unwrap();
     reference.validate_canonical_record(&source, &original.clone().into()).unwrap();
-    let exported_again = ExportedRecord::new(&source, &capture, exported.record.clone()).unwrap();
+    let exported_again = ExportedRecord::new_in(
+        &source,
+        &capture,
+        exported.record.clone(),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert_eq!(exported_again.payload_sha256().unwrap(), exported.payload_sha256().unwrap());
     let mut withdrawn = original.clone();
     let Some(SessionNativeContext::Mssql(native)) =

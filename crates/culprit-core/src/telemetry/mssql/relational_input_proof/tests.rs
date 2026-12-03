@@ -25,14 +25,15 @@ fn source(dataset: SnapshotDataset) -> CollectionDescription {
         }),
     }
 }
-fn payload(raw: &str, redact: fn(&str, crate::Engine) -> DefinitionPayload) -> MssqlCachedPayload {
+fn payload(raw: &str, redact: impl FnOnce(&str) -> DefinitionPayload) -> MssqlCachedPayload {
     MssqlCachedPayload {
         source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
         native_sha256: Some(digest(raw.as_bytes())),
-        payload: redact(raw, crate::Engine::Mssql),
+        payload: redact(raw),
     }
 }
-fn cached() -> MssqlCachedDefinition {
+fn cached(roster: &crate::Roster) -> MssqlCachedDefinition {
+    let owner = crate::test_support::engine(roster, &crate::Engine::Mssql);
     let sql = "SELECT value FROM @Rows WHERE value=9264";
     MssqlCachedDefinition {
         context: CachedStatementContext {
@@ -52,10 +53,10 @@ fn cached() -> MssqlCachedDefinition {
             source_text_complete: true,
         },
         query_plan_hash: None,
-        statement: payload(sql, DefinitionPayload::sql),
+        statement: payload(sql, |sql| DefinitionPayload::sql_with_grammar(sql, owner.grammar())),
         estimated_plan: payload(
             r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT value FROM @Rows WHERE value=9264"><QueryPlan><RelOp NodeId="1" PhysicalOp="Table Scan"><TableScan><Object Table="[@Rows]" /></TableScan></RelOp></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#,
-            DefinitionPayload::plan,
+            |raw| DefinitionPayload::plan_in(raw, owner.plan_policy()),
         ),
         module_parameters: Some(MssqlModuleParameters {
             database_id: 7,
@@ -80,8 +81,9 @@ fn binding(id: u32) -> MssqlRelationalInputBinding {
 
 #[test]
 fn current_catalog_clock_is_checked_independently_without_changing_original_kind_proof() {
+    let roster = crate::builtin_roster();
     let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let mut definition = cached();
+    let mut definition = cached(&crate::builtin_roster());
     let proof = MssqlRelationalInputProof::for_cached(&source, &definition, vec![binding(1)]).unwrap();
     definition.relational_input_proof = Some(proof.clone());
     definition.current_type_schema = Some(MssqlCurrentTypeSchema::unavailable(
@@ -102,8 +104,10 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
             )),
         )
         .unwrap();
-        let error =
-            TelemetryRecord::ObjectDefinition(row).for_export(&source, source.target.engine().spec()).err().unwrap();
+        let error = TelemetryRecord::ObjectDefinition(row)
+            .for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .err()
+            .unwrap();
         assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.object_native_plan_proofs_match"));
     }
 }
@@ -111,7 +115,7 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
 #[test]
 fn paged_current_metadata_requires_its_initial_clock_then_the_completed_capture_upper_bound() {
     let original = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let mut definition = cached();
+    let mut definition = cached(&crate::builtin_roster());
     definition.current_type_schema = Some(MssqlCurrentTypeSchema::unavailable(
         "2026-11-14T12:00:02Z".into(),
         MssqlCurrentTypeSchemaStatus::NotCollected,
@@ -134,7 +138,7 @@ fn paged_current_metadata_requires_its_initial_clock_then_the_completed_capture_
 #[test]
 fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_owner_changes() {
     let original = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let definition = cached();
+    let definition = cached(&crate::builtin_roster());
     let proof = MssqlRelationalInputProof::for_cached(&original, &definition, vec![binding(1)]).unwrap();
     let mut paged = original.clone();
     paged.observation = SourceObservation::paged(PagedSnapshotDescription {
@@ -184,8 +188,10 @@ fn proof_scope_survives_paging_counts_and_final_read_bounds_but_not_source_or_ow
 
 #[test]
 fn every_native_and_redacted_payload_header_and_original_module_is_bound_without_copying_private_text() {
+    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    let mssql = crate::test_support::engine(&roster, &crate::Engine::Mssql);
     let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let mut original = cached();
+    let mut original = cached(&crate::builtin_roster());
     original.relational_input_proof =
         Some(MssqlRelationalInputProof::for_cached(&source, &original, vec![binding(1)]).unwrap());
     assert!(original.is_valid());
@@ -220,10 +226,12 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
             "native-sql" => changed.statement.native_sha256 = Some(digest(b"another original native statement")),
             "native-plan" => changed.estimated_plan.native_sha256 = Some(digest(b"another original native plan")),
             "redacted-sql" => {
-                changed.statement.payload = DefinitionPayload::sql("SELECT value FROM @Other", crate::Engine::Mssql)
+                changed.statement.payload =
+                    crate::telemetry::DefinitionPayload::sql_with_grammar("SELECT value FROM @Other", mssql.grammar())
             }
             "redacted-plan" => {
-                changed.estimated_plan.payload = DefinitionPayload::plan("<ShowPlanXML />", crate::Engine::Mssql)
+                changed.estimated_plan.payload =
+                    crate::telemetry::DefinitionPayload::plan_in("<ShowPlanXML />", mssql.plan_policy())
             }
             "bytes" => changed.estimated_plan.source_utf16_bytes = Some("10000".into()),
             _ => changed.relational_input_proof.as_mut().unwrap().bindings[0].node_id = 2,
@@ -243,7 +251,7 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
 #[test]
 fn bindings_are_positive_unique_bounded_and_not_reinterpreted_as_complete_input_measurements() {
     let source = source(SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions));
-    let definition = cached();
+    let definition = cached(&crate::builtin_roster());
     assert!(MssqlRelationalInputProof::for_cached(&source, &definition, vec![]).is_err());
     assert!(MssqlRelationalInputProof::for_cached(&source, &definition, vec![binding(1), binding(1)]).is_err());
     let mut unsupported = binding(1);
@@ -263,7 +271,7 @@ fn bindings_are_positive_unique_bounded_and_not_reinterpreted_as_complete_input_
 
 #[test]
 fn retained_and_cached_proofs_are_distinct_and_missing_payloads_never_reuse_positive_tvp_authority() {
-    let cached = cached();
+    let cached = cached(&crate::builtin_roster());
     let mut retained = MssqlRetainedPlanDefinition {
         context: cached.context.clone(),
         statement: cached.statement.clone(),

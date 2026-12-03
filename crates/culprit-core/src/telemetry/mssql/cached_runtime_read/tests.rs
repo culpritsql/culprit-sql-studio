@@ -221,6 +221,7 @@ fn snapshot(read: CachedRuntimeRead) -> crate::Snapshot {
 
 #[test]
 fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempotently() {
+    let roster = crate::builtin_roster();
     let mut read = read();
     let CollectionTarget::Database(database) = &mut read.description.target else { panic!() };
     database.location = crate::DatabaseLocation::Server {
@@ -251,7 +252,7 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
     runtime.reset = crate::ResetMarker::Generation("private-cache-counter-generation".into());
     assert!(read.is_valid());
     let original = snapshot(read);
-    let first = crate::redact::redact_snapshot(&original);
+    let first = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     let shared = crate::facts::mssql::cached_runtime(&first).unwrap();
     assert!(shared.is_valid());
     let text = serde_json::to_string(shared).unwrap();
@@ -259,7 +260,9 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
     assert!(text.contains("9007199254740993"));
     assert!(text.contains("2020-01-01T11:30:00.003"));
     assert_eq!(
-        crate::facts::mssql::cached_runtime(&crate::redact::redact_snapshot(&first)),
+        crate::facts::mssql::cached_runtime(
+            &crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &first)).unwrap()
+        ),
         crate::facts::mssql::cached_runtime(&first)
     );
     assert!(
@@ -271,6 +274,7 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
 
 #[test]
 fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_survives_sharing_again() {
+    let roster = crate::builtin_roster();
     for malformed_key in [false, true] {
         let mut read = read();
         if malformed_key {
@@ -291,13 +295,13 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         }
         assert!(!read.is_valid());
         let original = snapshot(read);
-        let first = crate::redact::redact_snapshot(&original);
+        let first = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
         assert!(crate::facts::mssql::cached_runtime(&first).is_none());
         assert!(first.sources.iter().any(
             |source| source.source == CACHED_RUNTIME_READ_SOURCE && source.state == crate::SourceState::Unavailable
         ));
         assert!(!serde_json::to_string(&first).unwrap().contains("private-foreign-cache-fact"));
-        let second = crate::redact::redact_snapshot(&first);
+        let second = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &first)).unwrap();
         let gap = second.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap();
         assert_eq!(gap.state, crate::SourceState::Unavailable);
         assert_eq!(gap.reason_text(), Some(crate::t!("view.completed_spills.invalid").as_str()));
@@ -307,6 +311,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
 
 #[test]
 fn private_source_label_masking_collisions_withhold_the_carrier_instead_of_overwriting_a_point() {
+    let roster = crate::builtin_roster();
     let mut read = read();
     let original_label = "private-cache-source-collision";
     let masked_label = format!("redacted-{}", digest(original_label.as_bytes()));
@@ -325,7 +330,7 @@ fn private_source_label_masking_collisions_withhold_the_carrier_instead_of_overw
     read.observations.push(second);
     assert!(read.is_valid(), "independent original native namespaces remain distinct before sharing");
     let original = snapshot(read);
-    let shared = crate::redact::redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(crate::facts::mssql::cached_runtime(&shared).is_none());
     assert!(
         shared.sources.iter().any(

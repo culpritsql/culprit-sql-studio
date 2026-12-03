@@ -1084,3 +1084,34 @@ async fn session_memory_actor_ready(reader: &mut ReadSession, actor_id: &str, no
 mod group_replication;
 
 mod galera;
+
+#[test]
+fn digest_definition_without_text_has_unknown_origin_and_no_template() {
+    use mysql_async::Value;
+
+    let source = CollectionDescription {
+        target: culprit_core::DatabaseIdentity::server(Engine::Mysql, "shop", "fixture.invalid", 3306, None).into(),
+        partition: SourcePartition::Target,
+        source: native::statements::SOURCE.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::paged(PagedSnapshotDescription {
+            dataset: SnapshotDataset::StatementDefinitions,
+            observed_from: "2020-01-01T00:00:00Z".into(),
+            sources: vec![native::statements::SOURCE.into()],
+        }),
+    };
+    for (bytes, reason) in
+        [(Value::NULL, PayloadUnavailable::Missing), (Value::UInt(1025), PayloadUnavailable::Oversized)]
+    {
+        let row = crate::rows::Rec::from_values(vec![
+            ("schema_name", "shop".into()),
+            ("digest", "0123456789abcdef0123456789abcdef".into()),
+            ("sql_text", Value::NULL),
+            ("source_text_bytes", bytes),
+        ]);
+        let decoded = native::statements::definition(&row, "shop", &source, 1024).unwrap();
+        assert_eq!(decoded.sql, DefinitionPayload::Unavailable { reason });
+        assert_eq!(decoded.origin, StatementOrigin::Unknown);
+        assert_eq!(decoded.monitoring_template_id, None);
+    }
+}

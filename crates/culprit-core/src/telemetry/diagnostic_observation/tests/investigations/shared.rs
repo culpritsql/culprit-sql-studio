@@ -28,6 +28,7 @@ impl SharedScenario {
 type Frame = (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>);
 
 fn baseline(sequence: u64, present: bool, member: &SharedResourceIdentity) -> Frame {
+    let roster = crate::builtin_roster();
     let mut observation = actor();
     observation.wait.as_mut().unwrap().identified_resources[0].native.id = "2:1:99".into();
     let (mut source, mut input, mut rows) = frame(sequence, if present { vec![observation] } else { vec![] }, true);
@@ -39,13 +40,20 @@ fn baseline(sequence: u64, present: bool, member: &SharedResourceIdentity) -> Fr
     native.database_writable = Some(true);
     input.source_scope_id = source.captured_range().unwrap().scope_id;
     for (reference, observation) in &mut rows {
-        let row = ExportedRecord::new(&source, &input.capture, TelemetryRecord::from(observation.clone())).unwrap();
+        let row = ExportedRecord::new_in(
+            &source,
+            &input.capture,
+            TelemetryRecord::from(observation.clone()),
+            crate::test_support::engine(&roster, &source.target.engine()),
+        )
+        .unwrap();
         *reference = DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &row, 0).unwrap();
     }
     (source, input, rows)
 }
 
 fn shared_scenario() -> SharedScenario {
+    let roster = crate::builtin_roster();
     let mut scenario = scenario();
     let member = SharedResourceIdentity {
         engine: Engine::Mssql,
@@ -96,7 +104,7 @@ fn shared_scenario() -> SharedScenario {
         )],
         properties: Default::default(),
     };
-    let owner_row = ExportedRecord::new(
+    let owner_row = ExportedRecord::new_in(
         &owner_source,
         &owner_capture,
         TelemetryRecord::Operational(crate::Observation::sample(
@@ -104,6 +112,7 @@ fn shared_scenario() -> SharedScenario {
             counters.key().unwrap(),
             crate::ObservationBody::CounterSet(Box::new(counters)),
         )),
+        crate::test_support::engine(&roster, &owner_source.target.engine()),
     )
     .unwrap();
     let owner =
@@ -114,7 +123,13 @@ fn shared_scenario() -> SharedScenario {
     let mut cost_record = owner_row.record.clone();
     let TelemetryRecord::Operational(cost) = &mut cost_record else { panic!() };
     cost.source = scenario.cost_source.source.clone().into();
-    scenario.cost_row = ExportedRecord::new(&scenario.cost_source, &scenario.cost_row.capture, cost_record).unwrap();
+    scenario.cost_row = ExportedRecord::new_in(
+        &scenario.cost_source,
+        &scenario.cost_row.capture,
+        cost_record,
+        crate::test_support::engine(&roster, &scenario.cost_source.target.engine()),
+    )
+    .unwrap();
     let cost_ref = DiagnosticEvidenceRef::from_export(
         &scenario.cost_source,
         &digest(b"sealed-shared-cost"),

@@ -99,6 +99,7 @@ fn source_dimensions_are_explicit_and_do_not_require_replica_groups() {
 }
 #[test]
 fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
+    let roster = crate::builtin_roster();
     let source = CollectionDescription {
         partition: crate::telemetry::SourcePartition::Target,
         target: crate::DatabaseIdentity::server(crate::Engine::Postgres, "sample", "fixture.invalid", 5432, None)
@@ -121,12 +122,24 @@ fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
     };
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     let row = runtime();
-    let first = ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row.clone())).unwrap();
+    let first = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::QueryRuntime(row.clone()),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert!(first.record_id.is_some());
     let mut correction = row.clone();
     correction.executions = "19".into();
     correction.key.references.query.as_mut().unwrap().definition_id = Some(digest(b"another-definition"));
-    let second = ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(correction)).unwrap();
+    let second = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::QueryRuntime(correction),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     assert_eq!(
         first.record_id, second.record_id,
         "definition resolution and corrections must not create a second native row"
@@ -134,7 +147,15 @@ fn query_only_records_get_stable_native_ids_but_unresolved_queries_do_not() {
     let mut unresolved = row;
     unresolved.key.references.query.as_mut().unwrap().definition_id = None;
     assert!(
-        ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(unresolved)).unwrap().record_id.is_none()
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::QueryRuntime(unresolved),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .unwrap()
+        .record_id
+        .is_none()
     );
 }
 #[test]
@@ -199,18 +220,22 @@ fn native_picosecond_totals_keep_exact_precision_and_node_scope() {
 
 #[test]
 fn sql_markers_in_literals_never_change_statement_provenance() {
-    for engine in [crate::Engine::Postgres, crate::Engine::Mysql, crate::Engine::Yugabyte] {
+    let roster = crate::builtin_roster();
+    for id in [crate::Engine::Postgres, crate::Engine::Mysql, crate::Engine::Yugabyte] {
+        let grammar = crate::test_support::engine(&roster, &id).grammar();
         assert_eq!(
-            StatementOrigin::from_sql(Some("SELECT '/* culprit:monitor */'"), engine).0,
+            StatementOrigin::from_sql_for_grammar("SELECT '/* culprit:monitor */'", grammar).0,
             StatementOrigin::Application
         );
-        assert_eq!(StatementOrigin::from_sql(Some("/* culprit */ SELECT 1"), engine).0, StatementOrigin::Culprit);
+        assert_eq!(
+            StatementOrigin::from_sql_for_grammar("/* culprit */ SELECT 1", grammar).0,
+            StatementOrigin::Culprit
+        );
         let sql = format!("/* culprit:monitor */ /* culprit:template:{} */ SELECT 1", digest(b"template"));
         assert_eq!(
-            StatementOrigin::from_sql(Some(&sql), engine),
+            StatementOrigin::from_sql_for_grammar(&sql, grammar),
             (StatementOrigin::CulpritMonitoring, Some(digest(b"template")))
         );
-        assert_eq!(StatementOrigin::from_sql(None, engine).0, StatementOrigin::Unknown);
     }
 }
 
@@ -245,6 +270,7 @@ fn native_aggregate_precision_and_fractional_wait_units_are_preserved() {
 
 #[test]
 fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instants() {
+    let roster = crate::builtin_roster();
     let source = CollectionDescription {
         partition: SourcePartition::Target,
         target: crate::DatabaseIdentity::server(crate::Engine::Postgres, "shop", "fixture.invalid", 5432, None).into(),
@@ -262,7 +288,10 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
     row.first_execution_at = Some("invalid instant".into());
     row.executions = "-1".into();
     let invalid_time = row.canonicalize_instants().unwrap_err();
-    let error = TelemetryRecord::QueryRuntime(row).for_export(&source, source.target.engine().spec()).err().unwrap();
+    let error = TelemetryRecord::QueryRuntime(row)
+        .for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+        .err()
+        .unwrap();
     assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
     assert_ne!(error.diagnostic(), invalid_time.diagnostic());
     assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.stream_allowed"));
@@ -270,6 +299,8 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
 
 #[test]
 fn export_refusals_distinguish_payload_identity_and_normalized_row() {
+    let fixture_roster = crate::builtin_roster();
+    let postgres = crate::test_support::engine(&fixture_roster, &crate::Engine::Postgres);
     let mut expected = [
         "0fe2af177337badd7bf9da28a994ce150d70759f7608aacb04ba5d4739de5f51",
         "b5b5e4d857c662d971e3896d033f0e0fe4a63479c971975d11f76c66f44e7948",
@@ -304,7 +335,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
         context: Default::default(),
         context_available: false,
         source_text_bytes: None,
-        sql: DefinitionPayload::sql("select 1", crate::Engine::Postgres),
+        sql: crate::telemetry::DefinitionPayload::sql_with_grammar("select 1", postgres.grammar()),
     };
     let mut corrupt = definition.clone();
     let DefinitionPayload::Available { sha256, .. } = &mut corrupt.sql else { unreachable!() };
@@ -327,7 +358,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
         engine_version: None,
         native_properties: Default::default(),
         source_text_bytes: None,
-        plan: DefinitionPayload::plan("plan", crate::Engine::Postgres),
+        plan: crate::telemetry::DefinitionPayload::plan_in("plan", postgres.plan_policy()),
     };
     let foreign_query = PlanDefinition { query_definition_id: Some(digest(b"other query")), ..plan.clone() };
     let foreign_plan = PlanDefinition { id: digest(b"other plan"), ..foreign_query.clone() };
@@ -374,7 +405,10 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
         (TelemetryRecord::QueryRuntime(runtime()), &restricted_source, "telemetry.export.runtime_measurement_matches"),
         (TelemetryRecord::QueryWaits(waits), &restricted_source, "telemetry.export.waits_measurement_matches"),
     ] {
-        let error = record.for_export(source, source.target.engine().spec()).err().unwrap();
+        let error = record
+            .for_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .err()
+            .unwrap();
         let actual = error.diagnostic().unwrap().locator().unwrap();
         assert_eq!(actual, rule);
         assert!(rules.insert(actual.to_owned()), "{actual}");
@@ -384,6 +418,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
 
 #[test]
 fn export_checks_history_instants_before_native_history_membership() {
+    let roster = crate::builtin_roster();
     let source = CollectionDescription {
         partition: SourcePartition::Target,
         target: crate::DatabaseIdentity::server(crate::Engine::Mssql, "shop", "fixture.invalid", 1433, None).into(),
@@ -448,7 +483,10 @@ fn export_checks_history_instants_before_native_history_membership() {
             "telemetry.export.retained_resource_sample_in_bounds",
         ),
     ] {
-        let error = record.for_export(source, source.target.engine().spec()).err().unwrap();
+        let error = record
+            .for_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .err()
+            .unwrap();
         let actual = error.diagnostic().unwrap().locator().unwrap();
         assert_eq!(actual, expected);
         assert!(seen.insert(actual.to_owned()), "{actual}");

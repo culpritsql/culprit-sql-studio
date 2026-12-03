@@ -1,6 +1,7 @@
 use super::*;
 
 fn captured() -> CachedRuntimeRead {
+    let roster = crate::builtin_roster();
     let mut read = read();
     let capture = CaptureIdentity {
         observation_id: "a".repeat(32),
@@ -11,9 +12,13 @@ fn captured() -> CachedRuntimeRead {
         manifest_sha256: digest(b"original-manifest"),
         source_scope_id: read.description.captured_range().unwrap().scope_id,
     };
-    let exported =
-        ExportedRecord::new(&read.description, &capture, TelemetryRecord::Operational(read.observations[0].clone()))
-            .unwrap();
+    let exported = ExportedRecord::new_in(
+        &read.description,
+        &capture,
+        TelemetryRecord::Operational(read.observations[0].clone()),
+        crate::test_support::engine(&roster, &read.description.target.engine()),
+    )
+    .unwrap();
     let positions = vec![CapturedSnapshotPosition::from_export(&exported, 0).unwrap()];
     read.origin = CachedRuntimeReadOrigin::captured(&read.description, parent, positions).unwrap();
     assert!(read.is_valid());
@@ -125,6 +130,7 @@ fn a_missing_captured_body_preserves_original_counts_and_an_explicit_read_gap() 
 
 #[test]
 fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
+    let roster = crate::builtin_roster();
     let mut changed = captured();
     let mut next = changed.observations[0].clone();
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
@@ -148,9 +154,13 @@ fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
         .observations
         .iter()
         .map(|row| {
-            let exported =
-                ExportedRecord::new(&changed.description, &capture.capture, TelemetryRecord::Operational(row.clone()))
-                    .unwrap();
+            let exported = ExportedRecord::new_in(
+                &changed.description,
+                &capture.capture,
+                TelemetryRecord::Operational(row.clone()),
+                crate::test_support::engine(&roster, &changed.description.target.engine()),
+            )
+            .unwrap();
             CapturedSnapshotPosition::from_export(&exported, 0).unwrap()
         })
         .collect();
@@ -162,9 +172,10 @@ fn duplicate_positions_cannot_pool_two_native_rows_into_one_captured_ordinal() {
 
 #[test]
 fn sharing_withholds_the_entire_original_proof_carrier_and_keeps_the_explicit_gap_idempotently() {
+    let roster = crate::builtin_roster();
     let original = snapshot(captured());
     let before = serde_json::to_vec(&crate::facts::mssql::cached_runtime(&original)).unwrap();
-    let shared = crate::redact::redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(crate::facts::mssql::cached_runtime(&shared).is_none());
     let gap = shared.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap();
     assert_eq!(gap.state, crate::SourceState::Unavailable);
@@ -172,7 +183,7 @@ fn sharing_withholds_the_entire_original_proof_carrier_and_keeps_the_explicit_ga
     for private in ["manifest_sha256", "source_sha256", "payload_sha256", "row_ordinals", "owned-process-epoch"] {
         assert!(!encoded.contains(private), "proof field escaped sharing: {private}");
     }
-    let repeated = crate::redact::redact_snapshot(&shared);
+    let repeated = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap();
     assert!(crate::facts::mssql::cached_runtime(&repeated).is_none());
     assert_eq!(
         repeated.sources.iter().find(|source| source.source == CACHED_RUNTIME_READ_SOURCE).unwrap().state,

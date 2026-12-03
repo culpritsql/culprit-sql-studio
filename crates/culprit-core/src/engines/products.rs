@@ -70,13 +70,15 @@ mod tests {
 
     #[test]
     fn every_provider_declares_one_default_and_distinct_products() {
+        let roster = crate::builtin_roster();
         let mut ids = BTreeSet::new();
-        for engine in Engine::ALL {
-            let products = engine.spec().products();
+        for fixture_owner in roster.engines() {
+            let engine = fixture_owner.id();
+            let products = fixture_owner.spec().products();
             assert!(!products.is_empty(), "{engine:?}");
             assert_eq!(products.iter().filter(|p| p.prefix.is_none()).count(), 1, "{engine:?}");
             assert!(products[0].prefix.is_none(), "{engine:?}");
-            assert_eq!(products[0].label, engine.label());
+            assert_eq!(products[0].label, fixture_owner.label());
             for product in products {
                 assert!(ids.insert(product.id), "duplicate product {:?}", product.id);
                 assert!(!product.label.is_empty());
@@ -128,6 +130,7 @@ mod tests {
 
     #[test]
     fn product_resolution_preserves_base_order_and_prefix() {
+        let roster = crate::builtin_roster();
         let cases = [
             (Engine::Clickhouse, &[DatabaseProduct::Clickhouse][..]),
             (Engine::Mssql, &[DatabaseProduct::Mssql][..]),
@@ -137,7 +140,7 @@ mod tests {
             (Engine::Yugabyte, &[DatabaseProduct::Yugabyte][..]),
         ];
         for (engine, products) in cases {
-            let profile = engine.spec();
+            let profile = crate::test_support::engine(&roster, &engine).spec();
             let declared: Vec<_> = profile.products().iter().map(|product| product_facts(product).id).collect();
             assert_eq!(declared, products, "{engine:?}");
             for recorded in ["", "UNKNOWN", " MariaDB 11", "mariadb 11", " TimescaleDB", "Timescaledb", "Other MariaDB"]
@@ -192,7 +195,9 @@ mod tests {
 
     #[test]
     fn product_descriptors_pin_all_builtin_rows() {
-        for engine in Engine::ALL {
+        let roster = crate::builtin_roster();
+        for fixture_owner in roster.engines() {
+            let engine = fixture_owner.id();
             let expected: &[ProductDescriptor] = match engine {
                 Engine::Clickhouse => &[ProductDescriptor {
                     id: "clickhouse",
@@ -309,7 +314,7 @@ mod tests {
                     has_userstat_index_counters: false,
                 }],
             };
-            let actual = engine.spec().products();
+            let actual = fixture_owner.spec().products();
             assert_eq!(actual.len(), expected.len(), "{engine}: product count");
             for (&actual, expected) in actual.iter().zip(expected) {
                 assert_product_descriptor(engine, actual, expected);
@@ -361,7 +366,8 @@ mod tests {
 
     #[test]
     fn exported_facts_retain_the_core_product_rules() {
-        for engine in crate::builtin_roster().engines() {
+        let roster = crate::builtin_roster();
+        for engine in roster.engines() {
             let facts = engine.facts();
             let json = serde_json::to_string(&facts).unwrap();
             let decoded: super::super::EngineFacts = serde_json::from_str(&json).unwrap();

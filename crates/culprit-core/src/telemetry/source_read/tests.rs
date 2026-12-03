@@ -21,6 +21,7 @@ fn original() -> Original {
 }
 
 fn original_in_epoch(epoch: Option<&str>) -> Original {
+    let roster = crate::builtin_roster();
     let mut context = super::super::native_read_context::tests::read_context();
     let mut database = DatabaseIdentity::server(Engine::Mssql, "sample", "owned.invalid", 1433, None);
     database.incarnation = Some("native-database-incarnation".into());
@@ -66,7 +67,13 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
             sequence: "1".into(),
         }),
     };
-    let row = ExportedRecord::new(&source, &capture, TelemetryRecord::Activity(Box::new(actor.clone()))).unwrap();
+    let row = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::Activity(Box::new(actor.clone())),
+        crate::test_support::engine(&roster, &source.target.engine()),
+    )
+    .unwrap();
     let basis = DiagnosticEvidenceRef::from_export(&source, &digest(b"original-sealed-manifest"), &row, 0).unwrap();
     let mut episode = DiagnosticEpisode::start(
         DiagnosticScope::from_source(&source).unwrap(),
@@ -128,7 +135,13 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     let result_rows = [waiter, gateway]
         .into_iter()
         .map(|native| {
-            ExportedRecord::new(&result_source, &result_capture, TelemetryRecord::Operational(native)).unwrap()
+            ExportedRecord::new_in(
+                &result_source,
+                &result_capture,
+                TelemetryRecord::Operational(native),
+                crate::test_support::engine(&roster, &result_source.target.engine()),
+            )
+            .unwrap()
         })
         .collect::<Vec<_>>();
     let references = result_rows
@@ -253,6 +266,7 @@ fn first_canonical_receipt_is_required_not_same_actor_in_another_capture_or_a_re
 
 #[test]
 fn a_canonical_original_wait_cannot_grant_source_read_authority_to_a_known_prelogin_request() {
+    let roster = crate::builtin_roster();
     for lifecycle in [SessionLifecycle::PoolResetPrelogin, SessionLifecycle::Connecting, SessionLifecycle::Unknown] {
         let mut original = original();
         let TelemetryRecord::Activity(actor) = &mut original.row.record else { panic!() };
@@ -264,7 +278,13 @@ fn a_canonical_original_wait_cannot_grant_source_read_authority_to_a_known_prelo
             client_process_id: None,
             native: None,
         }));
-        let row = ExportedRecord::new(&original.source, &original.row.capture, original.row.record.clone()).unwrap();
+        let row = ExportedRecord::new_in(
+            &original.source,
+            &original.row.capture,
+            original.row.record.clone(),
+            crate::test_support::engine(&roster, &original.source.target.engine()),
+        )
+        .unwrap();
         let basis =
             DiagnosticEvidenceRef::from_export(&original.source, &original.focus.basis.manifest_sha256, &row, 0)
                 .unwrap();

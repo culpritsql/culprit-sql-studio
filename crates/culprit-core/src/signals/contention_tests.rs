@@ -218,11 +218,12 @@ fn retained_baselines_revalidate_current_proof_and_never_accept_invalid_or_shrin
 
 #[test]
 fn shared_snapshots_preserve_native_counter_relationships_without_publishing_native_member_identifiers() {
+    let roster = crate::builtin_roster();
     let previous = before();
     let mut current = after();
     current.contention_before = ContentionBaseline::from_scan(&previous, &current);
     current.escalations_before = EscalationBaseline::from_scan(&previous, &current);
-    let shared = crate::redact::redact_snapshot(&current);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &current)).unwrap();
     let serialized = serde_json::to_string(&shared).unwrap();
     assert!(!serialized.contains("native-member-a-private"));
     assert!(!serialized.contains("native-cluster-private"));

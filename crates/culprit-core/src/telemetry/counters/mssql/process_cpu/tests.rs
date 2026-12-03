@@ -107,6 +107,7 @@ fn wrong_units_gauge_reset_duplicate_negative_and_inverted_ticks_never_become_cp
 
 #[test]
 fn original_raw_export_refuses_another_source_even_with_matching_coverage_and_a_changed_process_epoch() {
+    let roster = crate::builtin_roster();
     let (context, sample) = original();
     let row = crate::Observation::from_counters(crate::source_id::PROCESSOR_TOPOLOGY, sample).unwrap();
     let source = CollectionDescription {
@@ -123,11 +124,27 @@ fn original_raw_export_refuses_another_source_even_with_matching_coverage_and_a_
         }),
     };
     let capture = CaptureIdentity { observation_id: "original-cpu-export".into(), revision: None };
-    assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::Operational(row.clone())).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_ok()
+    );
     let mut foreign = source.clone();
     let SourcePartition::InstanceLocal { epoch, .. } = &mut foreign.partition else { panic!() };
     *epoch = Some(digest(b"other-native-process"));
-    assert!(ExportedRecord::new(&foreign, &capture, TelemetryRecord::Operational(row.clone())).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &foreign,
+            &capture,
+            TelemetryRecord::Operational(row.clone()),
+            crate::test_support::engine(&roster, &foreign.target.engine())
+        )
+        .is_err()
+    );
     let mut wrong_family = source;
     let SourceObservation::Snapshot { snapshot: header, header: None, scope: None } = &mut wrong_family.observation
     else {
@@ -137,5 +154,13 @@ fn original_raw_export_refuses_another_source_even_with_matching_coverage_and_a_
     let mut row = row;
     row.source = "other-family".into();
     assert!(!row.is_valid());
-    assert!(ExportedRecord::new(&wrong_family, &capture, TelemetryRecord::Operational(row)).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &wrong_family,
+            &capture,
+            TelemetryRecord::Operational(row),
+            crate::test_support::engine(&roster, &wrong_family.target.engine())
+        )
+        .is_err()
+    );
 }

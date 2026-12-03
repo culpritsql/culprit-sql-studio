@@ -75,6 +75,7 @@ fn source_owned_tuples_resolve_complete_identities_without_engine_or_dimension_c
 
 #[test]
 fn admissible_individual_values_do_not_authorize_an_undeclared_native_tuple() {
+    let roster = crate::builtin_roster();
     let history = history();
     assert!(history.is_valid());
     let source = CollectionDescription {
@@ -97,10 +98,26 @@ fn admissible_individual_values_do_not_authorize_an_undeclared_native_tuple() {
         last_execution_at: None,
     };
     let capture = CaptureIdentity { observation_id: "native-capture".into(), revision: None };
-    assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row.clone())).is_ok());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::QueryRuntime(row.clone()),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_ok()
+    );
     row.key.native.qualifiers = qualifiers("east", "green");
     assert!(!source.accepts_measurement(&row.key));
-    assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row)).is_err());
+    assert!(
+        ExportedRecord::new_in(
+            &source,
+            &capture,
+            TelemetryRecord::QueryRuntime(row),
+            crate::test_support::engine(&roster, &source.target.engine())
+        )
+        .is_err()
+    );
 }
 
 #[test]

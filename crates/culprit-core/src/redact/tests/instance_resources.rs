@@ -42,11 +42,12 @@ fn snapshot_with_instance_read(read: InstanceResourceRead) -> Snapshot {
 
 #[test]
 fn shared_instance_points_keep_exact_measurements_and_original_clocks_while_masking_private_scope() {
+    let roster = crate::builtin_roster();
     let read = private_instance_read();
     assert!(read.is_valid());
     let snapshot = snapshot_with_instance_read(read.clone());
     let original = serde_json::to_value(&snapshot).unwrap();
-    let shared = redact_snapshot(&snapshot);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     let retained = shared.pressure.as_ref().unwrap().instance_resources.as_ref().unwrap();
     assert!(retained.is_valid());
     assert_eq!(retained.observation, read.observation);
@@ -58,21 +59,34 @@ fn shared_instance_points_keep_exact_measurements_and_original_clocks_while_mask
     assert_eq!(retained.observation.as_ref().unwrap().memory.virtual_available_kib, None);
     let public = serde_json::to_string(&shared).unwrap();
     assert!(!public.contains("INSTANCE-PRIVATE"));
-    assert_eq!(serde_json::to_value(redact_snapshot(&shared)).unwrap(), serde_json::to_value(&shared).unwrap());
+    assert_eq!(
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap(),
+        serde_json::to_value(&shared).unwrap()
+    );
     assert_eq!(serde_json::to_value(&snapshot).unwrap(), original);
 }
 
 #[test]
 fn invalid_original_instance_measurements_are_withheld_with_a_persistent_unavailable_marker() {
+    let roster = crate::builtin_roster();
     let mut read = private_instance_read();
     read.observation.as_deref_mut().unwrap().memory.process_rows = 2;
     assert!(!read.is_valid(), "a non-singleton memory population cannot retain representative flags or values");
     let original = snapshot_with_instance_read(read);
-    let shared = redact_snapshot(&original);
+    let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &original)).unwrap();
     assert!(shared.pressure.as_ref().unwrap().instance_resources.is_none());
     let gap = shared.sources.iter().find(|source| source.source == INSTANCE_RESOURCES_SOURCE).unwrap();
     assert_eq!(gap.state, crate::SourceState::Unavailable);
     assert_eq!(gap.reason_text(), Some(crate::t!("view.instance_resources.invalid").as_str()));
-    assert_eq!(serde_json::to_value(redact_snapshot(&shared)).unwrap(), serde_json::to_value(&shared).unwrap());
+    assert_eq!(
+        serde_json::to_value(
+            crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &shared)).unwrap()
+        )
+        .unwrap(),
+        serde_json::to_value(&shared).unwrap()
+    );
     assert!(original.pressure.as_ref().unwrap().instance_resources.is_some());
 }

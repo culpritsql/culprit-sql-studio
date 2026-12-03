@@ -283,6 +283,7 @@ fn task_revisions_require_both_original_prerequisites_even_before_any_investigat
 
 #[test]
 fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_receipts_in_history() {
+    let roster = crate::builtin_roster();
     for unavailable in [false, true] {
         let scenario = Scenario::new();
         let admitted = observe(&scenario, None).unwrap();
@@ -331,7 +332,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
                 sequence: "4".into(),
             }),
         };
-        let exported = ExportedRecord::new(
+        let exported = ExportedRecord::new_in(
             &source,
             &capture,
             TelemetryRecord::Operational(crate::Observation::sample(
@@ -341,6 +342,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
                     crate::facts::MssqlFact::PageTaskHolders(Box::new(point)),
                 )),
             )),
+            crate::test_support::engine(&roster, &source.target.engine()),
         )
         .unwrap();
         let reference =

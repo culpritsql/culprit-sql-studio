@@ -330,6 +330,7 @@ fn a_shared_followup_keeps_the_database_parent_and_verifies_a_distinct_native_re
 
 #[test]
 fn focus_identity_binds_original_receipt_and_client_without_a_warehouse_range_requirement() {
+    let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
     let first = focus();
     let key = first.key().unwrap();
     for field in ["ordinal", "manifest", "source", "epoch", "clock", "sql"] {
@@ -340,7 +341,12 @@ fn focus_identity_binds_original_receipt_and_client_without_a_warehouse_range_re
             "source" => changed.participant.source = "another native source".into(),
             "epoch" => changed.participant.epoch = "another source incarnation".into(),
             "clock" => changed.participant.original_observed_at = "2020-01-01T00:00:01Z".into(),
-            _ => changed.participant.original.statement = DefinitionPayload::sql("SELECT 1", crate::Engine::Mssql),
+            _ => {
+                changed.participant.original.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(
+                    "SELECT 1",
+                    crate::test_support::engine(&roster, &crate::Engine::Mssql).grammar(),
+                )
+            }
         }
         assert!(changed.is_valid(), "structural validity cannot authenticate modified {field}");
         assert_ne!(changed.key().unwrap(), key, "exact parent resolution must bind {field}");

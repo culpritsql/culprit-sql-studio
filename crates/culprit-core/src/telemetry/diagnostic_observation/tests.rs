@@ -66,6 +66,8 @@ fn frame_for(
     engine: Engine,
     port: u16,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
+    let roster = crate::Roster::new([engine]).unwrap();
+    let owner = crate::test_support::engine(&roster, &engine);
     let at = format!("2020-01-01T00:{:02}:00Z", sequence);
     let source = CollectionDescription {
         partition: crate::telemetry::SourcePartition::Target,
@@ -102,7 +104,8 @@ fn frame_for(
         .into_iter()
         .enumerate()
         .map(|(ordinal, row)| {
-            let exported = ExportedRecord::new(&source, &capture, TelemetryRecord::from(row.clone())).unwrap();
+            let exported =
+                ExportedRecord::new_in(&source, &capture, TelemetryRecord::from(row.clone()), owner).unwrap();
             let reference =
                 DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, ordinal as u32).unwrap();
             (reference, row)
@@ -387,6 +390,7 @@ fn focus_frame(
     wait: PageWaitRelation,
     pages: Vec<PageWaitObservation>,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, PageWaitObservation)>) {
+    let roster = crate::builtin_roster();
     let (mut source, mut input, _) = frame(2, vec![], true);
     source.target = focus.participant().target.clone();
     source.partition = focus.participant().partition.clone();
@@ -422,7 +426,13 @@ fn focus_frame(
                     Box::new(page.clone()),
                 ))),
             ));
-            let exported = ExportedRecord::new(&source, &input.capture, record).unwrap();
+            let exported = ExportedRecord::new_in(
+                &source,
+                &input.capture,
+                record,
+                crate::test_support::engine(&roster, &source.target.engine()),
+            )
+            .unwrap();
             (
                 DiagnosticEvidenceRef::from_export(&source, &input.manifest_sha256, &exported, ordinal as u32).unwrap(),
                 page,
@@ -569,6 +579,7 @@ fn a_later_focused_frame_keeps_its_own_counters_and_never_manufactures_an_owner(
 
 #[test]
 fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
+    let roster = crate::builtin_roster();
     let baseline = frame(1, vec![actor()], true);
     let update = observe(&baseline, None);
     let checkpoint = update.checkpoint;
@@ -617,8 +628,10 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
         crate::ObservationBody::DiagnosticRevision(Box::new(revision)),
     ));
     let checkpoint = TelemetryRecord::DiagnosticCheckpoint(part);
-    assert!(checkpoint.for_export(&source, source.target.engine().spec()).is_ok());
-    assert!(revision.for_export(&source, source.target.engine().spec()).is_ok());
+    assert!(
+        checkpoint.for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec()).is_ok()
+    );
+    assert!(revision.for_export(&source, crate::test_support::engine(&roster, &source.target.engine()).spec()).is_ok());
 
     let mut seen = std::collections::BTreeSet::new();
     for (record, source, expected) in [
@@ -631,7 +644,10 @@ fn export_refuses_checkpoint_and_revision_bindings_before_normalized_shape() {
         (&revision, &foreign_target, "telemetry.export.revision_target_matches"),
         (&revision, &missing_scope, "telemetry.export.revision_scope_matches"),
     ] {
-        let error = record.for_export(source, source.target.engine().spec()).err().unwrap();
+        let error = record
+            .for_export(source, crate::test_support::engine(&roster, &source.target.engine()).spec())
+            .err()
+            .unwrap();
         let rule = error.diagnostic().unwrap().locator().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");

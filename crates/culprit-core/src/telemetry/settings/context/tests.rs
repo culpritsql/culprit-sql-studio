@@ -19,6 +19,7 @@ fn server(engine: Engine) -> ServerInfo {
 }
 #[test]
 fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_server_facts() {
+    let roster = crate::builtin_roster();
     for (format, raw, engine, product, display) in [
         (
             NativeSettingsFormat::PostgresSettings,
@@ -54,7 +55,10 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
         let context = NativeSettingsContext { format, version: raw.into() };
         assert!(context.is_valid_for(engine));
         let mut original = server(engine);
-        assert!(context.apply_server_metadata(&mut original));
+        assert!({
+            let owner = crate::test_support::engine(&roster, &original.engine);
+            context.apply_server_metadata_in(&mut original, owner)
+        });
         assert_eq!(
             original.product_descriptor().map(|product| product.id),
             Some(crate::model::wire_name(&product).as_str())
@@ -72,6 +76,7 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
 }
 #[test]
 fn unknown_mixed_unbounded_or_control_character_versions_do_not_choose_a_decoder() {
+    let roster = crate::builtin_roster();
     for (format, raw) in [
         (NativeSettingsFormat::PostgresSettings, "18.6"),
         (NativeSettingsFormat::PostgresSettings, "0180006"),
@@ -96,7 +101,10 @@ fn unknown_mixed_unbounded_or_control_character_versions_do_not_choose_a_decoder
     );
     let context = NativeSettingsContext { format: NativeSettingsFormat::MysqlGlobalVariables, version: "8.4.6".into() };
     let mut wrong = server(Engine::Postgres);
-    assert!(!context.apply_server_metadata(&mut wrong));
+    assert!(!{
+        let owner = crate::test_support::engine(&roster, &wrong.engine);
+        context.apply_server_metadata_in(&mut wrong, owner)
+    });
     assert_eq!(wrong.product, "unknown");
     assert!(
         serde_json::from_value::<NativeSettingsContext>(serde_json::json!({"format":"unknown","version":"8.4.6"}))
@@ -106,6 +114,7 @@ fn unknown_mixed_unbounded_or_control_character_versions_do_not_choose_a_decoder
 
 #[test]
 fn retained_settings_preserve_original_product() {
+    let roster = crate::builtin_roster();
     for (format, owner, raw, expected, product, version, bad_raw) in [
         (
             NativeSettingsFormat::PostgresSettings,
@@ -153,7 +162,7 @@ fn retained_settings_preserve_original_product() {
             "11",
         ),
     ] {
-        for engine in Engine::ALL {
+        for engine in roster.engines().map(crate::ResolvedEngine::id) {
             // Deliberately start with unrelated branding and recorded metadata.
             let mut original = server(engine);
             original.product = "Unrelated Product 1".into();
@@ -162,10 +171,23 @@ fn retained_settings_preserve_original_product() {
             original.started_at = Some("2026-01-02T03:04:05Z".into());
             let mut before = serde_json::to_value(&original).unwrap();
             let invalid = NativeSettingsContext { format, version: bad_raw.into() };
-            assert!(!invalid.apply_server_metadata(&mut original), "{format:?} {engine:?}");
+            assert!(
+                !{
+                    let owner = crate::test_support::engine(&roster, &original.engine);
+                    invalid.apply_server_metadata_in(&mut original, owner)
+                },
+                "{format:?} {engine:?}"
+            );
             assert_eq!(serde_json::to_value(&original).unwrap(), before);
             let valid = NativeSettingsContext { format, version: raw.into() };
-            assert_eq!(valid.apply_server_metadata(&mut original), engine == owner, "{format:?} {engine:?}");
+            assert_eq!(
+                {
+                    let owner = crate::test_support::engine(&roster, &original.engine);
+                    valid.apply_server_metadata_in(&mut original, owner)
+                },
+                engine == owner,
+                "{format:?} {engine:?}"
+            );
             if engine == owner {
                 assert_eq!(
                     original.product_descriptor().map(|product| product.id),

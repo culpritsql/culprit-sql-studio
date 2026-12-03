@@ -70,6 +70,7 @@ fn instance_member_conditions_require_the_same_exact_shared_native_frame_and_can
 }
 #[test]
 fn member_rows_and_server_headers_refuse_cross_target_member_role_epoch_population_and_ordinary_database_promotion() {
+    let roster = crate::builtin_roster();
     for case in ["database", "member", "role", "epoch", "population", "node", "ordinary-other", "ordinary-request"] {
         let mut source = instance_source(1);
         let mut actor = request("42");
@@ -123,6 +124,15 @@ fn member_rows_and_server_headers_refuse_cross_target_member_role_epoch_populati
         let row = ActivityFrameRow { observation: &actor, reference: None };
         assert!(ActivityFrameEvidence::new(&source, &[row], true).is_err(), "{case}");
         let capture = CaptureIdentity { observation_id: "controlled-instance-original".into(), revision: None };
-        assert!(ExportedRecord::new(&source, &capture, TelemetryRecord::from(actor)).is_err(), "{case}");
+        assert!(
+            ExportedRecord::new_in(
+                &source,
+                &capture,
+                TelemetryRecord::from(actor),
+                crate::test_support::engine(&roster, &source.target.engine())
+            )
+            .is_err(),
+            "{case}"
+        );
     }
 }
