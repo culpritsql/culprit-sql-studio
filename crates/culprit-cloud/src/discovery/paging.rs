@@ -78,7 +78,7 @@ struct Search<'a> {
     terms: &'a [String],
     scope: DiscoveryScope<'a>,
     result: DiscoveryResult,
-    seen: BTreeSet<(String, Option<u16>, String)>,
+    seen: BTreeSet<(Engine, String, String, Option<u16>, String)>,
     requests: usize,
     deadline: Instant,
     success: bool,
@@ -120,7 +120,8 @@ impl<'a> Search<'a> {
             if !self.matches(&row.server, Some(&row.database)) {
                 continue;
             }
-            let key = (row.host.to_ascii_lowercase(), row.port, row.database.clone());
+            let key =
+                (row.engine, row.subscription.clone(), row.host.to_ascii_lowercase(), row.port, row.database.clone());
             if !self.seen.insert(key) {
                 continue;
             }

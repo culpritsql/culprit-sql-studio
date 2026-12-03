@@ -115,6 +115,42 @@ async fn inventory_treats_the_children_of_an_excluded_azure_flexible_server_as_u
 }
 
 #[tokio::test]
+async fn discovery_keeps_matching_endpoints_owned_by_different_engines_or_accounts() {
+    let roster = culprit_core::builtin_roster();
+    let azure = Fake::default();
+    let original = sql(0);
+    let mut other_account = original.clone();
+    other_account["subscriptionId"] = json!("another-subscription");
+    azure
+        .graph
+        .lock()
+        .unwrap()
+        .extend([Ok(json!({"data": [original, other_account, original]})), Ok(json!({"data": []}))]);
+    let result = azure_with(&azure, &[], deadline(), DiscoveryScope::Inventory(&roster)).await.unwrap();
+    let accounts: Vec<_> = result.items.iter().map(|row| row.subscription.as_str()).collect();
+    assert_eq!(accounts, ["s", "another-subscription"]);
+    assert_eq!(result.items[0].host, result.items[1].host);
+    assert!(!result.has_more);
+
+    let aws = Fake::default();
+    let original = instance(0);
+    let mut other_engine = original.clone();
+    other_engine["Engine"] = json!("mysql");
+    let mut repeated = original.clone();
+    repeated["Endpoint"]["Address"] = json!("HOST-0.RDS.AMAZONAWS.COM");
+    aws.aws.lock().unwrap().extend([
+        identity(),
+        Ok(json!({"DBInstances":[original, other_engine, repeated]})),
+        Ok(json!({"DBClusters":[]})),
+    ]);
+    let result = aws_with(&aws, &region(), &[], deadline(), DiscoveryScope::Inventory(&roster)).await.unwrap();
+    let engines: Vec<_> = result.items.iter().map(|row| row.engine).collect();
+    assert_eq!(engines, [Engine::Postgres, Engine::Mysql]);
+    assert_eq!(result.items[0].host, result.items[1].host);
+    assert!(!result.has_more);
+}
+
+#[tokio::test]
 async fn aws_stops_after_one_bounded_page_when_twenty_matches_are_available() {
     let fake = Fake::default();
     fake.aws.lock().unwrap().extend([
