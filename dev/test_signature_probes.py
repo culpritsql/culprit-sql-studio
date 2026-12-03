@@ -6,9 +6,14 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
+from unittest.mock import patch
 
-from signature_probes import Probe, check, check_success, current_check_dependencies, dependencies
+from signature_probes import (
+    ArtifactInputs, Probe, argument_span, check, check_success, clean_environment,
+    current_check_dependencies, dependencies, run_child, toolchain,
+)
 
 
 PROFILE = """
@@ -69,11 +74,143 @@ class SignatureProbeTests(unittest.TestCase):
                 check(Probe("unrelated error", source))
 
     def test_core_external_signatures(self):
-        args = current_check_dependencies("culprit-core", "culprit_core", {"default", "locales", "telemetry"})
-        check_success("admitted public API", ADMITTED_CALLS, args)
-        for probe in CORE_PROBES:
-            with self.subTest(probe=probe.name):
-                check(probe, args)
+        with current_check_dependencies(
+            "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales", "telemetry"}
+        ) as args:
+            check_success("admitted public API", ADMITTED_CALLS, args)
+            for probe in CORE_PROBES:
+                with self.subTest(probe=probe.name):
+                    check(probe, args)
+
+    def test_signal_exit_does_not_certify_an_expected_diagnostic(self):
+        probe = Probe("compiler stopped", 'fn probe() { receive(/*arg*/"sample"/*end*/); }')
+        start, end = argument_span(probe.source)
+        path = Path("probe.rs")
+        diagnostic = json.dumps({
+            "level": "error", "message": "mismatched types", "code": {"code": "E0308"},
+            "spans": [{"is_primary": True, "file_name": str(path), "byte_start": start, "byte_end": end}],
+        })
+        with patch("signature_probes.compile_source", return_value=(path, subprocess.CompletedProcess([], 1, "", diagnostic))):
+            check(probe)
+        with patch("signature_probes.compile_source", return_value=(path, subprocess.CompletedProcess([], -9, "", diagnostic))):
+            with self.assertRaisesRegex(AssertionError, "marked argument .*exit -9"):
+                check(probe)
+        with patch("signature_probes.compile_source", return_value=(path, subprocess.CompletedProcess([], 1, "", "plain compiler error"))):
+            with self.assertRaisesRegex(AssertionError, "plain compiler error"):
+                check(probe)
+
+    @unittest.skipUnless(os.name == "posix", "process group control")
+    def test_deadline_keeps_output_and_reaps_the_child_group(self):
+        with TemporaryDirectory() as temporary:
+            heartbeat = Path(temporary) / "heartbeat"
+            for descendant in (False, True):
+                writer = (
+                    "from pathlib import Path; import time\n"
+                    f"path = Path({str(heartbeat)!r})\n"
+                    "print('probe diagnostic', flush=True)\n"
+                    "while True:\n"
+                    "    path.write_text(str(time.monotonic_ns()))\n"
+                    "    time.sleep(0.01)\n"
+                )
+                program = (
+                    f"import subprocess; subprocess.Popen([{sys.executable!r}, '-c', {writer!r}]).wait()"
+                    if descendant else writer
+                )
+                with self.subTest(descendant=descendant), self.assertRaisesRegex(TimeoutError, "probe diagnostic"):
+                    run_child([sys.executable, "-c", program], timeout=1)
+                stopped_at = heartbeat.read_text()
+                time.sleep(0.06)
+                self.assertEqual(heartbeat.read_text(), stopped_at)
+        self.assertFalse(Path(temporary).exists())
+
+    @unittest.skipUnless(os.name == "posix", "executable wrapper fixture")
+    def test_private_host_build_ignores_overrides_and_checks_fresh_signatures(self):
+        with TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            parent = folder / "checkout-parent"
+            root = parent / "checkout"
+            root.mkdir(parents=True)
+            manifest = root / "Cargo.toml"
+            manifest.write_text(
+                '[package]\nname = "probe_fixture"\nversion = "0.1.0"\nedition = "2024"\n'
+                '[workspace]\nmembers = ["dep"]\n[dependencies]\ncompanion = { path = "dep" }\n',
+                encoding="utf-8",
+            )
+            (root / "Cargo.lock").write_text(
+                'version = 4\n\n[[package]]\nname = "companion"\nversion = "0.1.0"\n\n'
+                '[[package]]\nname = "probe_fixture"\nversion = "0.1.0"\ndependencies = ["companion"]\n',
+                encoding="utf-8",
+            )
+            foreign = folder / "foreign"
+            for package, value in ((root / "dep", "owned"), (foreign, "foreign")):
+                (package / "src").mkdir(parents=True)
+                (package / "Cargo.toml").write_text(
+                    '[package]\nname = "companion"\nversion = "0.1.0"\nedition = "2024"\n', encoding="utf-8"
+                )
+                (package / "src/lib.rs").write_text(f'pub const ORIGIN: &str = "{value}";\n', encoding="utf-8")
+            (root / "src").mkdir()
+            source = root / "src/lib.rs"
+            narrow = "pub fn receive(_: u32      ) {}\n"
+            wide = "pub fn receive(_: impl Copy) {}\n"
+            self.assertEqual(len(narrow), len(wide))
+            support = (
+                'pub const CONFIG: &str = env!("PROBE_CONFIG");\n'
+                'const _: () = assert!(companion::ORIGIN.as_bytes()[0] == b\'o\');\n'
+            )
+            (root / ".cargo").mkdir()
+            (root / ".cargo/config.toml").write_text('[env]\nPROBE_CONFIG = "admitted"\n', encoding="utf-8")
+            source.write_text(narrow + support, encoding="utf-8")
+            stamp = source.stat()
+            tools = toolchain()
+            env = clean_environment()
+            env.update(RUSTC=str(tools.rustc), CARGO_BUILD_JOBS="4", CARGO_PROFILE_DEV_DEBUG="0")
+            warm_cache = folder / "warm"
+            warmed = run_child([tools.cargo, "check", "--locked", "--target", tools.host, "--target-dir", warm_cache],
+                               cwd=root, env=env)
+            self.assertEqual(warmed.returncode, 0, warmed.stderr)
+            self.assertTrue(list(warm_cache.rglob("libprobe_fixture*.rmeta")))
+
+            marker = folder / "wrapper-called"
+            wrapper = folder / "wrapper"
+            wrapper.write_text(f'#!/bin/sh\ntouch "{marker}"\nexit 1\n', encoding="utf-8")
+            wrapper.chmod(0o700)
+            cargo_home = folder / "ambient-home"
+            cargo_home.mkdir()
+            paths_override = f"paths = [{json.dumps(str(foreign))}]\n"
+            (cargo_home / "config.toml").write_text(paths_override, encoding="utf-8")
+            (parent / ".cargo").mkdir()
+            (parent / ".cargo/config.toml").write_text(paths_override, encoding="utf-8")
+            probe = Probe("narrow", 'pub fn test() { probe_fixture::receive(/*arg*/"sample"/*end*/); }')
+            overrides = {
+                "RUSTC": str(wrapper), "RUSTC_WRAPPER": str(wrapper), "RUSTC_WORKSPACE_WRAPPER": str(wrapper),
+                "RUSTFLAGS": "--unsupported-flag", "CARGO_ENCODED_RUSTFLAGS": "--unsupported-flag",
+                "CARGO_HOME": str(cargo_home), "CARGO_BUILD_TARGET": "nonexistent-target",
+                "CARGO_TARGET_DIR": str(warm_cache), "CARGO_BUILD_BUILD_DIR": str(warm_cache),
+            }
+            with patch.dict(os.environ, overrides):
+                for name, signature, accepts in [("probes-🧪", narrow, True), ("probes-{workspace-root}", wide, False)]:
+                    source.write_text(signature + support, encoding="utf-8")
+                    os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                    self.assertEqual(source.stat().st_size, stamp.st_size)
+                    self.assertEqual(source.stat().st_mtime_ns, stamp.st_mtime_ns)
+                    target_parent = folder / name
+                    target_parent.mkdir()
+                    with current_check_dependencies(manifest, "probe_fixture", set(), root=root,
+                                                    temporary_parent=target_parent) as build:
+                        self.assertTrue(build.directory.is_relative_to(target_parent.resolve()))
+                        self.assertTrue((build.directory / "build").is_dir())
+                        self.assertTrue((build.directory / "target").is_dir())
+                        if accepts:
+                            check(probe, build)
+                        else:
+                            with self.assertRaisesRegex(AssertionError, "exit 0"):
+                                check(probe, build)
+                    self.assertFalse(build.directory.exists())
+                    self.assertEqual(list(target_parent.iterdir()), [])
+                with self.assertRaisesRegex(RuntimeError, "configuration above the probe directory"):
+                    with current_check_dependencies(manifest, "probe_fixture", set(), root=root, temporary_parent=parent):
+                        self.fail("ancestor configuration was admitted")
+            self.assertFalse(marker.exists())
 
     def test_artifact_log_checks_completed_build_target_features_and_artifact(self):
         with TemporaryDirectory() as temporary:
@@ -108,14 +245,35 @@ class SignatureProbeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing culprit_core artifact"):
                 dependencies(log, "culprit_core", features=features)
             library.touch()
+            manifest = Path(temporary) / "core" / "Cargo.toml"
+            with self.assertRaisesRegex(ValueError, "artifact is not from"):
+                dependencies(log, "culprit_core", features=features, manifest=manifest)
+            write(dict(artifact, manifest_path=str(manifest)))
+            with self.assertRaisesRegex(ValueError, "artifact is not from"):
+                dependencies(log, "culprit_core", features=features, manifest=manifest.with_name("Other.toml"))
+            self.assertIn(
+                f"culprit_core={library.resolve()}",
+                dependencies(log, "culprit_core", features=features, manifest=manifest),
+            )
             os.utime(log, (1, 1))
             self.assertIn(f"culprit_core={library.resolve()}", dependencies(log, "culprit_core", features=features))
 
             # A caller cannot supply this or any other artifact log to the standing test.
-            result = subprocess.run([sys.executable, "-B", __file__, "--artifacts", str(log)],
-                                    text=True, capture_output=True, check=False)
+            result = run_child([sys.executable, "-B", __file__, "--artifacts", str(log)])
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("unrecognized arguments: --artifacts", result.stderr)
+
+            inputs = ArtifactInputs(
+                ((Path(temporary) / "private").resolve(),), {manifest.resolve()}, Path(temporary) / "cargo-home"
+            )
+            artifact["target"]["src_path"] = str(manifest.parent / "src/lib.rs")
+            artifact["package_id"] = "path+file:///fixture"
+            write(dict(artifact, manifest_path=str(manifest)))
+            with self.assertRaisesRegex(ValueError, "artifact outside the private build"):
+                dependencies(log, "culprit_core", inputs=inputs)
+            write(dict(artifact, manifest_path=str(manifest.with_name("Other.toml"))))
+            with self.assertRaisesRegex(ValueError, "unadmitted package input"):
+                dependencies(log, "culprit_core", inputs=inputs)
 
 
 if __name__ == "__main__":
