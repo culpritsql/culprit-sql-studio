@@ -103,6 +103,35 @@ impl<'a> ReportExport<'a> {
     }
 }
 
+pub(crate) fn finding_file_in(
+    report: &culprit_core::ResolvedReport<'_>,
+    finding: &Finding,
+    format: ExportFormat,
+    options: &ExportOptions,
+) -> Result<ExportFile> {
+    let export = ReportExport::new(report.wire(), Some(*report.snapshot()), options)?;
+    let stem = if options.redact {
+        // The built-in recheck establishes the producer independently of the saved check field.
+        export
+            .shared
+            .as_ref()
+            .and_then(|report| report.findings.iter().find(|f| f.id == finding.id && f.check == finding.check))
+            .map_or_else(|| "finding".into(), |finding| file_stem(&finding.check))
+    } else {
+        file_stem(&finding.title)
+    };
+    Ok(match format {
+        ExportFormat::Html => {
+            ExportFile { name: format!("{stem}.html"), contents: html::finding_page(export, finding)?, format }
+        }
+        _ => ExportFile {
+            name: format!("{stem}.md"),
+            contents: markdown::finding_document(export, finding)?,
+            format: ExportFormat::Markdown,
+        },
+    })
+}
+
 fn finding_no_share_reason(
     export: &ReportExport<'_>,
     plan: &Plan,

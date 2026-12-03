@@ -178,3 +178,84 @@ fn redaction_is_on_unless_asked() {
     let parsed: ExportOptions = serde_json::from_str("{}").unwrap();
     assert!(parsed.redact && parsed.notes.is_empty());
 }
+
+#[test]
+fn redacted_plan_shares_do_not_copy_the_original_title_into_the_file() {
+    let plan = crate::parse_plan(
+        r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100}}"#,
+    )
+    .unwrap();
+    let roster = culprit_core::builtin_roster();
+    let view = PlanView::resolve(&plan, &roster).unwrap();
+    let title = "Observed `SELECT 'customer-marker'`";
+    let safe = ExportOptions::default();
+    let raw = ExportOptions { redact: false, ..Default::default() };
+    for format in [ExportFormat::Html, ExportFormat::Markdown] {
+        let scoped = export_plan_in(view, title, format, &safe, EXPORTED_AT).unwrap();
+        let saved = export_plan(&plan, title, format, &safe, EXPORTED_AT).unwrap();
+        for redacted in [scoped, saved] {
+            assert!(!redacted.name.contains("customer-marker"), "{}", redacted.name);
+            assert!(!redacted.contents.contains("customer-marker"));
+        }
+        let unredacted = export_plan_in(view, title, format, &raw, EXPORTED_AT).unwrap();
+        assert!(unredacted.name.contains("customer-marker"));
+        assert!(unredacted.contents.contains("customer-marker"));
+    }
+}
+
+#[test]
+fn redacted_comparison_labels_do_not_carry_sql_literals_into_file_names() {
+    let plan = crate::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let difference = crate::plan_diff(&plan, &plan);
+    let comparison = DiffExport {
+        before: &plan,
+        after: &plan,
+        difference: &difference,
+        before_name: "Baseline `SELECT 'customer-marker'`",
+        after_name: "Current",
+    };
+    for format in [ExportFormat::Html, ExportFormat::Markdown] {
+        let safe = export_diff(&comparison, format, &ExportOptions::default(), EXPORTED_AT).unwrap();
+        assert!(!safe.name.contains("customer-marker"));
+        assert!(!safe.contents.contains("customer-marker"));
+        let raw = ExportOptions { redact: false, ..Default::default() };
+        let raw = export_diff(&comparison, format, &raw, EXPORTED_AT).unwrap();
+        assert!(raw.name.contains("customer-marker"));
+        assert!(raw.contents.contains("customer-marker"));
+    }
+}
+
+#[test]
+fn redacted_file_names_are_fixed_even_when_labels_survive_masking() {
+    let plan = crate::parse_plan(
+        r#"{"query_block":{"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":1}}}"#,
+    )
+    .unwrap();
+    let roster = culprit_core::builtin_roster();
+    let view = PlanView::resolve(&plan, &roster).unwrap();
+    let raw = ExportOptions { redact: false, ..Default::default() };
+    let safe = ExportOptions::default();
+    for (format, ext) in [(ExportFormat::Html, "html"), (ExportFormat::Markdown, "md"), (ExportFormat::Native, "json")]
+    {
+        for title in [r#"Observed SELECT "sample-marker" / café \ notes"#, "'sample-marker'", "…"] {
+            assert_eq!(export_plan_in(view, title, format, &safe, EXPORTED_AT).unwrap().name, format!("plan.{ext}"));
+            assert_eq!(
+                export_plan_in(view, title, format, &raw, EXPORTED_AT).unwrap().name,
+                format!("{}.{ext}", file_stem(title))
+            );
+        }
+    }
+    for (format, ext) in [(ExportFormat::Html, "html"), (ExportFormat::Markdown, "md")] {
+        let difference = crate::plan_diff(&plan, &plan);
+        let export = |a, b, options| {
+            let comparison =
+                DiffExport { before: &plan, after: &plan, difference: &difference, before_name: a, after_name: b };
+            export_diff(&comparison, format, options, EXPORTED_AT).unwrap().name
+        };
+        assert_eq!(export("", "", &safe), format!("compare.{ext}"));
+        let a = r#"Observed SELECT "sample-before" / café"#;
+        let b = r#"Observed SELECT "sample-after" \ été"#;
+        assert_eq!(export(a, b, &safe), format!("compare.{ext}"));
+        assert_eq!(export(a, b, &raw), format!("{}.{ext}", file_stem(&format!("compare {a} {b}"))));
+    }
+}

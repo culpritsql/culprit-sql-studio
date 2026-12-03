@@ -542,27 +542,32 @@ export async function demoApi(): Promise<Api> {
       }
       return desktopOnly(t("ui.demo_api.compare_samples_only"));
     },
-    exportPlan: async (plan, title, format) => {
+    exportPlan: async (plan, title, format, options) => {
       const sample = await shareSample();
       for (const c of sample?.compares ?? []) {
         const contents = sameSamplePlan(c.a, plan) ? c.plan_markdown[0] : sameSamplePlan(c.b, plan) ? c.plan_markdown[1] : null;
-        if (contents && format === "markdown") return { name: `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`, contents, format };
+        if (contents && format === "markdown") {
+          const stem = options.redact ? "plan" : title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+          return { name: `${stem}.md`, contents, format };
+        }
       }
       return desktopOnly(t("ui.demo_api.export_samples_only"));
     },
-    exportDiff: async (a, b, nameA, nameB, format) => {
+    exportDiff: async (a, b, nameA, nameB, format, options) => {
       const sample = await shareSample();
       const c = sample?.compares.find((x) => sameSamplePlan(x.a, a) && sameSamplePlan(x.b, b));
       if (!c) return desktopOnly(t("ui.demo_api.export_comparisons_only"));
-      const stem = `compare-${nameA}-${nameB}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const stem = options.redact ? "compare" : `compare-${nameA}-${nameB}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
       return format === "html" ? { name: `${stem}.html`, contents: c.html, format } : { name: `${stem}.md`, contents: c.markdown, format: "markdown" };
     },
     exportQueryPlan: () => desktopOnly(t("ui.demo_api.export_query_plan")),
-    exportFinding: async (name, reportId, findingId, format) => {
-      if (byConnection(name)?.snapshot.id !== reportId) return desktopOnly(t("ui.demo_api.finding_pages"));
+    exportFinding: async (name, reportId, findingId, format, options) => {
+      const report = byConnection(name);
+      if (!report || report.snapshot.id !== reportId) return desktopOnly(t("ui.demo_api.finding_pages"));
       const sample = await shareSample();
       const entry = sample?.findings[`${reportName(name)}|${findingId}`];
-      const stem = findingId.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60);
+      const identity = options.redact ? "finding" : findingId;
+      const stem = identity.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60);
       if (entry && format === "html" && entry.html) return { name: `${stem}.html`, contents: entry.html, format };
       if (entry && format !== "html") return { name: `${stem}.md`, contents: entry.markdown, format: "markdown" };
       return desktopOnly(t("ui.demo_api.finding_pages"));

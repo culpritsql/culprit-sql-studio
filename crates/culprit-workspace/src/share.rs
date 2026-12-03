@@ -247,19 +247,7 @@ pub(crate) fn finding_export(
 ) -> Result<ExportFile> {
     let finding = &report.findings[index];
     let report = crate::resolve_report(report, roster)?;
-    let stem = export::file_stem(&finding.title);
-    Ok(match format {
-        ExportFormat::Html => ExportFile {
-            name: format!("{stem}.html"),
-            contents: export::finding_html_in(&report, finding, options)?,
-            format,
-        },
-        _ => ExportFile {
-            name: format!("{stem}.md"),
-            contents: export::finding_markdown_in(&report, finding, options)?,
-            format: ExportFormat::Markdown,
-        },
-    })
+    export::finding_file_in(&report, finding, format, options)
 }
 
 /// `name` has no saved scan to export.
@@ -350,5 +338,37 @@ mod context_tests {
         );
         assert!(workspace.compare_context("missing").taken_at.is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod finding_export_tests {
+    use super::*;
+
+    #[test]
+    fn finding_file_names_are_built_from_fixed_check_identity() {
+        let mut report: culprit_core::Report =
+            serde_json::from_str(include_str!("../../../fixtures/mariadb-demo.report.json")).unwrap();
+        let roster = culprit_core::builtin_roster();
+        let title = r#"Observed SELECT "sample-marker" / café \ log"#;
+        report.findings[0].title = title.into();
+        let check_stem = culprit_plans::export::file_stem(&report.findings[0].check);
+        let safe = ExportOptions::default();
+        let raw = ExportOptions { redact: false, ..Default::default() };
+        for (format, ext) in [(ExportFormat::Html, "html"), (ExportFormat::Markdown, "md")] {
+            let builtin = finding_export(&report, &roster, 0, format, &safe).unwrap();
+            assert_eq!(builtin.name, format!("{check_stem}.{ext}"));
+        }
+        // A plug-in can claim the check field of an actual built-in result.
+        report.findings[0].id = "external-check:orders".into();
+        for (format, ext) in [(ExportFormat::Html, "html"), (ExportFormat::Markdown, "md")] {
+            let unredacted = finding_export(&report, &roster, 0, format, &raw).unwrap();
+            assert_eq!(unredacted.name, format!("observed-select-sample-marker-caf-log.{ext}"));
+            for title in [title, "'sample-marker'", "…"] {
+                report.findings[0].title = title.into();
+                assert_eq!(finding_export(&report, &roster, 0, format, &safe).unwrap().name, format!("finding.{ext}"));
+            }
+            report.findings[0].title = title.into();
+        }
     }
 }

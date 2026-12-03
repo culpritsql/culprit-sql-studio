@@ -299,6 +299,15 @@ pub fn export_plan_in(
     export_plan_for(plan.wire(), title, format, options, exported_at, Some(plan.policy()))
 }
 
+fn share_title<'a>(title: &'a str, plan: &Plan, policy: Option<PlanPolicy>, redact: bool) -> Cow<'a, str> {
+    if redact {
+        let grammar = policy.map_or_else(|| plan.engine.grammar(), PlanPolicy::grammar);
+        Cow::Owned(culprit_core::redact::redact_prose_for_grammar(title, grammar))
+    } else {
+        Cow::Borrowed(title)
+    }
+}
+
 fn export_plan_for(
     plan: &Plan,
     title: &str,
@@ -307,16 +316,17 @@ fn export_plan_for(
     exported_at: &str,
     policy: Option<PlanPolicy>,
 ) -> Result<ExportFile> {
-    let stem = file_stem(title);
+    let title = share_title(title, plan, policy, options.redact);
+    let stem = if options.redact { "plan".into() } else { file_stem(&title) };
     Ok(match format {
         ExportFormat::Html => ExportFile {
             name: format!("{stem}.html"),
-            contents: html::plan_html_for(plan, title, options, exported_at, policy),
+            contents: html::plan_html_for(plan, &title, options, exported_at, policy),
             format,
         },
         ExportFormat::Markdown => ExportFile {
             name: format!("{stem}.md"),
-            contents: markdown::plan_markdown_for(plan, title, options, exported_at, policy),
+            contents: markdown::plan_markdown_for(plan, &title, options, exported_at, policy),
             format,
         },
         ExportFormat::Native => {
@@ -368,16 +378,24 @@ fn export_diff_for(
     exported_at: &str,
     policies: Option<[PlanPolicy; 2]>,
 ) -> Result<ExportFile> {
-    let stem = file_stem(&format!("compare {} {}", comparison.before_name, comparison.after_name));
+    let [before_policy, after_policy] = policies.map_or([None, None], |p| p.map(Some));
+    let before_name = share_title(comparison.before_name, comparison.before, before_policy, options.redact);
+    let after_name = share_title(comparison.after_name, comparison.after, after_policy, options.redact);
+    let comparison = DiffExport { before_name: &before_name, after_name: &after_name, ..*comparison };
+    let stem = if options.redact {
+        "compare".into()
+    } else {
+        file_stem(&format!("compare {} {}", comparison.before_name, comparison.after_name))
+    };
     Ok(match format {
         ExportFormat::Html => ExportFile {
             name: format!("{stem}.html"),
-            contents: html::diff_html_for(comparison, options, exported_at, policies),
+            contents: html::diff_html_for(&comparison, options, exported_at, policies),
             format,
         },
         _ => ExportFile {
             name: format!("{stem}.md"),
-            contents: markdown::diff_markdown_for(comparison, options, exported_at, policies),
+            contents: markdown::diff_markdown_for(&comparison, options, exported_at, policies),
             format: ExportFormat::Markdown,
         },
     })

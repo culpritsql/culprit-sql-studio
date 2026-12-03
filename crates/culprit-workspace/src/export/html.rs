@@ -186,7 +186,7 @@ pub fn finding_html_in(
     finding_page(ReportExport::new(report.wire(), Some(*report.snapshot()), options)?, finding)
 }
 
-fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
+pub(super) fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
     let mut body = String::new();
     let title = export.finding(finding)?;
     finding_body(&mut body, &export, finding, "h1", 0)?;

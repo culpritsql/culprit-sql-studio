@@ -126,7 +126,7 @@ pub fn finding_markdown_in(
     finding_document(ReportExport::new(report.wire(), Some(*report.snapshot()), options)?, finding)
 }
 
-fn finding_document(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
+pub(super) fn finding_document(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
     let mut out = String::new();
     finding_section(&mut out, &export, finding, "##")?;
     footer(&mut out, Some(&finding.id), &exported_at());
