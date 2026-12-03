@@ -152,7 +152,7 @@ enum AnchorSelection {
     Unavailable(SynthesisContextIssue),
     Ready(Box<Anchor>),
 }
-fn activity_purpose(source: &CollectionDescription, row: &TelemetryRecord) -> Option<Purpose> {
+fn activity_purpose(engine: culprit_core::EngineId, row: &TelemetryRecord) -> Option<Purpose> {
     let TelemetryRecord::Activity(actor) = row else { return None };
     if actor.idle
         || actor.key.request.is_none()
@@ -165,12 +165,13 @@ fn activity_purpose(source: &CollectionDescription, row: &TelemetryRecord) -> Op
         return Some(Purpose::TransactionMetadata);
     }
     (wait.class == Some(ActivityWaitClass::LogRateGovernance)
-        || wait.native_type.as_deref().is_some_and(|native| {
-            culprit_core::native_spec(source.target.engine()).commit_wait_stage(native).is_some()
-        }))
+        || wait
+            .native_type
+            .as_deref()
+            .is_some_and(|native| culprit_core::native_spec(engine).commit_wait_stage(native).is_some()))
     .then_some(Purpose::CommitPipeline)
 }
-fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {
+fn anchor(capture: &SynthesisCapture, owner: Option<culprit_core::ResolvedEngine>) -> Result<AnchorSelection> {
     if dataset(capture.source()).and_then(PointFamily::for_dataset) == Some(PointFamily::TransactionMetadata) {
         let Some(context) = native(capture.source()) else {
             return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnqualifiedPointScope));
@@ -195,10 +196,11 @@ fn anchor(capture: &SynthesisCapture) -> Result<AnchorSelection> {
             capture: capture.original().clone(),
         })));
     }
+    let engine = owner.map_or_else(|| capture.source().target.engine(), culprit_core::ResolvedEngine::id);
     let purpose = capture
         .records()
         .iter()
-        .filter_map(|record| activity_purpose(capture.source(), &record.record))
+        .filter_map(|record| activity_purpose(engine, &record.record))
         .reduce(Purpose::including);
     let Some(purpose) = purpose else { return Ok(AnchorSelection::NotRequired) };
     let Some(header) = capture.source().observation.activity() else { return Ok(AnchorSelection::NotRequired) };
@@ -242,11 +244,15 @@ pub(super) struct PointSelection {
     pub hints: Vec<heads::Hint>,
     pub issues: Vec<SynthesisContextIssue>,
 }
-pub(super) fn select(conn: &Connection, capture: &SynthesisCapture) -> Result<PointSelection> {
+pub(super) fn select(
+    conn: &Connection,
+    capture: &SynthesisCapture,
+    owner: Option<culprit_core::ResolvedEngine>,
+) -> Result<PointSelection> {
     if let Some(context) = replication_trend_context(capture.source()) {
         return replication::select(conn, capture.source(), capture.original(), &context);
     }
-    match anchor(capture)? {
+    match anchor(capture, owner)? {
         AnchorSelection::NotRequired => Ok(PointSelection { hints: vec![], issues: vec![] }),
         AnchorSelection::Unavailable(issue) => Ok(PointSelection { hints: vec![], issues: vec![issue] }),
         AnchorSelection::Ready(anchor) => selection::select(conn, &anchor),
@@ -293,9 +299,13 @@ fn near(point: &NativeReadContext, anchor: &Anchor) -> bool {
     };
     distance <= chrono::Duration::seconds(MAX_POINT_DISTANCE_SECONDS)
 }
-pub(super) fn matches_anchor(point: &SynthesisCapture, original: &SynthesisCapture) -> bool {
+pub(super) fn matches_anchor(
+    point: &SynthesisCapture,
+    original: &SynthesisCapture,
+    owner: Option<culprit_core::ResolvedEngine>,
+) -> bool {
     let (Some(dataset), Some(context), Ok(AnchorSelection::Ready(anchor))) =
-        (dataset(point.source()), native(point.source()), anchor(original))
+        (dataset(point.source()), native(point.source()), anchor(original, owner))
     else {
         return false;
     };

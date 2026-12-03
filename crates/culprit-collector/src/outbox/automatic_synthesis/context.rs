@@ -1,8 +1,8 @@
 //! Exact native ancestry and bounded catalog hints share the original EOF verifier and cumulative read allowance.
 use super::*;
 use crate::failure::sqlite_failure;
-use culprit_core::DiagnosticAncestryTarget;
 use culprit_core::locate_error;
+use culprit_core::{DiagnosticAncestryTarget, ResolvedEngine, Roster};
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -150,7 +150,9 @@ impl Files {
         &mut self,
         primary: SynthesisCapture,
         read: &mut CompletedCaptureRead,
+        roster: Option<&Roster>,
     ) -> Result<(SynthesisInput, ContextPlan)> {
+        admit_original(&primary, roster)?;
         let mut selection = Selection {
             context: vec![],
             issues: vec![],
@@ -185,6 +187,7 @@ impl Files {
             }
             read.select_synthesis_reference(reference)?;
             let capture = self.synthesis_capture(read)?;
+            admit_original(&capture, roster)?;
             if capture.source().observation.collection() == TelemetryCollection::DerivedDiagnosis {
                 return Err(locate_error!(integrity()));
             }
@@ -213,7 +216,7 @@ impl Files {
         let mut point_issues = Vec::new();
         for anchor in anchors {
             read.check()?;
-            let points = points::select(&self.journal.conn, anchor)?;
+            let points = points::select(&self.journal.conn, anchor, admit_original(anchor, roster)?)?;
             for issue in points.issues {
                 if !point_issues.contains(&issue) {
                     point_issues.push(issue);
@@ -268,6 +271,7 @@ impl Files {
             if !hint.matches(&capture) {
                 return Err(locate_error!(integrity()));
             }
+            admit_original(&capture, roster)?;
             match kind {
                 RetainedContextKind::Catalog => selection.catalogs.push(capture.original().key()?),
                 RetainedContextKind::NativePoint => selection.points.push(capture.original().key()?),
@@ -299,12 +303,16 @@ impl Files {
         primary: SynthesisCapture,
         plan: &ContextPlan,
         read: &mut CompletedCaptureRead,
+        roster: Option<&Roster>,
     ) -> Result<SynthesisInput> {
         plan.validate()?;
+        admit_original(&primary, roster)?;
         let mut context = Vec::with_capacity(plan.context.len());
         for reference in &plan.context {
             read.select_synthesis_reference(reference.clone())?;
-            context.push(self.synthesis_capture(read)?);
+            let capture = self.synthesis_capture(read)?;
+            admit_original(&capture, roster)?;
+            context.push(capture);
         }
         let references = std::iter::once(&primary)
             .chain(&context)
@@ -321,11 +329,7 @@ impl Files {
             if !linked && !plan.catalogs.contains(&key) && !plan.points.contains(&key) {
                 return Err(locate_error!(integrity()));
             }
-            if plan.points.contains(&key)
-                && !std::iter::once(&primary)
-                    .chain(&context)
-                    .any(|anchor| anchor.original() != capture.original() && points::matches_anchor(capture, anchor))
-            {
+            if plan.points.contains(&key) && !matches_point_anchor(capture, &primary, &context, roster)? {
                 return Err(locate_error!(integrity()));
             }
             if plan.catalogs.contains(&key)
@@ -340,6 +344,26 @@ impl Files {
         }
         SynthesisInput::new_with_context_issues(primary, context, plan.recorded_at.clone(), plan.issues.clone())
     }
+}
+
+fn admit_original(capture: &SynthesisCapture, roster: Option<&Roster>) -> Result<Option<ResolvedEngine>> {
+    roster.map(|roster| roster.require(&capture.source().target.engine())).transpose()
+}
+
+fn matches_point_anchor(
+    capture: &SynthesisCapture,
+    primary: &SynthesisCapture,
+    context: &[SynthesisCapture],
+    roster: Option<&Roster>,
+) -> Result<bool> {
+    for anchor in std::iter::once(primary).chain(context) {
+        if anchor.original() != capture.original()
+            && points::matches_anchor(capture, anchor, admit_original(anchor, roster)?)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 enum RequiredTarget {

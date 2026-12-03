@@ -24,9 +24,8 @@ pub(super) fn findings(
             crate::collected_evidence::analyze_operational_original(primary, catalogs, pipeline)?
         }
     };
-    let engine = engine.id();
     let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine)?;
+    evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine.id())?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let native = crate::collected_evidence::native_operations::for_source(primary.source());
     let mut findings = finding_rows::FindingRows::new();
@@ -42,7 +41,7 @@ pub(super) fn findings(
             cause: None,
             guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
         };
-        findings.admit(finding, derived, engine, budget)?;
+        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, engine, budget)?;
     }
     Ok(queries::FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })
 }

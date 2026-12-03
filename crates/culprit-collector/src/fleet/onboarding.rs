@@ -8,7 +8,7 @@
 
 use culprit_core::locate_error;
 use culprit_core::{
-    AuthKind, Engine, Environment, Error, Result, t,
+    AuthKind, Engine, Environment, Error, Result, Roster, t,
     telemetry::{
         CollectionBudget, CollectionSubject, FleetInventory, FleetSchedule, FleetTarget, MonitoringPolicy,
         ScheduledCollection,
@@ -144,6 +144,22 @@ fn engine_slug(engine: Engine) -> &'static str {
 }
 
 pub fn plan_inventory(candidates: &[OnboardingCandidate], options: &OnboardingOptions) -> Result<OnboardingPlan> {
+    plan_inventory_with(candidates, options, None)
+}
+
+pub fn plan_inventory_in(
+    candidates: &[OnboardingCandidate],
+    options: &OnboardingOptions,
+    roster: &Roster,
+) -> Result<OnboardingPlan> {
+    plan_inventory_with(candidates, options, Some(roster))
+}
+
+fn plan_inventory_with(
+    candidates: &[OnboardingCandidate],
+    options: &OnboardingOptions,
+    roster: Option<&Roster>,
+) -> Result<OnboardingPlan> {
     let prefix = slug_identifier(&options.shard_prefix, "");
     if !(1..=MAX_ONBOARDING_SHARDS).contains(&options.shard_count)
         || prefix.is_empty()
@@ -155,7 +171,11 @@ pub fn plan_inventory(candidates: &[OnboardingCandidate], options: &OnboardingOp
     let mut skipped_production = 0u32;
     let mut sorted: Vec<&OnboardingCandidate> = Vec::new();
     for candidate in candidates {
-        if candidate.host.trim().is_empty() || !candidate.engine.has_server() {
+        let has_server = match roster {
+            Some(roster) => roster.require(&candidate.engine)?.spec().abilities().sessions,
+            None => candidate.engine.has_server(),
+        };
+        if candidate.host.trim().is_empty() || !has_server {
             continue;
         }
         if candidate.environment.is_production() && !options.include_production {
@@ -288,6 +308,20 @@ mod tests {
             auth: AuthKind::Entra,
             options: BTreeMap::from([("encrypt".into(), "True".into())]),
         }
+    }
+
+    #[test]
+    fn scoped_inventory_refuses_an_excluded_engine_before_using_transport_facts() {
+        let options = OnboardingOptions::default();
+        let candidates = [sample_candidate("orders", Engine::Mssql, "orders", "orders.example.test", "orders")];
+        let saved = plan_inventory(&candidates, &options).unwrap();
+        let scoped = plan_inventory_in(&candidates, &options, &culprit_core::builtin_roster()).unwrap();
+        assert_eq!(serde_json::to_vec(&saved).unwrap(), serde_json::to_vec(&scoped).unwrap());
+
+        let roster = Roster::new([Engine::Sqlite]).unwrap();
+        let error = plan_inventory_in(&candidates, &options, &roster).unwrap_err();
+        let expected = roster.require(&candidates[0].engine).unwrap_err();
+        assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
     }
 
     #[test]

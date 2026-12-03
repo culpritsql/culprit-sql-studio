@@ -26,14 +26,16 @@ pub(super) fn project(
     description: &DerivedDiagnosisDescription,
     pipeline: &culprit_checks::Pipeline,
     catalogs: &CatalogContext,
-    roster: Option<&Roster>,
+    access: RetainedAccess<'_>,
     budget: &mut OutputBudget,
 ) -> Result<StatementCounterProjection> {
-    let engine = primary.source().target.engine();
+    let engine = access.id();
     let mut evaluations = evaluation::Evaluations::new();
-    let outcome = match roster {
-        Some(roster) => analyze_statement_counters_in(primary, originals, pipeline, catalogs, roster)?,
-        None => analyze_statement_counters(primary, originals, pipeline, catalogs)?,
+    let outcome = match access {
+        RetainedAccess::Admitted { roster, .. } => {
+            analyze_statement_counters_in(primary, originals, pipeline, catalogs, roster)?
+        }
+        RetainedAccess::Legacy(_) => analyze_statement_counters(primary, originals, pipeline, catalogs)?,
     };
     match outcome {
         StatementCounterOutcome::CounterOnly { limitations } => {
@@ -68,7 +70,7 @@ pub(super) fn project(
                     cause: None,
                     guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
                 };
-                findings.admit(finding, derived, engine, budget)?;
+                findings.admit_from_snapshot(finding, derived, &evaluated.report.snapshot, access, budget)?;
             }
             Ok(StatementCounterProjection {
                 findings: findings.finish(),

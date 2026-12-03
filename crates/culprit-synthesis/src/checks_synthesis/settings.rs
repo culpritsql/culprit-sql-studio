@@ -53,7 +53,7 @@ pub(super) fn findings(
             cause: None,
             guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
         };
-        findings.admit(finding, derived, original.source().target.engine(), budget)?;
+        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, engine, budget)?;
     }
     Ok(queries::FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })
 }

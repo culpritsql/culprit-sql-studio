@@ -397,7 +397,12 @@ pub(crate) async fn run(
         Some(Analysis::Queries) => {
             let catalog = capture.source().query_history().and_then(|history| history.population_catalog.as_ref());
             let population = resolve_population(catalog, plan.population.as_ref())?;
-            let analysis = culprit_workspace::collected_evidence::analyze(&capture, population.as_ref())?;
+            let analysis = culprit_workspace::collected_evidence::analyze_in(
+                &capture,
+                population.as_ref(),
+                service.pipeline(),
+                service.roster(),
+            )?;
             emit(out, &analysis, common.max_output_bytes, || observations::queries(&analysis))?;
         }
         Some(Analysis::MemoryFailures) => {
@@ -405,7 +410,7 @@ pub(crate) async fn run(
             emit(out, &analysis, common.max_output_bytes, || observations::retained(&analysis.report))?;
         }
         Some(Analysis::Blocking) => {
-            let analysis = culprit_workspace::collected_resources::blocking(&capture)?;
+            let analysis = culprit_workspace::collected_resources::blocking_in(&capture, service.roster())?;
             emit(out, &analysis, common.max_output_bytes, || observations::blocking(&analysis.report))?;
         }
         Some(Analysis::NativeFailures) => {
@@ -469,7 +474,7 @@ pub(crate) async fn run(
             emit(out, &analysis, common.max_output_bytes, || observations::runtime_distributions(&analysis.report))?;
         }
         Some(Analysis::CachedPlans) => {
-            let analysis = culprit_workspace::collected_resources::cached_plans(&capture)?;
+            let analysis = culprit_workspace::collected_resources::cached_plans_in(&capture, service.roster())?;
             emit(out, &analysis, common.max_output_bytes, || observations::cached_plans(&analysis.report))?;
         }
         Some(Analysis::Compilation) => {

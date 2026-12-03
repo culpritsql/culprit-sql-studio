@@ -14,25 +14,43 @@ pub(super) fn findings(
     description: &DerivedDiagnosisDescription,
     pipeline: &culprit_checks::Pipeline,
     catalogs: &crate::collected_evidence::catalogs::CatalogContext,
-    roster: Option<&Roster>,
+    engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,
 ) -> Result<FindingProjection> {
     let key = original.original().key()?;
-    let analyses = match roster {
-        Some(roster) => {
-            crate::collected_evidence::analyze_original_with_catalogs_in(original, &key, pipeline, catalogs, roster)?
+    let mut redacted = Vec::new();
+    let analyses = match engine {
+        RetainedAccess::Admitted { roster, owner } => crate::collected_evidence::analyze_original_for_findings(
+            original,
+            &key,
+            pipeline,
+            catalogs,
+            roster,
+            &mut |report| {
+                let snapshot = ResolvedSnapshot::open(&report.snapshot, roster, owner)?;
+                redacted.push(
+                    report
+                        .findings
+                        .iter()
+                        .map(|finding| culprit_core::redact::redact_finding_in(finding, &snapshot))
+                        .collect::<Result<Vec<_>>>()?,
+                );
+                Ok(())
+            },
+        )?,
+        RetainedAccess::Legacy(_) => {
+            crate::collected_evidence::analyze_original_with_catalogs(original, &key, pipeline, catalogs)?
         }
-        None => crate::collected_evidence::analyze_original_with_catalogs(original, &key, pipeline, catalogs)?,
     };
     let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();
     let mut evaluations = evaluation::Evaluations::new();
-    for analysis in &analyses {
+    for (population, analysis) in analyses.iter().enumerate() {
         evaluations.add(analysis, 0, catalogs.inputs(), original.source().target.engine())?;
-        for finding in &analysis.findings {
+        for (index, finding) in analysis.findings.iter().enumerate() {
             let refs = finding_references(original, analysis, finding)?;
             let query = finding_query(original, analysis, finding)?;
-            let derived = DerivedFinding {
+            let mut derived = DerivedFinding {
                 analysis_id: description.analysis_id.clone(),
                 database: database.clone(),
                 display: description.display.clone(),
@@ -42,7 +60,14 @@ pub(super) fn findings(
                 cause: None,
                 guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
             };
-            findings.admit(finding, derived, original.source().target.engine(), budget)?;
+            match engine.owner() {
+                Some(owner) => {
+                    derived.finding = redacted[population][index].clone();
+                    finding_rows::redact_links(&mut derived, owner.grammar());
+                    findings.admit_projected(finding, derived, budget)?;
+                }
+                None => findings.admit(finding, derived, engine.id(), budget)?,
+            }
         }
     }
     Ok(FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })

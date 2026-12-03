@@ -127,7 +127,9 @@ pub(super) fn project(
             }
 
             let blocking = if source.observation.activity_blocking_result().is_some() {
-                culprit_synthesis::collected_resources::blocking(capture).ok().map(|analysis| *analysis.report)
+                culprit_synthesis::collected_resources::blocking_in(capture, roster)
+                    .ok()
+                    .map(|analysis| *analysis.report)
             } else {
                 None
             };
@@ -432,6 +434,21 @@ mod tests {
             },
         };
         service.read(&request, &CollectionCancellation::default()).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn window_blocking_refuses_an_excluded_capture_before_projecting_activity() {
+        let (source, rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+        let id = source.target.engine();
+        let capture = read_capture(source, rows, 970_009, &[EvidenceFamily::ActivityObservations]).await;
+        let full = culprit_core::builtin_roster();
+        let projected = project(&[&capture], &full, &|| Ok(())).unwrap().unwrap();
+        let blocking = projected.activity[0].blocking.as_ref().unwrap();
+        assert_eq!(blocking.context.target.engine(), id);
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
+        let expected = roster.require(&id).unwrap_err();
+        let error = project(&[&capture], &roster, &|| Ok(())).unwrap_err();
+        assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
     }
 
     #[tokio::test]

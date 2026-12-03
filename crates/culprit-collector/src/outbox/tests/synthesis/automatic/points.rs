@@ -17,11 +17,41 @@ async fn settle(outbox: &Outbox, observer: &AutomaticSynthesis, count: usize) {
 }
 
 #[tokio::test]
+async fn context_selection_refuses_the_excluded_original_before_pure_analysis() {
+    let temporary = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temporary);
+    let seen = Arc::new(Mutex::new(vec![]));
+    let roster = Arc::new(culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap());
+    let observer = AutomaticSynthesis::new_in(
+        Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
+        CompletedCaptureBudget::default(),
+        roster,
+    )
+    .unwrap();
+    install(&mut outbox, &observer).await;
+    let original_fixture = commit_pipeline_fixture(Case::Exact).originals.remove(0);
+    let manifest = captured_fixture(&mut outbox, original_fixture.source, original_fixture.records).await;
+
+    let expected = original(&root, &manifest);
+    let SynthesisTurn::Failed { primary, code } = turn(&outbox, &observer).await else {
+        panic!("expected an excluded original to stop automatic synthesis");
+    };
+    assert_eq!(primary, expected);
+    assert_eq!(code, culprit_core::ErrorCode::InvalidInput);
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn log_context_uses_all_four_exact_original_endpoints_without_acquiring_a_native_source() {
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
-    let observer = automatic(seen.clone(), None);
+    let observer = AutomaticSynthesis::new_in(
+        Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
+        CompletedCaptureBudget::default(),
+        Arc::new(culprit_core::builtin_roster()),
+    )
+    .unwrap();
     install(&mut outbox, &observer).await;
     let manifests = originals(&mut outbox, Case::Exact).await;
     let expected = manifests[1..].iter().map(|manifest| original(&root, manifest)).collect::<Vec<_>>();

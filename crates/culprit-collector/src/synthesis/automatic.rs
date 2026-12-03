@@ -51,9 +51,26 @@ pub struct AutomaticSynthesis {
     registration: SynthesisRegistration,
     synthesizer: Arc<dyn Synthesizer>,
     budget: CompletedCaptureBudget,
+    roster: Option<Arc<culprit_core::Roster>>,
 }
 impl AutomaticSynthesis {
     pub fn new(synthesizer: Arc<dyn Synthesizer>, budget: CompletedCaptureBudget) -> Result<Self> {
+        Self::with_roster(synthesizer, budget, None)
+    }
+
+    pub fn new_in(
+        synthesizer: Arc<dyn Synthesizer>,
+        budget: CompletedCaptureBudget,
+        roster: Arc<culprit_core::Roster>,
+    ) -> Result<Self> {
+        Self::with_roster(synthesizer, budget, Some(roster))
+    }
+
+    fn with_roster(
+        synthesizer: Arc<dyn Synthesizer>,
+        budget: CompletedCaptureBudget,
+        roster: Option<Arc<culprit_core::Roster>>,
+    ) -> Result<Self> {
         budget.validate()?;
         let registration = SynthesisRegistration {
             analyzer: synthesizer.analyzer(),
@@ -61,7 +78,7 @@ impl AutomaticSynthesis {
             context_policy: SYNTHESIS_CONTEXT_POLICY_VERSION,
         };
         registration.validate()?;
-        Ok(Self { registration, synthesizer, budget })
+        Ok(Self { registration, synthesizer, budget, roster })
     }
     pub fn registration(&self) -> &SynthesisRegistration {
         &self.registration
@@ -69,6 +86,10 @@ impl AutomaticSynthesis {
     pub(crate) fn budget(&self) -> CompletedCaptureBudget {
         self.budget
     }
+    pub(crate) fn roster(&self) -> Option<&Arc<culprit_core::Roster>> {
+        self.roster.as_ref()
+    }
+
     pub(crate) fn analyzer(&self) -> Result<Arc<dyn Synthesizer>> {
         if !self.registration.matches(self.synthesizer.as_ref()) {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));

@@ -69,10 +69,22 @@ impl CollectorRuntime {
         if let Some(synthesizer) = &self.synthesizer {
             return Ok(synthesizer.clone());
         }
-        Ok(Arc::new(crate::checks_synthesis::ChecksSynthesizer::new(
+        Ok(Arc::new(crate::checks_synthesis::ChecksSynthesizer::new_in(
             Arc::new(culprit_checks::pipeline_with(&workspace.extra_checks)),
             crate::checks_synthesis::BUILTIN_RULES_VERSION,
+            workspace.roster.clone(),
         )?))
+    }
+    pub(super) fn automatic_synthesis(
+        &self,
+        workspace: &Workspace,
+        budget: culprit_collector::outbox::CompletedCaptureBudget,
+    ) -> Result<culprit_collector::synthesis::AutomaticSynthesis> {
+        culprit_collector::synthesis::AutomaticSynthesis::new_in(
+            self.synthesizer(workspace)?,
+            budget,
+            workspace.roster.clone(),
+        )
     }
     /// Validate source, identity, destination and schema configuration without tokens or connections.
     pub fn validate(&self, config: &CollectorConfig) -> Result<()> {

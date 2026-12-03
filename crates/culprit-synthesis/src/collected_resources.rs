@@ -18,7 +18,7 @@ mod activity;
 mod blocking;
 pub mod references;
 pub use backup_history::backup_history;
-pub use blocking::blocking;
+pub use blocking::{blocking, blocking_in};
 pub use cache_entry_memory::cache_entry_memory;
 pub use cached_plans::{cached_plans, cached_plans_in, explain_cached_plan_original, explain_cached_plan_original_in};
 pub use change_feed::change_feed;

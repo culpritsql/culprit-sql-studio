@@ -209,7 +209,12 @@ fn blocking_impl(original: &dyn OriginalProjection, engine: RetainedAccess<'_>) 
             _ => None,
         })
         .collect::<Vec<_>>();
-    let report = culprit_checks::focused_blocking::explain(original.source(), &rows, original.is_read_complete())?;
+    let source = original.source();
+    let complete = original.is_read_complete();
+    let report = match engine.owner() {
+        Some(owner) => culprit_checks::focused_blocking::explain_in(source, &rows, complete, owner)?,
+        None => culprit_checks::focused_blocking::explain(source, &rows, complete)?,
+    };
     let actors = super::causal_actors::blocking(original, &report)?;
     let mut explanation = Explanation::words(&report.summary, &report.investigation, &report.verify);
     let mut specialized = false;
@@ -442,7 +447,10 @@ fn deadlock_observation(
         let query = DerivedIncidentQuery {
             causal_role: None,
             identity: None,
-            sql: DefinitionPayload::sql(statement, engine.id()),
+            sql: match engine.owner() {
+                Some(owner) => DefinitionPayload::sql_with_grammar(statement, owner.grammar()),
+                None => DefinitionPayload::sql(statement, engine.id()),
+            },
             caller: None,
             evidence: vec![reference.clone()],
         };

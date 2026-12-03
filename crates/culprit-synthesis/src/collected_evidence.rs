@@ -22,7 +22,8 @@ pub mod statement_counters;
 mod validation;
 mod waits;
 pub use catalog_findings::{
-    CatalogProvenance, RetainedCatalogAnalysis, analyze_catalog_originals, record_provenance, supports_catalog_findings,
+    CatalogProvenance, RetainedCatalogAnalysis, analyze_catalog_originals, analyze_catalog_originals_in,
+    record_provenance, supports_catalog_findings,
 };
 pub use operational::{
     RetainedOperationalAnalysis, analyze_operational_original, analyze_operational_original_in, supports_operational,
@@ -110,6 +111,7 @@ fn analyze_with_limit_impl(
             catalogs: &catalogs::CatalogContext::default(),
         },
         roster,
+        &mut |_| Ok(()),
     )?;
     Ok(analysis)
 }
@@ -120,7 +122,7 @@ pub fn analyze_original_with_catalogs(
     pipeline: &culprit_checks::Pipeline,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, None)
+    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, None, &mut |_| Ok(()))
 }
 
 pub fn analyze_original_with_catalogs_in(
@@ -130,7 +132,18 @@ pub fn analyze_original_with_catalogs_in(
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, Some(roster))
+    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, Some(roster), &mut |_| Ok(()))
+}
+
+pub(crate) fn analyze_original_for_findings(
+    capture: &dyn OriginalProjection,
+    analysis_key: &str,
+    pipeline: &culprit_checks::Pipeline,
+    catalogs: &catalogs::CatalogContext,
+    roster: &Roster,
+    inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
+) -> Result<Vec<CollectedQueryAnalysisResult>> {
+    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, Some(roster), inspect)
 }
 
 fn analyze_original_with_catalogs_impl(
@@ -139,6 +152,7 @@ fn analyze_original_with_catalogs_impl(
     pipeline: &culprit_checks::Pipeline,
     catalogs: &catalogs::CatalogContext,
     roster: Option<&Roster>,
+    inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     analyze_original_with_limit(
         capture,
@@ -146,6 +160,7 @@ fn analyze_original_with_catalogs_impl(
         MAX_RETAINED_ANALYSIS_BYTES - 2,
         &AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs },
         roster,
+        inspect,
     )
 }
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
@@ -175,22 +190,18 @@ fn analyze_original_with_limit(
     limit: usize,
     policy: &AnalysisPolicy<'_>,
     roster: Option<&Roster>,
+    inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     let database = validation::capture(capture)?;
     let selected = populations::PopulationIndex::new(capture, population)?;
     let definitions = validation::Definitions::new(capture)?;
+    let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
     let mut results = Vec::new();
     let mut retained = 0usize;
     for population in selected.selected() {
-        let result = analyze_population(
-            capture,
-            &definitions,
-            &database,
-            population.clone(),
-            selected.rows(population)?,
-            policy,
-            RetainedAccess::resolve(roster, capture.source().target.engine())?,
-        )?;
+        let prepared =
+            prepare_population(capture, &definitions, population.clone(), selected.rows(population)?, engine)?;
+        let result = finish_population(capture, &database, prepared, policy, engine, inspect)?;
         let comma = usize::from(!results.is_empty());
         let remaining = limit
             .checked_sub(retained)
@@ -210,19 +221,6 @@ fn output_size_error(error: JsonSizeError) -> culprit_core::Error {
         }
         JsonSizeError::Serialization => locate_error!(DeliveryProblem::Integrity.error()),
     }
-}
-
-fn analyze_population(
-    capture: &dyn OriginalProjection,
-    definitions: &validation::Definitions<'_>,
-    database: &culprit_core::DatabaseIdentity,
-    population: CollectedQueryPopulation,
-    rows: &populations::NativeRows<'_>,
-    policy: &AnalysisPolicy<'_>,
-    engine: RetainedAccess<'_>,
-) -> Result<CollectedQueryAnalysisResult> {
-    let prepared = prepare_population(capture, definitions, population, rows, engine)?;
-    finish_population(capture, database, prepared, policy, engine)
 }
 
 struct PreparedPopulation {
@@ -279,6 +277,7 @@ fn finish_population(
     prepared: PreparedPopulation,
     policy: &AnalysisPolicy<'_>,
     engine: RetainedAccess<'_>,
+    inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
 ) -> Result<CollectedQueryAnalysisResult> {
     let PreparedPopulation { population, totals, query_inputs, workload, partial, mut limitations } = prepared;
     let runtime_totals = totals.as_ref().map(groups::CapturedTotals::report);
@@ -288,6 +287,7 @@ fn finish_population(
         limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
     }
     let report = finish_retained_report(engine.run(policy.pipeline, snapshot)?, policy.origin, &mut limitations);
+    inspect(&report)?;
     Ok(CollectedQueryAnalysisResult {
         runtime_totals,
         population,
@@ -457,15 +457,6 @@ fn snapshot(
 
 pub fn limit(record_id: Option<String>, reason: CollectedAnalysisLimit) -> CollectedAnalysisLimitation {
     CollectedAnalysisLimitation { record_id, reason }
-}
-
-fn run_retained_snapshot(
-    snapshot: Snapshot,
-    pipeline: &culprit_checks::Pipeline,
-    origin: culprit_core::AnalysisOrigin,
-    limitations: &mut Vec<CollectedAnalysisLimitation>,
-) -> culprit_core::Report {
-    finish_retained_report(pipeline.run(snapshot), origin, limitations)
 }
 
 fn finish_retained_report(

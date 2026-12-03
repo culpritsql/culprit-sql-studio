@@ -180,6 +180,7 @@ pub(super) fn heads<'a>(
 pub(super) fn heads_including_primary<'a>(
     primary: &'a dyn OriginalProjection,
     originals: &[&'a dyn OriginalProjection],
+    engine: RetainedAccess<'_>,
 ) -> Result<CatalogSelection<'a>> {
     let as_of = validation::time(primary.collected_until())?;
     let primary_dataset = dataset(primary).ok_or_else(|| locate_error!(invalid()))?;
@@ -193,7 +194,7 @@ pub(super) fn heads_including_primary<'a>(
         let Some(ds) = dataset(original) else {
             continue;
         };
-        if !same_scope(primary, original) {
+        if !same_scope_with(primary, original, engine) {
             issue(&mut issues, Issue::UnqualifiedCatalogScope);
             continue;
         }

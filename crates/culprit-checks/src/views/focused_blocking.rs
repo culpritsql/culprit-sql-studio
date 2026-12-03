@@ -1,12 +1,30 @@
 //! Presentation of the existing native Activity/graph evidence, without another blocking classifier.
 mod metadata_queue;
 mod output_retention;
-use culprit_core::{BlockingReport, Result, SourceState, format, locate_error, t, telemetry::*};
+use culprit_core::{BlockingReport, ResolvedEngine, Result, SourceState, format, locate_error, t, telemetry::*};
 
 pub fn explain(
     source: &CollectionDescription,
     rows: &[ActivityFrameRow<'_>],
     read_complete: bool,
+) -> Result<BlockingReport> {
+    explain_with(source, rows, read_complete, None)
+}
+
+pub fn explain_in(
+    source: &CollectionDescription,
+    rows: &[ActivityFrameRow<'_>],
+    read_complete: bool,
+    owner: ResolvedEngine,
+) -> Result<BlockingReport> {
+    explain_with(source, rows, read_complete, Some(owner))
+}
+
+fn explain_with(
+    source: &CollectionDescription,
+    rows: &[ActivityFrameRow<'_>],
+    read_complete: bool,
+    owner: Option<ResolvedEngine>,
 ) -> Result<BlockingReport> {
     let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
     let (snapshot, result) = if let Some((snapshot, result)) = source.observation.focused_blocking_result()
@@ -22,7 +40,11 @@ pub fn explain(
     };
     let observations = rows.iter().map(|row| row.observation.clone()).collect::<Vec<_>>();
     let relationships = ActivityEvidence::blocking_observations(&observations)?;
-    let blocking = culprit_core::blocking::analyze_activity(&frame)?.map(Box::new);
+    let blocking = match owner {
+        Some(owner) => culprit_core::blocking::analyze_activity_in(&frame, owner)?,
+        None => culprit_core::blocking::analyze_activity(&frame)?,
+    }
+    .map(Box::new);
     let maintenance = super::maintenance::explain(source, rows, read_complete)?;
     let metadata_queue = metadata_queue::explain(&frame)?;
     let output_retention = output_retention::explain(&frame)?;

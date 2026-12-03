@@ -2,7 +2,7 @@
 #[cfg(feature = "collector")]
 use culprit_collector::synthesis::{SynthesisInput, Synthesizer};
 #[cfg(not(test))]
-use culprit_core::{ComponentVersion, DerivedContextIssue, DerivedDiagnosis, DerivedDisplayContext, Result};
+use culprit_core::{ComponentVersion, DerivedContextIssue, DerivedDiagnosis, DerivedDisplayContext, Result, Roster};
 #[cfg(test)]
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceCapture;
@@ -14,11 +14,22 @@ pub(crate) use culprit_synthesis::checks_synthesis::BUILTIN_RULES_VERSION;
 #[cfg(test)]
 pub(super) use culprit_synthesis::checks_synthesis::{evaluation, incidents, queries};
 
-pub struct ChecksSynthesizer(culprit_synthesis::ChecksSynthesizer);
+pub struct ChecksSynthesizer {
+    inner: culprit_synthesis::ChecksSynthesizer,
+    roster: Option<Arc<Roster>>,
+}
 
 impl ChecksSynthesizer {
     pub fn new(pipeline: Arc<culprit_checks::Pipeline>, rules_version: impl Into<String>) -> Result<Self> {
-        Ok(Self(culprit_synthesis::ChecksSynthesizer::new(pipeline, rules_version)?))
+        Ok(Self { inner: culprit_synthesis::ChecksSynthesizer::new(pipeline, rules_version)?, roster: None })
+    }
+
+    pub fn new_in(
+        pipeline: Arc<culprit_checks::Pipeline>,
+        rules_version: impl Into<String>,
+        roster: Arc<Roster>,
+    ) -> Result<Self> {
+        Ok(Self { inner: culprit_synthesis::ChecksSynthesizer::new(pipeline, rules_version)?, roster: Some(roster) })
     }
 
     pub fn synthesize_captures(
@@ -28,7 +39,10 @@ impl ChecksSynthesizer {
         recorded_at: &str,
         display: &DerivedDisplayContext,
     ) -> Result<DerivedDiagnosis> {
-        self.0.synthesize_captures(primary, context, recorded_at, display)
+        match &self.roster {
+            Some(roster) => self.inner.synthesize_captures_in(primary, context, recorded_at, display, roster),
+            None => self.inner.synthesize_captures(primary, context, recorded_at, display),
+        }
     }
 
     pub fn analyze_originals(
@@ -38,35 +52,38 @@ impl ChecksSynthesizer {
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
     ) -> Result<DerivedDiagnosis> {
-        self.0.analyze_originals(originals, recorded_at, display, context_issues)
+        match &self.roster {
+            Some(roster) => self.inner.analyze_originals_in(originals, recorded_at, display, context_issues, roster),
+            None => self.inner.analyze_originals(originals, recorded_at, display, context_issues),
+        }
     }
 
     pub fn analyzer(&self) -> ComponentVersion {
-        self.0.analyzer()
+        self.inner.analyzer()
     }
 
     pub fn rules_version(&self) -> &str {
-        self.0.rules_version()
+        self.inner.rules_version()
     }
 
     #[cfg(test)]
     pub(super) fn pipeline(&self) -> &Arc<culprit_checks::Pipeline> {
-        self.0.pipeline()
+        self.inner.pipeline()
     }
 }
 
 #[cfg(feature = "collector")]
 impl Synthesizer for ChecksSynthesizer {
     fn analyzer(&self) -> ComponentVersion {
-        self.0.analyzer()
+        self.analyzer()
     }
     fn rules_version(&self) -> &str {
-        self.0.rules_version()
+        self.rules_version()
     }
     fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
         let originals = input.captures().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
         let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
-        self.0.analyze_originals(&borrowed, input.recorded_at(), input.display(), input.derived_context_issues())
+        self.analyze_originals(&borrowed, input.recorded_at(), input.display(), input.derived_context_issues())
     }
 }
 

@@ -17,12 +17,23 @@ pub(super) async fn capture_selected(
     at: &str,
     families: &[EvidenceFamily],
 ) -> EvidenceCapture {
+    capture_selected_with_budget(source, rows, sequence, at, families, EvidenceReadBudget::default()).await
+}
+
+async fn capture_selected_with_budget(
+    source: CollectionDescription,
+    rows: Vec<TelemetryRecord>,
+    sequence: u64,
+    at: &str,
+    families: &[EvidenceFamily],
+    budget: EvidenceReadBudget,
+) -> EvidenceCapture {
     let until = (chrono::DateTime::parse_from_rfc3339(at).unwrap() + chrono::Duration::seconds(1)).to_rfc3339();
     let fixture = ReadOnlyFixture::capture_at(source, rows, sequence, at, &until).await;
     let recovery = ObjectRecoveryReader::open(fixture.transport(), fixture.contract.clone()).await.unwrap();
     let range = reopen(&recovery, &fixture.manifest.range_id).await.unwrap();
     EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport())))
-        .read_capture(&range, families, EvidenceReadBudget::default(), Some(&recovery))
+        .read_capture(&range, families, budget, Some(&recovery))
         .await
         .unwrap()
 }
@@ -104,4 +115,89 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
             .collect();
         assert_eq!(extra, expected_extra, "{engine:?} archive sources beyond the historical placeholders");
     }
+}
+
+struct NeverPrepare;
+impl culprit_checks::Prepare for NeverPrepare {
+    fn name(&self) -> &str {
+        "refused-original"
+    }
+
+    fn prepare_in(&self, _: &mut Snapshot, _: culprit_core::EngineAccess) {
+        panic!("an excluded original reached the analysis pipeline");
+    }
+}
+
+fn assert_owner_refusal(error: culprit_core::Error, roster: &Roster, engine: Engine) {
+    let expected = roster.require(&engine).unwrap_err();
+    assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
+}
+
+#[tokio::test]
+async fn scoped_query_and_catalog_replay_refuse_before_running_the_pipeline() {
+    let (source, rows) = window_fixture::case(6, Some("orders-generation"));
+    let queries = capture_selected(
+        source,
+        rows,
+        301,
+        "2020-01-01T12:00:00Z",
+        &[
+            EvidenceFamily::QueryDefinitions,
+            EvidenceFamily::PlanDefinitions,
+            EvidenceFamily::QueryRuntime,
+            EvidenceFamily::QueryWaits,
+        ],
+    )
+    .await;
+    let (source, rows) = test_support::table_storage_evidence(test_support::TableStorageCase::Rowstore);
+    let catalog =
+        capture_selected(source, rows, 302, "2020-01-01T12:00:00Z", &[EvidenceFamily::OperationalSamples]).await;
+    let original = catalog.verified_original().unwrap();
+    let engine = catalog.source().target.engine();
+    let full = culprit_core::builtin_roster();
+    let owner = full.require(&engine).unwrap();
+    let pipeline = culprit_checks::Pipeline::builtin();
+    let legacy = analyze_catalog_originals(&original, &[&original], &pipeline).unwrap();
+    let admitted = analyze_catalog_originals_in(&original, &[&original], &pipeline, &full, owner).unwrap();
+    assert_eq!(serde_json::to_vec(&legacy.report).unwrap(), serde_json::to_vec(&admitted.report).unwrap());
+    assert_eq!(serde_json::to_vec(&legacy.limitations).unwrap(), serde_json::to_vec(&admitted.limitations).unwrap());
+
+    let excluded = Roster::new([Engine::Sqlite]).unwrap();
+    let pipeline = pipeline.with_prepare(Arc::new(NeverPrepare));
+    let error = analyze_in(&queries, None, &pipeline, &excluded).unwrap_err();
+    assert_owner_refusal(error, &excluded, queries.source().target.engine());
+    let Err(error) = analyze_catalog_originals_in(&original, &[&original], &pipeline, &excluded, owner) else {
+        panic!("catalog owner must be admitted by the operation roster")
+    };
+    assert_owner_refusal(error, &excluded, engine);
+}
+
+#[tokio::test]
+async fn scoped_blocking_and_cached_plans_bind_the_original_before_interpretation() {
+    let (source, rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let activity =
+        capture_selected(source, rows, 303, "2020-01-01T12:00:00Z", &[EvidenceFamily::ActivityObservations]).await;
+    let (source, rows) = test_support::object_definition_retained_input_evidence();
+    let cached = capture_selected_with_budget(
+        source,
+        rows,
+        304,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::ObjectDefinitions],
+        EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
+    )
+    .await;
+    use crate::collected_resources::{blocking, blocking_in, cached_plans, cached_plans_in};
+    let full = culprit_core::builtin_roster();
+    let legacy = blocking(&activity).unwrap();
+    let admitted = blocking_in(&activity, &full).unwrap();
+    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&admitted).unwrap());
+    let legacy = cached_plans(&cached).unwrap();
+    assert!(legacy.report.entries.iter().any(|entry| entry.plan.is_some()));
+    let admitted = cached_plans_in(&cached, &full).unwrap();
+    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&admitted).unwrap());
+
+    let excluded = Roster::new([Engine::Sqlite]).unwrap();
+    assert_owner_refusal(blocking_in(&activity, &excluded).unwrap_err(), &excluded, activity.source().target.engine());
+    assert_owner_refusal(cached_plans_in(&cached, &excluded).unwrap_err(), &excluded, cached.source().target.engine());
 }

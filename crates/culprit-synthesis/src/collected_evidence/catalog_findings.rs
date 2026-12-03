@@ -46,6 +46,25 @@ pub fn analyze_catalog_originals(
     originals: &[&dyn OriginalProjection],
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<RetainedCatalogAnalysis> {
+    analyze_catalog_originals_impl(primary, originals, pipeline, None)
+}
+
+pub fn analyze_catalog_originals_in(
+    primary: &dyn OriginalProjection,
+    originals: &[&dyn OriginalProjection],
+    pipeline: &culprit_checks::Pipeline,
+    roster: &Roster,
+    owner: culprit_core::ResolvedEngine,
+) -> Result<RetainedCatalogAnalysis> {
+    analyze_catalog_originals_impl(primary, originals, pipeline, Some((roster, owner)))
+}
+
+fn analyze_catalog_originals_impl(
+    primary: &dyn OriginalProjection,
+    originals: &[&dyn OriginalProjection],
+    pipeline: &culprit_checks::Pipeline,
+    admitted: Option<(&Roster, culprit_core::ResolvedEngine)>,
+) -> Result<RetainedCatalogAnalysis> {
     let source = primary.source();
     let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
     let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
@@ -58,6 +77,17 @@ pub fn analyze_catalog_originals(
     {
         return Err(locate_error!(invalid()));
     }
+
+    let engine = match admitted {
+        Some((roster, owner)) => {
+            let engine = RetainedAccess::bind(roster, owner, database.engine)?;
+            for original in originals {
+                roster.require(&original.source().target.engine())?;
+            }
+            engine
+        }
+        None => RetainedAccess::Legacy(database.engine),
+    };
 
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
@@ -72,15 +102,15 @@ pub fn analyze_catalog_originals(
         origin: culprit_core::AnalysisOrigin::RetainedInput,
         catalogs: &empty_catalogs,
     };
-    let mut snapshot = super::snapshot(primary, database.clone(), None, !primary.is_read_complete(), &policy);
+    let mut snapshot = super::snapshot(primary, database, None, !primary.is_read_complete(), &policy);
     snapshot.taken_at = header.observed_until.clone();
-    if database.engine != Engine::Sqlite {
+    if engine.id() != Engine::Sqlite {
         // Server engines record per-relation catalog sources (`tables`, `indexes`, `columns`, `foreign_keys`)
         // rather than SQLite's monolithic `catalog` source.
         snapshot.sources.retain(|entry| entry.source != source_id::CATALOG);
     }
 
-    let context = catalogs::CatalogContext::from_catalog_primary(primary, originals)?;
+    let context = catalogs::CatalogContext::from_catalog_primary_with(primary, originals, engine)?;
     context.apply(&mut snapshot);
     let admitted_inputs = context.inputs().to_vec();
     let projected_datasets = context.projected_datasets().to_vec();
@@ -97,16 +127,19 @@ pub fn analyze_catalog_originals(
     if projected_datasets.iter().any(|ds| matches!(ds, SnapshotDataset::Tables | SnapshotDataset::Indexes)) {
         grant_capability(&mut snapshot, Capability::TableStats);
     }
+    let tables_prove_statistics = engine.owner().map_or_else(
+        || matches!(engine.id(), Engine::Postgres | Engine::Yugabyte),
+        culprit_core::ResolvedEngine::tables_dataset_proves_statistics_coverage,
+    );
     if projected_datasets.contains(&SnapshotDataset::Statistics)
-        || (matches!(database.engine, Engine::Postgres | Engine::Yugabyte)
-            && projected_datasets.contains(&SnapshotDataset::Tables))
+        || (tables_prove_statistics && projected_datasets.contains(&SnapshotDataset::Tables))
     {
         grant_capability(&mut snapshot, Capability::Statistics);
     }
 
     let companion_inputs = admitted_inputs.iter().copied().filter(|&idx| idx > 0).collect();
     let report =
-        run_retained_snapshot(snapshot, pipeline, culprit_core::AnalysisOrigin::RetainedInput, &mut limitations);
+        finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
     Ok(RetainedCatalogAnalysis { report, limitations, companion_inputs, issues, provenance })
 }
 

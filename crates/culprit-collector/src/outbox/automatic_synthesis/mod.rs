@@ -67,6 +67,7 @@ impl OutboxDelivery {
         let budget = automatic.budget();
         let control = control(operation, budget)?;
         let analyzer = automatic.analyzer()?;
+        let roster = automatic.roster().cloned();
         let registration = automatic.registration().clone();
         control.check()?;
         self.with_read_operation(control, worker_guard, move |files, control| {
@@ -89,9 +90,9 @@ impl OutboxDelivery {
                 let primary = files.synthesis_capture(&mut read)?;
                 journal::retain_verified(&mut files.journal.conn, &primary)?;
                 let input = match &job.plan {
-                    Some(plan) => files.replay_synthesis_plan(primary, plan, &mut read)?,
+                    Some(plan) => files.replay_synthesis_plan(primary, plan, &mut read, roster.as_deref())?,
                     None => {
-                        let (input, plan) = files.plan_synthesis_context(primary, &mut read)?;
+                        let (input, plan) = files.plan_synthesis_context(primary, &mut read, roster.as_deref())?;
                         read.check()?;
                         journal::store_plan(&mut files.journal.conn, &job, &plan)?;
                         input

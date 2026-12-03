@@ -210,7 +210,7 @@ fn section(
         catalogs: catalog.as_ref(),
     };
     let database = validation::capture(original)?;
-    let analysis = finish_population(original, &database, prepared, &policy, engine)?;
+    let analysis = finish_population(original, &database, prepared, &policy, engine, &mut |_| Ok(()))?;
     let analysis_id = digest(
         &serde_json::to_vec(&(
             WINDOW_RULES_VERSION,

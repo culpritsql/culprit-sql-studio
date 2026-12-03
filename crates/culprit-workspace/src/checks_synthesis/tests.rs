@@ -427,3 +427,56 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
     analysis.locked.push(lock);
     assert!(evaluation::Evaluations::new().add(&analysis, 0, &[], Engine::Mssql).is_err());
 }
+
+#[tokio::test]
+async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preserves_full_roster_output() {
+    struct MustNotPrepare;
+    impl culprit_checks::Prepare for MustNotPrepare {
+        fn name(&self) -> &str {
+            "refused-original"
+        }
+
+        fn prepare_in(&self, _: &mut Snapshot, _: culprit_core::EngineAccess) {
+            panic!("the Workspace adapter analyzed a capture whose owner the roster excluded");
+        }
+    }
+
+    let (source, rows) = test_support::query_evidence();
+    let engine = source.target.engine();
+    let fixture = LocalCaptureFixture::query_history(source, rows).await;
+    let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let pipeline = Arc::new(culprit_checks::Pipeline::builtin().with_prepare(Arc::new(MustNotPrepare)));
+    let excluded = ChecksSynthesizer::new_in(pipeline, "controlled-rules-1", roster.clone()).unwrap();
+    let error = run(&fixture, vec![], excluded).await.unwrap_err();
+    let expected = roster.require(&engine).unwrap_err();
+    assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
+
+    let full = Arc::new(culprit_core::builtin_roster());
+    let pipeline = Arc::new(culprit_checks::Pipeline::builtin().with_check(Arc::new(CaptureFinding { many: false })));
+    let saved = ChecksSynthesizer::new(pipeline.clone(), "controlled-rules-1").unwrap();
+    let scoped = ChecksSynthesizer::new_in(pipeline, "controlled-rules-1", full).unwrap();
+    let guard = OperationGuard::new(std::time::Duration::from_secs(10)).unwrap();
+    fixture
+        .outbox
+        .as_ref()
+        .unwrap()
+        .delivery()
+        .with_synthesis_inputs(
+            SynthesisRequest {
+                primary: original(&fixture),
+                context: vec![],
+                budget: CompletedCaptureBudget::default(),
+            },
+            guard.handle(),
+            (),
+            move |input| {
+                let saved = saved.synthesize(&input)?;
+                let scoped = scoped.synthesize(&input)?;
+                assert!(!scoped.findings.is_empty());
+                assert_eq!(serde_json::to_vec(&saved).unwrap(), serde_json::to_vec(&scoped).unwrap());
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+}

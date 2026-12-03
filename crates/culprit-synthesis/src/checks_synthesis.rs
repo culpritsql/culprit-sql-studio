@@ -153,7 +153,7 @@ impl ChecksSynthesizer {
         }
         let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
         let standalone_catalog = if catalog_findings::supports(primary) {
-            Some(catalog_findings::analyze(primary, originals, &self.pipeline)?)
+            Some(catalog_findings::analyze(primary, originals, &self.pipeline, engine)?)
         } else {
             None
         };
@@ -203,7 +203,8 @@ impl ChecksSynthesizer {
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
         if let Some(catalog_analysis) = standalone_catalog {
-            let projected = catalog_findings::project(primary, originals, catalog_analysis, &description, &mut budget)?;
+            let projected =
+                catalog_findings::project(primary, originals, catalog_analysis, &description, engine, &mut budget)?;
             output.findings = projected.findings;
             description.finding_evaluations = projected.evaluations;
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
@@ -222,7 +223,7 @@ impl ChecksSynthesizer {
                 &description,
                 &self.pipeline,
                 &catalogs,
-                roster,
+                engine,
                 &mut budget,
             )?;
             output.findings = projected.findings;
@@ -232,7 +233,7 @@ impl ChecksSynthesizer {
             }
         }
         if primary.source().query_history().is_some() {
-            let projected = queries::findings(primary, &description, &self.pipeline, &catalogs, roster, &mut budget)?;
+            let projected = queries::findings(primary, &description, &self.pipeline, &catalogs, engine, &mut budget)?;
             output.findings = projected.findings;
             description.finding_evaluations = projected.evaluations;
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;

@@ -45,8 +45,46 @@ impl CatalogContext {
         originals: &[&dyn OriginalProjection],
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
-        let selection::CatalogSelection { originals: mut heads, mut issues } =
-            selection::heads(primary, originals, engine)?;
+        let selection = selection::heads(primary, originals, engine)?;
+        let mut context = Self::project_selection(selection, engine)?;
+        if !context.inputs.is_empty() {
+            context.issue(culprit_core::DerivedContextIssue::AcquisitionCatalogOnly);
+        }
+        Ok(context)
+    }
+
+    pub fn from_catalog_primary(
+        primary: &dyn OriginalProjection,
+        originals: &[&dyn OriginalProjection],
+    ) -> Result<Self> {
+        Self::from_catalog_primary_with(primary, originals, RetainedAccess::Legacy(primary.source().target.engine()))
+    }
+
+    pub fn from_catalog_primary_in(
+        primary: &dyn OriginalProjection,
+        originals: &[&dyn OriginalProjection],
+        roster: &Roster,
+    ) -> Result<Self> {
+        let engine = RetainedAccess::resolve(Some(roster), primary.source().target.engine())?;
+        for original in originals {
+            roster.require(&original.source().target.engine())?;
+        }
+        Self::from_catalog_primary_with(primary, originals, engine)
+    }
+
+    pub(super) fn from_catalog_primary_with(
+        primary: &dyn OriginalProjection,
+        originals: &[&dyn OriginalProjection],
+        engine: RetainedAccess<'_>,
+    ) -> Result<Self> {
+        let selection = selection::heads_including_primary(primary, originals, engine)?;
+        Self::project_selection(selection, engine)
+    }
+
+    fn project_selection(
+        selection::CatalogSelection { originals: mut heads, mut issues }: selection::CatalogSelection<'_>,
+        engine: RetainedAccess<'_>,
+    ) -> Result<Self> {
         heads.retain(|(_, original)| {
             let complete = complete(*original)
                 && (selection::dataset(*original) != Some(SnapshotDataset::Partitions)
@@ -64,36 +102,6 @@ impl CatalogContext {
         let mut context = Self { issues, tables_had_has_pk: true, ..Default::default() };
         for (index, original) in heads {
             context.project(index, original, engine.id())?;
-        }
-        context.finish_relational_projection();
-        if !context.inputs.is_empty() {
-            context.issue(culprit_core::DerivedContextIssue::AcquisitionCatalogOnly);
-        }
-        Ok(context)
-    }
-    pub fn from_catalog_primary(
-        primary: &dyn OriginalProjection,
-        originals: &[&dyn OriginalProjection],
-    ) -> Result<Self> {
-        let selection::CatalogSelection { originals: mut heads, mut issues } =
-            selection::heads_including_primary(primary, originals)?;
-        heads.retain(|(_, original)| {
-            let complete = complete(*original)
-                && (selection::dataset(*original) != Some(SnapshotDataset::Partitions)
-                    || partition_scope::complete(*original));
-            if !complete && !issues.contains(&culprit_core::DerivedContextIssue::PartialCatalog) {
-                issues.push(culprit_core::DerivedContextIssue::PartialCatalog);
-            }
-            complete
-        });
-        if !subjects::coherent(&heads) {
-            heads.retain(|(_, original)| selection::dataset(*original) == Some(SnapshotDataset::Settings));
-            issues.push(culprit_core::DerivedContextIssue::ChangedCatalogSubject);
-        }
-        heads.sort_by_key(|&(index, original)| (selection::dataset(original) == Some(SnapshotDataset::Indexes), index));
-        let mut context = Self { issues, tables_had_has_pk: true, ..Default::default() };
-        for (index, original) in heads {
-            context.project(index, original, original.source().target.engine())?;
         }
         context.finish_relational_projection();
         Ok(context)

@@ -13,8 +13,14 @@ pub(super) fn analyze(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
     pipeline: &culprit_checks::Pipeline,
+    engine: RetainedAccess<'_>,
 ) -> Result<crate::collected_evidence::RetainedCatalogAnalysis> {
-    crate::collected_evidence::analyze_catalog_originals(primary, originals, pipeline)
+    match engine {
+        RetainedAccess::Admitted { roster, owner } => {
+            crate::collected_evidence::analyze_catalog_originals_in(primary, originals, pipeline, roster, owner)
+        }
+        RetainedAccess::Legacy(_) => crate::collected_evidence::analyze_catalog_originals(primary, originals, pipeline),
+    }
 }
 
 pub(super) fn project(
@@ -22,13 +28,13 @@ pub(super) fn project(
     originals: &[&dyn OriginalProjection],
     analysis: crate::collected_evidence::RetainedCatalogAnalysis,
     description: &DerivedDiagnosisDescription,
+    engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,
 ) -> Result<queries::FindingProjection> {
-    let engine = primary.source().target.engine();
     let default_schema = primary.source().target.database().map(|db| db.database.as_str()).unwrap_or_default();
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut evaluations = evaluation::Evaluations::new();
-    evaluations.add_catalog(&analysis, 0, &analysis.companion_inputs, engine)?;
+    evaluations.add_catalog(&analysis, 0, &analysis.companion_inputs, engine.id())?;
 
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {
@@ -43,7 +49,7 @@ pub(super) fn project(
             cause: None,
             guidance: DerivedGuidance::HistoricalRequiresFreshVerification,
         };
-        findings.admit(finding, derived, engine, budget)?;
+        findings.admit_from_snapshot(finding, derived, &analysis.report.snapshot, engine, budget)?;
     }
     Ok(queries::FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })
 }

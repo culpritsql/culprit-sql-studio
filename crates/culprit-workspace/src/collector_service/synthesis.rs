@@ -13,7 +13,7 @@ const ANALYSIS_BUDGET: CompletedCaptureBudget =
 const IDLE_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(super) fn configured(runtime: &CollectorRuntime, workspace: &Workspace) -> Result<AutomaticSynthesis> {
-    AutomaticSynthesis::new(runtime.synthesizer(workspace)?, ANALYSIS_BUDGET)
+    runtime.automatic_synthesis(workspace, ANALYSIS_BUDGET)
 }
 
 pub(super) async fn install(
