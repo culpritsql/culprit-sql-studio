@@ -1131,28 +1131,36 @@ impl CulpritMcp {
     }
 
     fn list_connections(&self) -> Result<Value> {
-        let saved = self.ws.agent_connections().map_err(|_| self.store_unavailable())?;
-        let connections: Vec<Value> = saved
-            .into_iter()
-            .filter(|c| self.grant_visible(&c.name, c.agent_access))
-            .map(|c| {
-                self.roster().require(&c.engine)?;
-                Ok(json!({
-                    "name": c.name,
-                    "engine": c.engine,
-                    "environment": c.environment,
-                    "database": c.database,
-                    "agent_access": c.agent_access,
-                    "latest_scan": c.latest_scan(&self.ws).map(|r| json!({
-                        "taken_at": r.taken_at,
-                        "product": r.product,
-                        "opportunities": r.opportunities,
-                        "headline": r.headline,
-                        "no_query_history": r.no_workload,
-                    })),
-                }))
-            })
-            .collect::<Result<_>>()?;
+        let visible = self
+            .ws
+            .visible_agent_reads(|name, access| self.grant_visible(name, access))
+            .map_err(|_| self.store_unavailable())?;
+        let mut connections = Vec::new();
+        for source in visible {
+            let captured = source.metadata();
+            self.roster().require(&captured.engine)?;
+            let latest = captured.latest_scan(&self.ws);
+            #[cfg(test)]
+            if let Some(probe) = &self.saved_report_probe {
+                probe();
+            }
+            let current = source.current_grant().map_err(|_| self.store_unavailable())?;
+            let Some(c) = current.filter(|row| self.grant_visible(&row.name, row.agent_access)) else { continue };
+            connections.push(json!({
+                "name": c.name,
+                "engine": c.engine,
+                "environment": c.environment,
+                "database": c.database,
+                "agent_access": c.agent_access,
+                "latest_scan": latest.map(|r| json!({
+                    "taken_at": r.taken_at,
+                    "product": r.product,
+                    "opportunities": r.opportunities,
+                    "headline": r.headline,
+                    "no_query_history": r.no_workload,
+                })),
+            }));
+        }
         Ok(json!({ "connections": connections }))
     }
 

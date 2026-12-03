@@ -1191,3 +1191,18 @@ async fn round_four_publication_panic_preserves_the_written_mark() {
     assert_eq!(rows[0].outcome, AuditOutcome::Ok);
     assert_eq!(rows[0].message.as_deref(), Some("The mark was written. The response was not delivered."));
 }
+
+#[tokio::test]
+async fn list_connections_stops_publishing_a_row_revoked_after_summary_lookup() {
+    let host = Host::new();
+    let mut server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    let before = server.handle("contract", "list_connections", Default::default()).await;
+    assert_eq!(body(&before)["connections"][0]["name"], "shop");
+    let ws = server.ws.clone();
+    server.saved_report_probe = Some(std::sync::Arc::new(move || {
+        ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+    }));
+    let after = server.handle("contract", "list_connections", Default::default()).await;
+    assert_eq!(body(&after), json!({"connections": []}));
+}

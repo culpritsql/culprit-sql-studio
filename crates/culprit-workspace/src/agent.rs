@@ -327,6 +327,12 @@ pub struct AgentRead<'a> {
 }
 
 impl AgentRead<'_> {
+    /// Metadata from the same raw row that supplied the route and grant.
+    pub fn metadata(&self) -> AgentConnectionMetadata {
+        let route = self.admission.route();
+        AgentConnectionMetadata::new(route.name.clone(), route.stored.clone())
+    }
+
     pub fn engine(&self) -> Engine {
         self.admission.route().stored.engine
     }
@@ -538,6 +544,16 @@ impl Workspace {
     /// Read saved agent metadata without selecting a profile or opening a provider.
     pub fn agent_connection_metadata(&self, name: &str) -> Result<AgentConnectionMetadata> {
         Ok(AgentConnectionMetadata::new(name.to_owned(), self.store.get(name)?))
+    }
+
+    /// Freeze each visible route after testing its grant on one validated store snapshot.
+    pub fn visible_agent_reads(&self, visible: impl Fn(&str, AgentAccess) -> bool) -> Result<Vec<AgentRead<'_>>> {
+        self.store
+            .list()?
+            .into_iter()
+            .filter(|(name, row)| visible(name, row.agent.unwrap_or_default()))
+            .map(|(name, row)| self.bind_agent_read(&name, row))
+            .collect()
     }
 
     /// List saved agent metadata without selecting profiles.
