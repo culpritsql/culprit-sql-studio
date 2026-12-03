@@ -39,8 +39,11 @@ pub(crate) fn same_scope_with(
     {
         return false;
     }
-    let native = culprit_core::native_spec(engine.id());
-    let has_local_owner = native.requires_local_catalog_owner_without_incarnation()
+    let requires_local_owner = match engine {
+        RetainedAccess::Admitted { owner, .. } => owner.requires_local_catalog_owner_without_incarnation(),
+        RetainedAccess::Legacy(id) => culprit_core::native_spec(id).requires_local_catalog_owner_without_incarnation(),
+    };
+    let has_local_owner = requires_local_owner
         || matches!(primary.source().partition, SourcePartition::InstanceLocal { .. })
         || matches!(original.source().partition, SourcePartition::InstanceLocal { .. })
         || primary.source().observation.snapshot_acquisition_context().is_some()
@@ -57,7 +60,10 @@ pub(crate) fn same_scope_with(
         };
     }
     if database.incarnation.is_some()
-        && native.shares_cluster_catalog_across_nodes()
+        && match engine {
+            RetainedAccess::Admitted { owner, .. } => owner.shares_cluster_catalog_across_nodes(),
+            RetainedAccess::Legacy(id) => culprit_core::native_spec(id).shares_cluster_catalog_across_nodes(),
+        }
         && original.source().partition == SourcePartition::Target
         && dataset(original) != Some(SnapshotDataset::Settings)
     {

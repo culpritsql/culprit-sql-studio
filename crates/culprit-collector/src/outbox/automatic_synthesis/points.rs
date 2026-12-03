@@ -152,7 +152,7 @@ enum AnchorSelection {
     Unavailable(SynthesisContextIssue),
     Ready(Box<Anchor>),
 }
-fn activity_purpose(engine: culprit_core::EngineId, row: &TelemetryRecord) -> Option<Purpose> {
+fn activity_purpose(row: &TelemetryRecord, is_commit_wait: impl FnOnce(&str) -> bool) -> Option<Purpose> {
     let TelemetryRecord::Activity(actor) = row else { return None };
     if actor.idle
         || actor.key.request.is_none()
@@ -165,13 +165,21 @@ fn activity_purpose(engine: culprit_core::EngineId, row: &TelemetryRecord) -> Op
         return Some(Purpose::TransactionMetadata);
     }
     (wait.class == Some(ActivityWaitClass::LogRateGovernance)
-        || wait
-            .native_type
-            .as_deref()
-            .is_some_and(|native| culprit_core::native_spec(engine).commit_wait_stage(native).is_some()))
+        || wait.native_type.as_deref().is_some_and(is_commit_wait))
     .then_some(Purpose::CommitPipeline)
 }
 fn anchor(capture: &SynthesisCapture, owner: Option<culprit_core::ResolvedEngine>) -> Result<AnchorSelection> {
+    let is_commit_wait = |native: &str| match owner {
+        Some(owner) => owner.commit_wait_stage(native).is_some(),
+        None => culprit_core::native_spec(capture.source().target.engine()).commit_wait_stage(native).is_some(),
+    };
+    anchor_with(capture, |row| activity_purpose(row, is_commit_wait))
+}
+
+fn anchor_with(
+    capture: &SynthesisCapture,
+    purpose_of: impl Fn(&TelemetryRecord) -> Option<Purpose>,
+) -> Result<AnchorSelection> {
     if dataset(capture.source()).and_then(PointFamily::for_dataset) == Some(PointFamily::TransactionMetadata) {
         let Some(context) = native(capture.source()) else {
             return Ok(AnchorSelection::Unavailable(SynthesisContextIssue::UnqualifiedPointScope));
@@ -196,12 +204,7 @@ fn anchor(capture: &SynthesisCapture, owner: Option<culprit_core::ResolvedEngine
             capture: capture.original().clone(),
         })));
     }
-    let engine = owner.map_or_else(|| capture.source().target.engine(), culprit_core::ResolvedEngine::id);
-    let purpose = capture
-        .records()
-        .iter()
-        .filter_map(|record| activity_purpose(engine, &record.record))
-        .reduce(Purpose::including);
+    let purpose = capture.records().iter().filter_map(|record| purpose_of(&record.record)).reduce(Purpose::including);
     let Some(purpose) = purpose else { return Ok(AnchorSelection::NotRequired) };
     let Some(header) = capture.source().observation.activity() else { return Ok(AnchorSelection::NotRequired) };
     if ObservationBounds::new(&header.at, &header.at).is_none() {
