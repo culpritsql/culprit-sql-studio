@@ -37,8 +37,14 @@ async fn assert_not_enrolled(runtime: &mut Runtime) {
     assert_eq!(runtime.native_calls(), calls, "a withheld question must not open, observe or close a native source");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn shared_owner_executes_exact_question_and_updates_only_its_original_database_head() {
+    // The outbox actor runs on a separate thread. Keep Tokio from advancing the source-admission
+    // clock while this test waits for the actor to finish a real journal operation.
+    let (release_clock, wait_for_release) = std::sync::mpsc::channel::<()>();
+    let hold_clock = tokio::task::spawn_blocking(move || {
+        let _ = wait_for_release.recv();
+    });
     let mut runtime = shared_runtime().await;
     assert_eq!(runtime.native_calls(), [1; 5], "only the independently selected shared baseline has run");
     assert!(runtime.enroll().await);
@@ -89,8 +95,8 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
     assert_eq!(job.subject, intent.subject());
     assert_eq!(job.budget, intent.budget, "the selected route cannot replace the tested budget");
     let result = runtime.execute(&job).await;
-    assert_eq!(runtime.native_calls(), [2; 5]);
     assert_eq!(result.event.status, CollectionStatus::Complete);
+    assert_eq!(runtime.native_calls(), [2; 5]);
     assert!(intent.matches_result_source(result.source.as_ref().unwrap()));
     let Outcome::FocusedComplete { result: capture } = &result.outcome else { panic!() };
     let capture = capture.clone();
@@ -167,6 +173,8 @@ async fn shared_owner_executes_exact_question_and_updates_only_its_original_data
         DiagnosticInputState::Consumed
     );
     assert_eq!(runtime.native_calls(), [2; 5], "offline analysis cannot reopen either native resource");
+    drop(release_clock);
+    hold_clock.await.unwrap();
 }
 
 #[tokio::test]
