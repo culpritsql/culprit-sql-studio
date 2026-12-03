@@ -14,7 +14,7 @@ pub fn append(
     retain_recorded_points(originals, episode, explanation)?;
     let inputs = comparison_inputs(originals, episode, answer)?;
     append_continuation_context(originals, episode, explanation)?;
-    if continuation_stage(episode).is_some()
+    if continuation_answer(originals, episode)?.is_some()
         && let Some(point) = point
     {
         explanation
@@ -121,8 +121,8 @@ fn comparison_inputs<'a>(
     initial: &TransactionMetadataAnswer,
 ) -> Result<Vec<culprit_checks::transaction_metadata::SlruOriginal<'a>>> {
     let inputs = slru_inputs(originals)?;
-    let Some(later) = continuation_answer(episode) else {
-        return Ok(inputs);
+    let Some(later) = continuation_answer(originals, episode)? else {
+        return Ok(if continuation_stage(episode).is_some() { Vec::new() } else { inputs });
     };
     let Some(second) = &later.observation else {
         return Ok(Vec::new());
@@ -141,21 +141,25 @@ fn continuation_stage(episode: &DiagnosticEpisode) -> Option<&SourceReadStage> {
     )
     .then_some(stage)
 }
-fn continuation_answer(episode: &DiagnosticEpisode) -> Option<&TransactionMetadataAnswer> {
-    let SourceReadStageState::Answered { answer } = &continuation_stage(episode)?.state else {
-        return None;
+fn continuation_answer<'a>(
+    originals: &[&dyn OriginalProjection],
+    episode: &'a DiagnosticEpisode,
+) -> Result<Option<&'a TransactionMetadataAnswer>> {
+    let Some(stage) = continuation_stage(episode) else { return Ok(None) };
+    let SourceReadStageState::Answered { answer } = &stage.state else {
+        return Ok(None);
     };
-    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(answer)) = answer.as_ref() else {
-        return None;
+    let SourceReadAnswer::Postgres(PostgresAnswer::TransactionMetadata(value)) = answer.as_ref() else {
+        return Ok(None);
     };
-    Some(answer)
+    Ok(super::super::has_original(originals, &stage.focus, answer)?.then_some(value))
 }
 fn append_continuation_context(
     originals: &[&dyn OriginalProjection],
     episode: &DiagnosticEpisode,
     explanation: &mut Explanation,
 ) -> Result<()> {
-    let Some(later) = continuation_answer(episode) else {
+    let Some(later) = continuation_answer(originals, episode)? else {
         return Ok(());
     };
     explanation.limitations.push(t!(

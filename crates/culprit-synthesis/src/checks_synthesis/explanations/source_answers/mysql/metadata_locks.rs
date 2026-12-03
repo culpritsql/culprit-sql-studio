@@ -11,14 +11,14 @@ pub fn append(
     }
     let mut matching = originals.iter().copied().filter(|original| original.original() == &answer.result);
     let Some(original) = matching.next() else {
-        explanation.limitations.push(culprit_core::t!("view.metadata_queue.candidate.missing"));
+        super::note_missing(explanation);
         return Ok(());
     };
     if matching.next().is_some() || original.source().observation.execution_context() != Some(&answer.result_context) {
         return Err(locate_error!(invalid()));
     }
     if !original.is_read_complete() {
-        explanation.limitations.push(culprit_core::t!("view.metadata_queue.candidate.missing"));
+        super::note_missing(explanation);
         return Ok(());
     }
     let rows = original

@@ -22,6 +22,7 @@ impl<'a> JobExecutionPlan<'a> {
     pub fn project(
         &self,
         description: &DerivedDiagnosisDescription,
+        engine: RetainedAccess<'_>,
         budget: &mut OutputBudget,
     ) -> Result<Vec<DerivedChange>> {
         let database =
@@ -47,7 +48,10 @@ impl<'a> JobExecutionPlan<'a> {
                 change: event.clone(),
                 inputs: vec![self.original.reference(position)?],
             };
-            row.redact(self.original.source().target.engine());
+            match engine.owner() {
+                Some(owner) => row.redact_for_grammar(owner.grammar()),
+                None => row.redact(self.original.source().target.engine()),
+            }
             budget.admit(&row)?;
             changes.push(row);
         }

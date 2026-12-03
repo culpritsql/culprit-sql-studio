@@ -37,6 +37,7 @@ impl<'a> ReplicationComparison<'a> {
     pub fn project(
         &self,
         description: &DerivedDiagnosisDescription,
+        engine: RetainedAccess<'_>,
         budget: &mut OutputBudget,
     ) -> Result<Vec<DerivedChange>> {
         let before = gauges(self.before)?;
@@ -71,7 +72,10 @@ impl<'a> ReplicationComparison<'a> {
                 change: event,
                 inputs: refs,
             };
-            change.redact(self.after.source().target.engine());
+            match engine.owner() {
+                Some(owner) => change.redact_for_grammar(owner.grammar()),
+                None => change.redact(self.after.source().target.engine()),
+            }
             budget.admit(&change)?;
             output.push(change);
         }

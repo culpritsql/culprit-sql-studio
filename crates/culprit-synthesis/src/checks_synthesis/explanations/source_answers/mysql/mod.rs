@@ -1,5 +1,16 @@
 use super::*;
 mod metadata_locks;
+
+pub(super) fn note_missing_answer(value: &MysqlAnswer, explanation: &mut Explanation) {
+    match value {
+        MysqlAnswer::MetadataLockContext(_) => note_missing(explanation),
+    }
+}
+
+fn note_missing(explanation: &mut Explanation) {
+    explanation.limitations.push(culprit_core::t!("view.metadata_queue.candidate.missing"));
+}
+
 pub(super) fn append(
     originals: &[&dyn OriginalProjection],
     value: &MysqlAnswer,

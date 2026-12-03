@@ -154,7 +154,10 @@ impl<'a> ComparisonPlan<'a> {
                 change,
                 inputs,
             };
-            row.redact(current.server.engine);
+            match engine.and_then(RetainedAccess::owner) {
+                Some(owner) => row.redact_for_grammar(owner.grammar()),
+                None => row.redact(current.server.engine),
+            }
             budget.admit(&row)?;
             output.push(row);
         }

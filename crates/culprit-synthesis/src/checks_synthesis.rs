@@ -147,9 +147,14 @@ impl ChecksSynthesizer {
         let mut description = description(originals, recorded_at, self.analyzer(), &self.rules_version, display)?;
         description.context_issues = context_issues;
         if let Some(roster) = roster {
-            for original in originals {
-                roster.require(&original.source().target.engine())?;
+            if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
+                incidents::validate_contributing_originals(primary, originals)?;
             }
+            let mut owners = culprit_evidence::original_projection::OriginalOwners::default();
+            for original in originals {
+                owners.include(original.source(), original.records().iter().map(|row| row.row()))?;
+            }
+            owners.admit(roster)?;
         }
         let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
         let standalone_catalog = if catalog_findings::supports(primary) {
@@ -193,7 +198,7 @@ impl ChecksSynthesizer {
             DerivedDiagnosis { description: description.clone(), incidents: vec![], findings: vec![], changes: vec![] };
         let mut budget = OutputBudget::new(&output)?;
         if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
-            output.incidents = incidents::project(originals, &description, roster, &mut budget)?;
+            output.incidents = incidents::project(originals, &description, engine, &mut budget)?;
             description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
         }
         if settings::supports(primary) {
@@ -243,10 +248,10 @@ impl ChecksSynthesizer {
             None => changes.project(&description, &self.pipeline, &mut budget)?,
         };
         if let Some(comparison) = replication {
-            output.changes.extend(comparison.project(&description, &mut budget)?);
+            output.changes.extend(comparison.project(&description, engine, &mut budget)?);
         }
         if let Some(plan) = job_executions {
-            output.changes.extend(plan.project(&description, &mut budget)?);
+            output.changes.extend(plan.project(&description, engine, &mut budget)?);
         }
         description.counts = DerivedDiagnosisCounts {
             incidents: output.incidents.len().try_into().map_err(|_| capacity())?,

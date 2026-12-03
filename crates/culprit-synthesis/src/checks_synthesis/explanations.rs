@@ -73,7 +73,7 @@ fn append_paragraph(existing: &mut Option<String>, additional: Option<String>) {
     }
 }
 pub mod commit_pipeline;
-mod source_answers;
+pub(super) mod source_answers;
 
 pub struct IncidentExplanations<'a> {
     originals: &'a [&'a dyn OriginalProjection],
@@ -103,12 +103,8 @@ impl<'a> IncidentExplanations<'a> {
             resolve(self.originals, report.evidence())?;
         }
         resolve(self.originals, &episode.first)?;
-        for answer in source_answers::selected(episode) {
-            if self.originals.iter().any(|original| {
-                original.capture() == &answer.result().capture && original.original() != answer.result()
-            }) {
-                return Err(locate_error!(invalid()));
-            }
+        for (focus, answer) in source_answers::selected(episode) {
+            source_answers::has_original(self.originals, focus, answer)?;
             for reference in answer.references() {
                 resolve(self.originals, reference)?;
             }
