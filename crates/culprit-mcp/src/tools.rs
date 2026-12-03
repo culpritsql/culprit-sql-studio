@@ -941,8 +941,7 @@ impl CulpritMcp {
             "deadlocks" => tool_task(move || async move {
                 let a: DeadlocksArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                // By name until `deadlocks` takes a captured route.
-                let result = self.ws.deadlocks(&a.connection, a.since_hours.unwrap_or(24.0)).await;
+                let result = source.deadlocks(a.since_hours.unwrap_or(24.0)).await;
                 Ok(crate::locks::deadlocks(&self.authorized_result(&source, &a.connection, result)?))
             }),
             "waits" => tool_task(move || async move {
@@ -950,8 +949,7 @@ impl CulpritMcp {
                 if a.now.unwrap_or(false) {
                     receipt.admit()?;
                     let source = self.start_agent_read(&connections, &a.connection)?;
-                    // By name until `wait_sample` takes a captured route.
-                    let sample = self.ws.wait_sample(&a.connection, a.seconds.unwrap_or(10).clamp(1, 30)).await;
+                    let sample = source.wait_sample(a.seconds.unwrap_or(10).clamp(1, 30)).await;
                     let sample = self.authorized_result(&source, &a.connection, sample)?;
                     let engine = self.roster().require(&source.engine())?;
                     culprit_core::EngineAccess::admitted(engine).require_owner(sample.engine)?;

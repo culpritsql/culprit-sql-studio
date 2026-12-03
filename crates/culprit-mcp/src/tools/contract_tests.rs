@@ -338,6 +338,15 @@ async fn timeline_tools_do_not_open_a_replacement_or_resolve_its_cloud_target() 
 }
 
 #[tokio::test]
+async fn live_waits_and_deadlocks_do_not_open_the_replacement() {
+    for (tool, args) in
+        [("deadlocks", json!({"connection":"shop"})), ("waits", json!({"connection":"shop", "now":true, "seconds":1}))]
+    {
+        assert_replacement_is_never_opened(&Host::new(), tool, args, |_| {}).await;
+    }
+}
+
+#[tokio::test]
 async fn malformed_arguments_precede_connection_lookup_and_authorization() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();
