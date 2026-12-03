@@ -233,6 +233,54 @@ async fn round_four_dropped_and_oversized_approved_reads_keep_their_receipt() {
     }
 }
 
+#[tokio::test]
+async fn approved_read_requires_query_at_dispatch() {
+    assert_approved_read_requires_current_query(false).await;
+}
+
+#[tokio::test]
+async fn approved_read_requires_query_at_delivery() {
+    assert_approved_read_requires_current_query(true).await;
+}
+
+async fn assert_approved_read_requires_current_query(downgrade_during_read: bool) {
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let factory = paused_read_factory(&entered, &release);
+    let tag = format!("query-grant-during-read-{downgrade_during_read}");
+    let fixture = fixture_with_factory(&tag, Some(factory));
+    fixture.ws.set_agent_access("replay-demo", AgentAccess::Query).unwrap();
+    fixture.ws.pending_approvals().unwrap();
+    let server = server(&fixture, Options::default());
+    let mut call = Box::pin(call(&server, "run_query", json!({"connection":"replay-demo","sql":"SELECT 1"})));
+    let request =
+        tokio::select! { reply = &mut call => panic!("{reply:?}"), request = pending(&fixture.ws) => request };
+    if !downgrade_during_read {
+        fixture.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
+        release.notify_one();
+    }
+    fixture.ws.decide_approval(&request.id, &request.hash, true).unwrap();
+    if downgrade_during_read {
+        tokio::select! {
+            reply = &mut call => panic!("{reply:?}"),
+            ready = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => ready.unwrap(),
+        }
+        fixture.ws.set_agent_access("replay-demo", AgentAccess::Stats).unwrap();
+        release.notify_one();
+    }
+    let (failed, body) = call.await;
+    if !downgrade_during_read {
+        assert!(tokio::time::timeout(Duration::from_millis(10), entered.notified()).await.is_err());
+    }
+    assert!(failed, "{body}");
+    assert_eq!(body["error"]["code"], "permission_denied");
+    assert_eq!(
+        body["error"]["hint"],
+        culprit_core::t!("mcp.error.agent_access_hint", access = "stats", name = "replay-demo"),
+    );
+    assert!(body["error"].get("native_detail").is_none());
+}
+
 #[test]
 fn round_four_once_polled_request_is_owned_before_spawn() {
     let f = fixture("shutdown-before-spawn");

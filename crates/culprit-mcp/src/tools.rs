@@ -1225,33 +1225,36 @@ impl CulpritMcp {
         let access = source.access();
         let (statement, read_only) =
             admitted.statement(self.roster().require(&source.engine())?, text, &[], sql::reads_only_for_grammar)?;
-        if access != AgentAccess::Query {
-            return Err(Error::new(
-                ErrorCode::PermissionDenied,
-                culprit_core::t!("mcp.error.agent_access_denied", name = name),
-            )
-            .with_hint(culprit_core::t!("mcp.error.agent_access_hint", access = access.label(), name = name))
-            .into());
-        }
+        require_query_grant(name, access)?;
         if !read_only {
             return Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("mcp.error.read_only"))
                 .with_hint(culprit_core::t!("mcp.error.read_only_hint"))
                 .into());
         }
         let outcome = source.request_approval("run_query", statement, client, self.options.approval_timeout).await;
-        self.publication_connection(&source, name)?;
+        let current = self.publication_connection(&source, name)?;
         let outcome = outcome?;
         if outcome != ApprovalOutcome::Approved {
             return Err(outcome.error(name).into());
         }
+        require_query_grant(name, current.agent_access)?;
         let result =
             tokio::time::timeout(RUN_TIMEOUT, source.run_read_admitted(statement, RUN_ROWS)).await.map_err(|_| {
                 Error::new(ErrorCode::Timeout, culprit_core::t!("mcp.error.timeout"))
                     .with_hint(culprit_core::t!("mcp.error.timeout_hint"))
             });
-        self.publication_connection(&source, name)?;
+        let current = self.publication_connection(&source, name)?;
+        require_query_grant(name, current.agent_access)?;
         Ok(view::result_set(&result??))
     }
+}
+
+fn require_query_grant(name: &str, access: AgentAccess) -> Result<()> {
+    if access == AgentAccess::Query {
+        return Ok(());
+    }
+    Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("mcp.error.agent_access_denied", name = name))
+        .with_hint(culprit_core::t!("mcp.error.agent_access_hint", access = access.label(), name = name)))
 }
 
 fn hidden_connection(name: &str) -> Error {
