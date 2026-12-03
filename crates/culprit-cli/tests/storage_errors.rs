@@ -262,6 +262,25 @@ async fn malformed_and_unreadable_stores_have_the_same_concurrent_stdio_refusal(
     assert_eq!(left, right);
 }
 
+#[tokio::test]
+async fn stdio_audit_failure_prints_one_fixed_warning_without_changing_tool_replies() {
+    let dir = home("mcp-audit-path-is-directory");
+    fs::write(dir.0.join("connections.toml"), b"[private-fixture").unwrap();
+    let aliases = ["visible", "hidden", "missing"];
+    let recorded = call_stdio(&dir.0, &aliases).await;
+    fs::remove_file(dir.0.join("audit.jsonl")).unwrap();
+    fs::create_dir(dir.0.join("audit.jsonl")).unwrap();
+    let failed = call_stdio(&dir.0, &aliases).await;
+    assert_eq!(failed.status, recorded.status);
+    assert_eq!(failed.stdout, recorded.stdout);
+    assert_eq!(failed.tool_replies, recorded.tool_replies);
+    let diagnostics = String::from_utf8(failed.stderr).unwrap();
+    assert_eq!(
+        diagnostics.lines().collect::<Vec<_>>(),
+        ["Culprit could not read the connection store.", "Culprit could not write the agent audit log."],
+    );
+}
+
 #[test]
 fn configured_mcp_startup_sanitizes_store_failures_and_missing_names() {
     let bad = home("mcp-configured-bad-store");

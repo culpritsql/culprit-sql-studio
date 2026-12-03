@@ -5665,6 +5665,7 @@
   "mcp.audit.read_completed": "The approved read completed.",
   "mcp.audit.report_saved": "The report was saved.",
   "mcp.audit.undelivered": "The response was not delivered.",
+  "mcp.audit.write_failed": "Culprit could not write the agent audit log.",
   "mcp.error.agent_access_denied": "Agents can't run statements on '{name}'",
   "mcp.error.agent_access_hint": "Its agent access is `{access}`. The person can allow approved read-only statements with `culprit conn set {name} --agent query`",
   "mcp.error.ambiguous_table": "'{wanted}' matches {tables}; pass schema.table",

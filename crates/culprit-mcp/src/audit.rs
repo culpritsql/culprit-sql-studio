@@ -123,8 +123,8 @@ impl RequestAudit {
                     }
                 }
             }
-            if let Err(error) = ws.audit(&entry) {
-                eprintln!("culprit mcp: could not write the audit log: {}", error.message);
+            if ws.audit(&entry).is_err() {
+                warn_audit_unavailable();
             }
         });
         (audit, request)
@@ -137,4 +137,13 @@ impl RequestAudit {
     pub(super) fn delivered(&self) {
         self.0.lock().unwrap().delivered = true;
     }
+}
+
+fn warn_audit_unavailable() {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        use std::io::Write;
+        let message = culprit_core::i18n::scope("en", || t!("mcp.audit.write_failed"));
+        let _ = writeln!(std::io::stderr().lock(), "{message}");
+    });
 }
