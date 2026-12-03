@@ -362,7 +362,11 @@ impl Execution<'_> {
             crate::progress_presentation::present_in(progress, session, engine, self.reports.roster)
         })
         .await;
-        observed.finish(result).await
+        let progress = observed.finish(result).await;
+        self.connections.require_current_route(&route)?;
+        let progress = progress?;
+        crate::admit_progress_reply(self.reports.roster, route.stored.engine, &progress)?;
+        Ok(progress)
     }
 
     /// A plan for a query from the latest report: the stored plan when the engine keeps them (Query Store), otherwise an

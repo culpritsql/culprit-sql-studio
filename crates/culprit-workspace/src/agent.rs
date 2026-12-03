@@ -436,7 +436,10 @@ impl AgentRead<'_> {
     /// Sample progress on the exact row that supplied the agent grant.
     pub async fn query_progress(&self, session: &str) -> Result<culprit_core::QueryProgress> {
         self.require_visible_grant()?;
-        self.workspace.execution_service().query_progress_on(self.admission.route().clone(), session, true).await
+        let progress =
+            self.workspace.execution_service().query_progress_on(self.admission.route().clone(), session, true).await;
+        self.require_visible_grant()?;
+        progress
     }
 
     /// Compile on the same saved connection that supplied the admitted agent access.

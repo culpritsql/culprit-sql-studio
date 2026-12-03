@@ -1125,13 +1125,9 @@ impl CulpritMcp {
     async fn probe_progress(&self, source: &AgentRead<'_>, name: &str, session: &str) -> Result<Value> {
         let progress = source.query_progress(session).await;
         self.publication_connection(source, name)?;
-        self.progress_reply(source.engine(), &progress?)
-    }
-
-    fn progress_reply(&self, expected: culprit_core::Engine, progress: &culprit_core::QueryProgress) -> Result<Value> {
-        culprit_workspace::admit_progress_reply(self.roster(), expected, progress)?;
+        let progress = progress?;
         let plan = progress.plan.as_ref().map(|plan| self.ws.plan_view(plan)).transpose()?;
-        Ok(view::progress_in(progress, plan))
+        Ok(view::progress_in(&progress, plan))
     }
 
     fn list_connections(&self) -> Result<Value> {

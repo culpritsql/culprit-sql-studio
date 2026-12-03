@@ -615,13 +615,13 @@ fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection()
         observed_at,
         session: "42".into(),
     }));
-    let result = server.progress_reply(culprit_core::Engine::Postgres, &progress);
+    let result = culprit_workspace::admit_progress_reply(server.roster(), Engine::Postgres, &progress);
     host.assert_source_free();
     let error = result.unwrap_err();
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("mssql"));
     let full = host.standard_server_with_warehouse();
-    let error = full.progress_reply(Engine::Postgres, &progress).unwrap_err();
+    let error = culprit_workspace::admit_progress_reply(full.roster(), Engine::Postgres, &progress).unwrap_err();
     assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
     assert!(error.hint.is_none());
 }

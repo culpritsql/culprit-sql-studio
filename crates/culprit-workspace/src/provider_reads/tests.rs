@@ -16,6 +16,8 @@ struct State {
     mode: AtomicUsize,
     entered: tokio::sync::Notify,
     progress: std::sync::Mutex<Option<culprit_core::QueryProgress>>,
+    hold_progress: bool,
+    release_progress: tokio::sync::Notify,
     fail_finalization: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 struct FixtureProvider {
@@ -84,6 +86,10 @@ impl Provider for FixtureProvider {
         Ok(snapshot)
     }
     async fn query_progress(&self, _: &str, _: bool) -> Result<culprit_core::QueryProgress> {
+        if self.state.hold_progress {
+            self.state.entered.notify_one();
+            self.state.release_progress.notified().await;
+        }
         self.state.progress.lock().unwrap().clone().ok_or_else(|| Error::internal("no progress fixture"))
     }
 
@@ -269,15 +275,68 @@ async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order
             database_writable: None,
         },
         observed_at: at.into(),
-        session: "different-session".into(),
+        session: "42".into(),
         database: "demo".into(),
     }));
+    assert!(progress.session_context.as_ref().unwrap().is_valid());
+    *state.progress.lock().unwrap() = Some(progress.clone());
+    for roster in [Roster::new([Engine::Postgres]).unwrap(), culprit_core::builtin_roster()] {
+        ws.roster = Arc::new(roster);
+        let direct = ws.query_progress("pilot", "42", true).await.unwrap_err();
+        let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
+        assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
+        assert_eq!(agent.message, culprit_core::t!("collection.invalid_source"));
+        assert!(agent.hint.is_none());
+    }
+
+    progress.session_context = None;
+    progress.plan = None;
+    progress.session = "43".into();
     *state.progress.lock().unwrap() = Some(progress);
-    let direct = ws.query_progress("pilot", "42", true).await.unwrap_err();
-    let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
-    assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
-    assert_eq!(agent.message, culprit_core::t!("collection.invalid_source"));
-    assert!(agent.hint.is_none());
+    let error = ws.query_progress("pilot", "42", true).await.unwrap_err();
+    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+}
+
+#[tokio::test]
+async fn progress_rechecks_the_frozen_route_after_the_provider_finishes() {
+    let state = Arc::new(State { hold_progress: true, ..Default::default() });
+    let home = tempfile::tempdir().unwrap();
+    let ws = saved(home.path(), &state);
+    *state.progress.lock().unwrap() =
+        Some(culprit_core::QueryProgress::unobserved("42", Engine::Postgres, "2026-01-01T12:00:01Z".into()));
+    let replace = async {
+        state.entered.notified().await;
+        let mut replacement = input();
+        replacement.name = "pilot".into();
+        replacement.input = "postgres://reader@replacement.invalid/demo".into();
+        let result = ws.replace_connection(replacement);
+        state.release_progress.notify_one();
+        result.unwrap();
+    };
+    let (result, ()) = tokio::join!(ws.query_progress("pilot", "42", false), replace);
+    let expected = culprit_core::SessionActionTarget::changed();
+    assert_eq!(serde_json::to_vec(&result.unwrap_err()).unwrap(), serde_json::to_vec(&expected).unwrap());
+    assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn agent_progress_refuses_a_grant_revoked_during_the_provider_read() {
+    let state = Arc::new(State { hold_progress: true, ..Default::default() });
+    let home = tempfile::tempdir().unwrap();
+    let ws = saved(home.path(), &state);
+    let agent = ws.agent_read("pilot").unwrap();
+    *state.progress.lock().unwrap() =
+        Some(culprit_core::QueryProgress::unobserved("42", Engine::Postgres, "2026-01-01T12:00:01Z".into()));
+    let revoke = async {
+        state.entered.notified().await;
+        let result = ws.set_agent_access("pilot", crate::AgentAccess::Off);
+        state.release_progress.notify_one();
+        result.unwrap();
+    };
+    let (result, ()) = tokio::join!(agent.query_progress("42"), revoke);
+    let expected = crate::store::connection_not_found("pilot");
+    assert_eq!(serde_json::to_vec(&result.unwrap_err()).unwrap(), serde_json::to_vec(&expected).unwrap());
+    assert_eq!(state.factories.load(Ordering::SeqCst), 1);
 }
 
 fn original_failure(original: OriginalProbeResult) -> Option<String> {

@@ -64,12 +64,7 @@ pub(crate) async fn query_progress(
     session: String,
     with_plan: bool,
 ) -> Result<culprit_core::QueryProgress> {
-    let progress = ws.query_progress(&name, &session, with_plan).await?;
-    ws.roster().require(&progress.engine)?;
-    if let Some(plan) = &progress.plan {
-        ws.plan_view(plan)?;
-    }
-    Ok(progress)
+    ws.query_progress(&name, &session, with_plan).await
 }
 /// A plan pasted or opened in the Plans view (.sqlplan, EXPLAIN JSON or text, MySQL JSON or tree).
 #[tauri::command]

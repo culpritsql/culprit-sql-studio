@@ -64,18 +64,15 @@ pub(super) fn present_in(
     engine: ResolvedEngine,
     roster: &Roster,
 ) -> Result<QueryProgress> {
-    let owner = EngineAccess::admitted(engine);
-    owner.require_owner(progress.engine)?;
     if progress.session != session {
         return Err(invalid());
     }
-    if let Some(point) = progress.session_context.as_deref() {
-        owner.require_owner(point.context.target.engine())?;
-    }
+    validate_session_point(&progress)?;
+    let owner = EngineAccess::admitted(engine);
+    owner.require_owner(progress.engine)?;
     if let Some(captured) = progress.current_work.as_deref() {
         owner.require_owner(captured.context.target.engine())?;
     }
-    validate_session_point(&progress)?;
     let plan_policy =
         progress.plan.as_ref().and_then(|plan| roster.resolve(&plan.engine).ok()).map(ResolvedEngine::plan_policy);
     if plan_policy.is_none() {
