@@ -26,7 +26,17 @@ check!(
 /// The tier-limit findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn tier_limit(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&TierLimitCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &TierLimitCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// A resource Azure caps per tier.

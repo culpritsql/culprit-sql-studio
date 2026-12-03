@@ -64,7 +64,17 @@ pub struct PlanInsightCase<'s> {
 /// The plan-insights findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn plan_insights(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&PlanInsightsCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &PlanInsightsCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 fn plan_insight_cases<'s>(
@@ -354,7 +364,17 @@ mod tests {
         workload.total_time_ms = query.total_time_ms;
         workload.queries = vec![query];
 
-        let found = <dyn culprit_core::Check>::run(&PlanInsightsCheck, &snapshot);
+        let found = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &PlanInsightsCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        };
         let finding = found
             .iter()
             .find(|finding| finding.id == "plan-insights:relational-input-access:@input")

@@ -9,8 +9,6 @@ mod tests;
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::{engines::ReadUnit, key, t};
-#[cfg(test)]
-use culprit_plans::insights::PlanInput;
 use fix::*;
 pub(super) use idle::idle_time;
 use idle::{DominantWait, Idle, NOTHING_READS, WaitOn, dominant_wait};
@@ -40,7 +38,17 @@ check!(
 /// The heavy-query findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn heavy_query(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&HeavyQueryCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &HeavyQueryCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// A heavy statement and what its finding concludes.
@@ -681,7 +689,19 @@ pub(super) enum Expect {
 /// carries runs and time and no reads ([`verify_between_scans`]).
 #[cfg(test)]
 fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
-    verify_line_for(snapshot, q, expect, snapshot.server.engine.spec().statement_metrics().reads)
+    verify_line_for(
+        snapshot,
+        q,
+        expect,
+        {
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        }
+        .statement_metrics()
+        .reads,
+    )
 }
 
 fn verify_line_for(snapshot: &Snapshot, q: &QueryStat, expect: Expect, read_unit: ReadUnit) -> String {

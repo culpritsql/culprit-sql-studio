@@ -12,7 +12,17 @@ use culprit_core::{
 fn measured(engine: Engine, events: Option<f64>, text: &str) -> Snapshot {
     let mut snapshot = snapshot_with(engine);
     let workload = snapshot.workload.as_mut().unwrap();
-    let mut query = workload.queries.iter().find(|query| !crate::support::is_monitoring_query(query)).unwrap().clone();
+    let mut query = workload
+        .queries
+        .iter()
+        .find(|query| !{
+            let query: &culprit_core::QueryStat = query;
+            let roster = query.plan.as_ref().map(|plan| culprit_core::Roster::new([plan.engine]).unwrap());
+            let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
+            crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
+        })
+        .unwrap()
+        .clone();
     query.text = text.into();
     query.executions = 100.0;
     query.total_time_ms = 2_000.0;
@@ -23,7 +33,17 @@ fn measured(engine: Engine, events: Option<f64>, text: &str) -> Snapshot {
 }
 
 fn diagnose(snapshot: &Snapshot) -> Finding {
-    let mut findings = <dyn culprit_core::Check>::run(&PlanningTimeCheck, snapshot);
+    let mut findings = {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &PlanningTimeCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    };
     assert_eq!(findings.len(), 1);
     findings.remove(0)
 }
@@ -118,7 +138,20 @@ fn measured_postgres_planning_does_not_assert_missing_preparation_or_reuse() {
 fn a_compile_count_without_measured_planning_work_does_not_create_a_compilation_finding() {
     let mut snapshot = measured(Engine::Mssql, Some(100.0), "SELECT id FROM dbo.orders");
     snapshot.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap().plan_ms = None;
-    assert!(<dyn culprit_core::Check>::run(&PlanningTimeCheck, &snapshot).is_empty());
+    assert!(
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &PlanningTimeCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        }
+        .is_empty()
+    );
 }
 
 #[test]

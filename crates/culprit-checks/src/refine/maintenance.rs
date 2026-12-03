@@ -301,7 +301,12 @@ mod tests {
     fn cleanup_relationship_uses_the_holder_instead_of_the_title() {
         let (s, mut findings) = slot();
         findings[0].title = "A translated observation without the original prefix".into();
-        let decisions = decide(Policy::Slot, &s, &findings, s.server.engine.dialect());
+        let decisions = decide(Policy::Slot, &s, &findings, {
+            let engine_id = s.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec().dialect()
+        });
         assert_eq!(decisions.len(), 1);
         let trace = Rule(Policy::Slot).refine_traced(&s, &mut findings);
         assert_eq!(findings.len(), 1);
@@ -314,7 +319,15 @@ mod tests {
         let (mut s, mut findings) = slot();
         s.pressure.as_mut().unwrap().retention.as_mut().unwrap().holders[0].holder = CleanupHolder::Session;
         findings[0].title = "Replication slot consumer_a holds VACUUM back".into();
-        assert!(decide(Policy::Slot, &s, &findings, s.server.engine.dialect()).is_empty());
+        assert!(
+            decide(Policy::Slot, &s, &findings, {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec().dialect()
+            })
+            .is_empty()
+        );
         Rule(Policy::Slot).refine(&s, &mut findings);
         assert_eq!(findings.len(), 2);
     }
@@ -337,14 +350,30 @@ mod tests {
         let (mut snapshot, findings) = slot();
         snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().sources[0].state =
             culprit_core::SourceState::Partial;
-        assert!(decide(Policy::Slot, &snapshot, &findings, snapshot.server.engine.dialect()).is_empty());
+        assert!(
+            decide(Policy::Slot, &snapshot, &findings, {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec().dialect()
+            })
+            .is_empty()
+        );
         snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().sources[0].state =
             culprit_core::SourceState::Collected;
         let mut tied = snapshot.pressure.as_ref().unwrap().retention.as_ref().unwrap().holders[0].clone();
         tied.identity = culprit_core::telemetry::NativeIdentity::new("another-slot");
         tied.name = "another-slot".into();
         snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().holders.push(tied);
-        assert!(decide(Policy::Slot, &snapshot, &findings, snapshot.server.engine.dialect()).is_empty());
+        assert!(
+            decide(Policy::Slot, &snapshot, &findings, {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec().dialect()
+            })
+            .is_empty()
+        );
     }
 
     // The metrics a rule carries or reads are found by what they are, in whatever language they were said.
@@ -392,7 +421,12 @@ mod tests {
             stats.metrics = vec![Metric::said(crate::checks::maintenance::CHANGES_SINCE_UPDATE, 1234.0, Unit::Count)];
             let mut dead = support::finding("dead-rows", "public.orders", Category::Maintenance, table);
             dead.facts.cause = Some(FindingCause::DeadRows);
-            let decided = decide(Policy::Statistics, &s, &[stats, dead], s.server.engine.dialect());
+            let decided = decide(Policy::Statistics, &s, &[stats, dead], {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec().dialect()
+            });
             assert_eq!(
                 decided[0].evidence,
                 Evidence::Statistics { changes: Some(1234.0), target: "public.orders".into() }
@@ -472,7 +506,7 @@ mod tests {
         let mut cleanup = support::finding("cleanup", "orders", Category::Maintenance, table);
         cleanup.facts.cause = Some(FindingCause::DeadRows);
         cleanup.fix = Some(culprit_core::Fix { summary: String::new(), sql: Some("SELECT 1;".into()), cost: None });
-        for engine in Engine::ALL {
+        for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
             s.server.engine = engine;
             let mut findings = vec![stats.clone(), cleanup.clone()];
             Rule(Policy::Statistics).refine(&s, &mut findings);
@@ -510,11 +544,22 @@ mod tests {
 
         // Sub-findings (correlated stats, scale-factor tuning) are never absorbed into or by each other.
         assert!(
-            decide(Policy::Statistics, &s, &[correlated.clone(), base_dead.clone()], s.server.engine.dialect())
-                .is_empty()
+            decide(Policy::Statistics, &s, &[correlated.clone(), base_dead.clone()], {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec().dialect()
+            })
+            .is_empty()
         );
         assert!(
-            decide(Policy::Statistics, &s, &[base_stats.clone(), scale_factor], s.server.engine.dialect()).is_empty()
+            decide(Policy::Statistics, &s, &[base_stats.clone(), scale_factor], {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec().dialect()
+            })
+            .is_empty()
         );
 
         // Base stale-stats is absorbed into base dead-rows while correlated stats stays independent.
@@ -547,7 +592,12 @@ mod tests {
         events.rows = Some(15_000_000.0);
         events.dead_rows = Some(200_000.0);
         events.updates = Some(500_000.0);
-        let report = crate::analyze(s);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert!(report.findings.iter().any(|f| f.id == "config:autovacuum-scale"));
         assert!(!report.findings.iter().any(|f| f.id == "dead-rows:scale-factor:public.events"));
     }

@@ -174,7 +174,12 @@ fn cost_threshold_only_where_plans_can_go_parallel() {
     set(&mut s, "max degree of parallelism", "1");
     assert!(found(&mssql::check(&s), "config:cost-threshold-for-parallelism").is_none());
     set(&mut s, "max degree of parallelism", "0");
-    s.server.set_platform(Some(culprit_core::Platform::AmazonRds));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+    };
     let fix = found(&mssql::check(&s), "config:cost-threshold-for-parallelism").cloned().unwrap().fix.unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
 }
@@ -183,7 +188,12 @@ fn cost_threshold_only_where_plans_can_go_parallel() {
 #[test]
 fn azure_compatibility_level_is_not_read_from_the_version() {
     let mut s = fixture("mssql-demo.json");
-    s.server.set_platform(Some(culprit_core::Platform::AzureSqlDatabase));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+    };
     s.server.version = "12.0.2000.8".into();
     set(&mut s, "compatibility_level", "150");
     assert!(found(&mssql::check(&s), "config:compatibility-level").is_none(), "150 is one step behind 160");
@@ -248,7 +258,12 @@ fn settings_on_managed_services_name_the_platform_control() {
     set(&mut pg, "track_io_timing", "off");
     let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().fix.unwrap();
     assert!(fix.sql.unwrap().starts_with("ALTER SYSTEM SET track_io_timing"));
-    pg.server.set_platform(Some(culprit_core::Platform::AmazonRds));
+    {
+        let server = &mut pg.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+    };
     let fix = found(&postgres::check(&pg), "config:track_io_timing").cloned().unwrap().fix.unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
 
@@ -257,7 +272,12 @@ fn settings_on_managed_services_name_the_platform_control() {
     set(&mut my, "log_output", "FILE");
     let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().fix.unwrap();
     assert!(fix.sql.as_deref().unwrap().contains("slow_query_log = 'ON'"), "{:?}", fix.sql);
-    my.server.set_platform(Some(culprit_core::Platform::GoogleCloudSql));
+    {
+        let server = &mut my.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::GoogleCloudSql), owner).unwrap()
+    };
     let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().fix.unwrap();
     assert!(fix.sql.is_none());
     assert!(
@@ -267,7 +287,12 @@ fn settings_on_managed_services_name_the_platform_control() {
     );
     // MY-10: MySQL's lock time is the same either way; MariaDB's, written to a table, is the whole logged run.
     assert_eq!(fix.cost, None);
-    my.server.set_platform(None);
+    {
+        let server = &mut my.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(None, owner).unwrap()
+    };
     my.server.product = "MariaDB".into();
     let fix = found(&mysql::check(&my), "config:slow_query_log").cloned().unwrap().fix.unwrap();
     let cost = fix.cost.unwrap_or_default();
@@ -391,7 +416,12 @@ fn postgres_settings_are_worded_where_they_run() {
     );
     let max = found(&out, "config:pg_stat_statements.max").unwrap().fix.clone().unwrap();
     assert!(max.sql.unwrap().contains("pg_stat_statements.max = 100000"));
-    s.server.set_platform(Some(culprit_core::Platform::AzureDatabase));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureDatabase), owner).unwrap()
+    };
     let fix = found(&postgres::check(&s), "config:autovacuum").unwrap().fix.clone().unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("server parameters"), "{}", fix.summary);
 }
@@ -404,7 +434,12 @@ fn mysql_restart_settings_on_a_managed_server() {
     set(&mut s, "slow_query_log", "OFF");
     let fix = found(&mysql::check(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
     assert!(fix.sql.as_deref().unwrap().contains("[mysqld]\nperformance_schema = ON"));
-    s.server.set_platform(Some(culprit_core::Platform::AmazonRds));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+    };
     let fix = found(&mysql::check(&s), "config:performance_schema").unwrap().fix.clone().unwrap();
     assert!(fix.sql.is_none(), "{:?}", fix.sql);
     assert!(fix.summary.contains("in the instance's DB parameter group"), "{}", fix.summary);
@@ -516,10 +551,16 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
             .contains(&PostgresSettingsAdviceLimit::UnqualifiedAcquisition)
     );
     assert!(matches!(
-        crate::evidence::assess(
-            &[crate::evidence::Requirement::Settings, crate::evidence::Requirement::ConfigurationApplicability],
-            &snapshot
-        ),
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::evidence::assess_in(
+                &[crate::evidence::Requirement::Settings, crate::evidence::Requirement::ConfigurationApplicability],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        },
         culprit_core::CheckEvidence::Insufficient(_)
     ));
 }

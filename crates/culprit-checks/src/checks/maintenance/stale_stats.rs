@@ -26,7 +26,17 @@ check!(
 /// The stale-stats findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn stale_stats(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&StaleStatsCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &StaleStatsCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// The metric counting the changes since the statistics were updated (SQL Server's modification counter and

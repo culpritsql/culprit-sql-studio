@@ -51,7 +51,7 @@ fn parallel_network_totals_are_not_elapsed_shares_or_proof_of_a_slow_client() {
 
 #[test]
 fn positive_network_classes_do_not_depend_on_an_engine_name_or_full_capture() {
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         for complete in [false, true] {
             let mut snapshot = capture(40_000.0);
             snapshot.server.engine = engine;

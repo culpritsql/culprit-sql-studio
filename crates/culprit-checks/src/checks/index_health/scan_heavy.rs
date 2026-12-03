@@ -425,7 +425,12 @@ mod tests {
         plan.root.object = Some("public.orders".into());
         plan.root.children.clear();
         // Using the excluded engine's policy would classify this query as monitoring.
-        assert!(is_monitoring_query(&query));
+        assert!({
+            let query: &culprit_core::QueryStat = &query;
+            let roster = query.plan.as_ref().map(|plan| culprit_core::Roster::new([plan.engine]).unwrap());
+            let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
+            crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
+        });
         snapshot.workload.as_mut().unwrap().queries = vec![query];
 
         let roster = Roster::new([Engine::Postgres]).unwrap();

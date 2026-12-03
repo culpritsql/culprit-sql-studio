@@ -484,7 +484,18 @@ mod tests {
     fn history_is_decided_and_applied_before_any_words_change() {
         let (s, f) = scenario();
         let mut findings = vec![f.clone()];
-        let decisions = decide(Policy::Stopped, &s, &findings, || s.server.engine.spec(), None);
+        let decisions = decide(
+            Policy::Stopped,
+            &s,
+            &findings,
+            || {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            },
+            None,
+        );
         assert!(decisions.iter().any(|d| matches!(d.change, Change::Stopped { seconds: 172800.0, .. })));
         for d in &decisions {
             d.apply_state(&mut findings[d.at]);
@@ -509,14 +520,39 @@ mod tests {
             f.inactive = matches!(policy, Policy::Creation | Policy::Verification);
             s.workload.as_mut().unwrap().queries[0].executions =
                 if matches!(policy, Policy::Once) { 1.0 } else { 100.0 };
-            let expected = decide(policy, &s, &[f.clone()], || s.server.engine.spec(), None);
+            let expected = decide(
+                policy,
+                &s,
+                &[f.clone()],
+                || {
+                    let engine_id = s.server.engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                },
+                None,
+            );
             let mut rewritten = f.clone();
             rewritten.title = "Completely different title".into();
             rewritten.summary = "Until nobody knows. It also did something.".into();
             rewritten.caveats = vec!["A translated caveat".into()];
             rewritten.verify = vec!["Some other verification wording".into()];
             rewritten.fix.as_mut().unwrap().summary = "Another explanation of the same SQL".into();
-            assert_eq!(expected, decide(policy, &s, &[rewritten], || s.server.engine.spec(), None));
+            assert_eq!(
+                expected,
+                decide(
+                    policy,
+                    &s,
+                    &[rewritten],
+                    || {
+                        let engine_id = s.server.engine;
+                        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                        let owner = roster.require(&engine_id).unwrap();
+                        owner.spec()
+                    },
+                    None
+                )
+            );
         }
     }
 
@@ -606,7 +642,21 @@ mod tests {
         ));
         assert!(findings[0].fix.as_ref().unwrap().sql.is_none());
         findings[0].fix.as_mut().unwrap().sql = Some("SET lock_timeout = '2s'".into());
-        assert!(decide(Policy::Creation, &s, &findings, || s.server.engine.spec(), None).is_empty());
+        assert!(
+            decide(
+                Policy::Creation,
+                &s,
+                &findings,
+                || {
+                    let engine_id = s.server.engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                },
+                None
+            )
+            .is_empty()
+        );
         Rule(Policy::Creation).refine(&s, &mut findings);
         assert!(findings[0].fix.as_ref().unwrap().sql.is_some());
     }

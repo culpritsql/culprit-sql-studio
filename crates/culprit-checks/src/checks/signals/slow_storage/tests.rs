@@ -43,7 +43,7 @@ fn snapshot(files: Vec<FileIo>) -> Snapshot {
 
 #[test]
 fn physical_storage_advice_requires_native_operation_meaning_on_every_engine() {
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         for accounting in [
             IoAccounting::StorageOperation,
             IoAccounting::CachePage,
@@ -153,7 +153,12 @@ fn invalid_native_values_and_aggregate_overflow_do_not_authorize_storage_advice(
     second.name = "overflow-b".into();
     assert!(slow_groups(&[first.clone(), second.clone()]).is_empty());
     assert!(matches!(
-        <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot(vec![first, second])),
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot(vec![first, second]);
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
         CheckEvidence::Insufficient(_)
     ));
     let mut first = file("time-overflow-a");
@@ -163,7 +168,12 @@ fn invalid_native_values_and_aggregate_overflow_do_not_authorize_storage_advice(
     let observed = snapshot(vec![first, second]);
     assert!(slow_files(&observed).is_empty());
     assert!(matches!(
-        <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &observed),
+        {
+            let snapshot: &culprit_core::Snapshot = &observed;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
         CheckEvidence::Insufficient(_)
     ));
 }
@@ -177,7 +187,15 @@ fn native_log_grouping_keeps_each_reference_once_and_zero_operation_unknown_timi
     idle.writes = 0.0;
     idle.write_ms = None;
     let observed = snapshot(vec![active.clone(), idle]);
-    assert!(matches!(<dyn culprit_core::Check>::evidence(&SlowStorageCheck, &observed), CheckEvidence::Available));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &observed;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Available
+    ));
     let cases = slow_files(&observed);
     assert_eq!(cases.len(), 1);
     assert_eq!(cases[0].references, [active.reference()]);
@@ -201,14 +219,30 @@ fn complete_storage_assessment_accepts_native_zeroes_and_explicitly_nondurable_l
     non_durable.kind = FileKind::Log;
     non_durable.context.write = IoAccounting::NonDurableLog;
     let observed = snapshot(vec![file("data"), idle, non_durable]);
-    assert!(matches!(<dyn culprit_core::Check>::evidence(&SlowStorageCheck, &observed), CheckEvidence::Available));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &observed;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Available
+    ));
     let mut first = file("quiet-a");
     first.reads = 500.0;
     first.read_ms = Some(15_000.0);
     let mut second = first.clone();
     second.name = "quiet-b".into();
     let combined = snapshot(vec![first, second]);
-    assert!(matches!(<dyn culprit_core::Check>::evidence(&SlowStorageCheck, &combined), CheckEvidence::Available));
+    assert!(matches!(
+        {
+            let snapshot: &culprit_core::Snapshot = &combined;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
+        CheckEvidence::Available
+    ));
     assert_eq!(slow_files(&combined).len(), 1, "the operation floor applies to the same qualified population");
 }
 
@@ -220,7 +254,16 @@ fn mixed_unqualified_population_retains_physical_positives_but_cannot_look_healt
         let snapshot = snapshot(vec![file("physical"), unsupported]);
         assert_eq!(slow_files(&snapshot).len(), 1);
         assert!(matches!(
-            <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot),
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_core::Check::evidence_in(
+                    &SlowStorageCheck,
+                    snapshot,
+                    culprit_core::EngineAccess::admitted(owner),
+                )
+            },
             CheckEvidence::Insufficient(_)
         ));
     }
@@ -228,13 +271,23 @@ fn mixed_unqualified_population_retains_physical_positives_but_cannot_look_healt
     no_reads.reads = 0.0;
     no_reads.read_ms = Some(0.0);
     assert!(matches!(
-        <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot(vec![no_reads])),
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot(vec![no_reads]);
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
         CheckEvidence::Insufficient(_)
     ));
     let mut too_few = file("too-few");
     too_few.reads = 999.0;
     assert!(matches!(
-        <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot(vec![too_few])),
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot(vec![too_few]);
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
         CheckEvidence::Insufficient(_)
     ));
 }
@@ -247,14 +300,31 @@ fn native_file_source_failure_partial_and_missing_outcome_prevent_complete_stora
             snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::FILE_LATENCY).unwrap();
         outcome.state = state;
         assert!(
-            !matches!(<dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot), CheckEvidence::Available),
+            !matches!(
+                {
+                    let snapshot: &culprit_core::Snapshot = &snapshot;
+                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    culprit_core::Check::evidence_in(
+                        &SlowStorageCheck,
+                        snapshot,
+                        culprit_core::EngineAccess::admitted(owner),
+                    )
+                },
+                CheckEvidence::Available
+            ),
             "{state:?}"
         );
         assert_eq!(slow_files(&snapshot).len(), 1, "partial source metadata does not erase a measured positive");
     }
     snapshot.sources.retain(|source| source.source != culprit_core::source_id::FILE_LATENCY);
     assert!(matches!(
-        <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot),
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::evidence_in(&SlowStorageCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
         CheckEvidence::Insufficient(_)
     ));
 }

@@ -158,7 +158,6 @@ impl Stopped {
 mod window_tests {
     use culprit_core::Engine;
 
-    use super::summarize;
     use crate::waits::snapshot_with;
 
     /// A scan with `--window 6h` reads about six hours of Query Store intervals, and the headline says so.
@@ -168,7 +167,16 @@ mod window_tests {
         let workload = snapshot.workload.as_mut().expect("fixture has a workload");
         workload.windowed = true;
         workload.window_hours = 6.0;
-        assert_eq!(summarize(&snapshot, &[]).headline, "Nothing stands out over the last 6 hours.");
+        assert_eq!(
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
+            }
+            .headline,
+            "Nothing stands out over the last 6 hours."
+        );
     }
 
     /// Query Store keeps whole hourly intervals, so `--window 6h` reads the interval it starts in too: the headline names
@@ -181,15 +189,39 @@ mod window_tests {
         workload.windowed = true;
         workload.window_hours = 6.9;
         assert_eq!(
-            summarize(&snapshot, &[]).headline,
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
+            }
+            .headline,
             "Nothing stands out over the last 6 hours (Query Store keeps whole intervals, so this covers 7)."
         );
         // Rounding that doesn't show isn't mentioned.
         snapshot.workload.as_mut().unwrap().window_hours = 6.3;
-        assert_eq!(summarize(&snapshot, &[]).headline, "Nothing stands out over the last 6 hours.");
+        assert_eq!(
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
+            }
+            .headline,
+            "Nothing stands out over the last 6 hours."
+        );
         // Less data than asked for: what it covers.
         snapshot.workload.as_mut().unwrap().window_hours = 2.0;
-        assert_eq!(summarize(&snapshot, &[]).headline, "Nothing stands out over the last 2 hours.");
+        assert_eq!(
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
+            }
+            .headline,
+            "Nothing stands out over the last 2 hours."
+        );
     }
 
     /// Every headline, word for word, as English has always said it: how many opportunities, what the top ones touch,
@@ -210,7 +242,7 @@ mod window_tests {
             f.inactive = inactive;
             f
         };
-        let said = |findings: &[culprit_core::Finding]| summarize(&snapshot, findings).headline;
+        let said = |findings: &[culprit_core::Finding]| { let snapshot: &culprit_core::Snapshot = &snapshot; let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); crate::summarize_in(snapshot, findings, culprit_core::EngineAccess::admitted(owner)) }.headline;
         let active = on("a", &[q(0)], false);
         let other = on("b", &[q(1)], false);
         let stopped = on("c", &[q(2)], true);
@@ -266,16 +298,45 @@ mod window_tests {
         let mut cached = snapshot.clone();
         cached.workload.as_mut().unwrap().hourly_time_ms = Some(1_000.0);
         assert_eq!(
-            summarize(&cached, std::slice::from_ref(&active)).headline,
+            {
+                let snapshot: &culprit_core::Snapshot = &cached;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::summarize_in(
+                    snapshot,
+                    std::slice::from_ref(&active),
+                    culprit_core::EngineAccess::admitted(owner),
+                )
+            }
+            .headline,
             "1 opportunity. The top ones touch 54% of database time over the last 5 hours."
         );
         let mut none = snapshot.clone();
         none.workload = None;
         assert_eq!(
-            summarize(&none, &[]).headline,
+            {
+                let snapshot: &culprit_core::Snapshot = &none;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
+            }
+            .headline,
             "Nothing stands out in the tables, indexes and settings; this scan has no query history."
         );
-        assert_eq!(summarize(&none, std::slice::from_ref(&active)).headline, "1 opportunity.");
+        assert_eq!(
+            {
+                let snapshot: &culprit_core::Snapshot = &none;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::summarize_in(
+                    snapshot,
+                    std::slice::from_ref(&active),
+                    culprit_core::EngineAccess::admitted(owner),
+                )
+            }
+            .headline,
+            "1 opportunity."
+        );
     }
 
     #[test]
@@ -293,7 +354,12 @@ mod window_tests {
         q.plan = Some(plan);
         let q_id = q.id.clone();
 
-        let summary = summarize(&s, &[]);
+        let summary = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
+        };
         let expected_key = culprit_core::canonical_index_key(&target_idx.schema, &target_idx.table, &target_idx.name);
         let matched = summary.index_usage.iter().find(|u| u.key == expected_key && u.query_id == q_id);
         assert!(matched.is_some(), "unqualified plan object must resolve to schema.table.index: {expected_key}");

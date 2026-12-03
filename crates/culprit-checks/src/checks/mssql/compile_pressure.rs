@@ -29,7 +29,17 @@ check!(
 /// The compile-pressure findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn compile_pressure(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&CompilePressureCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &CompilePressureCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// The instance's compile ratio since it started, as context for this database's literal query families: it doesn't

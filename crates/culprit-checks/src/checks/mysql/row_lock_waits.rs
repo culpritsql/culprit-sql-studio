@@ -29,7 +29,17 @@ check!(
 /// The row-lock-waits findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn row_lock_waits(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&RowLockWaitsCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &RowLockWaitsCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// The server's row-lock waits since it started, a minute an hour or more, and what of them this database shows.

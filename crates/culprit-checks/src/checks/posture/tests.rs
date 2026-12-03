@@ -8,7 +8,12 @@ fn demo_mssql_snapshot() -> Snapshot {
 fn unobserved_posture_marks_checks_insufficient_without_false_clean_verdicts() {
     let mut snap = demo_mssql_snapshot();
     snap.set_posture(None);
-    let report = crate::analyze(snap);
+    let report = {
+        let snapshot = snap;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
 
     for check_id in [
         "public-endpoint",
@@ -47,7 +52,12 @@ fn posture_checks_emit_actionable_posture_findings_with_zero_db_time_share() {
         coverage_notes: Vec::new(),
     })));
 
-    let report = crate::analyze(snap);
+    let report = {
+        let snapshot = snap;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let posture_findings: Vec<_> = report.findings.iter().filter(|f| f.category == Category::Posture).collect();
     assert_eq!(posture_findings.len(), 6);
 

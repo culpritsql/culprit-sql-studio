@@ -78,7 +78,17 @@ pub struct UnstableQuery<'s> {
 /// The unstable-query findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&UnstableQueryCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &UnstableQueryCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 fn unstable_queries_in<'s>(
@@ -645,11 +655,16 @@ mod tests {
     }
 
     fn unstable(s: Snapshot) -> Finding {
-        crate::analyze(s)
-            .findings
-            .into_iter()
-            .find(|f| f.id == "unstable-query:3432126458605143571")
-            .expect("an unstable insert")
+        {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .into_iter()
+        .find(|f| f.id == "unstable-query:3432126458605143571")
+        .expect("an unstable insert")
     }
 
     const SKIPS_EXISTING: &str =
@@ -657,17 +672,44 @@ mod tests {
 
     #[test]
     fn run_variation_caveat_and_referenced_key_wording_follow_the_original_engine() {
-        for (engine, key_share) in [(Engine::Postgres, true), (Engine::Yugabyte, true), (Engine::Mssql, false)] {
-            let mut snapshot = unstable_insert(SKIPS_EXISTING);
-            snapshot.server.engine = engine;
-            let evidence = unstable_queries_in(
-                &snapshot,
-                crate::test_engine_access(&snapshot),
-                culprit_core::CheckEngines::Saved.plans(),
-            )
-            .into_iter()
-            .find(|case| case.query.id == "3432126458605143571")
-            .unwrap();
+        for (engine, file, key_share, label) in [
+            (Engine::Postgres, "postgres-demo.json", true, "PostgreSQL"),
+            (Engine::Yugabyte, "yugabyte-demo.json", true, "YugabyteDB"),
+            (Engine::Mssql, "mssql-demo.json", false, "SQL Server"),
+        ] {
+            let snapshot = fixture(file);
+            let roster = culprit_core::Roster::new([engine]).unwrap();
+            let admitted = culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+            assert_eq!(admitted.engine().id(), engine);
+            let query = &snapshot.queries()[0];
+            // These are wording branches of an already decided case. The captured query and key
+            // retain their real owners, and no plan from another engine supplies a write verdict.
+            let evidence = UnstableQuery {
+                access: culprit_core::EngineAccess::admitted(admitted.engine()),
+                query,
+                impact: QueryImpact { share: 0.1, per_day_ms: None },
+                stddev: 500.0,
+                max: 5_000.0,
+                excess: 20_000.0,
+                slow_share: 0.1,
+                time_ms_per_day: None,
+                severity: Severity::Medium,
+                stopped: false,
+                scans: None,
+                waited: Some(WriteWaits {
+                    keys: vec![&snapshot.foreign_keys[0]],
+                    key_index: None,
+                    same_key: false,
+                    inserted_nothing: None,
+                    io_ms: None,
+                    excess: 20_000.0,
+                    fewest_slow: None,
+                    mean_ms: 10.0,
+                    stopped: false,
+                    successor: None,
+                }),
+                recorded: Recorded::Incomplete,
+            };
             let finding = culprit_core::i18n::scope("en", || unstable_query_finding(&snapshot, evidence));
             assert!(finding.summary.contains("the referenced row is looked up and share-locked"), "{engine:?}");
             assert_eq!(finding.summary.contains("share-locked (FOR KEY SHARE)"), key_share, "{engine:?}");
@@ -676,14 +718,31 @@ mod tests {
                 .iter()
                 .find(|line| line.contains("one minimum, average, maximum and standard deviation"));
             if key_share {
-                assert!(caveat.unwrap().starts_with(engine.label()), "{engine:?}");
+                assert!(caveat.unwrap().starts_with(label), "{engine:?}");
             } else {
                 assert!(caveat.is_none(), "{engine:?}");
             }
         }
     }
 
-    // The aptabase reading: "Its plan reads no table (it writes the values it is given)" for an INSERT … ON CONFLICT
+    #[test]
+    fn a_postgres_values_insert_cannot_supply_another_engines_run_variation_evidence() {
+        for (id, engines) in [
+            (Engine::Mssql, [Engine::Mssql, Engine::Postgres]),
+            (Engine::Yugabyte, [Engine::Postgres, Engine::Yugabyte]),
+        ] {
+            let mut relabelled = unstable_insert(SKIPS_EXISTING);
+            relabelled.server.engine = id;
+            let roster = culprit_core::Roster::new(engines).unwrap();
+            assert_eq!(
+                culprit_core::ResolvedSnapshot::resolve(&relabelled, &roster).err(),
+                Some(culprit_core::EngineRefusal::InvalidSource),
+                "{id:?}"
+            );
+        }
+    }
+
+    // "Its plan reads no table (it writes the values it is given)" for an INSERT … ON CONFLICT
     // DO NOTHING that looks its key up in the primary key on every run, and finds it there 3 times in 4; and the
     // summary's "locks or deletes the referenced row" against the fix's "… or changes its key".
     #[test]
@@ -728,7 +787,12 @@ mod tests {
         let rare = |platform: Option<culprit_core::Platform>| {
             let mut s = unstable_insert(SKIPS_EXISTING);
             s.workload.as_mut().unwrap().window_hours = 30_000.0;
-            s.server.set_platform(platform);
+            {
+                let server = &mut s.server;
+                let roster = culprit_core::Roster::new([server.engine]).unwrap();
+                let owner = roster.require(&server.engine).unwrap();
+                server.set_platform_in(platform, owner).unwrap()
+            };
             unstable(s).fix.unwrap()
         };
         let fix = rare(None);
@@ -863,14 +927,12 @@ mod tests {
                 wait_ms: 1000.0,
                 tasks: None,
             }];
-            let case = unstable_queries_in(
-                &snapshot,
-                crate::test_engine_access(&snapshot),
-                culprit_core::CheckEngines::Saved.plans(),
-            )
-            .into_iter()
-            .find(|case| case.query.id == "10")
-            .unwrap();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let access = culprit_core::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+            let case = unstable_queries_in(&snapshot, access, culprit_core::CheckEngines::Admitted(&roster).plans())
+                .into_iter()
+                .find(|case| case.query.id == "10")
+                .unwrap();
             assert!(matches!(&case.recorded, Recorded::Incomplete));
             let finding = unstable_query_finding(&snapshot, case);
             assert!(finding.summary.contains("Wait coverage is incomplete"), "{}", finding.summary);
@@ -899,14 +961,12 @@ mod tests {
                 wait_ms: 10_000.0,
                 tasks: None,
             }];
-            let case = unstable_queries_in(
-                &snapshot,
-                crate::test_engine_access(&snapshot),
-                culprit_core::CheckEngines::Saved.plans(),
-            )
-            .into_iter()
-            .find(|case| case.query.id == "10")
-            .unwrap();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let access = culprit_core::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+            let case = unstable_queries_in(&snapshot, access, culprit_core::CheckEngines::Admitted(&roster).plans())
+                .into_iter()
+                .find(|case| case.query.id == "10")
+                .unwrap();
             assert!(matches!(&case.recorded, Recorded::ObservedLocks { lock_ms, .. } if *lock_ms == 10_000.0));
             let finding = unstable_query_finding(&snapshot, case);
             assert!(

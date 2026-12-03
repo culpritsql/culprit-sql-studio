@@ -27,7 +27,17 @@ check!(
 /// The network-wait findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn network_wait(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&NetworkWaitCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &NetworkWaitCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// A material observed network-wait total, with no exclusive elapsed-time or client-cause inference.

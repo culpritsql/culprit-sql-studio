@@ -28,7 +28,17 @@ check!(
 
 #[cfg(test)]
 pub(crate) fn memory_grant(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&MemoryGrantCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &MemoryGrantCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 pub struct RecordedImbalance<'s> {

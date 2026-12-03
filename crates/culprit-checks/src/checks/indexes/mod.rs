@@ -222,7 +222,12 @@ pub(crate) fn measured_writes(snapshot: &Snapshot, schema: &str, table: &str) ->
 /// less than a week ago (a restart, a failover, a statistics reset), haven't seen a weekly job run yet.
 #[cfg(test)]
 fn is_unused(snapshot: &Snapshot, i: &IndexStat) -> bool {
-    is_unused_in(snapshot, i, snapshot.server.engine.spec())
+    is_unused_in(snapshot, i, {
+        let engine_id = snapshot.server.engine;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        owner.spec()
+    })
 }
 
 pub(crate) fn is_unused_in(snapshot: &Snapshot, i: &IndexStat, profile: &culprit_core::Profile) -> bool {
@@ -248,7 +253,12 @@ pub(crate) const MIN_INDEX_DAYS: f64 = 7.0;
 /// ([`crate::support::watched_days_in`]), never the server's uptime.
 #[cfg(test)]
 pub(crate) fn watched_long_enough(snapshot: &Snapshot) -> bool {
-    watched_long_enough_in(snapshot, snapshot.server.engine.spec())
+    watched_long_enough_in(snapshot, {
+        let engine_id = snapshot.server.engine;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        owner.spec()
+    })
 }
 
 pub(crate) fn watched_long_enough_in(snapshot: &Snapshot, profile: &culprit_core::Profile) -> bool {

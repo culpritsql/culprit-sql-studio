@@ -8,7 +8,7 @@ fn wait(class: WaitClass, ms: f64) -> WaitStat {
 #[test]
 fn qualified_zero_depends_on_the_declared_class_instead_of_engine_identity() {
     let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         snapshot.server.engine = engine;
         let mut query = crate::support::tests::sample();
         query.waits = vec![wait(WaitClass::Io, 1000.0)];

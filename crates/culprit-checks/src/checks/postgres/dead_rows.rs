@@ -26,7 +26,17 @@ check!(
 /// The dead-rows findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn dead_rows(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&DeadRowsCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &DeadRowsCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// When autovacuum vacuums `t`: its own storage parameters, else the server's settings, else PostgreSQL's defaults

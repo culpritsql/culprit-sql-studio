@@ -527,7 +527,12 @@ const PS_RESET_MINUTES: f64 = 10.0;
 /// performance_schema counters were last reset", with no span and no rate a day.
 #[cfg(test)]
 pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
-    counters_may_be_reset_in(snapshot, snapshot.server.engine.spec())
+    counters_may_be_reset_in(snapshot, {
+        let engine_id = snapshot.server.engine;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        owner.spec()
+    })
 }
 
 pub fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &culprit_core::Profile) -> bool {
@@ -548,7 +553,12 @@ pub fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &culprit_core::Pro
 /// uptime, which a reset leaves as it was, says nothing about how long the counters have watched.
 #[cfg(test)]
 fn watched_days(snapshot: &Snapshot) -> Option<f64> {
-    watched_days_in(snapshot, snapshot.server.engine.spec())
+    watched_days_in(snapshot, {
+        let engine_id = snapshot.server.engine;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        owner.spec()
+    })
 }
 
 pub fn watched_days_in(snapshot: &Snapshot, profile: &culprit_core::Profile) -> Option<f64> {
@@ -1030,7 +1040,12 @@ pub use culprit_core::SettingChange;
 /// reader can run.
 #[cfg(test)]
 fn setting_change(server: &culprit_core::ServerInfo, name: &str, value: &str) -> SettingChange {
-    setting_change_in(server, name, value, server.engine.spec())
+    setting_change_in(server, name, value, {
+        let engine_id = server.engine;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        owner.spec()
+    })
 }
 
 pub fn setting_change_in(
@@ -1074,7 +1089,12 @@ pub struct LockHolder {
 
 #[cfg(test)]
 fn log_next_waits(snapshot: &Snapshot, slow_ms: Option<f64>) -> LockHolder {
-    log_next_waits_in(snapshot, slow_ms, snapshot.server.engine.spec())
+    log_next_waits_in(snapshot, slow_ms, {
+        let engine_id = snapshot.server.engine;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        owner.spec()
+    })
 }
 
 /// How to see the next lock waits too rare to catch live ([`too_rare_to_catch`]), and, with `slower_than` (ms), the

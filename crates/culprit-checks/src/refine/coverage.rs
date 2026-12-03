@@ -158,7 +158,18 @@ fn selected_spilling_sort(s: &Snapshot, reference: &QueryRef, plans: Option<culp
 
 #[cfg(test)]
 fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
-    decide_in(policy, s, findings, s.server.engine.grammar(), None)
+    decide_in(
+        policy,
+        s,
+        findings,
+        {
+            let engine_id = s.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.grammar()
+        },
+        None,
+    )
 }
 
 fn decide_in(
@@ -449,7 +460,17 @@ mod tests {
     fn a_native_spill_warning_keeps_its_typed_operator_but_does_not_cover_independently_measured_query_time() {
         let s = spilling_sort_snapshot();
         let id = &s.queries()[0].id;
-        let native = <dyn culprit_core::Check>::run(&crate::queries::PlanWarningsCheck, &s);
+        let native = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &crate::queries::PlanWarningsCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        };
         let spill = native
             .into_iter()
             .find(|finding| finding.facts.cause == Some(FindingCause::Spill))

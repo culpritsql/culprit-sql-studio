@@ -30,7 +30,17 @@ check!(
 /// The checkpoint-pressure findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn checkpoint_pressure(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&CheckpointPressureCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &CheckpointPressureCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// The server's checkpoints, many of them requested rather than timed, and the WAL room a confirmed cause would need.

@@ -32,7 +32,17 @@ fn snapshot(query: QueryStat) -> Snapshot {
 }
 fn observation(query: QueryStat) -> Finding {
     let snapshot = snapshot(query);
-    let mut findings = <dyn culprit_core::Check>::run(&ParameterSensitiveCheck, &snapshot);
+    let mut findings = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &ParameterSensitiveCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    };
     assert_eq!(findings.len(), 1);
     findings.remove(0)
 }
@@ -264,11 +274,21 @@ fn recorded_compilation_context_preserves_null_values_without_pretending_they_we
 
 #[test]
 fn the_same_typed_distribution_remains_an_observation_on_every_engine() {
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         let mut snapshot = snapshot(histogram());
         snapshot.server.engine = engine;
         snapshot.pressure.get_or_insert_default().uptime_hours = Some(0.5);
-        let findings = <dyn culprit_core::Check>::run(&ParameterSensitiveCheck, &snapshot);
+        let findings = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &ParameterSensitiveCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        };
         assert_eq!(findings.len(), 1, "{engine:?}");
         assert_eq!(findings[0].actionability, Actionability::Information);
         assert!(findings[0].fix.as_ref().unwrap().sql.is_none());

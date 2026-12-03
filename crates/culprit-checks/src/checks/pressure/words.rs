@@ -38,8 +38,25 @@ pub(crate) fn words(f: &Finding) -> String {
 
 /// Every finding `check` makes of `s`, said.
 pub(crate) fn said(check: &dyn Check, s: &Snapshot) -> String {
-    let findings = check.run(s);
-    assert!(!findings.is_empty(), "{} found nothing", check.info().id);
+    let findings = {
+        let snapshot: &culprit_core::Snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        check.run_in(
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    };
+    assert!(
+        !findings.is_empty(),
+        "{} found nothing",
+        {
+            let roster = culprit_core::builtin_roster();
+            check.info_in(culprit_core::CheckEngines::Admitted(&roster))
+        }
+        .id
+    );
     findings.iter().map(words).collect::<Vec<_>>().join("\n--\n")
 }
 
@@ -73,7 +90,12 @@ fn uptime(mut s: Snapshot, hours: f64) -> Snapshot {
 }
 
 fn azure(mut s: Snapshot) -> Snapshot {
-    s.server.set_platform(Some(culprit_core::Platform::AzureSqlDatabase));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+    };
     s
 }
 
@@ -99,7 +121,10 @@ fn every_pressure_check_describes_itself() {
     let said: Vec<String> = CHECKS
         .iter()
         .map(|c| {
-            let info = c.info();
+            let info = {
+                let roster = culprit_core::builtin_roster();
+                c.info_in(culprit_core::CheckEngines::Admitted(&roster))
+            };
             format!("{}: {}: {}", info.id, info.title, info.description)
         })
         .collect();

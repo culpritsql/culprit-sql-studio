@@ -5,14 +5,16 @@ use super::*;
 
 #[test]
 fn many_rows_in_one_statement_are_said_in_each_engines_terms() {
-    let said: Vec<String> = Engine::ALL
-        .iter()
-        .map(|&e| {
+    let roster = culprit_core::builtin_roster();
+    let said: Vec<String> = roster
+        .engines()
+        .map(|engine| {
+            let profile = engine.spec();
             format!(
-                "{e}: {} | {} | {}",
-                many_keys(e.spec(), "UPDATE"),
-                many_keys(e.spec(), "DELETE"),
-                bulk_insert(e.spec())
+                "{engine}: {} | {} | {}",
+                many_keys(profile, "UPDATE"),
+                many_keys(profile, "DELETE"),
+                bulk_insert(profile)
             )
         })
         .collect();

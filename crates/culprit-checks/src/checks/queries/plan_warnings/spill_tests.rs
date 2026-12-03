@@ -34,17 +34,35 @@ fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
 }
 
 fn spill(snapshot: &Snapshot) -> Finding {
-    <dyn culprit_core::Check>::run(&PlanWarningsCheck, snapshot)
-        .into_iter()
-        .find(|finding| finding.facts.cause == Some(culprit_core::FindingCause::Spill))
-        .unwrap()
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &PlanWarningsCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
+    .into_iter()
+    .find(|finding| finding.facts.cause == Some(culprit_core::FindingCause::Spill))
+    .unwrap()
 }
 
 #[test]
 fn the_finding_reuses_qualified_native_spill_guidance_size_and_verification() {
     let snapshot = snapshot(NodeKind::Sort, "Sort");
     let plan = snapshot.queries()[0].plan.as_ref().unwrap();
-    let native = culprit_plans::insights::insights(plan).into_iter().find(|insight| insight.rule == "spill").unwrap();
+    let native = {
+        let plan: &culprit_core::Plan = plan;
+        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+    }
+    .into_iter()
+    .find(|insight| insight.rule == "spill")
+    .unwrap();
     let finding = spill(&snapshot);
     assert!(finding.title.contains("5.0 MB"));
     assert_eq!(finding.summary, native.detail);

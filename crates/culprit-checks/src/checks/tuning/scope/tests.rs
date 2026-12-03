@@ -40,7 +40,17 @@ fn select(snapshot: &mut Snapshot, group: &str) {
 }
 
 fn findings(snapshot: &Snapshot) -> Vec<culprit_core::Finding> {
-    <dyn culprit_core::Check>::run(&TuningAdviceCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &TuningAdviceCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 fn force_snapshot() -> Snapshot {

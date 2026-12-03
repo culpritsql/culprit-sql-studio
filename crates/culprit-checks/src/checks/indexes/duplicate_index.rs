@@ -26,7 +26,17 @@ check!(
 /// The duplicate-index findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn duplicate_index(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&DuplicateIndexCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &DuplicateIndexCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// An index another one makes redundant ([`redundant_indexes`]), and what its finding concludes.
@@ -165,16 +175,53 @@ mod tests {
         b.name = format!("{}_second", a.name);
         b.docdb.as_mut().unwrap().hash_columns.clear();
         snapshot.indexes = vec![a, b];
-        assert!(redundant_indexes(&snapshot).is_empty(), "HASH and ASC serve different access paths");
+        assert!(
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .is_empty(),
+            "HASH and ASC serve different access paths"
+        );
         snapshot.indexes[1].columns.push("id".into());
         snapshot.indexes[1].docdb.as_mut().unwrap().hash_columns = vec!["tenant_id".into(), "id".into()];
-        assert!(redundant_indexes(&snapshot).is_empty(), "the entire composite hash needs equality");
+        assert!(
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .is_empty(),
+            "the entire composite hash needs equality"
+        );
         assert!(!snapshot.indexes[1].can_seek(&["tenant_id".into()]));
         assert!(snapshot.indexes[1].can_seek(&["tenant_id".into(), "id".into()]));
         snapshot.indexes[1].docdb.as_mut().unwrap().hash_columns.pop();
-        assert_eq!(redundant_indexes(&snapshot).len(), 1, "the same hash plus ordered suffix can cover a prefix");
+        assert_eq!(
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .len(),
+            1,
+            "the same hash plus ordered suffix can cover a prefix"
+        );
         snapshot.indexes[1].docdb = None;
-        assert!(redundant_indexes(&snapshot).is_empty(), "missing native metadata cannot prove equivalence");
+        assert!(
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .is_empty(),
+            "missing native metadata cannot prove equivalence"
+        );
     }
 
     #[test]

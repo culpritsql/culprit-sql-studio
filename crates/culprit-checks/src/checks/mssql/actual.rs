@@ -113,7 +113,17 @@ fn setting_off_finding(_snapshot: &Snapshot, off: SettingOff) -> Finding {
 /// The findings the check makes of `snapshot`.
 #[cfg(test)]
 fn last_actual_plans(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&LastActualPlansCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &LastActualPlansCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 #[cfg(test)]

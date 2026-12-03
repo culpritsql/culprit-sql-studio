@@ -393,7 +393,12 @@ mod tests {
     // Native temporary totals do not establish that a particular sort created a large returned result.
     #[test]
     fn temporary_resource_totals_preserve_the_independent_large_result_finding() {
-        let report = crate::analyze(fixture("postgres-demo.json"));
+        let report = {
+            let snapshot = fixture("postgres-demo.json");
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let id = "9065391607317686058";
         assert!(report.findings.iter().any(|finding| finding.id == format!("big-result:{id}")));
         let observed = report.findings.iter().find(|finding| finding.id == format!("temp-spill:{id}")).unwrap();
@@ -419,14 +424,28 @@ mod tests {
         plan.root.facts = Default::default();
         plan.root.facts.hash_batches = Some(8);
         plan.root.facts.disk_usage_kb = Some(65_536.0);
-        let native = <dyn culprit_core::Check>::run(&crate::queries::PlanWarningsCheck, &snapshot);
+        let native = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &crate::queries::PlanWarningsCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        };
         let warning = native
             .iter()
             .find(|finding| finding.facts.cause == Some(FindingCause::Spill))
             .expect("typed native warning");
         assert_eq!(warning.queries[0].id, id);
         assert!(warning.queries[0].plan_node.is_some());
-        let report = crate::analyze(snapshot);
+        let report = {
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert!(report.findings.iter().any(|finding| finding.id == format!("big-result:{id}")));
         let spill = report
             .findings

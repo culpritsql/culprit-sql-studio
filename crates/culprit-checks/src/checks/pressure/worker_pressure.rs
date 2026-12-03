@@ -29,7 +29,17 @@ check!(
 /// The worker-pressure findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn worker_pressure(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&WorkerPressureCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &WorkerPressureCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// Running out of the server's workers (SQL Server) or connections (PostgreSQL, MySQL).

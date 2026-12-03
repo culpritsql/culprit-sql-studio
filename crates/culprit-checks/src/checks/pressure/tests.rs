@@ -183,7 +183,12 @@ fn shared_compile_counters_raise_nothing() {
         ..sig("compiles-per-batch", 45.0)
     };
     let mut s = with_signals(Engine::Mssql, vec![shared, sig("batch-requests", 300.0)]);
-    s.server.set_platform(Some(culprit_core::Platform::AzureSqlDatabase));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+    };
     assert!(compile_pressure(&s).is_empty());
     // Under an hour since the start there is no rate to judge.
     let mut s = with_signals(Engine::Mssql, vec![graded("compiles-per-batch", 45.0), sig("batch-requests", 300.0)]);
@@ -333,7 +338,12 @@ fn a_connection_peak_since_startup_is_not_a_current_emergency() {
 fn threadpool_waits_since_startup_are_totals_not_rates() {
     let mut s = with_signals(Engine::Mssql, vec![sig("threadpool-wait-ms", 72.0 * 120_000.0)]);
     assert!(worker_pressure(&s).is_empty(), "another database may account for the instance totals");
-    s.server.set_platform(Some(culprit_core::Platform::AzureSqlDatabase));
+    {
+        let server = &mut s.server;
+        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+        let owner = roster.require(&server.engine).unwrap();
+        server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+    };
     let f = worker_pressure(&s);
     assert_eq!(f[0].severity, Severity::Medium);
     assert!(
@@ -447,7 +457,15 @@ fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
     assert!(f[0].severity <= Severity::Medium);
     // 340 waits an hour of 1.2 s is nearly seven minutes an hour, but no statement of this database waits on
     // locks: the server's other databases are the likelier source, so it stays Low.
-    assert!(app_queries(&s).all(|q| q.waits.iter().all(|w| category_key(&w.category) != "lock")));
+    assert!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::support::app_queries_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .all(|q| q.waits.iter().all(|w| category_key(&w.category) != "lock"))
+    );
     assert_eq!(f[0].severity, Severity::Low);
     assert!(f[0].caveats[0].contains("whole server"));
     // Under an hour of counters there is no rate.

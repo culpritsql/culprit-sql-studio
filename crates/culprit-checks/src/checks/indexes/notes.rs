@@ -204,7 +204,17 @@ mod tests {
 
     /// The notes the analyzed report carries, as the app reads them.
     fn notes_for(s: &Snapshot) -> Vec<(Severity, String, Option<String>)> {
-        crate::analyze(s.clone()).summary.index_notes.into_iter().map(|n| (n.tone, n.text, n.finding)).collect()
+        {
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .summary
+        .index_notes
+        .into_iter()
+        .map(|n| (n.tone, n.text, n.finding))
+        .collect()
     }
 
     #[test]
@@ -256,11 +266,16 @@ mod tests {
         s.indexes = vec![young, unique, pk, small];
         let notes = notes_for(&s);
         let text = |name: &str| {
-            index_notes(&s, &[], culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
-                .into_iter()
-                .find(|n| n.index == name)
-                .map(|n| n.text)
-                .unwrap_or_default()
+            index_notes(&s, &[], {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                culprit_core::EngineAccess::admitted(owner)
+            })
+            .into_iter()
+            .find(|n| n.index == name)
+            .map(|n| n.text)
+            .unwrap_or_default()
         };
         assert!(text("ix_new").contains("too soon to call it unused"), "{notes:?}");
         assert!(text("ux_orders_number").ends_with("it still enforces uniqueness"));
@@ -306,7 +321,12 @@ mod tests {
 
         s.server.engine = Engine::Mysql;
         assert!(
-            index_notes(&s, &[], culprit_core::EngineAccess::for_legacy_entry(s.server.engine))[0]
+            index_notes(&s, &[], {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                culprit_core::EngineAccess::admitted(owner)
+            })[0]
                 .text
                 .ends_with("fk_orders_customer: InnoDB requires it")
         );
@@ -314,20 +334,46 @@ mod tests {
 
     #[test]
     fn a_disabled_index_says_what_its_engine_does_with_it() {
-        let disabled_on = |engine: Engine| {
+        let disabled_on = |engine, fixture| {
+            let mut s: Snapshot = serde_json::from_str(fixture).unwrap();
+            let mut off = index("ix_off", &["channel"]);
+            (off.is_disabled, off.reads) = (true, Some(4.0));
+            off.mssql = None;
+            s.indexes = vec![off];
+            s.foreign_keys.clear();
+            let roster = culprit_core::Roster::new([engine]).unwrap();
+            let owner = roster.require(&engine).unwrap();
+            crate::analyze_admitted(s, &[], &roster, owner)
+                .unwrap()
+                .summary
+                .index_notes
+                .into_iter()
+                .map(|n| (n.tone, n.text))
+                .collect::<Vec<_>>()
+        };
+        let disabled = disabled_on(Engine::Mssql, include_str!("../../../../../fixtures/mssql-demo.json"));
+        assert_eq!(disabled, [(Severity::Medium, "Disabled: unavailable to the optimizer and not maintained".into())]);
+        let invisible = disabled_on(Engine::Mysql, include_str!("../../../../../fixtures/mysql-demo.json"));
+        assert_eq!(invisible[0].1, "Invisible to the optimizer; still maintained by writes");
+        let invalid = disabled_on(Engine::Postgres, include_str!("../../../../../fixtures/postgres-demo.json"));
+        assert_eq!(invalid[0].1, "Invalid: unavailable to the optimizer; maintenance state was not recorded");
+    }
+
+    #[test]
+    fn disabled_index_evidence_does_not_admit_a_relabelled_snapshot() {
+        for owner in [Engine::Mysql, Engine::Postgres] {
             let mut s = snapshot(10);
-            s.server.engine = engine;
+            s.server.engine = owner;
             let mut off = index("ix_off", &["channel"]);
             (off.is_disabled, off.reads) = (true, Some(4.0));
             s.indexes = vec![off];
-            crate::analyze(s).summary.index_notes.into_iter().map(|n| (n.tone, n.text)).collect::<Vec<_>>()
-        };
-        let disabled = disabled_on(Engine::Mssql);
-        assert_eq!(disabled, [(Severity::Medium, "Disabled: unavailable to the optimizer and not maintained".into())]);
-        let invisible = disabled_on(Engine::Mysql);
-        assert_eq!(invisible[0].1, "Invisible to the optimizer; still maintained by writes");
-        let invalid = disabled_on(Engine::Postgres);
-        assert_eq!(invalid[0].1, "Invalid: unavailable to the optimizer; maintenance state was not recorded");
+            let roster = culprit_core::Roster::new([owner]).unwrap();
+            assert_eq!(
+                culprit_core::ResolvedSnapshot::resolve(&s, &roster).err(),
+                Some(culprit_core::EngineRefusal::InvalidSource),
+                "{owner:?}"
+            );
+        }
     }
 
     #[test]
@@ -337,7 +383,14 @@ mod tests {
         let mut wide = index("ix_status_created", &["status", "created_at"]);
         wide.reads = Some(90.0);
         s.indexes = vec![narrow, wide];
-        let notes = crate::analyze(s).summary.index_notes;
+        let notes = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .summary
+        .index_notes;
         let of = |name: &str| notes.iter().filter(|n| n.index == name).collect::<Vec<_>>();
         let covered = of("ix_status");
         assert_eq!(covered.len(), 1, "covered, so the unread note leaves it to the covering one: {covered:?}");
@@ -363,7 +416,12 @@ mod tests {
         };
         let mut out = Vec::new();
         let mut say = |label: &str, s: &Snapshot| {
-            for n in index_notes(s, &[], culprit_core::EngineAccess::for_legacy_entry(s.server.engine)) {
+            for n in index_notes(s, &[], {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                culprit_core::EngineAccess::admitted(owner)
+            }) {
                 out.push(format!("{label} {} {:?}: {}", n.index, n.tone, n.text));
             }
         };
@@ -468,7 +526,12 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
             delete_rule: None,
         }];
         s.indexes = vec![index("ix_orders_status", &["status"])];
-        let notes = index_notes(&s, &[], culprit_core::EngineAccess::for_legacy_entry(s.server.engine));
+        let notes = index_notes(&s, &[], {
+            let engine_id = s.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::EngineAccess::admitted(owner)
+        });
         assert_eq!(notes[0].tone, Severity::Low);
         assert!(
             notes[0].text.starts_with("No reads recorded over a period the counters don't establish"),

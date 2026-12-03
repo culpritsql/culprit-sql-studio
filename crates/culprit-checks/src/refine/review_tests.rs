@@ -311,11 +311,23 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
         let detected: Vec<_> = crate::all()
             .iter()
             .filter(|check| {
-                let info = check.info();
+                let info = {
+                    let roster = culprit_core::builtin_roster();
+                    check.info_in(culprit_core::CheckEngines::Admitted(&roster))
+                };
                 info.engines.contains(&s.server.engine)
                     && info.requires.iter().all(|capability| s.server.has(*capability))
             })
-            .flat_map(|check| check.run(&s))
+            .flat_map(|check| {
+                let snapshot: &culprit_core::Snapshot = &s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                check.run_in(
+                    snapshot,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+            })
             .collect();
         assert!(!detected.is_empty());
         let mut expected = detected.clone();

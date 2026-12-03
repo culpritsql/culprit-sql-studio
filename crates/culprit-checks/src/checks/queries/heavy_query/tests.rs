@@ -92,13 +92,32 @@ fn scan_fix_on(snapshot: &Snapshot, rows: f64) -> Fix {
     let (remedy, _) = heavy_remedy(
         snapshot,
         (None, None),
-        Some((PlanInput::Saved(&plan), scan)),
+        Some((
+            {
+                let plan: &culprit_core::Plan = &plan;
+                let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                culprit_plans::insights::PlanInput::Resolved(view)
+            },
+            scan,
+        )),
         None,
         &q,
         statement_kind(&q.text),
         false,
     );
-    remedy.fix(snapshot, &q, snapshot.server.engine.spec(), None, q.plan.as_ref())
+    remedy.fix(
+        snapshot,
+        &q,
+        {
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        },
+        None,
+        q.plan.as_ref(),
+    )
 }
 
 fn scan_fix(rows: f64) -> String {
@@ -133,7 +152,27 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     q.mean_time_ms = 0.001;
     q.plan = Some(apps_plan());
     let p = q.plan.as_ref().unwrap();
-    let insight = crate::query_plan_insights(&s, &q, p).items.into_iter().find(|i| i.rule == "cross-table-or").unwrap();
+    let insight = {
+        let snapshot: &culprit_core::Snapshot = &s;
+        let plan: &culprit_core::Plan = p;
+        let roster = if snapshot.server.engine == plan.engine {
+            culprit_core::Roster::new([plan.engine]).unwrap()
+        } else {
+            culprit_core::builtin_roster()
+        };
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        crate::query_plan_insights_in(
+            snapshot,
+            &q,
+            culprit_plans::insights::PlanInput::Resolved(view),
+            Some(culprit_core::EngineAccess::admitted(owner)),
+        )
+    }
+    .items
+    .into_iter()
+    .find(|i| i.rule == "cross-table-or")
+    .unwrap();
     assert_eq!(insight.area, culprit_plans::insights::InsightArea::Query);
     assert_eq!(insight.severity, Severity::Low);
     assert!(insight.fix_sql.is_none());
@@ -152,8 +191,23 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     }
     let mut with_query = s.clone();
     with_query.workload.as_mut().unwrap().queries = vec![q.clone()];
-    let report = crate::analyze(with_query);
-    let advisor = crate::index_advice(&report);
+    let report = {
+        let snapshot = with_query;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
+    let advisor = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        crate::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert!(advisor.notes.iter().any(|note| note.contains("Query rewrites to evaluate") && note.contains(&q.id)));
     // Larger tables keep the structural concern, without claiming that a rewrite has measured benefit.
     let mut large = p.clone();
@@ -189,6 +243,29 @@ fn a_fetched_plan_does_not_change_legacy_monitoring_classification() {
 
     let insights = crate::query_plan_insights(&snapshot, &query, &plan);
     assert!(insights.items.iter().any(|item| item.rule == "cross-table-or"), "a fetched plan hid the rewrite");
+
+    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let owner = roster.require(&Engine::Postgres).unwrap();
+    let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
+    let scoped = crate::query_plan_insights_in(
+        &snapshot,
+        &query,
+        culprit_plans::insights::PlanInput::Resolved(view),
+        Some(culprit_core::EngineAccess::admitted(owner)),
+    );
+    assert!(!scoped.items.iter().any(|item| item.rule == "cross-table-or"));
+
+    query.text = APPS_QUERY.into();
+    plan.root.children[0].children[0].object = Some("public.app_shares".into());
+    plan.root.children[0].predicate = Some("(((a.owner_id)::text = $1) OR ((s.email)::text = $2))".into());
+    let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
+    let scoped = crate::query_plan_insights_in(
+        &snapshot,
+        &query,
+        culprit_plans::insights::PlanInput::Resolved(view),
+        Some(culprit_core::EngineAccess::admitted(owner)),
+    );
+    assert!(scoped.items.iter().any(|item| item.rule == "cross-table-or"));
 }
 
 fn with_rewrite_query(mut snapshot: Snapshot, rows: Option<f64>) -> Snapshot {
@@ -353,7 +430,12 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     (plan.total_cost, plan.root.subtree_cost) = (100.0, 100.0);
     let mut q = snapshot.workload.as_ref().expect("workload").queries[0].clone();
     (q.mean_time_ms, q.logical_reads, q.rows) = (1.0, Some(20.0 * q.executions), Some(2.0 * q.executions));
-    assert!(!culprit_plans::insights::runs_cheaply(&plan, &q));
+    assert!(!{
+        let plan: &culprit_core::Plan = &plan;
+        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        culprit_plans::insights::runs_cheaply_in(culprit_plans::insights::PlanInput::Resolved(view), &q)
+    });
     // The same plan finding its rows through indexes.
     fn seek(n: &mut PlanNode) {
         if n.kind == NodeKind::Scan {
@@ -362,7 +444,12 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
         n.children.iter_mut().for_each(seek);
     }
     seek(&mut plan.root);
-    assert!(culprit_plans::insights::runs_cheaply(&plan, &q));
+    assert!({
+        let plan: &culprit_core::Plan = &plan;
+        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        culprit_plans::insights::runs_cheaply_in(culprit_plans::insights::PlanInput::Resolved(view), &q)
+    });
 }
 
 #[test]
@@ -379,7 +466,15 @@ fn an_or_across_tables_is_told_from_one_within_a_table() {
 #[test]
 fn a_pools_statements_get_the_pools_own_lever() {
     // PostgreSQL's DISCARD ALL is the pool's reset: its setting, not transactions or pings.
-    let discard = session_fix(Engine::Postgres.spec(), "DISCARD ALL");
+    let discard = session_fix(
+        {
+            let engine_id = Engine::Postgres;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        },
+        "DISCARD ALL",
+    );
     assert!(
         discard.contains("do not identify its caller or pooling mode") && discard.contains("Keep resets"),
         "{discard}"
@@ -388,17 +483,49 @@ fn a_pools_statements_get_the_pools_own_lever() {
     assert!(discard.contains("Npgsql") && discard.contains("PgBouncer") && discard.contains("benchmark"), "{discard}");
     for engine in [Engine::Postgres, Engine::Yugabyte] {
         for reset in ["DISCARD ALL", "RESET ALL", "/* pooled */ DISCARD ALL"] {
-            let advice = session_fix(engine.spec(), reset);
+            let advice = session_fix(
+                {
+                    let engine_id = engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                },
+                reset,
+            );
             assert!(advice.contains("Keep resets") && advice.contains("do not identify its caller"), "{advice}");
             assert!(!advice.contains("sp_reset_connection"), "{advice}");
         }
     }
     // sp_reset_connection is SQL Server's.
-    let set = session_fix(Engine::Mssql.spec(), "SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    let set = session_fix(
+        {
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        },
+        "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+    );
     assert!(set.contains("sp_reset_connection"), "{set}");
-    let commit = session_fix(Engine::Postgres.spec(), "COMMIT");
+    let commit = session_fix(
+        {
+            let engine_id = Engine::Postgres;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        },
+        "COMMIT",
+    );
     assert!(commit.contains("transaction of its own") && !commit.contains("sp_reset_connection"), "{commit}");
-    let ping = session_fix(Engine::Mysql.spec(), "/* ping */ SELECT 1");
+    let ping = session_fix(
+        {
+            let engine_id = Engine::Mysql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        },
+        "/* ping */ SELECT 1",
+    );
     assert!(ping.contains("still alive"), "{ping}");
 }
 
@@ -410,19 +537,50 @@ fn write_row_labels_use_the_declared_counter_meaning() {
         (Engine::Mssql, Some("Rows per run")),
         (Engine::Mysql, None),
     ] {
-        let label = |kind| rows_labels(engine.spec(), kind).map(|(per_run, _)| per_run);
+        let label = |kind| {
+            rows_labels(
+                {
+                    let engine_id = engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                },
+                kind,
+            )
+            .map(|(per_run, _)| per_run)
+        };
         assert_eq!(label(StatementKind::Write).as_deref(), expected);
         assert_eq!(label(StatementKind::Read).as_deref(), Some("Rows returned per run"));
     }
     // All runs' rows are the engine's own words in every language, not a run's with English's "per run" cut off.
-    let totals = |engine: Engine| rows_labels(engine.spec(), StatementKind::Write).map(|(_, total)| total);
+    let totals = |engine: Engine| {
+        rows_labels(
+            {
+                let engine_id = engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            },
+            StatementKind::Write,
+        )
+        .map(|(_, total)| total)
+    };
     assert_eq!(totals(Engine::Postgres).as_deref(), Some("Rows changed"));
     assert_eq!(totals(Engine::Mssql).as_deref(), Some("Rows"));
     culprit_core::i18n::scope("de", || {
         assert_eq!(totals(Engine::Postgres).as_deref(), Some("Geänderte Zeilen"));
         assert_ne!(
             totals(Engine::Mssql),
-            rows_labels(Engine::Mssql.spec(), StatementKind::Write).map(|(per_run, _)| per_run)
+            rows_labels(
+                {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                },
+                StatementKind::Write
+            )
+            .map(|(per_run, _)| per_run)
         );
     });
 }
@@ -741,7 +899,19 @@ fn few_reads_and_missing_cpu_do_not_establish_waiting_or_a_row_lock_cause() {
         });
         let query = snapshot.queries().iter().find(|query| query.id == UPDATE_ID).unwrap();
         assert!(
-            idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).is_none(),
+            idle_time(
+                &snapshot,
+                query,
+                {
+                    let engine_id = snapshot.server.engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                }
+                .statement_metrics()
+                .reads
+            )
+            .is_none(),
             "neither SQL shape nor read counts measure waiting"
         );
         assert!(!matches!(decide(&snapshot, query).lead, Lead::Idle(_)));
@@ -758,7 +928,19 @@ fn few_reads_and_missing_cpu_do_not_establish_waiting_or_a_row_lock_cause() {
     });
     let query = snapshot.queries().iter().find(|query| query.id == MYSQL_LOOKUP).unwrap();
     assert!(
-        idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).is_none(),
+        idle_time(
+            &snapshot,
+            query,
+            {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            }
+            .statement_metrics()
+            .reads
+        )
+        .is_none(),
         "a native zero lock timer does not prove other waiting"
     );
     assert!(!matches!(decide(&snapshot, query).lead, Lead::Idle(_)));
@@ -777,7 +959,19 @@ fn recorded_waits_and_recorded_low_cpu_remain_independent_positive_evidence() {
     query.logical_reads = Some(5.0 * query.executions);
     let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
     assert!(matches!(
-        idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).map(|idle| idle.kind()),
+        idle_time(
+            &snapshot,
+            query,
+            {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            }
+            .statement_metrics()
+            .reads
+        )
+        .map(|idle| idle.kind()),
         Some(IdleKind::Unknown)
     ));
 
@@ -789,24 +983,52 @@ fn recorded_waits_and_recorded_low_cpu_remain_independent_positive_evidence() {
     });
     let query = snapshot.queries().iter().find(|query| query.id == MYSQL_LOOKUP).unwrap();
     assert!(matches!(
-        idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).map(|idle| idle.kind()),
+        idle_time(
+            &snapshot,
+            query,
+            {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            }
+            .statement_metrics()
+            .reads
+        )
+        .map(|idle| idle.kind()),
         Some(IdleKind::Locks)
     ));
 }
 
 #[test]
 fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_identity() {
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         let mut snapshot = query_store_wait("Lock", "Native.ParallelLock", 2.0);
         snapshot.server.engine = engine;
         let query = query_mut(&mut snapshot, "10");
         query.cpu_time_ms = None;
         query.spread = Some(culprit_core::Spread { lock_ms: Some(query.total_time_ms * 0.8), ..Default::default() });
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        let scalar = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
-            .expect("an embedding source supplied an explicit native lock timer");
+        let scalar = idle_time(
+            &snapshot,
+            query,
+            {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            }
+            .statement_metrics()
+            .reads,
+        )
+        .expect("an embedding source supplied an explicit native lock timer");
         assert_eq!(scalar.kind(), IdleKind::Locks);
-        let evidence = scalar.evidence(&snapshot, query, snapshot.server.engine.spec());
+        let evidence = scalar.evidence(&snapshot, query, {
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        });
         assert!(evidence.contains(&format::duration(query.spread.as_ref().unwrap().lock_ms.unwrap())), "{evidence}");
         assert!(!evidence.contains('%'), "a scalar timer does not qualify an elapsed share: {evidence}");
         assert_eq!(scalar.verify(), Expect::RecordedWait);
@@ -815,10 +1037,27 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
         query.spread = None;
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
         assert!(
-            idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).is_none(),
+            idle_time(
+                &snapshot,
+                query,
+                {
+                    let engine_id = snapshot.server.engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                }
+                .statement_metrics()
+                .reads
+            )
+            .is_none(),
             "worker wait totals cannot become a scalar lock timer"
         );
-        let material = dominant_wait(query).unwrap().sentence(&snapshot, query, snapshot.server.engine.spec());
+        let material = dominant_wait(query).unwrap().sentence(&snapshot, query, {
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        });
         assert!(
             material.contains("Native.ParallelLock") && material.contains(&format::duration(query.waits[0].wait_ms))
         );
@@ -826,18 +1065,54 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
         let query = query_mut(&mut snapshot, "10");
         query.cpu_time_ms = Some(query.total_time_ms * 0.02);
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        let recorded = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).unwrap();
+        let recorded = idle_time(
+            &snapshot,
+            query,
+            {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            }
+            .statement_metrics()
+            .reads,
+        )
+        .unwrap();
         assert_eq!(recorded.verify(), Expect::RecordedWait, "the vector remains recorded wait evidence");
 
         let query = query_mut(&mut snapshot, "10");
         query.waits.clear();
         query.logical_reads = Some(query.executions);
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        let evidence = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
-            .unwrap()
-            .evidence(&snapshot, query, snapshot.server.engine.spec());
+        let evidence = idle_time(
+            &snapshot,
+            query,
+            {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            }
+            .statement_metrics()
+            .reads,
+        )
+        .unwrap()
+        .evidence(&snapshot, query, {
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        });
         let verify = verify_line(&snapshot, query, Expect::Measure);
-        match engine.spec().statement_metrics().reads {
+        match {
+            let engine_id = engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        }
+        .statement_metrics()
+        .reads
+        {
             ReadUnit::RowsRead => {
                 assert!(evidence.contains("1 row read per run"), "{evidence}");
                 assert!(verify.contains("rows read"), "{verify}");
@@ -869,12 +1144,33 @@ fn recorded_waits_remain_totals_even_when_parallel_waits_exceed_execution_time()
             complete: false,
         });
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        let idle = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
-            .expect("partial recorded waits remain positive evidence");
+        let idle = idle_time(
+            &snapshot,
+            query,
+            {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            }
+            .statement_metrics()
+            .reads,
+        )
+        .expect("partial recorded waits remain positive evidence");
         assert_eq!(idle.kind(), IdleKind::Locks);
         assert_eq!(idle.verify(), Expect::RecordedWait);
-        let title = idle.title_tail(snapshot.server.engine.spec());
-        let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec());
+        let title = idle.title_tail({
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        });
+        let evidence = idle.evidence(&snapshot, query, {
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        });
         for text in [&title, &evidence] {
             assert!(text.contains(&format::duration(wait_ms)), "the native total must not be clipped: {text}");
             assert!(text.contains("Native.SchemaLock"), "{text}");
@@ -884,7 +1180,15 @@ fn recorded_waits_remain_totals_even_when_parallel_waits_exceed_execution_time()
         let verify = verify_line(&snapshot, query, idle.verify());
         assert!(verify.contains("equivalent useful work, parameters and load"), "{verify}");
         assert!(!verify.contains("toward what its reads take"), "{verify}");
-        let fix = idle.kind().fix(&snapshot, query, snapshot.server.engine.spec()).summary;
+        let fix = idle
+            .kind()
+            .fix(&snapshot, query, {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            })
+            .summary;
         assert!(fix.contains("lock resource"), "a schema lock is not proof of a row-lock cause: {fix}");
         assert!(!fix.contains("won't shorten"), "{fix}");
     }
@@ -901,7 +1205,12 @@ fn material_io_waits_do_not_prove_a_cache_miss_or_an_elapsed_share() {
     let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
     let material = dominant_wait(query).unwrap();
     assert_eq!(material.on, WaitOn::Storage);
-    let sentence = material.sentence(&snapshot, query, snapshot.server.engine.spec());
+    let sentence = material.sentence(&snapshot, query, {
+        let engine_id = snapshot.server.engine;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        owner.spec()
+    });
     assert!(sentence.contains("Native.TableHandler") && sentence.contains(&format::duration(wait_ms)), "{sentence}");
     assert!(!sentence.contains('%') && !sentence.contains("most of"), "{sentence}");
     assert!(!sentence.contains("cache") && !sentence.contains("wasn't in memory"), "{sentence}");
@@ -924,7 +1233,7 @@ fn invalid_wait_totals_do_not_become_material_positive_evidence() {
 fn portable_wait_classes_use_declared_source_wording_and_localized_names_without_native_types() {
     culprit_core::i18n::scope("es", || {
         let expected = culprit_core::t!("core.waits.category.network.label");
-        for engine in Engine::ALL {
+        for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
             let mut snapshot = query_store_wait("Network", "native-client-event", 0.8);
             snapshot.server.engine = engine;
             let workload = snapshot.workload.as_mut().unwrap();
@@ -933,16 +1242,42 @@ fn portable_wait_classes_use_declared_source_wording_and_localized_names_without
             let query = workload.queries.iter_mut().find(|query| query.id == "10").unwrap();
             query.waits[0].wait_type = None;
             let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-            let idle = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
-                .expect("the declared native Network wait remains positive evidence");
+            let idle = idle_time(
+                &snapshot,
+                query,
+                {
+                    let engine_id = snapshot.server.engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                }
+                .statement_metrics()
+                .reads,
+            )
+            .expect("the declared native Network wait remains positive evidence");
             assert_eq!(idle.kind(), IdleKind::Client);
-            let title = idle.title_tail(engine.spec());
+            let title = idle.title_tail({
+                let engine_id = engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            });
             assert!(title.contains(&expected) && !title.contains("Network"), "{title}");
-            let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec());
+            let evidence = idle.evidence(&snapshot, query, {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            });
             assert!(evidence.contains(&expected), "{evidence}");
             assert!(!evidence.contains("Query Store"), "{evidence}");
             assert!(!evidence.contains("Network"), "portable English category must not leak: {evidence}");
-            let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query, snapshot.server.engine.spec());
+            let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query, {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            });
             assert!(dominant.contains(&expected), "{dominant}");
             assert!(!dominant.contains("Network"), "{dominant}");
         }
@@ -954,10 +1289,37 @@ fn actual_native_wait_names_remain_unchanged_when_findings_are_localized() {
     culprit_core::i18n::scope("de", || {
         let snapshot = query_store_wait("Network", "Native.ClientWait_17", 0.8);
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
-        let idle = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).unwrap();
-        let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec());
-        let title = idle.title_tail(snapshot.server.engine.spec());
-        let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query, snapshot.server.engine.spec());
+        let idle = idle_time(
+            &snapshot,
+            query,
+            {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            }
+            .statement_metrics()
+            .reads,
+        )
+        .unwrap();
+        let evidence = idle.evidence(&snapshot, query, {
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        });
+        let title = idle.title_tail({
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        });
+        let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query, {
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        });
         assert!(evidence.contains("Native.ClientWait_17"), "{evidence}");
         assert!(title.contains("Native.ClientWait_17"), "{title}");
         assert!(dominant.contains("Native.ClientWait_17"), "{dominant}");
@@ -1187,7 +1549,14 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     add("lead/uncosted-spool", s, "19bd4ff468839ea3");
     let mut s = postgres_demo();
     let plan = query_mut(&mut s, "5308963031944094559").plan.as_mut().expect("plan");
-    let hot = culprit_plans::insights::working_step(plan).expect("a working step").id;
+    let hot = {
+        let plan: &culprit_core::Plan = plan;
+        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+        culprit_plans::insights::working_step_in(culprit_plans::insights::PlanInput::Resolved(view))
+    }
+    .expect("a working step")
+    .id;
     fn guess(n: &mut PlanNode, id: u32) {
         if n.id == id {
             n.facts_mut().selectivity_guess = Some("For 'PLANTED_GUESS'".into());
@@ -1552,13 +1921,32 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
         let (remedy, _) = heavy_remedy(
             &s,
             (None, None),
-            Some((PlanInput::Saved(&plan), scan)),
+            Some((
+                {
+                    let plan: &culprit_core::Plan = &plan;
+                    let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                    let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                    culprit_plans::insights::PlanInput::Resolved(view)
+                },
+                scan,
+            )),
             None,
             &q,
             statement_kind(&q.text),
             false,
         );
-        remedy.fix(&s, &q, s.server.engine.spec(), None, q.plan.as_ref())
+        remedy.fix(
+            &s,
+            &q,
+            {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            },
+            None,
+            q.plan.as_ref(),
+        )
     };
     out.push(("scan/narrowed-by-a-condition", fix(narrowed(Some("((a.owner_id)::text = $1)")))));
     out.push(("scan/narrowed-unseen", fix(narrowed(None))));
@@ -1582,11 +1970,33 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     // What a cheap write's runs cost, with no rows counted: its log alone.
     let s = heavy_insert("INSERT INTO products (sku, name) VALUES ($1, $2)", None);
     let q = s.queries().iter().find(|q| q.id == INSERT_ID).expect("query");
-    out.push(("write-cost/log-only", format!("summary: {}", write_cost(&s, q, s.server.engine.spec()))));
+    out.push((
+        "write-cost/log-only",
+        format!(
+            "summary: {}",
+            write_cost(&s, q, {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            })
+        ),
+    ));
     let mut s = heavy_insert("INSERT INTO products (sku, name) VALUES ($1, $2)", None);
     query_mut(&mut s, INSERT_ID).costs = None;
     let q = s.queries().iter().find(|q| q.id == INSERT_ID).expect("query");
-    out.push(("write-cost/nothing-counted", format!("summary: {}", write_cost(&s, q, s.server.engine.spec()))));
+    out.push((
+        "write-cost/nothing-counted",
+        format!(
+            "summary: {}",
+            write_cost(&s, q, {
+                let engine_id = s.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            })
+        ),
+    ));
     // The pool's statements.
     for (name, engine, text) in [
         ("session/transaction", Engine::Postgres, "BEGIN"),
@@ -1595,7 +2005,21 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
         ("session/engine", Engine::Mssql, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"),
         ("session/reset", Engine::Postgres, "DISCARD ALL"),
     ] {
-        out.push((name, format!("fix: {}", session_fix(engine.spec(), text))));
+        out.push((
+            name,
+            format!(
+                "fix: {}",
+                session_fix(
+                    {
+                        let engine_id = engine;
+                        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                        let owner = roster.require(&engine_id).unwrap();
+                        owner.spec()
+                    },
+                    text
+                )
+            ),
+        ));
     }
     // What to measure first, on an engine that keeps the last actual plan and on one that doesn't.
     for (name, engine) in [("measure/sql-server", Engine::Mssql), ("measure/postgres", Engine::Postgres)] {
@@ -1607,7 +2031,12 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
             fix(Remedy::Measure { schema: "shop".into(), table: "customers".into() }.fix(
                 &s,
                 &q,
-                s.server.engine.spec(),
+                {
+                    let engine_id = s.server.engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                },
                 None,
                 q.plan.as_ref(),
             )),
@@ -1644,7 +2073,10 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
     query_mut(&mut s, "6097083398544187049").text = "COMMIT".into();
     let q = s.queries().iter().find(|q| q.id == "6097083398544187049").expect("query");
     out.push(("verify/session-statement", verify_line(&s, q, Expect::Session)));
-    let info = <dyn culprit_core::Check>::info(&HeavyQueryCheck);
+    let info = {
+        let roster = culprit_core::builtin_roster();
+        culprit_core::Check::info_in(&HeavyQueryCheck, culprit_core::CheckEngines::Admitted(&roster))
+    };
     out.push(("info", format!("title: {}\ndescription: {}", info.title, info.description)));
     out
 }

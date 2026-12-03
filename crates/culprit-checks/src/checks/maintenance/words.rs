@@ -44,7 +44,10 @@ fn every_maintenance_check_describes_itself() {
     let said: Vec<String> = CHECKS
         .iter()
         .map(|c| {
-            let info = c.info();
+            let info = {
+                let roster = culprit_core::builtin_roster();
+                c.info_in(culprit_core::CheckEngines::Admitted(&roster))
+            };
             format!("{}: {}: {}", info.id, info.title, info.description)
         })
         .collect();

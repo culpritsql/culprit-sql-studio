@@ -32,7 +32,12 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
             q
         })
         .collect();
-    let shared = culprit_core::redact::redact_snapshot(&s);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert_eq!(
         shared.indexes[0].filter, shared.indexes[1].filter,
         "textual placeholders alone cannot prove equivalence"
@@ -44,7 +49,22 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
             assert_eq!(fits_index_filter(original, &[query]), fits_index_filter(hidden, &[hidden_query]));
         }
     }
-    assert_eq!(redundant_indexes(&s).len(), redundant_indexes(&shared).len());
+    assert_eq!(
+        {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .len(),
+        {
+            let snapshot: &culprit_core::Snapshot = &shared;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .len()
+    );
     let output = serde_json::to_string(&shared).unwrap();
     assert!(!output.contains("private-alpha") && !output.contains("private-beta"));
 }

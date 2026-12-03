@@ -13,6 +13,8 @@ fn snapshot(total: u64, used: u64) -> Snapshot {
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
     snapshot.server.database = "sample".into();
+    let identity = culprit_core::DatabaseIdentity::server(Engine::Mssql, "sample", "fixture.invalid", 1433, None);
+    snapshot.bind_identity(identity.clone());
     snapshot.sources.clear();
     snapshot.observations.clear();
     snapshot.push_space(SpaceUsage {
@@ -33,8 +35,7 @@ fn snapshot(total: u64, used: u64) -> Snapshot {
     culprit_core::facts::mssql::set_storage_read(
         &mut snapshot,
         Some(Box::new(StorageRead {
-            target: culprit_core::DatabaseIdentity::server(Engine::Mssql, "sample", "fixture.invalid", 1433, None)
-                .into(),
+            target: identity.into(),
             context: ObservationReadContext::Collector {
                 observed_from: "2020-01-01T12:00:00Z".into(),
                 observed_until: "2020-01-01T12:00:01Z".into(),
@@ -98,7 +99,11 @@ fn missing_foreign_or_conflicting_originals_are_explicit_gaps_and_cannot_reuse_c
             _ => snapshot.spaces_mut().next().unwrap().used_bytes = 1.0,
         }
         assert!(full_spaces(&snapshot).is_empty(), "{change}");
-        let report = crate::analyze(snapshot);
+        let report = {
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert!(!report.findings.iter().any(|finding| finding.check == "storage-capacity"), "{change}");
         assert!(
             report.snapshot.sources.iter().any(|source| {
@@ -108,4 +113,18 @@ fn missing_foreign_or_conflicting_originals_are_explicit_gaps_and_cannot_reuse_c
             "{change}"
         );
     }
+}
+
+#[test]
+fn the_previous_storage_fixture_is_refused_when_the_snapshot_keeps_its_old_database_identity() {
+    let mut snapshot = snapshot(1000, 999);
+    let original: Snapshot =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+            .unwrap();
+    snapshot.identity = original.identity;
+    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    assert_eq!(
+        culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
+        Some(culprit_core::EngineRefusal::InvalidSource),
+    );
 }

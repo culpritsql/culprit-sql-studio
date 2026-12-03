@@ -334,7 +334,12 @@ mod tests {
 
     fn azure(cpu: impl Fn(usize) -> f64) -> Snapshot {
         let mut s = crate::waits::snapshot_with(Engine::Mssql);
-        s.server.set_platform(Some(culprit_core::Platform::AzureSqlDatabase));
+        {
+            let server = &mut s.server;
+            let roster = culprit_core::Roster::new([server.engine]).unwrap();
+            let owner = roster.require(&server.engine).unwrap();
+            server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
+        };
         s.taken_at = "2026-10-11T11:00:00Z".into();
         s.options = Some(SnapshotOptions::default().with_window_minutes(60));
         s.pressure = Some(Pressure { uptime_hours: Some(256.0), ..Pressure::default() });
@@ -363,7 +368,12 @@ mod tests {
             Signal::new("compiles-per-batch", "Plans compiled", 90.0, SignalUnit::Percent, SignalScope::SinceStartup)
                 .graded("under 10%", 10.0, 25.0, true),
         ];
-        let r = crate::analyze(s);
+        let r = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let p = r.snapshot.pressure.as_ref().unwrap();
         let cpu = p.signal("cpu-use").unwrap();
         assert!((cpu.value - 2.47).abs() < 1e-9);
@@ -383,7 +393,12 @@ mod tests {
             5..=12 => 0.01,
             _ => 0.0,
         });
-        let r = crate::analyze(s);
+        let r = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let cpu = r.snapshot.pressure.as_ref().unwrap().signal("cpu-use").unwrap();
         assert!((cpu.value - 0.02275).abs() < 1e-9);
         assert_eq!(cpu.status, SignalStatus::Good);
@@ -395,12 +410,27 @@ mod tests {
     #[test]
     fn the_selected_window_changes_resource_values_and_only_real_sustained_pressure_warns() {
         let s = azure(|i| if i < 180 { 100.0 } else { 3.0 });
-        let whole = crate::analyze(s.clone());
+        let whole = {
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert_eq!(whole.snapshot.pressure.as_ref().unwrap().signal("cpu-use").unwrap().status, SignalStatus::Bad);
         assert!(whole.findings.iter().any(|f| f.id == "tier-limit:cpu" && f.severity == Severity::High));
         let mut unlabeled = s.clone();
-        unlabeled.server.set_platform(None);
-        let unlabeled = crate::analyze(unlabeled);
+        {
+            let server = &mut unlabeled.server;
+            let roster = culprit_core::Roster::new([server.engine]).unwrap();
+            let owner = roster.require(&server.engine).unwrap();
+            server.set_platform_in(None, owner).unwrap()
+        };
+        let unlabeled = {
+            let snapshot = unlabeled;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert_eq!(
             unlabeled.snapshot.pressure.as_ref().unwrap().signal("cpu-use").unwrap().status,
             SignalStatus::Bad,
@@ -408,7 +438,12 @@ mod tests {
         );
         let mut recent = s;
         recent.options = Some(SnapshotOptions::default().with_window_minutes(15));
-        let recent = crate::analyze(recent);
+        let recent = {
+            let snapshot = recent;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let cpu = recent.snapshot.pressure.as_ref().unwrap().signal("cpu-use").unwrap();
         assert_eq!((cpu.value, cpu.status), (3.0, SignalStatus::Info));
         assert_eq!(recent.snapshot.resources.len(), 60);

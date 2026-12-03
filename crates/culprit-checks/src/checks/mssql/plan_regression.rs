@@ -399,7 +399,12 @@ mod tests {
     // Another finding tells the plan change from its facts: of this query, or naming it among several.
     #[test]
     fn another_finding_tells_the_plan_change_from_its_facts() {
-        let report = crate::analyze(replaced());
+        let report = {
+            let snapshot = replaced();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let f = report.findings.iter().find(|f| f.id == "plan-regression:8").expect("plan 47 replaced plan 8");
         let this = plan_regression_timeline(&report.snapshot, "8", false).unwrap();
         assert!(this.starts_with("Query Store saw this query run with plan 8 at 9 ms"), "{this}");

@@ -49,7 +49,17 @@ impl ScanGroup<'_> {
 /// The filtered-scan findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&FilteredScanCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &FilteredScanCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// Full scans of large tables that keep only rows matching a filter no index leads with, grouped by table and keys.

@@ -27,7 +27,17 @@ check!(
 /// The held-cleanup findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn held_cleanup(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&HeldCleanupCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &HeldCleanupCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// Transaction distance that raises a replication slot's cleanup finding to High.

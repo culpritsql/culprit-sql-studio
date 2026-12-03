@@ -158,7 +158,11 @@ fn a_later_balanced_execution_or_quiet_matching_query_does_not_erase_recorded_im
     assert!(!finding.inactive);
     assert_eq!(finding.last_seen, None);
     snapshot.workload = None;
-    let report = crate::analyze(snapshot);
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(
         report
             .findings
@@ -199,18 +203,28 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     source.state = culprit_core::SourceState::Collected;
     source.reason = None;
     assert!(matches!(
-        <dyn culprit_core::Check>::evidence(&MemoryGrantCheck, &snapshot),
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::evidence_in(&MemoryGrantCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
         culprit_core::CheckEvidence::Insufficient(_)
     ));
     snapshot.pressure.as_mut().unwrap().grants.clear();
     assert!(matches!(
-        <dyn culprit_core::Check>::evidence(&MemoryGrantCheck, &snapshot),
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::evidence_in(&MemoryGrantCheck, snapshot, culprit_core::EngineAccess::admitted(owner))
+        },
         culprit_core::CheckEvidence::Insufficient(_)
     ));
     let source = snapshot.sources.iter_mut().find(|source| source.source == source_id::GRANTS).unwrap();
     source.state = culprit_core::SourceState::Unavailable;
     source.reason = Some("Original cache source was denied".into());
     assert!(
-        matches!(<dyn culprit_core::Check>::evidence(&MemoryGrantCheck, &snapshot), culprit_core::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
+        matches!({ let snapshot: &culprit_core::Snapshot = &snapshot; let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); culprit_core::Check::evidence_in(&MemoryGrantCheck, snapshot, culprit_core::EngineAccess::admitted(owner)) }, culprit_core::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
     );
 }

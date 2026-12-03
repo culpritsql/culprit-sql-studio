@@ -40,7 +40,16 @@ fn identical_zero_counts_and_a_week_require_explicit_all_read_member_coverage() 
         let qualified = scope == Some(IndexUsageScope::AllReadMembers);
         assert_eq!(is_unused(&snapshot, &snapshot.indexes[0]), qualified);
         assert_eq!(unused_index(&snapshot).len(), usize::from(qualified));
-        let evidence = crate::evidence::assess(&[crate::evidence::Requirement::IndexHistory], &snapshot);
+        let evidence = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::evidence::assess_in(
+                &[crate::evidence::Requirement::IndexHistory],
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+            )
+        };
         assert_eq!(matches!(evidence, CheckEvidence::Available), qualified);
         if !qualified {
             assert!(matches!(evidence, CheckEvidence::Insufficient(_)));
@@ -66,14 +75,28 @@ fn local_or_unknown_usage_is_unassessed_and_cannot_authorize_advisor_disable_sql
     ] {
         let mut snapshot = snapshot();
         snapshot.set_index_usage_scope(scope);
-        let report = crate::analyze(snapshot);
+        let report = {
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let qualified = scope == Some(IndexUsageScope::AllReadMembers);
         let assessment = report.assessments.iter().find(|assessment| assessment.check == "unused-index").unwrap();
         assert_eq!(
             assessment.status,
             if qualified { CheckStatus::Findings } else { CheckStatus::InsufficientEvidence }
         );
-        let advice = crate::index_advice(&report);
+        let advice = {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let unused = advice.cleanups.iter().filter(|cleanup| cleanup.kind == CleanupKind::Unused).collect::<Vec<_>>();
         assert_eq!(unused.len(), usize::from(qualified));
         if qualified {
@@ -99,7 +122,22 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
         wider.reads = Some(100_000.0);
         snapshot.indexes.push(wider);
         snapshot.set_index_usage_scope(Some(IndexUsageScope::AllReadMembers));
-        let qualified = crate::index_advice(&crate::analyze(snapshot.clone()));
+        let qualified = {
+            let report: &culprit_core::Report = &{
+                let snapshot = snapshot.clone();
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            };
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         assert!(qualified.cleanups.iter().any(|cleanup| {
             cleanup.index == "ix_scope_probe"
                 && cleanup.sql.is_some()
@@ -108,8 +146,27 @@ fn local_zero_or_rare_usage_cannot_fall_through_to_overlapping_index_disable_adv
         for scope in [None, Some(IndexUsageScope::ConnectedMember), Some(IndexUsageScope::ObservedMembers)] {
             snapshot.set_index_usage_scope(scope);
             assert!(crate::index_health::overlapping_pairs(&snapshot).is_empty());
-            let report = crate::analyze(snapshot.clone());
-            assert!(crate::index_advice(&report).cleanups.is_empty());
+            let report = {
+                let snapshot = snapshot.clone();
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            };
+            assert!(
+                {
+                    let report: &culprit_core::Report = &report;
+                    let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                    crate::index_advice_in(
+                        report,
+                        culprit_core::EngineAccess::admitted(owner),
+                        culprit_core::CheckEngines::Admitted(&roster).plans(),
+                    )
+                    .unwrap()
+                }
+                .cleanups
+                .is_empty()
+            );
             assert_eq!(report.snapshot.indexes[0].reads, Some(reads));
             let assessment =
                 report.assessments.iter().find(|assessment| assessment.check == "overlapping-index").unwrap();
@@ -125,7 +182,21 @@ fn incomplete_usage_does_not_remove_catalog_proven_duplicate_cleanup() {
     let mut twin = snapshot.indexes[0].clone();
     twin.name = "ix_scope_twin".into();
     snapshot.indexes.push(twin);
-    let advice = crate::index_advice(&crate::analyze(snapshot));
+    let advice = {
+        let report: &culprit_core::Report = &{
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        crate::index_advice_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     assert_eq!(advice.cleanups.len(), 1);
     assert_eq!(advice.cleanups[0].kind, CleanupKind::Duplicate);
     assert!(advice.cleanups[0].sql.is_some());
@@ -154,11 +225,29 @@ fn current_member_totals_with_old_epochs_do_not_authorize_global_cleanup_after_h
 
     assert!(watched_long_enough(&snapshot), "the current contributors' old epochs establish a week of counters");
     assert!(!is_unused(&snapshot, &snapshot.indexes[0]), "a departed member can hold unobserved reads");
-    let report = crate::analyze(snapshot);
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let assessment = report.assessments.iter().find(|assessment| assessment.check == "unused-index").unwrap();
     assert_eq!(assessment.status, CheckStatus::InsufficientEvidence);
     assert!(assessment.reason.is_some());
     assert!(!report.findings.iter().any(|finding| finding.check == "unused-index"));
-    assert!(crate::index_advice(&report).cleanups.is_empty());
+    assert!(
+        {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .cleanups
+        .is_empty()
+    );
     assert_eq!(report.snapshot.indexes[0].reads, Some(0.0));
 }

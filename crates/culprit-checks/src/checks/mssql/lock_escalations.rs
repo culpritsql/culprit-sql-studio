@@ -678,7 +678,17 @@ mod unindexed_fk_escalation_tests {
                 q.executions = 1.0;
             }
         }
-        let findings = <dyn culprit_core::Check>::run(&LockEscalationsCheck, &s);
+        let findings = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &LockEscalationsCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        };
         let finding = findings.iter().find(|f| f.id == "lock-escalations:shop.order_items").unwrap();
         assert!(finding.summary.contains("order_id"), "{}", finding.summary);
         assert!(finding.summary.contains("shop.orders"), "{}", finding.summary);

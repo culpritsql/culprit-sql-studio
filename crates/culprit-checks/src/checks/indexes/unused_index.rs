@@ -26,7 +26,17 @@ check!(
 /// The unused-index findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn unused_index(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&UnusedIndexCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &UnusedIndexCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// What the unused-index check concludes about one subject.

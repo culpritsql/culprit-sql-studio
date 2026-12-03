@@ -734,8 +734,10 @@ fn latest_compat(server: &ServerInfo) -> u32 {
 /// The findings this file makes of `snapshot`.
 #[cfg(test)]
 pub(crate) fn check(snapshot: &Snapshot) -> Vec<Finding> {
-    decide(snapshot, crate::signals::test_access(snapshot), culprit_core::CheckEngines::Saved.plans())
+    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    decide(snapshot, access, culprit_core::CheckEngines::Admitted(&roster).plans())
         .into_iter()
-        .map(|case| render(snapshot, case, crate::signals::test_access(snapshot)))
+        .map(|case| render(snapshot, case, access))
         .collect()
 }

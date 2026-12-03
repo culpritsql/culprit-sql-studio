@@ -257,7 +257,14 @@ mod tests {
     #[test]
     fn presentation_changes_neither_analysis_state_nor_fix_sql() {
         let s: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut f = crate::analyze(s.clone()).findings.remove(0);
+        let mut f = {
+            let snapshot = s.clone();
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .findings
+        .remove(0);
         let prefix = format!("[{}].[dbo].[orders]", s.server.database);
         f.summary = format!("{prefix} is measured.");
         f.caveats = vec!["A repeated complete message.".into(), "Another caveat.".into()];

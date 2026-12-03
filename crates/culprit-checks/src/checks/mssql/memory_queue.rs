@@ -30,7 +30,17 @@ check!(
 /// The memory-queue findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn memory_queue(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&MemoryQueueCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &MemoryQueueCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// Queries waiting for memory: on record over a measured period, from grant waits since the start, or queueing when

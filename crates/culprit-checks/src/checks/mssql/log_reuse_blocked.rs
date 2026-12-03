@@ -242,7 +242,17 @@ mod tests {
             ("AVAILABILITY_REPLICA", "Availability Group"),
         ] {
             let snap = log_snapshot(900.0, 1000.0, false, Some(reason));
-            let findings = <dyn culprit_core::Check>::run(&LogReuseBlockedCheck, &snap);
+            let findings = {
+                let snapshot: &culprit_core::Snapshot = &snap;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_core::Check::run_in(
+                    &LogReuseBlockedCheck,
+                    snapshot,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+            };
             assert_eq!(findings.len(), 1, "{reason}");
             assert_eq!(findings[0].severity, Severity::High, "{reason}");
             assert!(findings[0].title.contains(reason), "{reason}");

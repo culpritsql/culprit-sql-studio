@@ -14,7 +14,12 @@ fn scoped_pressure_labels_keep_sampled_native_labels_and_qualified_source_labels
             ),
         ] {
             let mut snapshot = crate::waits::snapshot_with(engine);
-            snapshot.server.set_platform(None);
+            {
+                let server = &mut snapshot.server;
+                let roster = culprit_core::Roster::new([server.engine]).unwrap();
+                let owner = roster.require(&server.engine).unwrap();
+                server.set_platform_in(None, owner).unwrap()
+            };
             let mut recorded = Signal::new(key, "Qualified source label", 9.0, SignalUnit::Count, SignalScope::Sampled);
             recorded.measurement_scope = Some(MeasurementScope::Server);
             snapshot.pressure = Some(Pressure {

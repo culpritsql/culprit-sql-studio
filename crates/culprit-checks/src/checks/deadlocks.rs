@@ -322,7 +322,17 @@ fn counted_finding(snapshot: &Snapshot, c: Counted<'_>) -> Finding {
 /// The findings the check makes of `snapshot`.
 #[cfg(test)]
 fn deadlocks(snapshot: &Snapshot) -> Vec<Finding> {
-    <dyn culprit_core::Check>::run(&DeadlocksCheck, snapshot)
+    {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &DeadlocksCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    }
 }
 
 /// The tables a deadlock finding is about, read back from the id the check gives it (`deadlocks:<pattern>:<table>+
@@ -367,7 +377,6 @@ fn serde_key(pattern: DeadlockPattern) -> &'static str {
 mod tests {
     use super::*;
     use culprit_core::Engine;
-    use culprit_core::deadlock::classify;
     use culprit_core::{
         DeadlockProcess, DeadlockReport, DeadlockResource, LockHolder, MeasurementScope, TileKey, TileStatus,
     };
@@ -399,7 +408,12 @@ mod tests {
                 resource("shop.customers", "PK_customers", "61", "64"),
             ],
         );
-        classify(Engine::Mssql, &mut d);
+        {
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::deadlock::classify_in(owner.spec(), &mut d)
+        };
         d
     }
 
@@ -472,7 +486,11 @@ mod tests {
                     });
                     assert!(deadlocks(&snapshot).is_empty());
                     let original = snapshot.deadlocks.as_ref().unwrap().deadlocks.clone();
-                    let report = crate::analyze(snapshot);
+                    let report = {
+                        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                        let owner = roster.require(&snapshot.server.engine).unwrap();
+                        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                    };
                     let retained = report.snapshot.deadlocks.as_ref().unwrap();
                     assert_eq!(retained.deadlocks, original, "scope refusal preserves the original incident");
                     assert_eq!(retained.scope, scope);
@@ -480,12 +498,37 @@ mod tests {
                     let assessment =
                         report.assessments.iter().find(|assessment| assessment.check == "deadlocks").unwrap();
                     assert_eq!(assessment.status, culprit_core::CheckStatus::InsufficientEvidence);
-                    let dashboard = crate::dashboard(&report);
+                    let dashboard = {
+                        let report: &culprit_core::Report = &report;
+                        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                        crate::dashboard_in(
+                            report,
+                            culprit_core::EngineAccess::admitted(owner),
+                            culprit_core::CheckEngines::Admitted(&roster).plans(),
+                        )
+                        .unwrap()
+                    };
                     let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
                     assert_eq!(tile.status, TileStatus::Unavailable);
                     assert!(tile.metrics.is_empty());
                     assert!(tile.items.is_empty());
-                    let digest = crate::digest(&report, None, 5, 5).deadlocks.unwrap();
+                    let digest = {
+                        let report: &culprit_core::Report = &report;
+                        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                        crate::digest_in(
+                            report,
+                            None,
+                            5,
+                            5,
+                            culprit_core::EngineAccess::admitted(owner),
+                            culprit_core::CheckEngines::Admitted(&roster).plans(),
+                        )
+                        .unwrap()
+                    }
+                    .deadlocks
+                    .unwrap();
                     assert_eq!((digest.count, digest.counted, digest.new_since), (None, None, None));
                     assert!(digest.latest_at.is_none());
                     assert!(digest.patterns.is_empty());
@@ -512,9 +555,42 @@ mod tests {
                 ..Default::default()
             });
             assert_eq!(deadlocks(&snapshot).len(), 1);
-            let report = crate::analyze(snapshot);
-            assert_eq!(crate::digest(&report, None, 5, 5).deadlocks.unwrap().count, Some(1));
-            let dashboard = crate::dashboard(&report);
+            let report = {
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            };
+            assert_eq!(
+                {
+                    let report: &culprit_core::Report = &report;
+                    let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                    crate::digest_in(
+                        report,
+                        None,
+                        5,
+                        5,
+                        culprit_core::EngineAccess::admitted(owner),
+                        culprit_core::CheckEngines::Admitted(&roster).plans(),
+                    )
+                    .unwrap()
+                }
+                .deadlocks
+                .unwrap()
+                .count,
+                Some(1)
+            );
+            let dashboard = {
+                let report: &culprit_core::Report = &report;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::dashboard_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            };
             let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
             assert_ne!(tile.status, TileStatus::Unavailable);
             assert_eq!(tile.metrics[0].value, Some(1.0));
@@ -528,12 +604,41 @@ mod tests {
                 let mut snapshot: Snapshot =
                     serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
                 snapshot.deadlocks = Some(DeadlockReport { scope, counted, ..Default::default() });
-                let report = crate::analyze(snapshot);
-                let dashboard = crate::dashboard(&report);
+                let report = {
+                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                };
+                let dashboard = {
+                    let report: &culprit_core::Report = &report;
+                    let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                    crate::dashboard_in(
+                        report,
+                        culprit_core::EngineAccess::admitted(owner),
+                        culprit_core::CheckEngines::Admitted(&roster).plans(),
+                    )
+                    .unwrap()
+                };
                 let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
                 assert_eq!(tile.status, TileStatus::Unavailable);
                 assert!(tile.metrics.is_empty());
-                let digest = crate::digest(&report, None, 5, 5).deadlocks.unwrap();
+                let digest = {
+                    let report: &culprit_core::Report = &report;
+                    let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                    crate::digest_in(
+                        report,
+                        None,
+                        5,
+                        5,
+                        culprit_core::EngineAccess::admitted(owner),
+                        culprit_core::CheckEngines::Admitted(&roster).plans(),
+                    )
+                    .unwrap()
+                }
+                .deadlocks
+                .unwrap();
                 assert_eq!((digest.count, digest.counted), (None, None));
             }
         }
@@ -541,13 +646,46 @@ mod tests {
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         snapshot.deadlocks =
             Some(DeadlockReport { scope: Some(MeasurementScope::Database), since_hours: 24.0, ..Default::default() });
-        let report = crate::analyze(snapshot);
+        let report = {
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         assert!(report.findings.iter().all(|finding| finding.check != "deadlocks"));
-        let dashboard = crate::dashboard(&report);
+        let dashboard = {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::dashboard_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let tile = dashboard.tile(TileKey::Deadlocks).unwrap();
         assert_eq!(tile.status, TileStatus::Good);
         assert_eq!(tile.metrics[0].value, Some(0.0));
-        assert_eq!(crate::digest(&report, None, 5, 5).deadlocks.unwrap().count, Some(0));
+        assert_eq!(
+            {
+                let report: &culprit_core::Report = &report;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_in(
+                    report,
+                    None,
+                    5,
+                    5,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .deadlocks
+            .unwrap()
+            .count,
+            Some(0)
+        );
     }
 
     // C1: InnoDB keeps its latest deadlock however old; one whose time is unknown claims no window and is Low.

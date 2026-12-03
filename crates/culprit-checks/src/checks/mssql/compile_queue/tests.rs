@@ -63,7 +63,19 @@ fn observed_queue() -> Snapshot {
 }
 
 fn application_query(snapshot: &mut Snapshot) -> &mut QueryStat {
-    snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| !is_monitoring_query(query)).unwrap()
+    snapshot
+        .workload
+        .as_mut()
+        .unwrap()
+        .queries
+        .iter_mut()
+        .find(|query| !{
+            let query: &culprit_core::QueryStat = query;
+            let roster = query.plan.as_ref().map(|plan| culprit_core::Roster::new([plan.engine]).unwrap());
+            let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
+            crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
+        })
+        .unwrap()
 }
 
 fn captured(snapshot: &mut Snapshot) -> &mut CompilationSnapshot {
@@ -75,7 +87,17 @@ fn compilation(snapshot: &mut Snapshot) -> &mut MssqlQueryCompilation {
 }
 
 fn queue_without_candidates(snapshot: &Snapshot) {
-    let findings = <dyn culprit_core::Check>::run(&CompileQueueCheck, snapshot);
+    let findings = {
+        let snapshot: &culprit_core::Snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &CompileQueueCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    };
     assert_eq!(findings.len(), 1, "missing candidate evidence cannot hide the independently observed queue");
     assert!(findings[0].queries.is_empty());
     assert_eq!(findings[0].title, "2 requests are waiting to compile");
@@ -85,7 +107,17 @@ fn queue_without_candidates(snapshot: &Snapshot) {
 #[test]
 fn a_database_compiler_queue_links_recent_memory_heavy_compiles_as_candidates_without_asserting_ownership() {
     let snapshot = observed_queue();
-    let findings = <dyn culprit_core::Check>::run(&CompileQueueCheck, &snapshot);
+    let findings = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_core::Check::run_in(
+            &CompileQueueCheck,
+            snapshot,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+    };
     assert_eq!(findings.len(), 1);
     let finding = &findings[0];
     assert_eq!(finding.title, "2 requests are waiting to compile");
@@ -113,17 +145,54 @@ fn shared_unknown_execution_or_empty_queues_do_not_establish_database_compiler_p
     for scope in [None, Some(MeasurementScope::Server), Some(MeasurementScope::Pool)] {
         let mut snapshot = observed_queue();
         snapshot.pressure.as_mut().unwrap().signals[0].measurement_scope = scope;
-        assert!(<dyn culprit_core::Check>::run(&CompileQueueCheck, &snapshot).is_empty());
+        assert!(
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_core::Check::run_in(
+                    &CompileQueueCheck,
+                    snapshot,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+            }
+            .is_empty()
+        );
     }
     let mut snapshot = observed_queue();
     snapshot.pressure.as_mut().unwrap().signals[0].key = signal_id::MEMORY_GRANTS_PENDING.into();
     assert!(
-        <dyn culprit_core::Check>::run(&CompileQueueCheck, &snapshot).is_empty(),
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &CompileQueueCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        }
+        .is_empty(),
         "execution grants are a different allocator"
     );
     let mut snapshot = observed_queue();
     snapshot.pressure.as_mut().unwrap().signals[0].value = 0.0;
-    assert!(<dyn culprit_core::Check>::run(&CompileQueueCheck, &snapshot).is_empty());
+    assert!(
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &CompileQueueCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        }
+        .is_empty()
+    );
 }
 
 #[test]
@@ -138,7 +207,18 @@ fn old_future_unmeasured_or_peak_only_memory_never_identifies_a_recent_candidate
         let native = compilation(&mut snapshot);
         native.last_compile_at = last_at.into();
         native.memory.as_mut().unwrap().last_kb = last_kb;
-        let finding = <dyn culprit_core::Check>::run(&CompileQueueCheck, &snapshot).remove(0);
+        let finding = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &CompileQueueCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        }
+        .remove(0);
         assert!(finding.queries.is_empty());
         assert!(!finding.fix.unwrap().summary.is_empty(), "missing attribution still needs a next step");
     }
@@ -154,7 +234,18 @@ fn original_native_clock_and_memory_survive_client_clock_skew_and_projected_hist
         read.observed_until = client_time.into();
         // Projected costs can be absent; they do not supply the native lifetime, namespace or memory.
         application_query(&mut snapshot).costs = None;
-        let finding = <dyn culprit_core::Check>::run(&CompileQueueCheck, &snapshot).remove(0);
+        let finding = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &CompileQueueCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        }
+        .remove(0);
         assert_eq!(finding.queries.len(), 1, "{client_time}");
         assert!(finding.queries[0].note.as_ref().unwrap().contains("32.0 MB"));
         let query = application_query(&mut snapshot);
@@ -167,7 +258,18 @@ fn original_native_clock_and_memory_survive_client_clock_skew_and_projected_hist
             }),
             ..Default::default()
         });
-        let finding = <dyn culprit_core::Check>::run(&CompileQueueCheck, &snapshot).remove(0);
+        let finding = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &CompileQueueCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        }
+        .remove(0);
         assert!(finding.queries[0].note.as_ref().unwrap().contains("32.0 MB"));
         assert!(!finding.queries[0].note.as_ref().unwrap().contains("1.1 GB"));
     }
@@ -218,7 +320,18 @@ fn exact_recent_interval_rejects_future_compilations_and_native_clock_regression
     ] {
         let mut snapshot = observed_queue();
         compilation(&mut snapshot).last_compile_at = last_at.into();
-        let finding = <dyn culprit_core::Check>::run(&CompileQueueCheck, &snapshot).remove(0);
+        let finding = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &CompileQueueCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        }
+        .remove(0);
         assert_eq!(finding.queries.len(), expected, "{last_at}");
     }
     for changed in ["regressing-clock", "malformed-clock", "reported-skew", "compile-lifetime"] {
@@ -284,7 +397,22 @@ fn partial_native_reads_keep_exact_present_candidates_and_source_loss_does_not_z
         .find(|source| source.source == culprit_core::source_id::QUERY_COMPILATION)
         .unwrap()
         .state = SourceState::Partial;
-    assert_eq!(<dyn culprit_core::Check>::run(&CompileQueueCheck, &snapshot)[0].queries.len(), 1);
+    assert_eq!(
+        {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            culprit_core::Check::run_in(
+                &CompileQueueCheck,
+                snapshot,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+        }[0]
+        .queries
+        .len(),
+        1
+    );
     captured(&mut snapshot).observations.clear();
     queue_without_candidates(&snapshot);
     for state in [SourceState::Unavailable, SourceState::NotApplicable, SourceState::Empty] {

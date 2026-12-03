@@ -42,7 +42,11 @@ fn native_allocation_failure_codes_identify_an_affected_operation_without_naming
         assert!(finding.summary.contains("required to complete this operation"));
         assert!(finding.summary.contains("does not identify the memory consumer"));
         assert!(finding.fix.expect("bounded next investigation").sql.is_none());
-        let report = crate::analyze(snapshot);
+        let report = {
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let finding =
             report.findings.iter().find(|finding| finding.check == "logged-errors").expect("pipeline diagnosis");
         assert_eq!(finding.actionability, Actionability::NeedsAttention);
