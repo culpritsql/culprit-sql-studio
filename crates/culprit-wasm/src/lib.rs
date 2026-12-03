@@ -1,7 +1,7 @@
 //! Pure operations over the existing models. JSON is the transport, never a second parser or DTO.
 use culprit_core::{Engine, Error, NativeLogLimits, Plan, Result};
 use culprit_plans::{
-    CompareContext,
+    CompareContext, PortablePlan,
     admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanReadStep, PlanRoster},
 };
 use serde::{Serialize, de::DeserializeOwned};
@@ -45,11 +45,13 @@ fn diff_with_roster(
     roster: &culprit_core::Roster,
 ) -> Result<culprit_plans::PlanDiff> {
     let plans = PlanRoster::new(roster, BUILTIN_PLAN_FORMATS);
-    let a = decode_browser_plan(a_json, &plans)?;
-    let b = decode_browser_plan(b_json, &plans)?;
+    let a = PortablePlan::from_wire(a_json).map_err(PlanReadError::into_error)?;
+    let b = PortablePlan::from_wire(b_json).map_err(PlanReadError::into_error)?;
     // This legacy transport field carries no source association. Validate its shape without borrowing
     // its statistics for either plan.
     let _: CompareContext = decode(context_json)?;
+    let a = decode_browser_plan(a, &plans)?;
+    let b = decode_browser_plan(b, &plans)?;
     let view_a = plans.open(&a)?;
     let view_b = plans.open(&b)?;
     culprit_plans::compare_plans_in(view_a, name_a, view_b, name_b, culprit_plans::CompareCatalogs::default(), roster)
@@ -109,15 +111,16 @@ fn export_with_roster(
     roster: &culprit_core::Roster,
 ) -> Result<culprit_core::export::ExportFile> {
     let plans = PlanRoster::new(roster, BUILTIN_PLAN_FORMATS);
-    let plan = decode_browser_plan(plan_json, &plans)?;
+    let plan = PortablePlan::from_wire(plan_json).map_err(PlanReadError::into_error)?;
     let format = decode(format_json)?;
     let options = decode(options_json)?;
+    let plan = decode_browser_plan(plan, &plans)?;
     let view = plans.open(&plan)?;
     culprit_plans::export::export_plan_in(view, title, format, &options, exported_at)
 }
 
-fn decode_browser_plan(input: &str, plans: &PlanRoster<'_>) -> Result<Plan> {
-    plans.decode_portable(input, |_, _| {}).map_err(PlanReadError::into_error)
+fn decode_browser_plan(input: PortablePlan<'_>, plans: &PlanRoster<'_>) -> Result<Plan> {
+    plans.decode_preflighted(input, |_, _| {}).map_err(PlanReadError::into_error)
 }
 
 fn decode<T: DeserializeOwned>(input: &str) -> Result<T> {

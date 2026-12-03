@@ -421,3 +421,72 @@ fn browser_compare_and_export_accept_live_plan_depth() {
         }
     }
 }
+
+#[test]
+fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
+    let full = culprit_core::builtin_roster();
+    let excluded = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+    let mut foreign = serde_json::to_value(plan()).unwrap();
+    foreign["facts"]["current_type_schema"] = serde_json::json!({"observed_at": "bad-clock"});
+    let foreign = foreign.to_string();
+    let good = serde_json::to_string(&plan()).unwrap();
+    let clock = "2026-11-22T12:30:00Z";
+    let reply = |error: culprit_core::Error| serde_json::to_value(error).unwrap();
+    for roster in [&full, &excluded] {
+        let syntax = reply(decode::<Value>("{").unwrap_err());
+        let bad_format = reply(decode::<culprit_core::export::ExportFormat>("17").unwrap_err());
+        let bad_options = reply(decode::<culprit_core::export::ExportOptions>("false").unwrap_err());
+        for got in [
+            diff_with_roster(&foreign, "A", "{", "B", "{}", roster).unwrap_err(),
+            diff_with_roster(&foreign, "A", &good, "B", "{", roster).unwrap_err(),
+        ] {
+            assert_eq!(reply(got), syntax);
+        }
+        for (field, invalid) in [
+            ("op", serde_json::json!(17)),
+            ("children", serde_json::json!({})),
+            ("children", serde_json::json!([null])),
+        ] {
+            let mut malformed = serde_json::to_value(plan()).unwrap();
+            malformed["root"][field] = invalid;
+            let malformed = malformed.to_string();
+            let shape = reply(PortablePlan::from_wire(&malformed).err().unwrap().into_error());
+            for (before, after) in [(&foreign, &malformed), (&malformed, &foreign)] {
+                let result = diff_with_roster(before, "A", after, "B", "{}", roster).unwrap_err();
+                assert_eq!(reply(result), shape);
+            }
+        }
+        let format = export_with_roster(&foreign, "Plan", "17", "{}", clock, roster).unwrap_err();
+        let options = export_with_roster(&foreign, "Plan", r#""html""#, "false", clock, roster).unwrap_err();
+        assert_eq!(reply(format), bad_format);
+        assert_eq!(reply(options), bad_options);
+        assert!(diff_with_roster(&foreign, "A", &good, "B", "{}", roster).is_err());
+    }
+    assert!(diff_with_roster(&good, "A", &good, "B", "{}", &full).is_ok());
+}
+
+#[test]
+fn browser_rejects_an_overdeep_portable_operand_before_either_owner() {
+    let full = culprit_core::builtin_roster();
+    let excluded = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+    let shallow = serde_json::to_value(plan()).unwrap();
+    let leaf = shallow["root"].to_string();
+    let excessive = (0..culprit_core::MAX_OWNER_DEPTH)
+        .fold(leaf.clone(), |child, _| leaf.replace(r#""children":[]"#, &format!(r#""children":[{child}]"#)));
+    let shallow = shallow.to_string();
+    let deep = shallow.replacen(&leaf, &excessive, 1);
+    assert_ne!(deep, shallow);
+    let shape = PortablePlan::from_wire(&deep).err().unwrap().into_error();
+    assert_eq!(shape.code, culprit_core::ErrorCode::InvalidInput);
+    assert!(shape.hint.is_none());
+    let expected = serde_json::to_value(shape).unwrap();
+    for roster in [&full, &excluded] {
+        for (a, b) in [(&shallow, &deep), (&deep, &shallow)] {
+            let error = diff_with_roster(a, "A", b, "B", "{}", roster).unwrap_err();
+            assert_eq!(serde_json::to_value(error).unwrap(), expected);
+        }
+        let error =
+            export_with_roster(&deep, "Plan", r#""markdown""#, "{}", "2026-11-22T12:30:00Z", roster).unwrap_err();
+        assert_eq!(serde_json::to_value(error).unwrap(), expected);
+    }
+}
