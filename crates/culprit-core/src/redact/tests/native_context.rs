@@ -305,3 +305,24 @@ fn explicit_activity_sharing_withdraws_idle_transport_without_rewriting_the_ordi
     redact_activity_context_for_sharing(&mut shared);
     assert_eq!(serde_json::to_value(&shared).unwrap(), before);
 }
+
+#[test]
+fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
+    let sqlite_only = crate::Roster::new([Engine::Sqlite]).unwrap();
+    let mut report: crate::Report =
+        serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.report.json")).unwrap();
+    assert!(crate::ResolvedReport::resolve(&report, &sqlite_only).is_ok());
+
+    let sql_server: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let read = grant_read(&private_context(&sql_server));
+    let identity = read.observations[0].context.identity.clone();
+    report.findings[0].facts.statement_grant = Some(crate::StatementGrantReference {
+        snapshot_key: read.key().unwrap(),
+        observation_key: identity.key().unwrap(),
+        capture: read.capture.clone(),
+        identity,
+    });
+
+    assert_eq!(crate::ResolvedReport::resolve(&report, &sqlite_only).err(), sqlite_only.resolve(&Engine::Mssql).err());
+    assert!(crate::ResolvedReport::resolve(&report, &crate::builtin_roster()).is_ok());
+}

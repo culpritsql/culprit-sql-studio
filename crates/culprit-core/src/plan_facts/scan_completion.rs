@@ -31,6 +31,7 @@ impl PlanScanThread {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct PlanScanCompletion {
     /// Native operator parallelism, independent of which worker counters happened to be present.
     pub parallel: Option<bool>,

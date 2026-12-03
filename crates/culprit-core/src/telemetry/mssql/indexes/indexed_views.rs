@@ -20,6 +20,7 @@ pub enum MssqlIndexParentKind {
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct MssqlIndexedViewCatalog {
     /// The existing Indexes acquisition owns tables and views together. This is not an independent source read.
     pub source: crate::SourceOutcome,

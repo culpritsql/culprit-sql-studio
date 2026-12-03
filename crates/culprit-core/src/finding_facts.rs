@@ -195,6 +195,7 @@ pub enum CatalogObjectRef {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = Self::ENGINE)]
 pub struct StatementGrantReference {
     pub snapshot_key: String,
     pub observation_key: String,

@@ -183,6 +183,7 @@ pub enum PlanTemporaryTableUse {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(validate = Self::admit_native_options)]
 pub struct PlanNodeFacts {
     /// A positive native temporary-table operation. None supplies no positive observation; Unknown preserves
     /// an explicit temporary-table marker whose purpose is not established by its native wrapper.
@@ -363,6 +364,15 @@ pub struct PlanNodeFacts {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub docdb: Option<crate::signals::DocdbMetrics>,
+}
+
+impl PlanNodeFacts {
+    fn admit_native_options(&self, visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>) -> crate::OwnerWalkResult {
+        if self.filesort.is_some() || self.estimated_filtered_percent.is_some() {
+            visitor.claim(&crate::engines::admission_ids::MYSQL)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -629,5 +639,49 @@ impl PlanSampleSource {
             Self::History => crate::t!("provider.mysql.plans.sample.history"),
             Self::SlowLog => crate::t!("provider.mysql.plans.sample.slow_log"),
         }
+    }
+}
+
+#[cfg(all(test, feature = "telemetry"))]
+mod admission_tests {
+    use crate::{Engine, Report, ResolvedReport, Roster, builtin_roster, engines::ValueAdmissionError};
+
+    fn sqlite_report() -> Report {
+        serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.report.json")).unwrap()
+    }
+
+    #[test]
+    fn coverage_only_suspect_pages_retain_the_sql_server_owner() {
+        let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+        let mut report = sqlite_report();
+        assert!(ResolvedReport::resolve(&report, &sqlite).is_ok());
+
+        report.operational.suspect_pages = Some(Box::new(
+            serde_json::from_value(serde_json::json!({
+                "source_state": "unavailable",
+                "title": "",
+                "summary": "",
+                "metrics": [],
+                "limitations": []
+            }))
+            .unwrap(),
+        ));
+        assert_eq!(ResolvedReport::resolve(&report, &sqlite).err(), sqlite.resolve(&Engine::Mssql).err());
+        assert!(ResolvedReport::resolve(&report, &builtin_roster()).is_ok());
+    }
+
+    #[test]
+    fn explicit_false_filesort_still_claims_mysql() {
+        let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+        let mut plan =
+            sqlite_report().snapshot.workload.unwrap().queries.into_iter().find_map(|query| query.plan).unwrap();
+        assert_eq!(sqlite.admit_value(&plan), Ok(()));
+
+        plan.root.facts_mut().filesort = Some(false);
+        assert_eq!(
+            sqlite.admit_value(&plan),
+            Err(ValueAdmissionError::Refused(sqlite.resolve(&Engine::Mysql).unwrap_err()))
+        );
+        assert_eq!(builtin_roster().admit_value(&plan), Ok(()));
     }
 }

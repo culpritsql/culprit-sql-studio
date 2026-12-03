@@ -97,3 +97,34 @@ fn foreign_scan_or_unavailable_original_source_never_reuses_a_positive_point() {
     scan.server.engine = culprit_core::Engine::Postgres;
     assert!(explain_snapshot(&scan).is_err());
 }
+
+#[test]
+fn coverage_only_suspect_pages_belong_to_sql_server() {
+    let mut sql_server: Snapshot =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
+            .unwrap();
+    let mut postgres: Snapshot =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
+            .unwrap();
+    for snapshot in [&mut sql_server, &mut postgres] {
+        snapshot.record_unavailable_evidence(
+            culprit_core::source_id::SUSPECT_PAGES,
+            culprit_core::message!("engine.collected_analysis.not_captured"),
+        );
+    }
+
+    let native = explain_snapshot(&sql_server).unwrap().unwrap();
+    assert_eq!(native.source_state, Some(SourceState::Unavailable));
+    assert_eq!(native.source_reason, Some(t!("engine.collected_analysis.not_captured")));
+    assert!(native.metrics.is_empty());
+
+    let roster = culprit_core::builtin_roster();
+    let postgres_owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let report = crate::Pipeline::builtin().run_admitted(postgres, &roster, postgres_owner).unwrap();
+    assert!(report.snapshot.sources.iter().any(|source| source.source == culprit_core::source_id::SUSPECT_PAGES));
+    assert!(
+        report.suspect_pages.is_none(),
+        "foreign suspect-page section: {}",
+        serde_json::to_string(&report.suspect_pages).unwrap()
+    );
+}

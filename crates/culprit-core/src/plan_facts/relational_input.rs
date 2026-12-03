@@ -32,12 +32,24 @@ pub enum RelationalInputProvenance {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub struct RelationalInput {
     pub kind: RelationalInputKind,
     pub provenance: RelationalInputProvenance,
 }
 
 impl RelationalInput {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self.kind {
+            RelationalInputKind::TableValuedParameter | RelationalInputKind::LocalTableVariable => {
+                Some(crate::engines::admission_ids::MSSQL)
+            }
+            RelationalInputKind::TemporaryTable
+            | RelationalInputKind::TableValuedFunction
+            | RelationalInputKind::Unknown => None,
+        }
+    }
+
     pub fn is_valid(self) -> bool {
         use RelationalInputKind::*;
         use RelationalInputProvenance::*;

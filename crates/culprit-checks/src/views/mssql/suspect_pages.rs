@@ -16,6 +16,10 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<SuspectPageHistory
         }
         return explain(read).map(Some);
     }
+    // Archive coverage lists missing sources across engines.
+    if snapshot.server.engine != culprit_core::Engine::Mssql {
+        return Ok(None);
+    }
     let Some(source) = snapshot.sources.iter().find(|source| source.source == culprit_core::source_id::SUSPECT_PAGES)
     else {
         return Ok(None);
