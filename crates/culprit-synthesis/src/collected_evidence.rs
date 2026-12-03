@@ -1,7 +1,7 @@
 //! A verified historical query capture can feed the existing pure checks without a database provider or credentials.
 use culprit_core::{
-    AnalysisOrigin, CollectorNote, Environment, MissingCapability, Result, Roster, SNAPSHOT_FORMAT, ServerInfo,
-    Snapshot, SourceOutcome, SourceState, Workload,
+    AnalysisOrigin, CheckEngines, CollectorNote, Environment, MissingCapability, Result, Roster, SNAPSHOT_FORMAT,
+    ServerInfo, Snapshot, SourceOutcome, SourceState, Workload,
     collected_analysis::*,
     locate_error,
     serialization::{JsonSizeError, json_size},
@@ -170,6 +170,16 @@ pub fn settings_snapshot(
     taken_at: &str,
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<Snapshot> {
+    settings_snapshot_with(original, settings, taken_at, pipeline, None)
+}
+
+pub(crate) fn settings_snapshot_with(
+    original: &dyn OriginalProjection,
+    settings: Vec<culprit_core::Setting>,
+    taken_at: &str,
+    pipeline: &culprit_checks::Pipeline,
+    roster: Option<&Roster>,
+) -> Result<Snapshot> {
     let database = original.source().target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
     let analysis_key = original.original().key()?;
     let catalogs = catalogs::CatalogContext::default();
@@ -179,7 +189,7 @@ pub fn settings_snapshot(
         origin: culprit_core::AnalysisOrigin::RetainedInput,
         catalogs: &catalogs,
     };
-    let mut snapshot = snapshot(original, database, None, false, &policy);
+    let mut snapshot = snapshot(original, database, None, false, &policy, roster);
     snapshot.taken_at = taken_at.into();
     snapshot.settings = settings;
     Ok(snapshot)
@@ -284,7 +294,7 @@ fn finish_population(
 ) -> Result<CollectedQueryAnalysisResult> {
     let PreparedPopulation { population, totals, query_inputs, workload, partial, mut limitations } = prepared;
     let runtime_totals = totals.as_ref().map(groups::CapturedTotals::report);
-    let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy);
+    let mut snapshot = snapshot(capture, database.clone(), workload, partial, policy, engine.roster());
     policy.catalogs.apply(&mut snapshot);
     if policy.catalogs.settings_complete() {
         limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
@@ -358,6 +368,7 @@ fn snapshot(
     workload: Option<Workload>,
     partial: bool,
     policy: &AnalysisPolicy<'_>,
+    roster: Option<&Roster>,
 ) -> Snapshot {
     let have_plans =
         workload.as_ref().is_some_and(|workload| workload.queries.iter().any(|query| query.plan.is_some()));
@@ -394,11 +405,20 @@ fn snapshot(
         source.state = SourceState::Partial;
         source.reason = Some(culprit_core::message!("engine.collected_analysis.partial_workload").into());
     }
+    // At full scope, retain the saved catalog's wording for extension requirements. The pipeline
+    // still determines applicability from the admitted check metadata.
+    let restricted = roster.filter(|roster| roster.engines().len() < culprit_core::Engine::ALL.len());
     let capabilities = policy
         .pipeline
         .checks()
         .iter()
-        .flat_map(|check| check.info().requires)
+        .flat_map(|check| {
+            let info = match restricted {
+                Some(roster) => check.info_in(CheckEngines::Admitted(roster)),
+                None => check.info(),
+            };
+            info.requires
+        })
         .collect::<std::collections::BTreeSet<_>>();
     let server = ServerInfo {
         engine: database.engine,

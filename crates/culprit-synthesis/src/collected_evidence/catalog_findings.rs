@@ -78,16 +78,10 @@ fn analyze_catalog_originals_impl(
         return Err(locate_error!(invalid()));
     }
 
-    let engine = match admitted {
-        Some((roster, owner)) => {
-            let engine = RetainedAccess::bind(roster, owner, database.engine)?;
-            for original in originals {
-                roster.require(&original.source().target.engine())?;
-            }
-            engine
-        }
-        None => RetainedAccess::Legacy(database.engine),
-    };
+    let (context, engine) = catalogs::CatalogContext::select_catalog_primary(primary, originals, || match admitted {
+        Some((roster, owner)) => RetainedAccess::bind(roster, owner, database.engine),
+        None => Ok(RetainedAccess::Legacy(database.engine)),
+    })?;
 
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
@@ -102,7 +96,7 @@ fn analyze_catalog_originals_impl(
         origin: culprit_core::AnalysisOrigin::RetainedInput,
         catalogs: &empty_catalogs,
     };
-    let mut snapshot = super::snapshot(primary, database, None, !primary.is_read_complete(), &policy);
+    let mut snapshot = super::snapshot(primary, database, None, !primary.is_read_complete(), &policy, engine.roster());
     snapshot.taken_at = header.observed_until.clone();
     if engine.id() != Engine::Sqlite {
         // Server engines record per-relation catalog sources (`tables`, `indexes`, `columns`, `foreign_keys`)
@@ -110,7 +104,6 @@ fn analyze_catalog_originals_impl(
         snapshot.sources.retain(|entry| entry.source != source_id::CATALOG);
     }
 
-    let context = catalogs::CatalogContext::from_catalog_primary_with(primary, originals, engine)?;
     context.apply(&mut snapshot);
     let admitted_inputs = context.inputs().to_vec();
     let projected_datasets = context.projected_datasets().to_vec();

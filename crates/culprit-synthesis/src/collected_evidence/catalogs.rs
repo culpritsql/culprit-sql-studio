@@ -66,11 +66,10 @@ impl CatalogContext {
         originals: &[&dyn OriginalProjection],
         roster: &Roster,
     ) -> Result<Self> {
-        let engine = RetainedAccess::resolve(Some(roster), primary.source().target.engine())?;
-        for original in originals {
-            roster.require(&original.source().target.engine())?;
-        }
-        Self::from_catalog_primary_with(primary, originals, engine)
+        Self::select_catalog_primary(primary, originals, || {
+            RetainedAccess::resolve(Some(roster), primary.source().target.engine())
+        })
+        .map(|(context, _)| context)
     }
 
     pub(super) fn from_catalog_primary_with(
@@ -78,8 +77,23 @@ impl CatalogContext {
         originals: &[&dyn OriginalProjection],
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
-        let selection = selection::heads_including_primary(primary, originals, engine)?;
-        Self::project_selection(&primary.source().target, selection, engine)
+        Self::select_catalog_primary(primary, originals, || Ok(engine)).map(|(context, _)| context)
+    }
+
+    pub(super) fn select_catalog_primary<'r>(
+        primary: &dyn OriginalProjection,
+        originals: &[&dyn OriginalProjection],
+        admit: impl FnOnce() -> Result<RetainedAccess<'r>>,
+    ) -> Result<(Self, RetainedAccess<'r>)> {
+        let (selection, engine) = selection::heads_including_primary(primary, originals, || {
+            let engine = admit()?;
+            if let Some(roster) = engine.roster() {
+                roster.admit_value(primary.source())?;
+            }
+            Ok(engine)
+        })?;
+        let context = Self::project_selection(&primary.source().target, selection, engine)?;
+        Ok((context, engine))
     }
 
     fn project_selection(

@@ -38,6 +38,13 @@ impl<'a> RetainedAccess<'a> {
         }
     }
 
+    pub(crate) fn roster(self) -> Option<&'a Roster> {
+        match self {
+            Self::Admitted { roster, .. } => Some(roster),
+            Self::Legacy(_) => None,
+        }
+    }
+
     pub(crate) fn require_parser(self, format: culprit_plans::PlanFormat) -> Result<()> {
         if let Self::Admitted { roster, owner } = self {
             PlanRoster::new(roster, BUILTIN_PLAN_FORMATS)

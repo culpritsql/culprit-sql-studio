@@ -676,7 +676,7 @@ fn evaluate_population<'a>(
         origin: culprit_core::AnalysisOrigin::RetainedInput,
         catalogs,
     };
-    let mut snapshot = super::snapshot(primary, database, workload, partial, &policy);
+    let mut snapshot = super::snapshot(primary, database, workload, partial, &policy, engine.roster());
     catalogs.apply(&mut snapshot);
     if catalogs.settings_complete() {
         limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);

@@ -30,7 +30,8 @@ pub(crate) fn analyze_settings_original_impl(
     if !projection.complete {
         limitations.push(limit(None, CollectedAnalysisLimit::MissingSettings));
     }
-    let mut snapshot = settings_snapshot(original, projection.settings, &header.observed_until, pipeline)?;
+    let mut snapshot =
+        settings_snapshot_with(original, projection.settings, &header.observed_until, pipeline, engine.roster())?;
     let metadata = original.source().observation.snapshot_settings_context().ok_or_else(|| locate_error!(invalid()))?;
     if !metadata.apply_server_metadata(&mut snapshot.server) {
         return Err(locate_error!(invalid()));

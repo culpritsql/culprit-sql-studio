@@ -177,13 +177,26 @@ pub(super) fn heads<'a>(
     Ok(CatalogSelection { originals: selected, issues })
 }
 
-pub(super) fn heads_including_primary<'a>(
+pub(super) fn heads_including_primary<'a, 'r>(
     primary: &'a dyn OriginalProjection,
     originals: &[&'a dyn OriginalProjection],
-    engine: RetainedAccess<'_>,
-) -> Result<CatalogSelection<'a>> {
+    admit: impl FnOnce() -> Result<RetainedAccess<'r>>,
+) -> Result<(CatalogSelection<'a>, RetainedAccess<'r>)> {
     let as_of = validation::time(primary.collected_until())?;
     let primary_dataset = dataset(primary).ok_or_else(|| locate_error!(invalid()))?;
+    if originals.first().is_some_and(|head| head.original() != primary.original()) {
+        return Err(locate_error!(invalid()));
+    }
+    validate_catalog_envelope(primary)?;
+    if !primary.source().partition.is_qualified() {
+        return Err(locate_error!(invalid()));
+    }
+    for candidate in originals.iter().skip(1).copied().filter(|candidate| candidate.capture() != primary.capture()) {
+        if dataset(candidate).is_some() {
+            validate_catalog_envelope(candidate)?;
+        }
+    }
+    let engine = admit()?;
     let mut heads: Vec<(SnapshotDataset, u16, &'a dyn OriginalProjection, bool)> =
         vec![(primary_dataset, 0, primary, false)];
     let mut issues = Vec::new();
@@ -194,18 +207,23 @@ pub(super) fn heads_including_primary<'a>(
         let Some(ds) = dataset(original) else {
             continue;
         };
-        if !same_scope_with(primary, original, engine) {
-            issue(&mut issues, Issue::UnqualifiedCatalogScope);
-            continue;
+        if let Some(roster) = engine.roster() {
+            roster.admit_value(original.source())?;
         }
-        let Ok(until) = validation::time(original.collected_until()) else {
-            issue(&mut issues, Issue::UnknownCatalogClock);
-            continue;
+        let qualification = if same_scope_with(primary, original, engine) {
+            validation::time(original.collected_until())
+                .map_err(|_| Issue::UnknownCatalogClock)
+                .and_then(|until| if until <= as_of { Ok(until) } else { Err(Issue::CatalogNotRetainedAsOf) })
+        } else {
+            Err(Issue::UnqualifiedCatalogScope)
         };
-        if until > as_of {
-            issue(&mut issues, Issue::CatalogNotRetainedAsOf);
-            continue;
-        }
+        let until = match qualification {
+            Ok(until) => until,
+            Err(problem) => {
+                issue(&mut issues, problem);
+                continue;
+            }
+        };
         if ds == primary_dataset {
             continue;
         }
@@ -229,7 +247,23 @@ pub(super) fn heads_including_primary<'a>(
             selected.push((index, original));
         }
     }
-    Ok(CatalogSelection { originals: selected, issues })
+    Ok((CatalogSelection { originals: selected, issues }, engine))
+}
+
+fn validate_catalog_envelope(original: &dyn OriginalProjection) -> Result<()> {
+    let source = original.source();
+    let header = source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
+    if source.target.database().is_none()
+        || !source.target.is_valid()
+        || !source.partition_is_consistent()
+        || !original.original().is_valid()
+        || original.original().source_scope_id != source.captured_range()?.scope_id
+        || !header.is_valid()
+        || original.records().len() > header.records as usize
+    {
+        return Err(locate_error!(invalid()));
+    }
+    Ok(())
 }
 fn issue(issues: &mut Vec<Issue>, issue: Issue) {
     if !issues.contains(&issue) {

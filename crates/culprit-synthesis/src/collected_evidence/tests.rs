@@ -314,6 +314,98 @@ fn snapshot_source(
     }
 }
 
+#[tokio::test]
+async fn standalone_catalog_keeps_tables_with_an_unqualified_partial_companion() {
+    let mut pg = culprit_core::DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None);
+    pg.incarnation = Some("orders-owner".into());
+    let target: CollectionTarget = pg.into();
+    let tables = snapshot_source(target.clone(), "native-tables", SnapshotDataset::Tables, 1);
+    let table = culprit_core::Observation::from_counters(
+        tables.source.clone(),
+        NativeCounterSet {
+            identity: NativeIdentity::new("orders"),
+            scope: culprit_core::MeasurementScope::Database,
+            counters: vec![],
+            ratios: vec![],
+            ratio_gaps: vec![],
+            properties: [("schema_name".into(), "public".into()), ("table_name".into(), "orders".into())].into(),
+        },
+    )
+    .unwrap();
+    let tables = capture_selected(
+        tables,
+        vec![TelemetryRecord::Operational(table)],
+        434,
+        "2020-01-01T11:01:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    let mut columns = snapshot_source(target.clone(), "native-columns", SnapshotDataset::Columns, 0);
+    columns.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
+    let SourceObservation::Snapshot { snapshot, .. } = &mut columns.observation else { panic!("catalog") };
+    snapshot.sources = vec![StateSourceCoverage::observed(columns.source.clone(), 0, false)];
+    assert!(columns.partition_is_consistent());
+    assert!(!columns.partition.is_qualified());
+    let partial =
+        capture_selected(columns, vec![], 435, "2020-01-01T11:00:00Z", &[EvidenceFamily::ObjectDefinitions]).await;
+    let qualified = column_catalog(target, "order_id", 436).await;
+    let tables = tables.verified_original().unwrap();
+    let partial = partial.verified_original().unwrap();
+    let qualified = qualified.verified_original().unwrap();
+    let mut inconsistent_source = partial.source().clone();
+    inconsistent_source.partition = SourcePartition::InstanceLocal {
+        member: Some(SharedResourceIdentity {
+            engine: Engine::Mysql,
+            kind: SharedResourceKind::Instance,
+            namespace: NativeIdentity::new("other-instance"),
+            native: NativeIdentity::new("other-process"),
+        }),
+        epoch: None,
+    };
+    assert!(!inconsistent_source.partition_is_consistent());
+    // The writer cannot seal an inconsistent partition. Exercise the reader's structural gate
+    // with an authenticated receipt whose decoded header has been substituted.
+    let inconsistent = HeaderOnlyOriginal(&partial, Some(&inconsistent_source));
+    let pipeline = culprit_checks::Pipeline::builtin();
+    let tables_only = analyze_catalog_originals(&tables, &[&tables], &pipeline).unwrap();
+    assert_eq!(tables_only.report.snapshot.tables[0].name, "orders");
+    let expected_report = digest(&serde_json::to_vec(&tables_only.report).unwrap());
+    let full = culprit_core::builtin_roster();
+    let narrow = Roster::new([Engine::Postgres]).unwrap();
+    for (roster, matches_saved_catalog) in [(&full, true), (&narrow, false)] {
+        let owner = roster.require(&Engine::Postgres).unwrap();
+        let primary_only = analyze_catalog_originals_in(&tables, &[&tables], &pipeline, roster, owner).unwrap();
+        let originals: [&dyn OriginalProjection; 2] = [&tables, &partial];
+        let context = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).unwrap();
+        assert_eq!(context.issues(), [culprit_core::DerivedContextIssue::UnqualifiedCatalogScope]);
+        assert_eq!(context.inputs(), [0]);
+        assert_eq!(context.projected_datasets(), [SnapshotDataset::Tables]);
+        let analysis = analyze_catalog_originals_in(&tables, &originals, &pipeline, roster, owner).unwrap();
+        assert_eq!(analysis.issues, context.issues());
+        assert!(analysis.companion_inputs.is_empty());
+        let report = digest(&serde_json::to_vec(&analysis.report).unwrap());
+        assert_eq!(report, digest(&serde_json::to_vec(&primary_only.report).unwrap()));
+        if matches_saved_catalog {
+            assert_eq!(report, expected_report);
+        }
+
+        let originals: [&dyn OriginalProjection; 2] = [&tables, &qualified];
+        let context = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).unwrap();
+        assert_eq!(context.inputs(), [0, 1]);
+        assert!(context.issues().is_empty());
+        let analysis = analyze_catalog_originals_in(&tables, &originals, &pipeline, roster, owner).unwrap();
+        assert_eq!(analysis.companion_inputs, [1]);
+        assert_eq!(analysis.report.snapshot.columns[0].name, "order_id");
+
+        let originals: [&dyn OriginalProjection; 2] = [&tables, &inconsistent];
+        let expected = Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity));
+        let error = catalogs::CatalogContext::from_catalog_primary_in(&tables, &originals, roster).err().unwrap();
+        assert_eq!(error.detail, expected);
+        let error = analyze_catalog_originals_in(&tables, &originals, &pipeline, roster, owner).err().unwrap();
+        assert_eq!(error.detail, expected);
+    }
+}
+
 async fn column_catalog(target: CollectionTarget, column: &str, sequence: u64) -> EvidenceCapture {
     let source = snapshot_source(target, "native-columns", SnapshotDataset::Columns, 1);
     let definition = NativeCatalogDefinition {
@@ -552,4 +644,220 @@ async fn standalone_incident_qualifies_execution_profile_even_without_a_report_o
         panic!("invalid row position was accepted");
     };
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+}
+
+#[derive(Default)]
+struct CheckScopeProbe(std::sync::Mutex<Vec<Option<Vec<Engine>>>>);
+
+impl culprit_core::Check for CheckScopeProbe {
+    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
+        self.0.lock().unwrap().push(engines.roster().map(|roster| roster.engines().map(|owner| owner.id()).collect()));
+        culprit_core::CheckInfo {
+            id: "archive-check-scope".into(),
+            title: "Archive check scope".into(),
+            category: culprit_core::Category::Queries,
+            engines: engines.where_supported(|_| true),
+            requires: vec![if engines.roster().is_some() {
+                culprit_core::Capability::GenericPlans
+            } else {
+                culprit_core::Capability::QueryPlans
+            }],
+            description: "Records the scope of archive check metadata".into(),
+        }
+    }
+
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _: culprit_core::EngineAccess,
+        _: culprit_core::CheckPlans<'_>,
+    ) -> Vec<culprit_core::Finding> {
+        vec![]
+    }
+}
+
+#[tokio::test]
+async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
+    let (source, rows) = window_fixture::case(6, Some("orders-generation"));
+    let capture = capture_selected(
+        source,
+        rows,
+        419,
+        "2020-01-01T12:00:00Z",
+        &[
+            EvidenceFamily::QueryDefinitions,
+            EvidenceFamily::PlanDefinitions,
+            EvidenceFamily::QueryRuntime,
+            EvidenceFamily::QueryWaits,
+        ],
+    )
+    .await;
+    let original = capture.verified_original().unwrap();
+    let check = Arc::new(CheckScopeProbe::default());
+    let pipeline = culprit_checks::Pipeline::builtin().with_check(check.clone());
+    let catalogs = catalogs::CatalogContext::default();
+    let inspect_missing = |reports: &mut Vec<Vec<u8>>, report: &culprit_core::Report| {
+        reports.push(serde_json::to_vec(&report.snapshot.server.missing).unwrap());
+        Ok(())
+    };
+
+    let mut saved = vec![];
+    analyze_original_with_catalogs_impl(&original, capture.range_id(), &pipeline, &catalogs, None, &mut |report| {
+        inspect_missing(&mut saved, report)
+    })
+    .unwrap();
+    let mut full = vec![];
+    analyze_original_for_findings(
+        &original,
+        capture.range_id(),
+        &pipeline,
+        &catalogs,
+        &culprit_core::builtin_roster(),
+        &mut |report| {
+            let assessment = report.assessments.iter().find(|assessment| {
+                assessment.check == "archive-check-scope"
+            }).expect("the extension must be assessed");
+            assert_eq!(
+                serde_json::to_string(assessment).unwrap(),
+                r#"{"check":"archive-check-scope","title":"Archive check scope","status":"unavailable","reason":"GenericPlans was not collected"}"#,
+            );
+            inspect_missing(&mut full, report)
+        },
+    )
+    .unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(full, saved);
+
+    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let mut scoped_missing = vec![];
+    check.0.lock().unwrap().clear();
+    analyze_original_for_findings(&original, capture.range_id(), &pipeline, &catalogs, &roster, &mut |report| {
+        inspect_missing(&mut scoped_missing, report)
+    })
+    .unwrap();
+    assert_eq!(scoped_missing.len(), 1);
+    let calls = std::mem::take(&mut *check.0.lock().unwrap());
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|scope| scope.as_deref() == Some(&[Engine::Postgres][..])), "{calls:?}");
+}
+
+struct HeaderOnlyOriginal<'a>(&'a dyn OriginalProjection, Option<&'a CollectionDescription>);
+
+impl OriginalProjection for HeaderOnlyOriginal<'_> {
+    fn source(&self) -> &CollectionDescription {
+        self.1.unwrap_or_else(|| self.0.source())
+    }
+
+    fn original(&self) -> &DiagnosticCaptureRef {
+        self.0.original()
+    }
+
+    fn records(&self) -> &[culprit_evidence::original_projection::OriginalProjectionRecord<'_>] {
+        panic!("catalog projection read an unrelated activity body");
+    }
+
+    fn reference_coverage(&self) -> &ReferenceCoverage {
+        self.0.reference_coverage()
+    }
+
+    fn captured_rows(&self, stream: TelemetryStream) -> Option<u32> {
+        self.0.captured_rows(stream)
+    }
+
+    fn selected_streams(&self) -> Box<dyn Iterator<Item = TelemetryStream> + '_> {
+        self.0.selected_streams()
+    }
+
+    fn collected_from(&self) -> &str {
+        self.0.collected_from()
+    }
+
+    fn collected_until(&self) -> &str {
+        self.0.collected_until()
+    }
+
+    fn gaps(&self) -> &[EvidenceGap] {
+        self.0.gaps()
+    }
+}
+
+#[tokio::test]
+async fn standalone_catalog_checks_the_dataset_and_ignores_non_catalog_context_before_admission() {
+    let (activity, rows) = test_support::activity_evidence_cases().remove(0);
+    assert_eq!(activity.target.engine(), Engine::Mssql);
+    let activity =
+        capture_selected(activity, rows, 420, "2020-01-01T09:00:00Z", &[EvidenceFamily::ActivityObservations]).await;
+    let activity = activity.verified_original().unwrap();
+    let excluded = Roster::new([]).unwrap();
+    let Err(saved) = catalogs::CatalogContext::from_catalog_primary(&activity, &[&activity]) else {
+        panic!("activity is not a catalog");
+    };
+    let Err(scoped) = catalogs::CatalogContext::from_catalog_primary_in(&activity, &[&activity], &excluded) else {
+        panic!("activity is not a catalog");
+    };
+    assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&saved).unwrap());
+
+    let mut pg = culprit_core::DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None);
+    pg.incarnation = Some("orders".into());
+    let columns = column_catalog(pg.into(), "name", 421).await;
+    let columns = columns.verified_original().unwrap();
+    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let context = catalogs::CatalogContext::from_catalog_primary_in(
+        &columns,
+        &[&columns, &HeaderOnlyOriginal(&activity, None)],
+        &roster,
+    )
+    .unwrap();
+    assert_eq!(context.inputs(), [0]);
+    assert_eq!(context.projected_datasets(), [SnapshotDataset::Columns]);
+}
+
+#[tokio::test]
+async fn standalone_catalog_rejects_a_mismatched_primary_slot_before_admission() {
+    let mut pg = culprit_core::DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None);
+    pg.incarnation = Some("orders".into());
+    let primary = column_catalog(pg.clone().into(), "name", 437).await;
+    let substituted = column_catalog(pg.into(), "name", 438).await;
+    let primary = primary.verified_original().unwrap();
+    let substituted = substituted.verified_original().unwrap();
+    let pipeline = culprit_checks::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
+    let full = culprit_core::builtin_roster();
+    let owner = full.require(&Engine::Postgres).unwrap();
+    let expected = serde_json::to_value(DeliveryProblem::Integrity.error()).unwrap();
+    for roster in [&full, &Roster::new([Engine::Sqlite]).unwrap()] {
+        let error = catalogs::CatalogContext::from_catalog_primary_in(&primary, &[&substituted], roster).err().unwrap();
+        assert_eq!(serde_json::to_value(error).unwrap(), expected);
+        let error = analyze_catalog_originals_in(&primary, &[&substituted], &pipeline, roster, owner).err().unwrap();
+        assert_eq!(serde_json::to_value(error).unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn standalone_catalog_requires_companion_ownership_before_reporting_qualification() {
+    let mut pg = culprit_core::DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None);
+    pg.incarnation = Some("orders".into());
+    let primary = column_catalog(pg.into(), "name", 430).await;
+    let companion = foreign_column_catalog().await;
+    let primary = primary.verified_original().unwrap();
+    let companion = companion.verified_original().unwrap();
+    let originals: [&dyn OriginalProjection; 2] = [&primary, &companion];
+    let narrow = Roster::new([Engine::Postgres]).unwrap();
+    let full = culprit_core::builtin_roster();
+    let owner = full.require(&Engine::Postgres).unwrap();
+    let pipeline = culprit_checks::Pipeline::builtin();
+
+    let Err(error) = catalogs::CatalogContext::from_catalog_primary_in(&primary, &originals, &narrow) else {
+        panic!("the excluded companion affected qualification");
+    };
+    assert_owner_refusal(error, &narrow, Engine::Mssql);
+    let Err(error) = analyze_catalog_originals_in(&primary, &originals, &pipeline, &narrow, owner) else {
+        panic!("the excluded companion affected the catalog report");
+    };
+    assert_owner_refusal(error, &narrow, Engine::Mssql);
+
+    let context = catalogs::CatalogContext::from_catalog_primary_in(&primary, &originals, &full).unwrap();
+    let analysis = analyze_catalog_originals_in(&primary, &originals, &pipeline, &full, owner).unwrap();
+    assert_eq!(context.issues(), [culprit_core::DerivedContextIssue::UnqualifiedCatalogScope]);
+    assert_eq!(analysis.issues, context.issues());
+    assert_eq!(context.inputs(), [0]);
 }

@@ -103,37 +103,40 @@ impl<'a> ComparisonPlan<'a> {
         &self,
         description: &DerivedDiagnosisDescription,
         pipeline: &culprit_checks::Pipeline,
-        owner: ResolvedEngine,
+        engine: RetainedAccess<'_>,
         budget: &mut OutputBudget,
     ) -> Result<Vec<DerivedChange>> {
-        self.project_impl(description, pipeline, Some(owner), budget)
+        self.project_impl(description, pipeline, Some(engine), budget)
     }
     fn project_impl(
         &self,
         description: &DerivedDiagnosisDescription,
         pipeline: &culprit_checks::Pipeline,
-        owner: Option<ResolvedEngine>,
+        engine: Option<RetainedAccess<'_>>,
         budget: &mut OutputBudget,
     ) -> Result<Vec<DerivedChange>> {
         let Some(comparison) = &self.comparison else { return Ok(vec![]) };
         let DerivedChangeEvaluation::Settings { observed_after, observed_until, .. } = &comparison.evaluation else {
             return Err(locate_error!(invalid()));
         };
-        let previous = crate::collected_evidence::settings_snapshot(
+        let roster = engine.and_then(RetainedAccess::roster);
+        let previous = crate::collected_evidence::settings_snapshot_with(
             comparison.previous,
             comparison.before.values().cloned().collect(),
             observed_after,
             pipeline,
+            roster,
         )?;
-        let current = crate::collected_evidence::settings_snapshot(
+        let current = crate::collected_evidence::settings_snapshot_with(
             comparison.current,
             comparison.after.values().cloned().collect(),
             observed_until,
             pipeline,
+            roster,
         )?;
         let database = current.identity.as_ref().map(IncidentDatabaseSelector::from_route).transpose()?;
         let mut output = Vec::new();
-        let changes = match owner {
+        let changes = match engine.and_then(RetainedAccess::owner) {
             Some(owner) => {
                 let engine = EngineAccess::admitted(owner);
                 engine.require_owner(previous.server.engine)?;

@@ -239,7 +239,7 @@ impl ChecksSynthesizer {
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
         output.changes = match engine.owner() {
-            Some(owner) => changes.project_in(&description, &self.pipeline, owner, &mut budget)?,
+            Some(_) => changes.project_in(&description, &self.pipeline, engine, &mut budget)?,
             None => changes.project(&description, &self.pipeline, &mut budget)?,
         };
         if let Some(comparison) = replication {
