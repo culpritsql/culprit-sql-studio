@@ -12,6 +12,7 @@ import type { ImportCandidate } from "../gen/ImportCandidate";
 import type { LiveState } from "../gen/LiveState";
 import type { Mark } from "../gen/Mark";
 import type { NativeIdentity } from "../gen/NativeIdentity";
+import type { NewConnection } from "../gen/NewConnection";
 import type { Plan } from "../gen/Plan";
 import type { DatabaseProduct } from "../gen/DatabaseProduct";
 import type { PlanInsights } from "../gen/PlanInsights";
@@ -25,7 +26,7 @@ import type { WaitSample } from "../gen/WaitSample";
 import type { WaitsReport } from "../gen/WaitsReport";
 import type { Api, UpdateProgress } from "./api";
 import { demoConnectionPreview } from "./demo-connection-previews";
-import { demoSecurityInfo, validateDemoSettings } from "./demo-security";
+import { demoSecurityInfo, validateDemoPastedSecurity, validateDemoSettings } from "./demo-security";
 import { samePopulation } from "./report-selection";
 import { sessionActionIsCurrent } from "./session-actions";
 import { demoCloud } from "./demo-cloud";
@@ -197,6 +198,11 @@ function unsupported(): Promise<never> {
   return Promise.reject({ code: "unsupported", message: t("ui.demo_api.unsupported"), hint: null });
 }
 
+async function unavailableNewConnection(draft: NewConnection): Promise<never> {
+  validateDemoPastedSecurity(draft.input, draft.engine, draft, draft.auth);
+  return unsupported();
+}
+
 /** The error the desktop app gives for a connection name it doesn't have. */
 function noConnection(name: string) {
   return { code: "not_found", message: t("ui.demo_api.no_connection", { name }), hint: null };
@@ -331,9 +337,12 @@ export async function demoApi(): Promise<Api> {
     warehouseArtifacts: () => desktopOnly(t("ui.archives.desktop_only")),
     warehouseIncident: () => desktopOnly(t("ui.archives.desktop_only")),
     connections: async () => connections,
-    parseConnection: unsupported,
-    testConnection: unsupported,
-    addConnection: unsupported,
+    parseConnection: async (input, engine) => {
+      validateDemoPastedSecurity(input, engine);
+      return unsupported();
+    },
+    testConnection: unavailableNewConnection,
+    addConnection: unavailableNewConnection,
     setConnectionSettings: async (name, settings) => {
       const current = knownConnection(name);
       if (!current) throw noConnection(name);

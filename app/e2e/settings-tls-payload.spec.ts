@@ -1,10 +1,11 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { join } from "node:path";
 import english from "../../locales/en.json" with { type: "json" };
 import type { ConnectionSettings } from "../src/gen/ConnectionSettings";
 import type { ConnectionSecurity } from "../src/gen/ConnectionSecurity";
 import type { NewConnection } from "../src/gen/NewConnection";
 import type { ParsedConnection } from "../src/gen/ParsedConnection";
+import { formatMessage } from "../src/lib/message-format";
 
 const apiPath = "/src/lib/api.ts";
 const shots = process.env.CULPRIT_TLS_REWORK_SHOTS;
@@ -13,12 +14,18 @@ const verified: ConnectionSecurity = {
   mode: "verify-full", ca_certificate: certificate, certificate_hostname: null, trust_server_certificate: false,
 };
 type Recorded = { edits: ConnectionSettings[]; tests: ConnectionSettings[]; newTests: NewConnection[]; adds: NewConnection[] };
-type Fixture = "normal" | "legacy" | "new";
-type Refusal = { phase: "parse" | "test"; security: ConnectionSecurity; defaultMode: string; port: number; hint: string };
+type Fixture = "normal" | "legacy" | "new" | "settings-refusal";
+type Refusal = { phase: "parse" | "test"; security: ConnectionSecurity; defaultMode: string; port: number; hint: string | null };
+const unsupportedCertificates = (hint: string | null) => ({
+  code: "invalid_input", message: english["core.connection_security.unsupported_certificate_options"], hint,
+});
+const trustOption = { option: "trustServerCertificate" };
+const caOption = { option: "sslrootcert" };
+const caWithTrustHint = formatMessage(english["core.connection_security.ca_with_trust_override_hint"], trustOption, english._meta);
 
 async function install(page: Page, fixture: Fixture = "normal", refusal?: Refusal) {
   await page.goto("/");
-  await page.evaluate(async ({ apiPath, fixture, verified, refusal, message }) => {
+  await page.evaluate(async ({ apiPath, fixture, verified, refusal, rawRefusal, settingsRefusal }) => {
     const { api } = await import(apiPath) as typeof import("../src/lib/api");
     const connectionsPath = "/src/lib/api/connections.ts";
     const storePath = "/src/lib/store.ts";
@@ -33,7 +40,6 @@ async function install(page: Page, fixture: Fixture = "normal", refusal?: Refusa
       outcome: { kind: "connected", server: sample.snapshot.server },
       acquisition: { kind: "unavailable", reason: "Fixture probe" },
     };
-    const rawRefusal = { code: "invalid_input", message, hint: refusal?.hint ?? null };
     Object.assign(window, { settingsRecorded: recorded });
     const adapter = desktopConnections(async <T>(command: string, args?: Record<string, unknown>) => {
       switch (command) {
@@ -42,6 +48,7 @@ async function install(page: Page, fixture: Fixture = "normal", refusal?: Refusa
           return undefined as T;
         case "test_connection_settings":
           recorded.tests.push(structuredClone(args!.settings as ConnectionSettings));
+          if (fixture === "settings-refusal") return { ...probe, outcome: { kind: "failed", error: settingsRefusal } } as T;
           return probe as T;
         case "parse_connection": {
           if (refusal?.phase === "parse") throw rawRefusal;
@@ -75,7 +82,7 @@ async function install(page: Page, fixture: Fixture = "normal", refusal?: Refusa
     client.testConnection = adapter.testConnection;
     client.addConnection = adapter.addConnection;
     client.setConnectionSettings = adapter.setConnectionSettings;
-    if (fixture === "normal") {
+    if (fixture === "normal" || fixture === "settings-refusal") {
       const row = (await connections()).find((row) => row.name === "pg-demo")!;
       await update(row.name, { environment: row.environment, security: verified });
       await loadConnections();
@@ -91,7 +98,10 @@ async function install(page: Page, fixture: Fixture = "normal", refusal?: Refusa
     } else {
       client.parseConnection = adapter.parseConnection;
     }
-  }, { apiPath, fixture, verified, refusal, message: english["core.connection_security.unsupported_certificate_options"] });
+  }, {
+    apiPath, fixture, verified, refusal, rawRefusal: unsupportedCertificates(refusal?.hint ?? null),
+    settingsRefusal: unsupportedCertificates(caWithTrustHint),
+  });
 }
 
 const recorded = (page: Page) => page.evaluate(() => (window as unknown as { settingsRecorded: Recorded }).settingsRecorded);
@@ -167,6 +177,30 @@ test("blank CA fields are sent as absent with the trust override", async ({ page
   expect((await recorded(page)).edits[0]?.security).toMatchObject(projected);
 });
 
+test("saved settings Test and Save show the backend hint for a CA with the Mandatory trust override", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 1100 });
+  await install(page, "settings-refusal");
+  const dialog = await settings(page, "mssql-demo");
+  await dialog.getByLabel("TLS mode", { exact: true }).selectOption("true");
+  await dialog.getByText("Certificate options", { exact: true }).click();
+  await dialog.getByLabel("CA certificate", { exact: true }).fill(certificate);
+  await dialog.getByRole("checkbox", { name: "Trust server certificate", exact: true }).check();
+  const alert = dialog.getByRole("alert");
+  const security = { mode: "true", ca_certificate: certificate, certificate_hostname: null, trust_server_certificate: true };
+
+  await dialog.getByRole("button", { name: "Test connection", exact: true }).click();
+  await expect.poll(async () => (await recorded(page)).tests[0]?.security).toEqual(security);
+  await expectCertificateNotice(alert, caWithTrustHint);
+  await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect.poll(async () => (await recorded(page)).edits[0]?.security).toEqual(security);
+  await expectCertificateNotice(alert, caWithTrustHint);
+  await expect(dialog.getByLabel("CA certificate", { exact: true })).toHaveValue(certificate);
+  if (shots) {
+    await alert.scrollIntoViewIfNeeded();
+    await dialog.screenshot({ path: join(shots, "settings-refused.png"), animations: "disabled" });
+  }
+});
+
 async function pasteConnection(page: Page, provider: string, input: string) {
   await page.getByRole("button", { name: "New connection", exact: true }).click();
   await page.getByRole("button", { name: "Database type", exact: true }).click();
@@ -208,32 +242,49 @@ test("untouched new TLS stays in the parsed display and is omitted from Test, pr
   }
 });
 
-const rawRefusals = [
-  {
-    provider: "PostgreSQL", input: "postgres://reader:password@orders.example.test/orders?sslmode=prefer&sslrootcert=/tmp/orders-ca.pem",
-    security: { ...verified, mode: "prefer" }, defaultMode: "verify-full", port: 5432,
-    hint: "Remove the CA option or choose a TLS mode that uses it.",
-  },
-  {
-    provider: "SQL Server", input: "mssql://reader:password@orders.example.test/orders?encrypt=strict&trustServerCertificate=true",
-    security: { ...verified, mode: "strict", ca_certificate: null, trust_server_certificate: true }, defaultMode: "true", port: 1433,
-    hint: "Remove the trust override from the connection string.",
-  },
-];
+const preferWithCa = {
+  provider: "PostgreSQL", input: "postgres://reader:password@orders.example.test/orders?sslmode=prefer&sslrootcert=/tmp/orders-ca.pem",
+  security: { ...verified, mode: "prefer" }, defaultMode: "verify-full", port: 5432,
+  hint: formatMessage(english["core.connection_security.ca_unused_hint"], caOption, english._meta),
+};
+const strictWithTrust = {
+  provider: "SQL Server", input: "mssql://reader:password@orders.example.test/orders?encrypt=strict&trustServerCertificate=true",
+  security: { ...verified, mode: "strict", ca_certificate: null, trust_server_certificate: true }, defaultMode: "true", port: 1433,
+  hint: formatMessage(english["core.connection_security.trust_override_unsupported_hint"], {
+    ...trustOption, mode: english["ui.connection_security.mode.strict"],
+  }, english._meta),
+};
+const rawRefusals = [preferWithCa, strictWithTrust];
 
-async function expectRawRefusal(page: Page, hint: string) {
+async function expectCertificateNotice(alert: Locator, hint: string) {
+  await expect(alert.locator("b")).toHaveText(unsupportedCertificates(hint).message);
+  await expect(alert.locator("b + div")).toHaveText(hint);
+}
+
+async function expectRawRefusal(page: Page) {
   const form = page.locator(".new-conn");
-  await expect(form.getByRole("alert")).toContainText(english["core.connection_security.unsupported_certificate_options"]);
-  await expect(form.getByRole("alert")).toContainText(hint);
   await expect(form.locator(".connection-security")).toHaveCount(0);
   await expect(form.locator(".tag.good")).toHaveCount(0);
 }
 
+async function expectParseRefusal(page: Page, hint: string | null) {
+  const form = page.locator(".new-conn");
+  const refusal = form.locator(".new-conn-help[role=alert]");
+  const { message } = unsupportedCertificates(hint);
+  await expect(refusal).toBeVisible();
+  await expect(refusal.locator(":scope > *")).toHaveCount(hint ? 1 : 0);
+  if (hint) await expect(refusal.locator(":scope > br")).toHaveCount(1);
+  await expect(form.getByRole("textbox", { name: "Connection string" })).toHaveAccessibleDescription(hint ? `${message} ${hint}` : message);
+  if (!hint) await expect(refusal).toHaveText(message);
+  await expectRawRefusal(page);
+  await expect(form.locator(".form-grid")).toHaveCount(0);
+}
+
 for (const example of rawRefusals) {
-  test(`${example.provider} raw TLS refusal at Parse shows the message and hint without a policy`, async ({ page }) => {
+  test(`${example.provider} raw TLS refusal at Parse shows its message and hint by the pasted input`, async ({ page }) => {
     await install(page, "new", { ...example, phase: "parse" });
     await pasteConnection(page, example.provider, example.input);
-    await expectRawRefusal(page, example.hint);
+    await expectParseRefusal(page, example.hint);
     await expect(page.getByRole("button", { name: "Test", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Connect and scan", exact: true })).toHaveCount(0);
     expect(await recorded(page)).toMatchObject({ newTests: [], adds: [] });
@@ -244,18 +295,60 @@ for (const example of rawRefusals) {
     await pasteConnection(page, example.provider, example.input);
     await expect(page.getByLabel("TLS mode", { exact: true })).toHaveValue(example.security.mode!);
     await page.getByRole("button", { name: "Test", exact: true }).click();
-    await expectRawRefusal(page, example.hint);
+    const alert = page.locator(".new-conn").getByRole("alert");
+    await expectCertificateNotice(alert, example.hint);
+    await expectRawRefusal(page);
     await page.getByRole("button", { name: "Connect and scan", exact: true }).click();
     await expect.poll(async () => (await recorded(page)).newTests.length).toBe(2);
-    await expectRawRefusal(page, example.hint);
+    await expectCertificateNotice(alert, example.hint);
+    await expectRawRefusal(page);
     const payloads = await recorded(page);
     for (const payload of payloads.newTests) {
       expect(payload.input).toBe(example.input);
       expect(payload).not.toHaveProperty("security");
     }
     expect(payloads.adds).toEqual([]);
-    if (shots && example.security.mode === "strict") {
-      await page.locator(".new-conn").screenshot({ path: join(shots, "new-connection-refused.png"), animations: "disabled" });
-    }
   });
 }
+
+test("a generic certificate refusal at Parse renders just the message", async ({ page }) => {
+  await install(page, "new", { ...strictWithTrust, phase: "parse", hint: null });
+  await pasteConnection(page, strictWithTrust.provider, "mssql://reader@orders.example.test/orders");
+  await expectParseRefusal(page, null);
+});
+
+test("the browser demo refuses all four pasted TLS combinations before any connection work", async ({ page }) => {
+  await page.goto("/");
+  const inputs = [
+    ...rawRefusals.map(({ input }) => input),
+    "mssql://reader@orders.example.test/orders?encrypt=true&trustServerCertificate=true&trustServerCertificateCA=/tmp/orders-ca.pem",
+    "postgres://reader@orders.example.test/orders?sslmode=require&sslrootcert=system",
+    "mssql://reader:password@orders.example.test/orders?encrypt=yes&trustServerCertificate=true",
+  ];
+  const replies = await page.evaluate(async ({ apiPath, inputs }) => {
+    const { api } = await import(apiPath) as typeof import("../src/lib/api");
+    const client = await api();
+    return await Promise.all(inputs.map(async (input) => {
+      const draft: NewConnection = {
+        input, name: "orders", environment: "development", engine: null, database: null, user: null,
+        password: null, password_env: null, auth: null,
+      };
+      return (await Promise.allSettled([
+        client.parseConnection(input, null, false),
+        client.parseConnection(input, null, true),
+        client.testConnection(draft),
+        client.addConnection(draft),
+      ])).map((reply) => reply.status === "rejected" ? reply.reason : null);
+    }));
+  }, { apiPath, inputs });
+  const expected = [
+    ...rawRefusals.map(({ hint }) => unsupportedCertificates(hint)),
+    unsupportedCertificates(caWithTrustHint),
+    unsupportedCertificates(formatMessage(english["core.connection_security.system_ca_needs_identity_hint"], caOption, english._meta)),
+    { code: "unsupported", message: english["ui.demo_api.unsupported"], hint: null },
+  ];
+  expect(replies).toEqual(expected.map((reply) => Array(4).fill(reply)));
+  await pasteConnection(page, strictWithTrust.provider, strictWithTrust.input);
+  await expectParseRefusal(page, strictWithTrust.hint);
+  if (shots) await page.locator(".new-conn").screenshot({ path: join(shots, "new-connection-refused.png"), animations: "disabled" });
+});

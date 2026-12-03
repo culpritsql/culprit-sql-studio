@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
+import english from "../../../locales/en.json" with { type: "json" };
 import { displayedSecurity, emptySecurity, securityDraft, securityMode } from "./connection-security";
 import { connectionSecurityFacts, ENGINES } from "./engines";
-import { demoSecurityInfo, validateDemoSettings } from "./demo-security";
+import { demoSecurityInfo, validateDemoPastedSecurity, validateDemoSettings } from "./demo-security";
+import { formatMessage } from "./message-format";
 
 test("Every server provider resolves defaults, imported aliases and cloud-auth restrictions from generated facts", () => {
   for (const engine of ENGINES) {
@@ -108,4 +110,54 @@ test.each(["postgres", "yugabyte"] as const)("%s only accepts the system CA sele
     if (mode.value === "verify-full") expect(validate).not.toThrow();
     else expect(validate).toThrow();
   }
+});
+
+test("the demo TLS precheck uses the selected provider for pasted property strings", () => {
+  const refusal = {
+    code: "invalid_input", message: english["core.connection_security.unsupported_certificate_options"],
+  };
+  const strict = {
+    ...refusal,
+    hint: formatMessage(english["core.connection_security.trust_override_unsupported_hint"], {
+      option: "trustServerCertificate", mode: english["ui.connection_security.mode.strict"],
+    }, english._meta),
+  };
+  const prefer = {
+    ...refusal,
+    hint: formatMessage(english["core.connection_security.ca_unused_hint"], { option: "sslrootcert" }, english._meta),
+  };
+  expect(() => validateDemoPastedSecurity(
+    "Server=orders.example.test;Password='fixture;sslmode=verify-full';Encrypt=Strict;TrustServerCertificate=True",
+    "mssql",
+  )).toThrow(expect.objectContaining(strict));
+  expect(() => validateDemoPastedSecurity(
+    "host=orders.example.test password='fixture;sslmode=verify-full' sslmode=prefer sslrootcert='/tmp/orders CA.pem'",
+    "postgres",
+  )).toThrow(expect.objectContaining(prefer));
+  expect(() => validateDemoPastedSecurity(
+    "jdbc:sqlserver://orders.example.test;encrypt=strict;trustServerCertificate=true", "mssql",
+  )).toThrow(expect.objectContaining(strict));
+  expect(() => validateDemoPastedSecurity(
+    "mssql://orders.example.test/orders?encrypt=strict&trustServerCertificate", null,
+  )).toThrow(expect.objectContaining(strict));
+});
+
+test("the generic structured certificate refusal has no hint", () => {
+  const security = { ...emptySecurity(), mode: "verify-full", certificate_hostname: "orders.example.test" };
+  expect(() => validateDemoSettings("postgres", undefined, { environment: "development", security })).toThrow(expect.objectContaining({
+    code: "invalid_input", message: english["core.connection_security.unsupported_certificate_options"], hint: null,
+  }));
+});
+
+test("the raw TLS precheck permits compatible options and validates explicit replacements", () => {
+  expect(() => validateDemoPastedSecurity("postgres://orders.example.test/orders?sslmode=verify-full&sslrootcert=system", null)).not.toThrow();
+  expect(() => validateDemoPastedSecurity("postgres://orders.example.test/orders?sslmode=require&sslrootcert=/tmp/orders-ca.pem", null)).not.toThrow();
+  expect(() => validateDemoPastedSecurity("mssql://orders.example.test/orders?encrypt=strict", null)).not.toThrow();
+  expect(() => validateDemoPastedSecurity("mssql://orders.example.test/orders?encrypt=true&trustServerCertificate=true", null)).not.toThrow();
+  for (const spelling of ["yes", "1", "no", "0", "str-ict", "%20strict%20"]) {
+    expect(() => validateDemoPastedSecurity(`mssql://orders.example.test/orders?encrypt=${spelling}&trustServerCertificate=true`, null)).not.toThrow();
+  }
+  expect(() => validateDemoPastedSecurity("mssql://orders.example.test/orders?encrypt=strict&trustServerCertificate=true", null, {
+    environment: "development", security: { ...emptySecurity(), mode: "strict" },
+  })).not.toThrow();
 });
