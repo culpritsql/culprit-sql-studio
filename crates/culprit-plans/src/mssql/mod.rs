@@ -22,6 +22,7 @@ mod original_batch;
 mod original_statement_diagnostics;
 mod page_server_io;
 mod parameters;
+pub(super) mod portable_facts;
 mod relational_inputs;
 mod retained;
 mod scan_completion;

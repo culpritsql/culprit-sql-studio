@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 pub mod deadlocks;
 pub(crate) mod json_members;
 pub mod plan_maria;
+pub(super) mod portable_facts;
 pub mod tree;
 
 /// Operations that wrap other operations, in the order MySQL nests them.

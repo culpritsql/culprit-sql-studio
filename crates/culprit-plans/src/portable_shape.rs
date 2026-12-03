@@ -81,21 +81,50 @@ impl<'a> PortablePlan<'a> {
         crate::decode_saved_json(self.text, self.input, enter_decoder)
     }
 
-    pub(crate) fn has_showplan_native_facts(&self) -> bool {
-        fn present(facts: &Map<String, Value>, key: &str) -> bool {
-            facts.get(key).is_some_and(|fact| !fact.is_null())
+    pub(crate) fn carries(&self, claim: RawFact) -> bool {
+        match claim.scope {
+            FactScope::Plan => claim.matches(&self.shape.facts),
+            FactScope::Operator | FactScope::Runtime => self.shape.root.carries(claim),
         }
-        fn node_has_native(node: &Operator) -> bool {
-            node.runtime.as_ref().is_some_and(|runtime| present(runtime, "page_server_io"))
-                || present(&node.facts, "scan_completion")
-                || matches!(
-                    node.facts.get("relational_input").and_then(|fact| fact.get("kind")).and_then(Value::as_str),
-                    Some("table-valued-parameter" | "local-table-variable")
-                )
-                || node.children.iter().any(node_has_native)
-        }
-        present(&self.shape.facts, "current_type_schema")
-            || present(&self.shape.facts, "memory_grant_feedback")
-            || node_has_native(&self.shape.root)
     }
+}
+
+impl Operator {
+    fn carries(&self, claim: RawFact) -> bool {
+        let own = match claim.scope {
+            FactScope::Plan => unreachable!("plan-level claims do not visit operators"),
+            FactScope::Operator => claim.matches(&self.facts),
+            FactScope::Runtime => self.runtime.as_ref().is_some_and(|runtime| claim.matches(runtime)),
+        };
+        own || self.children.iter().any(|child| child.carries(claim))
+    }
+}
+
+/// A native codec declares fields whose producer must be checked before typed normalization.
+#[derive(Clone, Copy)]
+pub(crate) struct RawFact {
+    scope: FactScope,
+    field: &'static str,
+    claims: fn(&Value) -> bool,
+}
+
+impl RawFact {
+    pub(crate) const fn present(scope: FactScope, field: &'static str) -> Self {
+        Self::when(scope, field, |value| !value.is_null())
+    }
+
+    pub(crate) const fn when(scope: FactScope, field: &'static str, claims: fn(&Value) -> bool) -> Self {
+        Self { scope, field, claims }
+    }
+
+    fn matches(self, facts: &Map<String, Value>) -> bool {
+        facts.get(self.field).is_some_and(self.claims)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum FactScope {
+    Plan,
+    Operator,
+    Runtime,
 }

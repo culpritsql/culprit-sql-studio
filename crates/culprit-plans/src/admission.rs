@@ -61,6 +61,21 @@ pub const BUILTIN_PLAN_FORMATS: &[PlanFormat] = &[
     PlanFormat::Culprit,
 ];
 
+/// Codec-owned raw declarations. Adding a claim to an installed codec adds a row there.
+const PORTABLE_FACT_CLAIMS: &[(PlanFormat, &[crate::portable_shape::RawFact])] = &[
+    (PlanFormat::ShowplanXml, crate::mssql::portable_facts::RAW_CLAIMS),
+    (PlanFormat::MysqlJson, crate::mysql::portable_facts::RAW_CLAIMS),
+];
+
+pub(crate) fn require_portable_fact_owners(envelope: &crate::PortablePlan<'_>, owner: EngineId) -> ResolveResult<()> {
+    for &(format, claims) in PORTABLE_FACT_CLAIMS {
+        if crate::codec_owner(format) != Some(owner) && claims.iter().any(|claim| envelope.carries(*claim)) {
+            return Err(EngineRefusal::InvalidSource);
+        }
+    }
+    Ok(())
+}
+
 pub struct PlanRoster<'a> {
     roster: &'a Roster,
     installed: &'a [PlanFormat],

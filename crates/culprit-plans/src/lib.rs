@@ -724,7 +724,7 @@ fn decode_preflighted_portable(
     }
     let policy = roster.resolve_tag(tag)?;
     roster.require_parser(policy, PlanFormat::Culprit)?;
-    view::require_showplan_fact_owner(policy.id(), envelope.has_showplan_native_facts())?;
+    admission::require_portable_fact_owners(&envelope, policy.id())?;
     let plan = envelope.decode(|| observe(PlanReadStep::Codec, policy)).map_err(&unreadable)?;
     require_codec_owner(&plan, policy)?;
     roster.open(&plan)?;
