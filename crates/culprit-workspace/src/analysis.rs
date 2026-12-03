@@ -28,7 +28,6 @@ impl RetainedReplay {
     fn validate_binding(&self, snapshot: &Snapshot) -> culprit_core::Result<()> {
         if self.collected.as_ref().is_some_and(|collected| !same_acquisition(collected, snapshot))
             || self.collection.as_ref().is_some_and(|collection| !collection_matches(collection, snapshot))
-            || OwnerVisitor::walk(&self.recorded_changes, &mut |id| *id == snapshot.server.engine).is_err()
         {
             return Err(EngineRefusal::InvalidSource.into());
         }
@@ -40,10 +39,7 @@ impl RetainedReplay {
                 }
             })?;
         }
-        let jobs: Vec<_> = self.recorded_changes.iter().filter(|change| change.job_execution.is_some()).collect();
-        if !culprit_checks::jobs::recorded_executions_match(snapshot, &jobs).unwrap_or(false) {
-            return Err(EngineRefusal::InvalidSource.into());
-        }
+        validate_recorded_changes(snapshot, &self.recorded_changes)?;
         self.validate_baselines(snapshot)
     }
 
@@ -96,6 +92,20 @@ impl RetainedReplay {
             evidence.recorded_changes = self.recorded_changes;
         }
     }
+}
+
+pub(crate) fn validate_recorded_changes(snapshot: &Snapshot, changes: &[ChangeEvent]) -> culprit_core::Result<()> {
+    if OwnerVisitor::walk(changes, &mut |id| *id == snapshot.server.engine).is_err() {
+        return Err(EngineRefusal::InvalidSource.into());
+    }
+    let jobs: Vec<_> = changes
+        .iter()
+        .filter(|change| change.kind == culprit_core::EventKind::JobExecution || change.job_execution.is_some())
+        .collect();
+    if !culprit_checks::jobs::recorded_executions_match(snapshot, &jobs).unwrap_or(false) {
+        return Err(EngineRefusal::InvalidSource.into());
+    }
+    Ok(())
 }
 
 fn clock(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {

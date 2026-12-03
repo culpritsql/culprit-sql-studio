@@ -413,18 +413,10 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
     assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(excluded_owner).unwrap());
 }
 
-#[test]
-fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
-    use culprit_core::{
-        Engine, JobExecutionIdentity, JobExecutionStatus, facts::EngineFact, telemetry::TelemetryRecord,
-    };
+fn timescale_replay_event() -> (Snapshot, culprit_core::ChangeEvent) {
+    use culprit_core::{facts::EngineFact, telemetry::TelemetryRecord};
     use culprit_evidence::analytical::test_support::{JobExecutionCase, job_execution_evidence};
 
-    let home = tempfile::tempdir().unwrap();
-    let paths = paths(home.path());
-    let store = crate::store::Store::new(&paths);
-    let roster = Arc::new(culprit_core::builtin_roster());
-    let narrow = Arc::new(Roster::new([Engine::Postgres]).unwrap());
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let (source, rows) = job_execution_evidence(JobExecutionCase::TimescaleFailed);
     let rows = rows
@@ -437,11 +429,25 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
     let read = EngineFact::jobs_from_source(&source, rows, true).unwrap();
     let database = source.target.database().unwrap().clone();
     snapshot.server.database.clone_from(&database.database);
-    snapshot.bind_identity(database.clone());
+    snapshot.bind_identity(database);
     snapshot.taken_at.clone_from(&read.jobs_context().unwrap().observed_from);
     snapshot.set_jobs_fact(Some(read));
     let mut event = culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap().remove(0);
     event.clear_rendered_text();
+    (snapshot, event)
+}
+
+#[test]
+fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
+    use culprit_core::{Engine, JobExecutionIdentity, JobExecutionStatus};
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_core::builtin_roster());
+    let narrow = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+    let (snapshot, event) = timescale_replay_event();
+    let database = snapshot.database_identity();
     let query = snapshot.queries()[0].id.clone();
     let mut report = culprit_checks::analyze(snapshot.clone());
     report.evidence.as_mut().unwrap().collected = Some(Box::new(snapshot.clone()));
@@ -539,6 +545,32 @@ fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
         assert_eq!(reopened.evidence.as_ref().unwrap().recorded_changes, [event.clone()]);
         assert!(reopened.provenance.unwrap().collection.unwrap().completed_at.is_none());
     }
+}
+
+#[test]
+fn replay_refuses_a_native_job_event_with_its_receipt_stripped() {
+    use culprit_core::{ChangeEvent, Engine, EventKind, EventSource};
+
+    let (snapshot, mut event) = timescale_replay_event();
+    let mark = ChangeEvent::new(EventKind::Mark, EventSource::Mark, "orders", &event.at, "Fixture mark");
+    let mut report = culprit_checks::analyze(snapshot);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(format!("{}.json", report.snapshot.id));
+    let roster = Roster::new([Engine::Postgres]).unwrap();
+    report.evidence.as_mut().unwrap().recorded_changes = vec![mark.clone(), event.clone()];
+    reports::save(dir.path(), &report).unwrap();
+    let valid = crate::reading::open_in(&path, &roster).unwrap().evidence.unwrap().recorded_changes;
+    assert_eq!(valid, [mark.clone(), event.clone()]);
+    assert!(valid[0].job_execution.is_none());
+
+    assert!(event.job_execution.take().is_some());
+    report.evidence.as_mut().unwrap().recorded_changes = vec![mark, event];
+    reports::save(dir.path(), &report).unwrap();
+    let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
+    let scoped = crate::reading::open_in(&path, &roster).unwrap_err();
+    let saved = crate::reading::open(&path).unwrap_err();
+    assert_eq!(serde_json::to_value(scoped).unwrap(), expected);
+    assert_eq!(serde_json::to_value(saved).unwrap(), expected);
 }
 
 #[test]
