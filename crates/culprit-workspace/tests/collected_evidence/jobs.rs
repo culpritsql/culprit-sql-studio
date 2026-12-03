@@ -194,7 +194,12 @@ async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withho
     report
         .snapshot
         .set_jobs_fact(Some(culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap()));
-    let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
+    let shared = {
+        let snapshot = &report.snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let admitted = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        culprit_core::redact::redact_snapshot_in(&admitted).unwrap()
+    };
     assert!(shared.jobs_fact().is_none());
     assert!(
         shared

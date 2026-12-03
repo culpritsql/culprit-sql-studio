@@ -48,7 +48,15 @@ async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact
             scan.pressure.get_or_insert_with(Default::default).resource_counters = Some(samples);
             scan.sources.retain(|source| source.source != outcome.source);
             scan.sources.push(outcome);
-            let report = culprit_checks::analyze(scan).operational.counter_ratios.unwrap();
+            let report = {
+                let snapshot = scan;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }
+            .operational
+            .counter_ratios
+            .unwrap();
             assert_eq!(
                 serde_json::to_value(&report.entries).unwrap(),
                 serde_json::to_value(&analysis.report.entries).unwrap()

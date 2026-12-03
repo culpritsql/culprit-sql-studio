@@ -61,7 +61,12 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
         };
         assert!(native.module_parameters.is_none());
         let direct = culprit_plans::mssql::parse_retained_definition(native, &source).unwrap();
-        let direct_insights = culprit_plans::insights::insights(&direct);
+        let direct_insights = {
+            let plan: &culprit_core::Plan = &direct;
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+        };
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
         let result = collected_resources::cached_plans(&capture).unwrap();

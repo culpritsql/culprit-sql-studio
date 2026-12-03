@@ -131,7 +131,12 @@ async fn explicit_hydration_restores_large_native_plans_and_original_tvp_context
 
         {
             let direct = culprit_plans::mssql::parse_cached_definition(native, capture.source()).unwrap();
-            let direct_insights = culprit_plans::insights::insights(&direct);
+            let direct_insights = {
+                let plan: &culprit_core::Plan = &direct;
+                let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+            };
             let plan = entry.plan.as_ref().unwrap();
             assert_eq!(plan.kind, PlanKind::Estimated);
             assert!(plan.nodes().iter().all(|node| node.act_rows.is_none() && node.act_executions.is_none()));
@@ -787,7 +792,16 @@ async fn missing_current_metadata_withholds_optimizer_requested_index_sql_withou
     };
     let key = definition(&rows[0]).key.clone();
     let direct = culprit_plans::mssql::parse_cached_definition(native, &source).unwrap();
-    assert!(culprit_plans::insights::insights(&direct).iter().any(|insight| insight.fix_sql.is_some()));
+    assert!(
+        {
+            let plan: &culprit_core::Plan = &direct;
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+        }
+        .iter()
+        .any(|insight| insight.fix_sql.is_some())
+    );
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::ObjectDefinitions]).await;
     let result = collected_resources::cached_plans(&capture).unwrap();

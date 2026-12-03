@@ -185,8 +185,13 @@ async fn controlled_database_clerk_captures_cannot_be_promoted_to_shared_instanc
 
 #[tokio::test]
 async fn client_serialization_preserves_the_shared_clerk_report_and_omits_an_absent_report() {
-    let snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    let mut report = culprit_checks::analyze(snapshot);
+    let snapshot: culprit_core::Snapshot =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let mut report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(report.memory_clerks.is_none());
     assert!(serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap().get("memory_clerks").is_none());
 

@@ -22,7 +22,10 @@ async fn original_scalar_access_and_independent_native_blocking_survive_recovery
             })
             .collect::<Vec<_>>();
         let frame = ActivityFrameEvidence::new(capture.source(), &rows, capture.is_read_complete()).unwrap();
-        culprit_core::blocking::analyze_activity(&frame).unwrap()
+        let id = capture.source().target.engine();
+        let roster = culprit_core::Roster::new([id]).unwrap();
+        let owner = roster.require(&id).unwrap();
+        culprit_core::blocking::analyze_activity_in(&frame, owner).unwrap()
     }
     let (source, records) = parameter_evidence(Case::AccessMismatch);
     let plans = Fixture::new(source.clone(), records.clone()).await;

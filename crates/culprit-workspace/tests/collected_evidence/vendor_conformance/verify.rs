@@ -1078,7 +1078,9 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         }
     }
     assert!(
-        !Engine::ALL.iter().any(|engine| format!("{engine:?}").to_ascii_lowercase().contains("cosmos")),
+        !culprit_core::builtin_roster()
+            .engines()
+            .any(|owner| format!("{:?}", owner.id()).to_ascii_lowercase().contains("cosmos")),
         "Cosmos remains explicitly deferred rather than spoofed through SQL branches"
     );
 }

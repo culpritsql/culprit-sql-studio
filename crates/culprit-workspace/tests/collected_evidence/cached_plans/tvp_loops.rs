@@ -74,7 +74,12 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
         }
         let direct = culprit_plans::mssql::parse_retained_definition(native, &source)
             .unwrap_or_else(|error| panic!("direct retained parser failed for {case:?}: {error:?}"));
-        let expected = culprit_plans::insights::insights(&direct);
+        let expected = {
+            let plan: &culprit_core::Plan = &direct;
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+        };
         let result = collected_resources::cached_plans(&capture).unwrap();
         assert_eq!(result.context.source, source);
         assert!(result.context.read_gaps.is_empty());

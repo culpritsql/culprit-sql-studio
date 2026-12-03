@@ -79,7 +79,12 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database.clone());
     snapshot.pressure.get_or_insert_with(Default::default).configured_log_rates = None;
-    let absent = culprit_checks::analyze(snapshot.clone());
+    let absent = {
+        let snapshot = snapshot.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(absent.configured_log_rates.is_none());
     assert!(serde_json::to_value(&absent).unwrap().get("configured_log_rates").is_none());
     assert!(
@@ -90,7 +95,11 @@ fn report_display_omits_absent_configuration_and_preserves_the_present_exact_rep
     );
 
     snapshot.pressure.as_mut().unwrap().configured_log_rates = Some(Box::new(read));
-    let present = culprit_checks::analyze(snapshot);
+    let present = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let expected = present.configured_log_rates.as_ref().unwrap();
     let display = serde_json::to_value(culprit_workspace::reports::display(&present)).unwrap();
     assert_eq!(display["configured_log_rates"], serde_json::to_value(expected).unwrap());

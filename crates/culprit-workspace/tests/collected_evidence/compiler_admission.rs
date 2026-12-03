@@ -34,7 +34,8 @@ async fn authenticated_compiler_context_reuses_scan_explanation_and_keeps_exact_
         })
         .collect::<Vec<_>>();
     let mut scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-    scan.server.database = source.observation.focus().unwrap().target.database().unwrap().database.clone();
+    let database = source.observation.focus().unwrap().target.database().unwrap().clone();
+    scan.server.database = database.database.clone();
     culprit_core::facts::mssql::set_compiler_admission(
         &mut scan,
         Some(CompilerAdmissionSnapshot {
@@ -45,7 +46,15 @@ async fn authenticated_compiler_context_reuses_scan_explanation_and_keeps_exact_
     );
     scan.sources.retain(|source| source.source != coverage.source);
     scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
-    let expected = culprit_checks::analyze(scan).operational.compiler_admission.unwrap();
+    let roster = culprit_core::Roster::new([database.engine]).unwrap();
+    assert_eq!(
+        culprit_core::ResolvedSnapshot::resolve(&scan, &roster).err(),
+        Some(culprit_core::EngineRefusal::InvalidSource)
+    );
+    let owner = roster.require(&database.engine).unwrap();
+    scan.bind_identity(database);
+    let expected =
+        culprit_checks::analyze_admitted(scan, &[], &roster, owner).unwrap().operational.compiler_admission.unwrap();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

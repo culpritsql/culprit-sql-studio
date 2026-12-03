@@ -226,8 +226,13 @@ async fn authenticated_counter_sets_with_contradictory_native_semantics_are_refu
 
 #[tokio::test]
 async fn public_report_display_keeps_a_counter_collection_and_present_exact_text() {
-    let snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    let mut report = culprit_checks::analyze(snapshot);
+    let snapshot: culprit_core::Snapshot =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap()["performance_counters"],
         serde_json::json!([])

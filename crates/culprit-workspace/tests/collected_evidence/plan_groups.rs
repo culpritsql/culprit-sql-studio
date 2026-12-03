@@ -401,7 +401,12 @@ async fn real_native_heap_fetch_advice_keeps_its_evidence_but_no_executable_sql_
     current.plans.clear();
     current.last_seen = Some(scan.taken_at.clone());
     scan.workload.as_mut().unwrap().queries = vec![current];
-    let direct = culprit_checks::analyze(scan);
+    let direct = {
+        let snapshot = scan;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let direct = direct.snapshot.workload.as_ref().unwrap().queries[0]
         .plan
         .as_ref()

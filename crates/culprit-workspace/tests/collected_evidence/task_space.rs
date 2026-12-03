@@ -87,7 +87,18 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
                 observations: observations(&rows).into_iter().cloned().collect(),
             }),
         );
-        assert_eq!(culprit_checks::analyze(scan).operational.task_space.unwrap(), expected);
+        assert_eq!(
+            {
+                let snapshot = scan;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }
+            .operational
+            .task_space
+            .unwrap(),
+            expected
+        );
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         let result = collected_resources::task_space(&capture).unwrap();
