@@ -168,6 +168,13 @@ impl Input {
         self.retained.validate_binding(&self.snapshot)
     }
 
+    pub(crate) fn admit_history_inputs(&self, roster: Option<&culprit_core::Roster>) -> culprit_core::Result<()> {
+        crate::reports::admit_history(
+            &(&self.snapshot, &self.retained.collected, &self.retained.recorded_changes),
+            roster,
+        )
+    }
+
     pub(crate) fn take_recorded_changes(&mut self) -> Vec<ChangeEvent> {
         std::mem::take(&mut self.retained.recorded_changes)
     }

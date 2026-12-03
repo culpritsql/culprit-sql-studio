@@ -4,7 +4,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use culprit_core::{Error, MINUTES_PER_DAY, Report, Result, window_label};
+use culprit_core::{
+    EngineId, EngineOwners, EngineRefusal, Error, MINUTES_PER_DAY, OwnerVisitor, OwnerWalkError, Report, Result,
+    Roster, window_label,
+};
 
 use crate::private_fs;
 use crate::trends::{self, Counters};
@@ -291,16 +294,17 @@ pub fn counters_history(dir: &Path, now: &str) -> Vec<Counters> {
 /// scan-time baseline remains evidence when its original report was pruned; absence of that file does not erase
 /// the measurements stored in this scan. Writes nothing.
 pub fn rebase_on_scans(dir: &Path, snapshot: &mut culprit_core::Snapshot) {
-    rebase_on_scans_with(dir, snapshot, apply_counter_baselines);
+    rebase_on_scans_with(dir, snapshot, None, culprit_core::operations::compare);
 }
 
 pub(crate) fn rebase_on_scans_in(
     dir: &Path,
     snapshot: &mut culprit_core::Snapshot,
+    roster: &Roster,
     engine: culprit_core::ResolvedEngine,
 ) {
-    rebase_on_scans_with(dir, snapshot, |dir, snapshot, immediate| {
-        apply_counter_baselines_in(dir, snapshot, immediate, engine);
+    rebase_on_scans_with(dir, snapshot, Some(roster), |before, current| {
+        culprit_core::operations::compare_in(before, current, engine);
     });
 }
 
@@ -312,28 +316,30 @@ thread_local! {
 fn rebase_on_scans_with(
     dir: &Path,
     snapshot: &mut culprit_core::Snapshot,
-    compare: impl FnOnce(&Path, &mut culprit_core::Snapshot, Option<&culprit_core::Snapshot>),
+    roster: Option<&Roster>,
+    compare: impl FnOnce(&culprit_core::Snapshot, &mut culprit_core::Snapshot),
 ) {
     #[cfg(test)]
     REPLAY_REBASES.with(|count| count.set(count.get() + 1));
-    apply_compilation_baseline(dir, snapshot, None);
-    if let Some(baseline) = evictions_baseline(dir, snapshot) {
+    compilation::apply_scoped(dir, snapshot, None, roster);
+    if let Some(baseline) = evictions_baseline_scoped(dir, snapshot, roster) {
         snapshot.evictions_before = Some(baseline);
     }
-    compare(dir, snapshot, None);
-    rebuild_timeline(dir, snapshot);
+    apply_counter_baselines_with(dir, snapshot, None, roster, compare);
+    rebuild_timeline_scoped(dir, snapshot, roster);
 }
 
 /// Compare lock escalations, index lock contention and operational counters against saved scans in `dir`.
 /// For any selected workload window (1h, 6h, 24h, 7d, 30d or custom), walks backward through compatible scans of the
 /// same native counter generations inside that window so a scan taken a minute or a few hours ago does not hide
 /// escalations or waits that happened earlier in the window. Writes nothing.
-pub(crate) fn apply_counter_baselines(
+#[cfg(test)]
+fn apply_counter_baselines(
     dir: &Path,
     snapshot: &mut culprit_core::Snapshot,
     immediate: Option<&culprit_core::Snapshot>,
 ) {
-    apply_counter_baselines_with(dir, snapshot, immediate, culprit_core::operations::compare);
+    apply_counter_baselines_with(dir, snapshot, immediate, None, culprit_core::operations::compare);
 }
 
 pub(crate) fn apply_counter_baselines_in(
@@ -342,7 +348,7 @@ pub(crate) fn apply_counter_baselines_in(
     immediate: Option<&culprit_core::Snapshot>,
     engine: culprit_core::ResolvedEngine,
 ) {
-    apply_counter_baselines_with(dir, snapshot, immediate, |before, current| {
+    apply_counter_baselines_with(dir, snapshot, immediate, None, |before, current| {
         culprit_core::operations::compare_in(before, current, engine);
     });
 }
@@ -351,6 +357,7 @@ fn apply_counter_baselines_with(
     dir: &Path,
     snapshot: &mut culprit_core::Snapshot,
     immediate: Option<&culprit_core::Snapshot>,
+    roster: Option<&Roster>,
     compare: impl FnOnce(&culprit_core::Snapshot, &mut culprit_core::Snapshot),
 ) {
     if !snapshot.indexes.iter().any(|i| i.contention.is_some())
@@ -389,6 +396,7 @@ fn apply_counter_baselines_with(
             return None;
         }
         let previous = load_counter_baseline_snapshot(&dir.join(format!("{id}.json"))).ok()?;
+        admit_history(&previous, roster).ok()?;
         if !crate::history::same_database(&previous, current_ref)
             || trends::epoch(&previous.taken_at).zip(now).is_none_or(|(at, now)| at >= now)
         {
@@ -477,6 +485,10 @@ fn apply_counter_baselines_with(
 /// can't account for in full stays marked so. The saved timeline stays where no earlier counters are kept, and only
 /// counters files already saved are read: nothing is written.
 pub fn rebuild_timeline(dir: &Path, snapshot: &mut culprit_core::Snapshot) {
+    rebuild_timeline_scoped(dir, snapshot, None);
+}
+
+fn rebuild_timeline_scoped(dir: &Path, snapshot: &mut culprit_core::Snapshot, roster: Option<&Roster>) {
     let evictions = trends::evictions(snapshot);
     let taken_at = snapshot.taken_at.clone();
     let Some(workload) = snapshot.workload.as_mut().filter(|w| {
@@ -496,9 +508,7 @@ pub fn rebuild_timeline(dir: &Path, snapshot: &mut culprit_core::Snapshot) {
     let history: Vec<Counters> = report_ids(dir)
         .into_iter()
         .filter(|id| id_epoch(id).is_some_and(|t| t >= oldest - 1.0 && t < now))
-        .filter_map(|id| {
-            fs::read(counters_path(dir, &id)).ok().and_then(|bytes| serde_json::from_slice::<Counters>(&bytes).ok())
-        })
+        .filter_map(|id| read_counters_scoped(dir, &id, roster))
         .collect();
     if history.is_empty() {
         return;
@@ -519,6 +529,14 @@ pub fn rebuild_timeline(dir: &Path, snapshot: &mut culprit_core::Snapshot) {
 /// [`trends::evictions_baseline`] over the scans saved in `dir` (the last [`trends::HISTORY_DAYS`] days, a day or more
 /// before `snapshot`), oldest first, stopping at the first the count continues: the oldest. Writes nothing.
 pub fn evictions_baseline(dir: &Path, snapshot: &culprit_core::Snapshot) -> Option<culprit_core::CountBaseline> {
+    evictions_baseline_scoped(dir, snapshot, None)
+}
+
+fn evictions_baseline_scoped(
+    dir: &Path,
+    snapshot: &culprit_core::Snapshot,
+    roster: Option<&Roster>,
+) -> Option<culprit_core::CountBaseline> {
     trends::evictions(snapshot)?;
     let at = trends::epoch(&snapshot.taken_at)?;
     let newest = at - culprit_core::PER_DAY_MIN_HOURS * 3600.0;
@@ -530,14 +548,20 @@ pub fn evictions_baseline(dir: &Path, snapshot: &culprit_core::Snapshot) -> Opti
             continue;
         }
         // A report without a counters file has none to give.
-        let saved = fs::read(counters_path(dir, &id)).ok().and_then(|b| serde_json::from_slice::<Counters>(&b).ok());
-        let Some(counters) = saved else { continue };
+        let Some(counters) = read_counters_scoped(dir, &id, roster) else { continue };
         history.push(counters);
         if let Some(baseline) = trends::evictions_baseline(&history, snapshot) {
             return Some(baseline);
         }
     }
     None
+}
+
+fn read_counters_scoped(dir: &Path, id: &str, roster: Option<&Roster>) -> Option<Counters> {
+    let bytes = fs::read(counters_path(dir, id)).ok()?;
+    let counters = serde_json::from_slice::<Counters>(&bytes).ok()?;
+    admit_history(&counters, roster).ok()?;
+    Some(counters)
 }
 
 pub(crate) fn id_epoch(id: &str) -> Option<f64> {
@@ -720,6 +744,29 @@ pub(crate) fn decode_snapshot(path: &Path) -> Result<culprit_core::Snapshot> {
     decode_snapshot_bytes(path, &bytes)
 }
 
+pub(crate) fn load_snapshot_for_history(path: &Path, roster: Option<&Roster>) -> Result<culprit_core::Snapshot> {
+    let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
+    let mut snapshot = decode_snapshot_bytes(path, &bytes)?;
+    admit_history(&snapshot, roster)?;
+    snapshot.render_recorded_messages();
+    Ok(snapshot)
+}
+
+pub(crate) fn admit_history(value: &(impl EngineOwners<EngineId> + ?Sized), roster: Option<&Roster>) -> Result<()> {
+    match roster {
+        Some(roster) => roster.admit_value(value).map_err(Into::into),
+        None => OwnerVisitor::walk(value, &mut |_| true).map_err(|error| {
+            match error {
+                OwnerWalkError::DepthLimit => EngineRefusal::DepthLimit,
+                OwnerWalkError::Refused | OwnerWalkError::InvalidContext | OwnerWalkError::ClaimLimit => {
+                    EngineRefusal::InvalidSource
+                }
+            }
+            .into()
+        }),
+    }
+}
+
 fn decode_snapshot_bytes(path: &Path, bytes: &[u8]) -> Result<culprit_core::Snapshot> {
     read_history_json(path, bytes, |wrapped: WrappedSnapshot| wrapped.snapshot, |bytes| serde_json::from_slice(bytes))
 }
@@ -830,12 +877,15 @@ thread_local! {
 /// Historical wording can use a prepared scan after its retained native receipts have been checked.
 pub(crate) fn load_timeline_scan(
     path: &Path,
+    roster: Option<&Roster>,
 ) -> Result<(culprit_core::Snapshot, crate::analysis::Input, Vec<culprit_core::ChangeEvent>)> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
     let scan = decode_snapshot_bytes(path, &bytes)?;
     #[cfg(test)]
     HISTORY_FULL_DECODES.with(|count| count.set(count.get() + 1));
     let mut input = decode_analysis_input(path, analysis_json(path, &bytes)?)?;
+    admit_history(&scan, roster)?;
+    input.admit_history_inputs(roster)?;
     input.validate_retained_binding()?;
     let recorded = input.take_recorded_changes();
     Ok((scan, input, recorded))
@@ -1404,7 +1454,7 @@ mod tests {
         let mut current = make("20261018T120000", "2026-10-18T12:00:00Z").snapshot;
         let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
         let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
-        rebase_on_scans_in(&dir, &mut current, owner);
+        rebase_on_scans_in(&dir, &mut current, &roster, owner);
         assert_eq!(current.contention_before.as_ref().unwrap().taken_at, old.snapshot.taken_at);
         assert_eq!(current.contention_before.as_ref().unwrap().since(&current.indexes[0]).unwrap().waits, 0.0);
         assert_eq!(contents(), original);
@@ -1412,7 +1462,7 @@ mod tests {
         let mut unknown = make("20261018T113000", "2026-10-18T11:30:00Z");
         unknown.snapshot.indexes[0].contention.as_mut().unwrap().reset = culprit_core::ResetMarker::Unknown;
         save(&dir, &unknown).unwrap();
-        rebase_on_scans_in(&dir, &mut current, owner);
+        rebase_on_scans_in(&dir, &mut current, &roster, owner);
         assert!(current.contention_before.is_none());
         fs::remove_dir_all(dir).unwrap();
     }

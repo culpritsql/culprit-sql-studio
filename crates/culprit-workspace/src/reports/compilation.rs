@@ -5,6 +5,15 @@ use culprit_core::telemetry::CompilationBaseline;
 const MAX_BASELINE_READS: usize = 32;
 
 pub(crate) fn apply(dir: &Path, snapshot: &mut culprit_core::Snapshot, immediate: Option<&culprit_core::Snapshot>) {
+    apply_scoped(dir, snapshot, immediate, None);
+}
+
+pub(super) fn apply_scoped(
+    dir: &Path,
+    snapshot: &mut culprit_core::Snapshot,
+    immediate: Option<&culprit_core::Snapshot>,
+    roster: Option<&Roster>,
+) {
     if culprit_core::facts::mssql::query_compilation(snapshot).is_none() {
         return;
     }
@@ -26,7 +35,7 @@ pub(crate) fn apply(dir: &Path, snapshot: &mut culprit_core::Snapshot, immediate
         })
         .take(MAX_BASELINE_READS)
     {
-        let Ok(previous) = load_snapshot(&dir.join(format!("{}.json", summary.id))) else {
+        let Ok(previous) = load_snapshot_for_history(&dir.join(format!("{}.json", summary.id)), roster) else {
             continue;
         };
         if !eligible_snapshot(&previous, snapshot) {

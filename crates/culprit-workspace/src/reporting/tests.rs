@@ -587,7 +587,8 @@ fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_p
     let previous_file = home.path().join(format!("{}.json", previous.id));
     let roster = culprit_core::builtin_roster();
     let engine = roster.require(&Engine::Sqlite).unwrap();
-    let baselines = crate::history::date_new_indexes_admitted(home.path(), &mut snapshot, &[], engine).unwrap();
+    let baselines =
+        crate::history::date_new_indexes_admitted(home.path(), &mut snapshot, &[], engine, &roster).unwrap();
     let baseline = baselines
         .iter()
         .find(|reference| {

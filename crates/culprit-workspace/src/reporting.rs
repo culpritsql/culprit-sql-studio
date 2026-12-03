@@ -415,7 +415,7 @@ impl Reports<'_> {
             previous.validate_retained_baselines()?;
             ResolvedSnapshot::check_structure(&previous.snapshot).map_err(admission_error)?;
         }
-        let (mut current, current_engine) = rebase_input(&current_path, current, self.roster)?;
+        let (mut current, current_engine) = rebase_digest_input(&current_path, current, self.roster)?;
         let (engine, plans) = scope(current_engine, self.roster);
         let unbased = current.snapshot.escalations_before.is_none();
         if let Some(previous) = previous_digest {
@@ -429,7 +429,7 @@ impl Reports<'_> {
         let previous = previous_file
             .as_deref()
             .zip(previous_input)
-            .map(|(path, input)| recheck(rebase_input(path, input, self.roster)?))
+            .map(|(path, input)| recheck(rebase_digest_input(path, input, self.roster)?))
             .transpose()?;
         if let Some(previous) = &previous {
             // `previous` has been through the redaction: its location only equals this scan's redacted one.
@@ -580,14 +580,33 @@ fn report_path_at(directory: &std::path::Path, name: &str, report_id: &str) -> R
 
 fn rebase_input(
     path: &std::path::Path,
-    mut input: analysis::Input,
+    input: analysis::Input,
     roster: &Roster,
 ) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
     let engine = resolve_snapshot(&input.snapshot, roster)?.engine();
+    Ok((rebase_admitted_input(path, input, roster, engine), engine))
+}
+
+fn rebase_digest_input(
+    path: &std::path::Path,
+    input: analysis::Input,
+    roster: &Roster,
+) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
+    let engine = roster.require(&input.snapshot.server.engine)?;
+    ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;
+    Ok((rebase_admitted_input(path, input, roster, engine), engine))
+}
+
+fn rebase_admitted_input(
+    path: &std::path::Path,
+    mut input: analysis::Input,
+    roster: &Roster,
+    engine: culprit_core::ResolvedEngine,
+) -> analysis::Input {
     if let Some(dir) = path.parent() {
-        reports::rebase_on_scans_in(dir, &mut input.snapshot, engine);
+        reports::rebase_on_scans_in(dir, &mut input.snapshot, roster, engine);
     }
-    Ok((input, engine))
+    input
 }
 
 fn admission_error(refusal: EngineRefusal) -> Error {

@@ -159,3 +159,33 @@ fn scan_locator_order_preserves_subsecond_precision_without_supplying_native_cou
     assert_eq!(report.observed_until.as_deref(), Some("2020-01-01T12:01:01Z"));
     assert_eq!(report.baseline.unwrap().taken_at, before.taken_at);
 }
+
+#[test]
+fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
+    use culprit_core::{Engine, Roster};
+    use culprit_evidence::analytical::test_support::{ReadableSecondaryCase, readable_secondary_evidence};
+
+    let directory = tempfile::tempdir().unwrap();
+    let previous = snapshot(0);
+    let current = snapshot(1);
+    let path = directory.path().join(format!("{}.json", current.id));
+    let roster = Roster::new([Engine::Mssql]).unwrap();
+
+    save(directory.path(), &culprit_checks::analyze(current)).unwrap();
+    let mut previous_report = culprit_checks::analyze(previous.clone());
+    save(directory.path(), &previous_report).unwrap();
+    let control = crate::reading::open_in(&path, &roster).unwrap();
+    let baseline = control.snapshot.compilations_before.as_ref().unwrap();
+    assert_eq!(baseline.reference.as_ref().unwrap().id.as_deref(), Some(previous.id.as_str()));
+
+    let (_, mut native) = readable_secondary_evidence(ReadableSecondaryCase::PostgresRelation);
+    let TelemetryRecord::Operational(foreign) = native.remove(0) else { panic!("native observation") };
+    previous_report.snapshot.observations.push(foreign);
+    assert!(culprit_core::builtin_roster().admit_value(&previous_report.snapshot).is_ok());
+    assert!(roster.admit_value(&previous_report.snapshot).is_err());
+    save(directory.path(), &previous_report).unwrap();
+    let full = crate::reading::open_in(&path, &culprit_core::builtin_roster()).unwrap();
+    assert_eq!(full.snapshot.compilations_before.as_ref(), Some(baseline));
+    let narrow = crate::reading::open_in(&path, &roster).unwrap();
+    assert!(narrow.snapshot.compilations_before.is_none());
+}

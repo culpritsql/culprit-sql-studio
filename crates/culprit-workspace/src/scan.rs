@@ -405,7 +405,7 @@ impl CollectedScan {
             recorded,
             culprit_core::EngineAccess::admitted(engine),
         );
-        let age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine)?;
+        let age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine, &roster)?;
         // Lock escalations, index contention and operational counters are counted since startup with no time for each:
         // compare against the earliest compatible scan covering the selected window.
         reports::apply_counter_baselines_in(&dir, &mut snapshot, previous.as_ref(), engine);

@@ -22,7 +22,7 @@ pub(crate) fn date_new_indexes_traced(
     snapshot: &mut Snapshot,
     current: &[ChangeEvent],
 ) -> Vec<culprit_core::BaselineReference> {
-    date_new_indexes_for(dir, snapshot, current, |server| server.product_descriptor())
+    date_new_indexes_for(dir, snapshot, current, None, |server| server.product_descriptor())
 }
 
 pub(crate) fn date_new_indexes_admitted(
@@ -30,9 +30,10 @@ pub(crate) fn date_new_indexes_admitted(
     snapshot: &mut Snapshot,
     current: &[ChangeEvent],
     engine: culprit_core::ResolvedEngine,
+    roster: &culprit_core::Roster,
 ) -> culprit_core::Result<Vec<culprit_core::BaselineReference>> {
     culprit_core::ResolvedServer::open(&snapshot.server, engine)?;
-    Ok(date_new_indexes_for(dir, snapshot, current, |server| {
+    Ok(date_new_indexes_for(dir, snapshot, current, Some(roster), |server| {
         culprit_core::ResolvedServer::open(server, engine).ok()?.product_descriptor()
     }))
 }
@@ -41,10 +42,12 @@ fn date_new_indexes_for(
     dir: &Path,
     snapshot: &mut Snapshot,
     current: &[ChangeEvent],
+    roster: Option<&culprit_core::Roster>,
     product: impl Fn(&culprit_core::ServerInfo) -> Option<&'static culprit_core::engines::ProductDescriptor>,
 ) -> Vec<culprit_core::BaselineReference> {
     let Some(now) = epoch(&snapshot.taken_at) else { return Vec::new() };
-    let (mut known, mut inputs) = events_traced(dir, now - trends::HISTORY_DAYS * 86_400.0, now, Some(snapshot));
+    let (mut known, mut inputs) =
+        events_traced(dir, now - trends::HISTORY_DAYS * 86_400.0, now, Some(snapshot), roster);
     known.extend(current.iter().cloned());
     let ids = reports::report_ids(dir);
     // A saved connection can have pointed elsewhere. Only a scan of this database can show that its indexes
@@ -53,7 +56,7 @@ fn date_new_indexes_for(
         .iter()
         .filter(|id| reports::id_epoch(id).is_some_and(|t| t < now))
         .take(MAX_BACKFILL)
-        .filter_map(|id| reports::load_snapshot(&dir.join(format!("{id}.json"))).ok())
+        .filter_map(|id| reports::load_snapshot_for_history(&dir.join(format!("{id}.json")), roster).ok())
         .find(|s| same_database(s, snapshot) && epoch(&s.taken_at).is_some_and(|t| t < now));
     let first_scan = first.as_ref().and_then(|s| epoch(&s.taken_at));
     if let Some(first) = first {

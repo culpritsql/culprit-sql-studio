@@ -27,7 +27,7 @@ const MAX_BUCKETS: f64 = 120.0;
 const MIN_BUCKET_SECONDS: f64 = 300.0;
 
 /// A scan's running totals: the workload's and each tracked query's `[time ms, executions]`.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, culprit_core::EngineOwners)]
 pub struct Counters {
     /// The scan these totals are of. Every counters file names it; one that doesn't (another version's) isn't read.
     #[serde(deserialize_with = "Option::deserialize")]
@@ -52,7 +52,7 @@ pub struct Counters {
 pub(crate) const EVICTIONS_SETTING: &str = "pg_stat_statements.dealloc";
 
 /// A tracked query as one scan saw it.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, culprit_core::EngineOwners)]
 pub struct QueryMeta {
     pub text: String,
     /// The captured plan's shape (operators and objects, in order); a different shape is a different plan.
@@ -63,7 +63,7 @@ pub struct QueryMeta {
     pub last_seen: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, culprit_core::EngineOwners)]
 pub struct PlanHotspot {
     pub operator: String,
     pub object: Option<String>,

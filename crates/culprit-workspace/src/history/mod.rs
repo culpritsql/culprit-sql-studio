@@ -98,7 +98,7 @@ pub(crate) fn keep_scan(dir: &Path, current: &Snapshot, previous: Option<&Snapsh
 
 /// Everything Culprit's scans noticed in `[start, end]` (epoch seconds), oldest first.
 pub fn events(dir: &Path, start: f64, end: f64) -> Vec<ChangeEvent> {
-    events_traced(dir, start, end, None).0
+    events_traced(dir, start, end, None, None).0
 }
 
 pub(super) fn events_traced(
@@ -106,6 +106,7 @@ pub(super) fn events_traced(
     start: f64,
     end: f64,
     current: Option<&Snapshot>,
+    roster: Option<&culprit_core::Roster>,
 ) -> (Vec<ChangeEvent>, Vec<culprit_core::ScanReference>) {
     let ids = reports::report_ids(dir);
     let mut out = Vec::new();
@@ -119,7 +120,8 @@ pub(super) fn events_traced(
             previous = None;
             continue;
         }
-        let mut cached = read_record(dir, id);
+        let mut cached = read_record(dir, id)
+            .filter(|record| reports::admit_history(&(&record.inputs, &record.events), roster).is_ok());
         if let Some(record) =
             cached.take_if(|record| !record.events.iter().any(crate::analysis::requires_native_job_receipt))
         {
@@ -132,7 +134,7 @@ pub(super) fn events_traced(
             continue;
         }
         full_reads += 1;
-        let Ok((scan, input, mut recorded)) = reports::load_timeline_scan(&dir.join(format!("{id}.json")))
+        let Ok((scan, input, mut recorded)) = reports::load_timeline_scan(&dir.join(format!("{id}.json")), roster)
         else {
             previous = None;
             continue;
@@ -147,7 +149,7 @@ pub(super) fn events_traced(
         render_events(&mut recorded);
         let before = previous.take().or_else(|| {
             let prior = ids.get(i.checked_sub(1)?)?;
-            reports::load_snapshot(&dir.join(format!("{prior}.json"))).ok()
+            reports::load_snapshot_for_history(&dir.join(format!("{prior}.json")), roster).ok()
         });
         let events = diff(before.as_ref(), &scan, recorded);
         let references = event_inputs(&scan, before.as_ref());
