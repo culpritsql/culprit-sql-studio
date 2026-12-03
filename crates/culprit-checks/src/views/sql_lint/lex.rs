@@ -1,7 +1,7 @@
 //! Statement splitting, tokenization, and comment-preserving rewrites for DDL linting,
 //! built on [`culprit_core::sql`] lexical primitives.
 
-use culprit_core::dialect::{DashCommentRule, GrammarProfile, LineCommentKind};
+use culprit_core::dialect::{DashCommentRule, GrammarProfile};
 use culprit_core::sql::dollar_tag;
 
 use super::unquote_ident;
@@ -43,8 +43,7 @@ fn single_quote_escapes(grammar: &GrammarProfile, before_quote: &str) -> bool {
 }
 
 fn line_comment_len(sql: &str, grammar: &GrammarProfile) -> Option<usize> {
-    let (kind, len) = grammar.line_comment(sql, DashCommentRule::Always)?;
-    (kind != LineCommentKind::Hash).then_some(len)
+    grammar.line_comment(sql, DashCommentRule::Always).map(|(_, len)| len)
 }
 
 fn skip_nested_block_comment(chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>) {

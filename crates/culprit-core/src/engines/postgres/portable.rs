@@ -153,7 +153,7 @@ pub(in crate::engines) static GRAMMAR: GrammarProfile = GrammarProfile {
     reserved_identifiers: pg_identifiers::POSTGRES,
     dollar_quoted_strings: true,
     e_prefixed_string_escapes: true,
-    hash_line_comments: false,
+    hash_line_comment: crate::dialect::HashLineComment::Disabled,
     slash_line_comments: false,
     line_comment_end: crate::dialect::LineCommentEnd::CrOrLf,
     read_dash_comment: DashCommentRule::Always,

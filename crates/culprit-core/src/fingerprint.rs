@@ -35,7 +35,8 @@ pub fn fingerprint(sql: &str, engine: Engine) -> Fingerprint {
         match span {
             RawSpan::Whitespace(_) => space(&mut display),
             RawSpan::LineComment { .. } | RawSpan::BlockComment { .. } | RawSpan::Semicolon => {}
-            RawSpan::StringLiteral { .. }
+            RawSpan::OpaqueText(_)
+            | RawSpan::StringLiteral { .. }
             | RawSpan::DollarString { .. }
             | RawSpan::Placeholder(_)
             | RawSpan::Marker(_) => {

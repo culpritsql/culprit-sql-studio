@@ -1,7 +1,7 @@
 //! Lossless byte-span SQL scanner shared by `fingerprint` and `redact`, parameterized by [`GrammarProfile`] and [`DoubleQuote`].
 
 use super::lexer::{DoubleQuote, block_comment_end, dollar_quoted_end, dollar_tag, quoted_end};
-use crate::dialect::{DashCommentRule, GrammarProfile, LineCommentKind};
+use crate::dialect::{DashCommentRule, GrammarProfile, HashLineComment, LineCommentKind};
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScanOptions<'grammar> {
@@ -31,6 +31,8 @@ pub(crate) enum RawSpan<'a> {
         raw: &'a str,
         kind: LineCommentKind,
     },
+    /// Malformed text masked only in archive presentation, with no SQL comment semantics.
+    OpaqueText(&'a str),
     /// `/* ... */` (nested except on MySQL).
     BlockComment {
         raw: &'a str,
@@ -100,6 +102,17 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit:
             let end = i + len;
             prev_word_is_e = false;
             if !visit(RawSpan::LineComment { raw: &text[i..end], kind }) {
+                return;
+            }
+            i = end;
+            continue;
+        }
+
+        // Preserve masking when the server rejects an unrecognized hash at this position.
+        if !options.placeholders && b == b'#' && grammar.hash_line_comment == HashLineComment::SpaceOrBang {
+            let end = i + grammar.line_comment_body_end(&text[i..]);
+            prev_word_is_e = false;
+            if !visit(RawSpan::OpaqueText(&text[i..end])) {
                 return;
             }
             i = end;
@@ -272,7 +285,10 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit:
                     break;
                 }
                 let next_ch = text[end..].chars().next().unwrap_or('\0');
-                if next_ch.is_alphanumeric() || matches!(next_ch, '_' | '$' | '#' | '@') {
+                if next_ch.is_alphanumeric()
+                    || matches!(next_ch, '_' | '$' | '@')
+                    || (next_ch == '#' && !grammar.hash_line_comment.ends_word())
+                {
                     end += next_ch.len_utf8();
                 } else {
                     break;
@@ -299,12 +315,12 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit:
 
         // Words (identifiers / keywords).
         let is_word = |c: char, first: bool| {
-            if options.placeholders {
-                c.is_alphanumeric() || c == '_' || c == '$' || c == '@' || (c == '#' && !grammar.hash_line_comments)
-            } else if first {
+            if !options.placeholders && first {
                 c.is_alphabetic() || c == '_'
             } else {
-                c.is_alphanumeric() || matches!(c, '_' | '$' | '#' | '@')
+                c.is_alphanumeric()
+                    || matches!(c, '_' | '$' | '@')
+                    || (c == '#' && !grammar.hash_line_comment.ends_word())
             }
         };
         if is_word(ch, true) {
@@ -443,9 +459,7 @@ fn quotes_clean_from_bytes(
     let bytes = text.as_bytes();
     let mut count = 0usize;
     while i < bytes.len() && !(stop_at_backtick && bytes[i] == b'`') {
-        if let Some((kind, end)) = grammar.line_comment(&text[i..], DashCommentRule::Always)
-            && kind != LineCommentKind::Hash
-        {
+        if let Some((_, end)) = grammar.line_comment(&text[i..], DashCommentRule::Always) {
             i += end;
         } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
             i = block_comment_end(bytes, i, true).unwrap_or(bytes.len());

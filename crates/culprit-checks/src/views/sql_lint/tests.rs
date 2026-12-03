@@ -980,12 +980,8 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
     let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
     for comment in ["# hold;", "-- hold;"] {
         let bare = format!("{comment}\r{foreign_key}");
-        if comment.starts_with("--") {
-            assert!(lint_sql(&mysql, &bare).is_empty());
-            assert_eq!(apply_sql_fixes(&mysql, &bare), (bare.clone(), 0));
-        } else {
-            assert_lint_rewrite(&mysql, &bare, None);
-        }
+        assert!(lint_sql(&mysql, &bare).is_empty());
+        assert_eq!(apply_sql_fixes(&mysql, &bare), (bare.clone(), 0));
         let crlf = format!("{comment}\r\n{foreign_key}");
         let findings = lint_sql(&mysql, &crlf);
         assert_eq!(findings.len(), 1);
@@ -1004,29 +1000,51 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
 }
 
 #[test]
-fn mysql_hash_comments_cannot_supply_editable_statements() {
+fn mysql_hash_comments_cannot_supply_lint_statements() {
     let mut snapshot = index_targets();
     snapshot.server.engine = Engine::Mysql;
     snapshot.tables.truncate(1);
     snapshot.indexes.truncate(1);
     snapshot.indexes[0].name = "idx".into();
 
-    let hidden_fk = "# hold; ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
-    for sql in [hidden_fk.to_string(), format!("SELECT 1; {hidden_fk}"), format!("SELECT id FROM orders{hidden_fk}")] {
-        assert_lint_rewrite(&snapshot, &sql, None);
-        let findings = lint_sql(&snapshot, &sql);
-        assert_eq!(findings.len(), 1);
-        assert_eq!(findings[0].subject.name, "west.orders");
+    let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
+    let hidden_fk = format!("# hold; {foreign_key}");
+    for sql in [hidden_fk.clone(), format!("SELECT 1; {hidden_fk}"), format!("SELECT id FROM orders{hidden_fk}")] {
+        assert!(lint_sql(&snapshot, &sql).is_empty(), "{sql}");
+        assert_eq!(apply_sql_fixes(&snapshot, &sql), (sql, 0));
     }
-    assert_lint_rewrite(&snapshot, "DROP INDEX idx ON orders # keep this text", None);
-
-    let advice = "# hold; ALTER TABLE orders ADD COLUMN stamp INT DEFAULT uuid();";
-    assert_lint_rewrite(&snapshot, advice, None);
-    let findings = lint_sql(&snapshot, advice);
-    let fix = findings[0].fix.as_ref().unwrap();
-    assert!(fix.summary.contains("ALTER TABLE <table> ALTER COLUMN stamp"), "{}", fix.summary);
-
+    let active = format!("{hidden_fk}\n{foreign_key}");
+    let findings = lint_sql(&snapshot, &active);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].subject.name, "west.orders");
+    assert_eq!(findings[0].facts.statement.as_ref().unwrap().sql, foreign_key);
     let replacement = "ALTER TABLE orders DROP INDEX idx, ALGORITHM=INPLACE, LOCK=NONE;";
+    for (sql, comment) in [
+        ("DROP INDEX idx ON orders # keep this text", " # keep this text"),
+        ("DROP INDEX idx ON orders; # keep this text", " # keep this text"),
+        ("DROP INDEX idx ON orders#keep this text", "#keep this text"),
+    ] {
+        assert_lint_rewrite(&snapshot, sql, Some(replacement));
+        assert_eq!(apply_sql_fixes(&snapshot, sql), (format!("{replacement}{comment}"), 1));
+    }
+    let mut clickhouse = snapshot.clone();
+    clickhouse.server.engine = Engine::Clickhouse;
+    let invalid_hash = "DROP INDEX idx ON orders#keep this text";
+    assert_eq!(apply_sql_fixes(&clickhouse, invalid_hash), (invalid_hash.into(), 0));
+    let bare_cr = "DROP INDEX idx ON orders# keep\rthis text";
+    assert_eq!(apply_sql_fixes(&snapshot, bare_cr), (bare_cr.into(), 0));
+
+    let advice = "ALTER TABLE orders ADD COLUMN stamp INT DEFAULT uuid();";
+    let hidden = format!("# hold; {advice}");
+    assert!(lint_sql(&snapshot, &hidden).is_empty());
+    assert_eq!(apply_sql_fixes(&snapshot, &hidden), (hidden.clone(), 0));
+    let active = format!("{hidden}\n{advice}");
+    let findings = lint_sql(&snapshot, &active);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].facts.statement.as_ref().unwrap().sql, advice);
+    let fix = findings[0].fix.as_ref().unwrap();
+    assert!(fix.summary.contains("ALTER COLUMN stamp"), "{}", fix.summary);
+
     for prefix in ["SELECT 'quoted#value'; ", "SELECT `quoted#name`; ", "SELECT 1 # trailing\n; "] {
         let source = format!("{prefix}DROP INDEX idx ON orders;");
         assert_lint_rewrite(&snapshot, &source, Some(replacement));
@@ -1128,6 +1146,29 @@ fn bare_cr_does_not_end_lf_only_comments() {
         assert_eq!(split_statements(sql, engine.grammar()), ["SELECT 1 \n+ 2", "SELECT 3"], "{engine:?}");
     }
     assert_eq!(split_statements(sql, Engine::Postgres.grammar()), ["SELECT 1 \r'sample\n+ 2;\nSELECT 3"]);
+}
+
+#[test]
+fn hash_comments_keep_quotes_out_of_diagnostic_spans() {
+    use super::lex::split_statements;
+
+    let sql = "SELECT sample# note 'sample\n+ 2;\nSELECT 3";
+    for engine in [Engine::Clickhouse, Engine::Mysql] {
+        assert_eq!(split_statements(sql, engine.grammar()), ["SELECT sample\n+ 2", "SELECT 3"], "{engine:?}");
+    }
+    assert_eq!(split_statements(sql, Engine::Postgres.grammar()), [sql]);
+    let invalid = "SELECT 1 #sample; SELECT 2";
+    assert_eq!(split_statements(invalid, Engine::Clickhouse.grammar()), ["SELECT 1 #sample", "SELECT 2"]);
+    assert_eq!(split_statements(invalid, Engine::Mysql.grammar()), ["SELECT 1"]);
+
+    let sql = "CREATE INDEX idx ON orders#batch\n (id);";
+    let expected = "CREATE INDEX idx ON orders#batch\n (id) ALGORITHM=INPLACE LOCK=NONE;";
+    let mut snapshot = lint_target_snapshot("public", "orders");
+    snapshot.server.engine = Engine::Mysql;
+    assert_lint_rewrite(&snapshot, sql, Some(expected));
+    assert_eq!(apply_sql_fixes(&snapshot, sql), (expected.into(), 1));
+    snapshot.server.engine = Engine::Clickhouse;
+    assert_eq!(apply_sql_fixes(&snapshot, sql), (sql.into(), 0));
 }
 
 #[test]

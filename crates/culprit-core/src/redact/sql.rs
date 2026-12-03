@@ -3,7 +3,7 @@
 //! Lexical scanning is shared with [`crate::sql::scanner`] so quoting, dollar-quoted strings, dialect escapes, and
 //! MySQL `ANSI_QUOTES` mode agree with statement safety and fingerprinting.
 
-use crate::dialect::{LineCommentEnd, LineCommentKind};
+use crate::dialect::{HashLineComment, LineCommentEnd, LineCommentKind};
 use crate::model::Engine;
 use crate::sql::{
     DoubleQuote, dollar_quoted_end, dollar_tag,
@@ -101,6 +101,14 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             let raw = &text[i..i + end];
             let comment = raw.split('`').next().unwrap_or(raw);
             mask_line_comment(&mut out, kind, comment);
+            i += comment.len();
+            continue;
+        }
+        if in_code_span && ch == '#' && grammar.hash_line_comment == HashLineComment::SpaceOrBang {
+            let end = grammar.line_comment_body_end(&text[i..]);
+            let raw = &text[i..i + end];
+            let comment = raw.split('`').next().unwrap_or(raw);
+            out.push('…');
             i += comment.len();
             continue;
         }
@@ -211,6 +219,11 @@ fn redact(text: &str, engine: Engine, numbers: bool, double_quote: DoubleQuote) 
         match span {
             RawSpan::Whitespace(ws) => out.push_str(ws),
             RawSpan::LineComment { raw, kind } => mask_line_comment(&mut out, kind, raw),
+            RawSpan::OpaqueText(raw) => {
+                debug_assert!(!raw.is_empty());
+                out.push('…');
+            }
+
             RawSpan::BlockComment { raw, body, closed } => {
                 let nests = grammar.nested_block_comments;
                 let safe_hint = closed

@@ -39,7 +39,9 @@ pub struct GrammarProfile {
     pub reserved_identifiers: &'static [&'static str],
     pub dollar_quoted_strings: bool,
     pub e_prefixed_string_escapes: bool,
-    pub hash_line_comments: bool,
+    /// MySQL 8.4.8 `strings/sql_chars.cc:96,109–110` and MariaDB 11.4.10 `mysys/charset.c:91,109–110`
+    /// start a comment at any hash. ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:356–366` requires space or `!`.
+    pub hash_line_comment: HashLineComment,
     /// Whether `//` opens a line comment. See ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:320–329`.
     pub slash_line_comments: bool,
     /// A bare CR ends a line comment only under `CrOrLf`. See MySQL 8.4.8 `sql/sql_lex.cc:1752–1759`,
@@ -80,6 +82,20 @@ pub enum LineCommentKind {
     Dash,
     Hash,
     Slash,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HashLineComment {
+    Disabled,
+    Always,
+    SpaceOrBang,
+}
+
+impl HashLineComment {
+    /// A hash starts a new token, either a comment or punctuation rejected by the server.
+    pub(crate) fn ends_word(self) -> bool {
+        self != Self::Disabled
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -191,7 +207,11 @@ impl GrammarProfile {
     pub fn line_comment(&self, text: &str, dash: DashCommentRule) -> Option<(LineCommentKind, usize)> {
         let kind = if text.strip_prefix("--").is_some_and(|tail| dash.accepts(tail)) {
             LineCommentKind::Dash
-        } else if self.hash_line_comments && text.starts_with('#') {
+        } else if text.strip_prefix('#').is_some_and(|tail| match self.hash_line_comment {
+            HashLineComment::Disabled => false,
+            HashLineComment::Always => true,
+            HashLineComment::SpaceOrBang => tail.starts_with([' ', '!']),
+        }) {
             LineCommentKind::Hash
         } else if self.slash_line_comments && text.starts_with("//") {
             LineCommentKind::Slash

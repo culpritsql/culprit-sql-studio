@@ -220,7 +220,10 @@ pub(super) fn lex_with_spans<'a>(
             }
             _ if is_word_start(c) => {
                 let start = i;
-                while i < bytes.len() && is_word_part(bytes[i]) {
+                while i < bytes.len()
+                    && is_word_part(bytes[i])
+                    && (bytes[i] != b'#' || !grammar.hash_line_comment.ends_word())
+                {
                     i += 1;
                 }
                 let word = &text[start..i];

@@ -5,7 +5,10 @@ use std::ops::Range;
 
 use culprit_core::engines::OnlineIndexDdlKind;
 use culprit_core::sql::{LexError, block_comment_end, statement_spans};
-use culprit_core::{Engine, dialect::GrammarProfile};
+use culprit_core::{
+    Engine,
+    dialect::{GrammarProfile, HashLineComment},
+};
 
 use super::lex::StatementSpan;
 
@@ -15,7 +18,11 @@ pub(super) fn confirmed_statement_spans(sql: &str, grammar: &GrammarProfile) -> 
         return Vec::new();
     }
     let readings = statement_spans(sql, grammar);
-    let untrusted = if grammar.hash_line_comments { glued_hash(sql, grammar, &readings) } else { None };
+    let untrusted = if grammar.hash_line_comment == HashLineComment::SpaceOrBang {
+        unrecognized_hash(sql, grammar, &readings)
+    } else {
+        None
+    };
     let mut readings = readings.into_iter();
     let mut confirmed = readings.next().unwrap_or_default();
     let remaining = readings.as_slice();
@@ -30,10 +37,13 @@ fn has_span(spans: &[Range<usize>], start: usize, end: usize) -> bool {
     spans.binary_search_by_key(&start, |span| span.start).is_ok_and(|at| spans[at].end == end)
 }
 
-fn glued_hash(sql: &str, grammar: &GrammarProfile, readings: &[Vec<Range<usize>>]) -> Option<usize> {
-    // Core can consume a hash glued to a bare word as part of the word. A prefix ending
-    // at a hash inside a quote or comment cannot have that hash as its last SQL token.
+fn unrecognized_hash(sql: &str, grammar: &GrammarProfile, readings: &[Vec<Range<usize>>]) -> Option<usize> {
+    // An active hash that does not start a comment can be rejected by the server.
+    // Ignore hashes inside quotes and comments when proving an editable prefix.
     sql.match_indices('#').find_map(|(offset, _)| {
+        if grammar.line_comment(&sql[offset..], grammar.read_dash_comment).is_some() {
+            return None;
+        }
         readings
             .iter()
             .enumerate()

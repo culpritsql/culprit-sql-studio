@@ -1154,15 +1154,15 @@ fn catalog_lookup_refuses_backslash_names_only_when_the_engine_cannot_resolve_th
 
 #[test]
 fn statement_identifier_prefix_does_not_truncate_engine_word_suffixes() {
-    for (engine, prefix) in [
-        (Engine::Clickhouse, None),
-        (Engine::Mssql, None),
-        (Engine::Mysql, None),
-        (Engine::Sqlite, None),
-        (Engine::Postgres, Some("orders")),
-        (Engine::Yugabyte, Some("orders")),
+    for (engine, before_at, before_hash) in [
+        (Engine::Clickhouse, None, None),
+        (Engine::Mssql, None, None),
+        (Engine::Mysql, None, Some("orders")),
+        (Engine::Sqlite, None, None),
+        (Engine::Postgres, Some("orders"), Some("orders")),
+        (Engine::Yugabyte, Some("orders"), Some("orders")),
     ] {
-        for source in ["orders@batch,", "orders#batch,"] {
+        for (source, prefix) in [("orders@batch,", before_at), ("orders#batch,", before_hash)] {
             assert_eq!(engine.statement_identifier_prefix(source), prefix, "{engine:?} · {source}");
         }
     }
@@ -1271,6 +1271,53 @@ fn line_comment_end_follows_the_engine_grammar() {
         assert_eq!(read_only_statement(&text, engine).unwrap_err().detail, ambiguous);
         assert_eq!(crate::redact::redact_sql(&text, engine), format!("SELECT ? {opener} …\n+ ?;\nSELECT ?"));
     }
+}
+
+#[test]
+fn hash_comments_follow_the_engine_grammar() {
+    let sql = "SELECT sample# note 'sample\n+ 2;\nSELECT 3";
+    let first = "SELECT sample# note 'sample\n+ 2";
+    let expected = vec!["SELECT sample# note 'sample\n+ 2;", "SELECT 3"];
+    for engine in [Engine::Clickhouse, Engine::Mysql] {
+        assert_eq!(
+            f60_statement_texts(sql, engine),
+            vec![expected.clone(); engine.grammar().modes.len()],
+            "{engine:?}"
+        );
+        assert_eq!(read_only_statement(first, engine).unwrap(), first);
+        assert_eq!(engine.statement_identifier_prefix("sample# note"), Some("sample"));
+        assert_eq!(crate::redact::redact_sql(sql, engine), "SELECT sample# …\n+ ?;\nSELECT ?");
+        assert_eq!(
+            crate::redact::redact_prose(&format!("Query `{sql}` done"), engine),
+            "Query `SELECT sample# …\n+ ?;\nSELECT ?` done",
+        );
+        assert_eq!(
+            crate::fingerprint::fingerprint(sql, engine).key,
+            crate::fingerprint::fingerprint("SELECT sample + 2; SELECT 3", engine).key,
+        );
+    }
+    assert_eq!(f60_statement_texts(sql, Engine::Postgres), [Vec::<&str>::new(), Vec::new()]);
+
+    let bang = sql.replace("# ", "#! ");
+    let first = expected[0].replace("# ", "#! ");
+    assert_eq!(f60_statement_texts(&bang, Engine::Clickhouse), [vec![first.as_str(), "SELECT 3"]]);
+
+    for hash in ["#note", "#\t"] {
+        let invalid = format!("SELECT 1 {hash}; SELECT 2");
+        let first = format!("SELECT 1 {hash};");
+        assert_eq!(f60_statement_texts(&invalid, Engine::Clickhouse), [vec![first.as_str(), "SELECT 2"]]);
+        assert_eq!(
+            read_only_statement(&invalid, Engine::Clickhouse).unwrap_err().detail,
+            Some(crate::ErrorDetail::Statement(StatementProblem::Multiple)),
+        );
+        assert_eq!(f60_statement_texts(&invalid, Engine::Mysql), vec![vec!["SELECT 1"]; 4]);
+    }
+    assert_eq!(f60_statement_texts("SELECT 1 #", Engine::Clickhouse), [vec!["SELECT 1 #"]]);
+    assert_eq!(f60_statement_texts("SELECT 1 #", Engine::Mysql), vec![vec!["SELECT 1"]; 4]);
+    assert_eq!(crate::redact::redact_sql("SELECT 1 #sample data\n+ 2", Engine::Clickhouse), "SELECT ? …\n+ ?");
+    assert_eq!(crate::redact::redact_sql("SELECT @sample# note\n+ 2", Engine::Mysql), "SELECT @sample# …\n+ ?");
+    let f34 = "SELECT id FROM orders# hold; ALTER ...";
+    assert_eq!(read_only_statement(f34, Engine::Mysql).unwrap(), f34);
 }
 
 #[test]

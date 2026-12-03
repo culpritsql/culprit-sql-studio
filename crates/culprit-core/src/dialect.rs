@@ -12,9 +12,9 @@ pub(crate) use grammar::ReadSafetyProfile;
 #[cfg(feature = "telemetry")]
 pub(crate) use grammar::strip_asc_desc;
 pub use grammar::{
-    Backslash, CompilationDirective, DashCommentRule, Dialect, DoubleQuote, GrammarProfile, IdentifierQuote,
-    ImplicitStatementBoundary, IndexKeys, LineCommentEnd, LineCommentKind, NewIndex, Online, PredicateCase,
-    PreviewLimit, SettingTextLiteral, SqlMode, SqlToken, quote_strict,
+    Backslash, CompilationDirective, DashCommentRule, Dialect, DoubleQuote, GrammarProfile, HashLineComment,
+    IdentifierQuote, ImplicitStatementBoundary, IndexKeys, LineCommentEnd, LineCommentKind, NewIndex, Online,
+    PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode, SqlToken, quote_strict,
 };
 #[cfg(feature = "telemetry")]
 pub use grammar::{CreateIndexGrammar, MaintenanceGrammar};

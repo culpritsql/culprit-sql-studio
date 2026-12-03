@@ -1,7 +1,7 @@
 use crate::Engine;
 use crate::sql::{quoted_end, unquote_identifier};
 
-use super::GrammarProfile;
+use super::{GrammarProfile, HashLineComment};
 
 /// A statement's identifier component, ready to compare with catalog spelling.
 pub struct CatalogIdentifier {
@@ -35,7 +35,14 @@ impl Engine {
                 && (!grammar.reject_identifier_backslashes_for_catalog_lookup || !token.contains('\\')))
             .then_some(token);
         }
-        statement_word(grammar, sql).filter(|token| bare_identifier(token) && !token.chars().any(crate::sql::invisible))
+        statement_word(grammar, sql).filter(|token| {
+            let tail = &sql[token.len()..];
+            // A malformed hash is not a delimiter we can use for exact catalog evidence.
+            let invalid_hash = grammar.hash_line_comment == HashLineComment::SpaceOrBang
+                && tail.starts_with('#')
+                && grammar.line_comment(tail, grammar.read_dash_comment).is_none();
+            !invalid_hash && bare_identifier(token) && !token.chars().any(crate::sql::invisible)
+        })
     }
 
     /// Parse a statement's qualified name for catalog lookup. Keep delimiter boundaries and
@@ -115,10 +122,11 @@ fn statement_word<'a>(grammar: &GrammarProfile, text: &'a str) -> Option<&'a str
     let end = bytes
         .iter()
         .position(|&b| {
-            !(b.is_ascii_alphanumeric()
-                || matches!(b, b'_' | b'$')
-                || b >= 0x80
-                || grammar.statement_word_extra_continue.contains(&b))
+            (b == b'#' && grammar.hash_line_comment.ends_word())
+                || !(b.is_ascii_alphanumeric()
+                    || matches!(b, b'_' | b'$')
+                    || b >= 0x80
+                    || grammar.statement_word_extra_continue.contains(&b))
         })
         .unwrap_or(bytes.len());
     Some(&text[..end])
