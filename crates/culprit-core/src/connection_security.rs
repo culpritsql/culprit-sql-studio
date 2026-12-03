@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod descriptor;
+#[cfg(not(target_family = "wasm"))]
+mod exclusive_ca_hint;
 mod review;
 pub(crate) mod route;
 pub use descriptor::{ConnectionSecurityMode, ConnectionSecuritySpec};

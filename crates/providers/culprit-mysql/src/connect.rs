@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Once, OnceLock};
 use std::time::Duration;
 
+use culprit_core::i18n::Message;
 use culprit_core::{
     AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, Result,
     aws_iam_host_allowed, entra_host_allowed, t,
@@ -121,12 +122,11 @@ impl Tls {
     }
 }
 
-fn configured_tls(spec: &ConnectionSpec) -> Result<Tls> {
+fn configured_tls(spec: &ConnectionSpec, security: &culprit_core::ConnectionSecuritySpec) -> Result<Tls> {
     let mode = ["sslmode", "ssl-mode", "ssl_mode"].iter().find_map(|k| spec.option(k));
     // Like the mysql client, a local server gets TLS when it offers it; anything else must present a certificate that
     // verifies, unless the connection string asks for less (ssl-mode=REQUIRED encrypts without verifying).
-    let security = Engine::Mysql.spec().connection_security().expect("MySQL has network security settings");
-    let default = Tls::parse(&culprit_core::describe_connection_security(&security, spec).default_mode)?;
+    let default = Tls::parse(&culprit_core::describe_connection_security(security, spec).default_mode)?;
     let requested = mode.map(Tls::parse).transpose()?.unwrap_or(default);
     // Tokens travel in the cleartext authentication plugin, over fully verified TLS.
     Ok(if matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam) { Tls::VerifyIdentity } else { requested })
@@ -135,7 +135,8 @@ fn configured_tls(spec: &ConnectionSpec) -> Result<Tls> {
 /// Report the native parser's policy without connecting to a server.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
-    Ok(match configured_tls(spec)? {
+    let security = Engine::Mysql.spec().connection_security().expect("MySQL has network security settings");
+    Ok(match configured_tls(spec, &security)? {
         Tls::Disabled => "DISABLED",
         Tls::Preferred => "PREFERRED",
         Tls::Required => "REQUIRED",
@@ -168,6 +169,7 @@ pub struct Connector {
     version: OnceLock<String>,
     tls: Tls,
     root_cert: Option<PathBuf>,
+    certificate_hint: Option<Message>,
     pub host: String,
     pub port: u16,
     pub database: Option<String>,
@@ -189,7 +191,8 @@ impl Connector {
             Error::invalid(t!("provider.mysql.connect.user_required"))
                 .with_hint(t!("provider.mysql.connect.user_required_hint"))
         })?;
-        let tls = configured_tls(spec)?;
+        let security = Engine::Mysql.spec().connection_security().expect("MySQL has network security settings");
+        let tls = configured_tls(spec, &security)?;
         let mut base = OptsBuilder::default()
             .ip_or_hostname(host.clone())
             .tcp_port(port)
@@ -228,17 +231,20 @@ impl Connector {
             }
         }
         let root_cert = ["sslrootcert", "ssl-ca", "ssl_ca"]
-            .iter()
-            .find_map(|k| spec.option(k))
-            .filter(|p| !p.is_empty())
-            .map(PathBuf::from);
+            .into_iter()
+            .find_map(|key| spec.option(key).map(|value| (key, value)))
+            .filter(|(_, path)| !path.is_empty());
+        let verifier_ca_key =
+            root_cert.filter(|_| matches!(tls, Tls::VerifyCa | Tls::VerifyIdentity)).map(|(key, _)| key);
+        let certificate_hint = security.exclusive_ca_hint(spec, verifier_ca_key);
         Ok(Connector {
             base,
             transport: spec.transport.clone(),
             flavor: OnceLock::new(),
             version: OnceLock::new(),
             tls,
-            root_cert,
+            root_cert: root_cert.map(|(_, path)| PathBuf::from(path)),
+            certificate_hint,
             host,
             port,
             database: spec.database.clone().filter(|d| !d.is_empty()),
@@ -256,6 +262,7 @@ impl Connector {
             version: OnceLock::new(),
             tls: self.tls,
             root_cert: self.root_cert.clone(),
+            certificate_hint: self.certificate_hint.clone(),
             host: self.host.clone(),
             port: self.port,
             database: self.database.clone(),
@@ -424,7 +431,7 @@ impl Connector {
             mysql_async::Error::Io(io) => Some(io.to_string().to_ascii_lowercase()),
             _ => None,
         };
-        let mapped = map_error(error);
+        let mapped = map_error_with_certificate_hint(error, self.certificate_hint.as_ref());
         if mapped.code != ErrorCode::ConnectionFailed && mapped.code != ErrorCode::Timeout {
             return mapped;
         }
@@ -489,6 +496,19 @@ fn install_crypto_provider() {
 }
 
 pub fn map_error(error: mysql_async::Error) -> Error {
+    map_error_with_certificate_hint(error, None)
+}
+
+fn unknown_tls_issuer(io: &IoError) -> bool {
+    let tls = match io {
+        IoError::Io(error) => error.get_ref().and_then(|source| source.downcast_ref::<rustls::Error>()),
+        IoError::Tls(mysql_async::TlsError::Tls(error)) => Some(error),
+        IoError::Tls(_) => None,
+    };
+    matches!(tls, Some(rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer)))
+}
+
+fn map_error_with_certificate_hint(error: mysql_async::Error, certificate_hint: Option<&Message>) -> Error {
     use culprit_core::error::DatabaseFailure as Class;
     match error {
         mysql_async::Error::Server(server) => {
@@ -536,10 +556,13 @@ pub fn map_error(error: mysql_async::Error) -> Error {
                 Error::database(ErrorCode::ConnectionFailed, Class::Unavailable, None)
             };
             let error = error.attach_native_detail(text);
-            if lower.contains("certificate") {
+            let exclusive_hint = certificate_hint.filter(|_| unknown_tls_issuer(&io));
+            if exclusive_hint.is_some() || lower.contains("certificate") {
                 return error
                     .with_message(culprit_core::message!("provider.mysql.error.certificate"))
-                    .with_hint(t!("provider.mysql.error.certificate_hint"))
+                    .with_hint(
+                        exclusive_hint.cloned().unwrap_or_else(|| t!("provider.mysql.error.certificate_hint").into()),
+                    )
                     .with_detail(culprit_core::ErrorDetail::ConnectionSecurity);
             }
             if lower.contains("handshakefailure") || lower.contains("handshake_failure") {
@@ -580,6 +603,58 @@ pub(crate) const READ_ONLY_TRANSACTION: u16 = 1792;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn certificate_failure_says_which_mysql_trust_anchors_were_used() {
+        use rustls::CertificateError::{Expired, NotValidForName, NotValidYet, UnknownIssuer};
+        const DEFAULT: &str = "Point ssl-ca at the server's CA bundle (ssl-ca=rds for Amazon RDS), or add ssl-mode=REQUIRED to encrypt without verifying the certificate.";
+        const FILE: &str = "This connection trusts only certificates that chain to the configured CA file. Check that the file contains a trusted root for the server's certificate chain and that the server sends any required intermediate certificates.";
+        const RDS: &str = "This connection trusts only the bundled Amazon RDS certificate authorities. Check that the server presents a chain to one of them. If it uses a different trusted authority, configure a CA file for that chain.";
+        const PATH: &str = "/test/rds-global-bundle.pem";
+
+        culprit_core::i18n::scope("en", || {
+            for (file, bundled_key, failure, expected) in [
+                (None, None, UnknownIssuer, DEFAULT),
+                (Some(PATH), None, UnknownIssuer, FILE),
+                (Some(PATH), Some("SSL_CA"), UnknownIssuer, RDS),
+                (Some(PATH), Some("ssl-ca"), UnknownIssuer, RDS),
+                (Some(PATH), None, Expired, DEFAULT),
+                (Some(PATH), None, NotValidForName, DEFAULT),
+                (Some(PATH), None, NotValidYet, DEFAULT),
+            ] {
+                let mut input = spec();
+                input.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+                if let Some(path) = file {
+                    let key = bundled_key.unwrap_or("ssl-ca");
+                    input.options.insert(key.into(), path.into());
+                }
+                if let Some(key) = bundled_key {
+                    input.bundled_rds_ca_options.insert(key.into());
+                }
+                let connector = Connector::new(&input).unwrap();
+                let tls = rustls::Error::InvalidCertificate(failure.clone());
+                let io = std::io::Error::new(std::io::ErrorKind::InvalidData, tls.clone());
+                for native in [mysql_async::Error::from(io), mysql_async::Error::from(tls)] {
+                    let error = connector.database_connect_error(native);
+                    assert_eq!(error.message, "The server's TLS certificate didn't verify");
+                    assert_eq!(error.hint.as_deref(), Some(expected), "{bundled_key:?}, {failure:?}");
+                }
+            }
+
+            // The higher-priority explicit file wins even when both aliases resolve to the same path.
+            let mut input = spec();
+            input.options.extend([
+                ("ssl-mode".into(), "VERIFY_IDENTITY".into()),
+                ("sslrootcert".into(), PATH.into()),
+                ("SSL_CA".into(), PATH.into()),
+            ]);
+            input.bundled_rds_ca_options.insert("SSL_CA".into());
+            let connector = Connector::new(&input).unwrap();
+            let tls = rustls::Error::InvalidCertificate(UnknownIssuer);
+            let error = connector.database_connect_error(mysql_async::Error::from(tls));
+            assert_eq!(error.hint.as_deref(), Some(FILE));
+        });
+    }
 
     #[test]
     fn configured_ca_excludes_bundled_roots_in_mysql_tls_options() {

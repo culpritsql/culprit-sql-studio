@@ -638,9 +638,10 @@ impl Connections<'_> {
         #[cfg(feature = "auth-aws")]
         {
             let path = crate::credentials::rds_ca_file(&self.paths.data)?.to_string_lossy().into_owned();
-            for key in keys {
-                spec.options.insert(key, path.clone());
+            for key in &keys {
+                spec.options.insert(key.clone(), path.clone());
             }
+            spec.bundled_rds_ca_options.extend(keys);
             Ok(())
         }
         #[cfg(not(feature = "auth-aws"))]
@@ -1317,6 +1318,7 @@ mod tests {
                     assert!(ca.is_absolute(), "{ca:?}");
                     assert!(std::fs::read_to_string(ca).unwrap().contains("BEGIN CERTIFICATE"));
                     assert_eq!(spec.option("region"), Some("rds"));
+                    assert_eq!(spec.bundled_rds_ca_options, ["SSL_CA".into()].into());
                     Err(Error::new(ErrorCode::ConnectionFailed, "probe reached the fixture"))
                 }),
                 crate::ProviderConstructionPolicy::DeferredNativeWork,

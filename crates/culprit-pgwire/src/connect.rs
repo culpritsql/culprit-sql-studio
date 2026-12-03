@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use culprit_core::error::{DatabaseCode, DatabaseFailure, FailureClass};
+use culprit_core::i18n::Message;
 use culprit_core::{
     AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, Result,
     aws_iam_host_allowed, entra_host_allowed, message, t, transport_error,
@@ -40,6 +41,7 @@ pub struct Connector {
     wire_engine: Engine,
     config: tokio_postgres::Config,
     tls: MakeRustlsConnect,
+    certificate_hint: Option<Message>,
     transport: Option<Arc<dyn ConnectionTransport>>,
     profile: Option<culprit_read::SourceProfileGuard>,
     pub fence: culprit_read::ReadFence,
@@ -191,7 +193,11 @@ impl Connector {
             }
             AuthKind::None => {}
         }
-        let (ssl_mode, tls) = tls_for(spec)?;
+        let (ssl_mode, tls, verifier_ca) = tls_for(spec)?;
+        let certificate_hint = wire_engine
+            .spec()
+            .connection_security()
+            .and_then(|security| security.exclusive_ca_hint(spec, verifier_ca.map(|_| "sslrootcert")));
         config.ssl_mode(ssl_mode);
         Ok(Connector {
             wire_engine,
@@ -199,6 +205,7 @@ impl Connector {
             observation: culprit_core::ProviderReadContext::unobserved(),
             config,
             tls,
+            certificate_hint,
             transport: spec.transport.clone(),
             profile: None,
             host: spec.host.trim().to_string(),
@@ -262,7 +269,7 @@ impl Connector {
                     t!("provider.postgres.connect.timed_out", host = &self.host, port = self.port.to_string()),
                 )
             })?
-            .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, &self.host, self.port)))?;
+            .map_err(|error| transport_error(endpoint.as_ref(), map_connect_error(error, self)))?;
         let notices = Arc::new(AtomicU64::new(0));
         let observed = notices.clone();
         let fence = self.fence.clone();
@@ -357,7 +364,7 @@ pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
     Ok(true)
 }
 
-fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect)> {
+fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect, Option<&str>)> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let (ssl_mode, verification, root_cert) = tls_policy(spec)?;
     let builder =
@@ -366,6 +373,7 @@ fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect)> {
                 .with_message(message!("provider.postgres.connect.tls_setup_failed"))
                 .attach_native_detail(e.to_string())
         })?;
+    let verifier_ca = root_cert.filter(|_| verification != Verification::None);
     let config = match verification {
         Verification::None => builder
             .dangerous()
@@ -383,7 +391,7 @@ fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect)> {
         }
         Verification::Full => builder.with_root_certificates(roots(root_cert)?).with_no_client_auth(),
     };
-    Ok((ssl_mode, MakeRustlsConnect::new(config)))
+    Ok((ssl_mode, MakeRustlsConnect::new(config), verifier_ca))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -523,13 +531,14 @@ fn full_message(error: &tokio_postgres::Error) -> String {
     message
 }
 
-fn map_connect_error(error: tokio_postgres::Error, host: &str, port: u16) -> Error {
+fn map_connect_error(error: tokio_postgres::Error, connector: &Connector) -> Error {
     if error.as_db_error().is_some() {
         return map_error(error);
     }
     let native_detail = full_message(&error);
-    let public_error = connection_failure(&error, &native_detail, host, port);
-    let class = match io_kind(&error) {
+    let kind = io_kind(&error);
+    let public_error = connection_failure(kind, &native_detail, std::error::Error::source(&error), connector);
+    let class = match kind {
         Some(std::io::ErrorKind::TimedOut) => DatabaseFailure::Timeout,
         Some(_) => DatabaseFailure::Unavailable,
         None => DatabaseFailure::Other,
@@ -537,14 +546,35 @@ fn map_connect_error(error: tokio_postgres::Error, host: &str, port: u16) -> Err
     public_error.with_class(FailureClass::Database { kind: class, code: None }).attach_native_detail(native_detail)
 }
 
-fn connection_failure(error: &tokio_postgres::Error, detail: &str, host: &str, port: u16) -> Error {
+fn unknown_tls_issuer(mut cause: Option<&(dyn std::error::Error + 'static)>) -> bool {
+    while let Some(error) = cause {
+        if let Some(tls) = error.downcast_ref::<rustls::Error>() {
+            return matches!(tls, rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer));
+        }
+        // io::Error::source skips the wrapped error when it has no source of its own.
+        cause = if let Some(io) = error.downcast_ref::<std::io::Error>() {
+            io.get_ref().map(|inner| inner as &(dyn std::error::Error + 'static))
+        } else {
+            error.source()
+        };
+    }
+    false
+}
+
+fn connection_failure(
+    kind: Option<std::io::ErrorKind>,
+    detail: &str,
+    cause: Option<&(dyn std::error::Error + 'static)>,
+    connector: &Connector,
+) -> Error {
     let lower = detail.to_ascii_lowercase();
-    let port = port.to_string();
+    let host = &connector.host;
+    let port = connector.port.to_string();
     let timed_out = || {
         Error::new(ErrorCode::Timeout, message!("provider.postgres.connect.timed_out", host = host, port = &port))
             .with_hint(message!("provider.postgres.connect.timed_out_hint"))
     };
-    match io_kind(error) {
+    match kind {
         Some(std::io::ErrorKind::ConnectionRefused) => {
             return Error::new(
                 ErrorCode::ConnectionFailed,
@@ -559,7 +589,10 @@ fn connection_failure(error: &tokio_postgres::Error, detail: &str, host: &str, p
         return timed_out();
     }
     if lower.contains("tls") || lower.contains("certificate") || lower.contains("ssl") {
-        let hint = if lower.contains("invalid peer certificate") {
+        let missing_anchor = unknown_tls_issuer(cause);
+        let hint = if let Some(hint) = connector.certificate_hint.as_ref().filter(|_| missing_anchor) {
+            hint.clone()
+        } else if lower.contains("invalid peer certificate") {
             message!("provider.postgres.connect.untrusted_certificate_hint")
         } else {
             message!("provider.postgres.connect.tls_failed_hint")
@@ -698,6 +731,58 @@ mod tests {
             spec.options.insert("sslmode".into(), mode.into());
         }
         spec
+    }
+
+    #[test]
+    fn certificate_failure_says_which_wire_trust_anchors_were_used() {
+        use rustls::CertificateError;
+        const DEFAULT: &str = "The server's certificate is not trusted. Point `sslrootcert` at its CA bundle, or use sslmode=require to encrypt without verifying.";
+        const FILE: &str = "This connection trusts only certificates that chain to the configured CA file. Check that the file contains a trusted root for the server's certificate chain and that the server sends any required intermediate certificates.";
+        const RDS: &str = "This connection trusts only the bundled Amazon RDS certificate authorities. Check that the server presents a chain to one of them. If it uses a different trusted authority, configure a CA file for that chain.";
+
+        let (_directory, private, [unknown_issuer, expired, wrong_name, not_yet_valid]) =
+            trust_anchor_tests::synthetic_ca_file_and_verification_errors();
+        assert_eq!(unknown_issuer, rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer));
+        assert!(matches!(expired, rustls::Error::InvalidCertificate(CertificateError::ExpiredContext { .. })));
+        assert!(matches!(
+            wrong_name,
+            rustls::Error::InvalidCertificate(CertificateError::NotValidForNameContext { .. })
+        ));
+        assert!(matches!(
+            not_yet_valid,
+            rustls::Error::InvalidCertificate(CertificateError::NotValidYetContext { .. })
+        ));
+        culprit_core::i18n::scope("en", || {
+            let rds =
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
+            let private = private.to_str().unwrap();
+            for engine in [Engine::Postgres, Engine::Yugabyte] {
+                for (file, bundled, failure, expected) in [
+                    (None, false, &unknown_issuer, DEFAULT),
+                    (Some(private), false, &unknown_issuer, FILE),
+                    (Some(rds), true, &unknown_issuer, RDS),
+                    (Some(rds), false, &unknown_issuer, FILE),
+                    (Some(private), false, &expired, DEFAULT),
+                    (Some(private), false, &wrong_name, DEFAULT),
+                    (Some(private), false, &not_yet_valid, DEFAULT),
+                ] {
+                    let mut input = spec(Some("verify-full"));
+                    input.engine = Some(engine);
+                    if let Some(path) = file {
+                        input.options.insert("SSLROOTCERT".into(), path.into());
+                    }
+                    if bundled {
+                        input.bundled_rds_ca_options.insert("SSLROOTCERT".into());
+                    }
+                    let connector = Connector::new(&input).unwrap();
+                    let native = std::io::Error::new(std::io::ErrorKind::InvalidData, failure.clone());
+                    let error =
+                        connection_failure(Some(native.kind()), &format!("tls: {native}"), Some(&native), &connector);
+                    assert_eq!(error.message, "TLS negotiation failed");
+                    assert_eq!(error.hint.as_deref(), Some(expected), "{engine:?}, bundled={bundled}, {failure:?}");
+                }
+            }
+        });
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -92,6 +92,10 @@ pub struct ConnectionSpec {
     #[serde(skip)]
     #[ts(skip)]
     pub transport: Option<Arc<dyn ConnectionTransport>>,
+    /// The exact option names that selected the bundled RDS authorities on this runtime route.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub bundled_rds_ca_options: BTreeSet<String>,
     #[serde(skip)]
     #[ts(skip)]
     pub password: Option<crate::Secret>,
@@ -151,7 +155,11 @@ impl ConnectionSpec {
     }
 
     pub fn option(&self, key: &str) -> Option<&str> {
-        self.options.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str())
+        self.option_entry(key).map(|(_, value)| value)
+    }
+
+    pub(crate) fn option_entry(&self, key: &str) -> Option<(&str, &str)> {
+        self.options.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
     pub fn flag(&self, key: &str) -> Option<bool> {
@@ -174,6 +182,7 @@ impl ConnectionSpec {
             options: self.options.clone(),
             ssh: self.ssh.clone(),
             transport: self.transport.clone(),
+            bundled_rds_ca_options: self.bundled_rds_ca_options.clone(),
             password: self.password.as_ref().map(crate::Secret::copy_secret),
             token: self.token.as_ref().map(crate::Secret::copy_secret),
         }

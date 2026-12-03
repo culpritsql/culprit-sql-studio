@@ -57,7 +57,7 @@ fn invalid_ca_files_fail_without_falling_back_to_bundled_roots() {
     }
 }
 
-struct TemporaryDirectory(PathBuf);
+pub(super) struct TemporaryDirectory(PathBuf);
 
 impl TemporaryDirectory {
     fn new() -> Self {
@@ -75,31 +75,101 @@ impl Drop for TemporaryDirectory {
     }
 }
 
-// Build and sign one self-signed X.509 CA using the existing Rustls provider.
-// The validity is encoded for the parser. The anchor tests never read a clock.
-fn synthetic_ca_pem() -> String {
-    const ED25519: &[u8] = b"\x30\x05\x06\x03\x2b\x65\x70";
-    const PKCS8_ED25519_SEED_HEADER: &[u8] = b"\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20";
-    const VERSION_3: &[u8] = b"\xa0\x03\x02\x01\x02";
-    const SERIAL: &[u8] = b"\x02\x01\x01";
-    const BASIC_CONSTRAINTS_CA: &[u8] =
-        b"\xa3\x13\x30\x11\x30\x0f\x06\x03\x55\x1d\x13\x01\x01\xff\x04\x05\x30\x03\x01\x01\xff";
+// Generate and sign synthetic CA and leaf certificates with the existing Rustls provider.
+const ED25519: &[u8] = b"\x30\x05\x06\x03\x2b\x65\x70";
+const PKCS8_ED25519_SEED_HEADER: &[u8] = b"\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20";
+const VERSION_3: &[u8] = b"\xa0\x03\x02\x01\x02";
+const SERIAL: &[u8] = b"\x02\x01\x01";
+const BASIC_CONSTRAINTS_CA: &[u8] =
+    b"\xa3\x13\x30\x11\x30\x0f\x06\x03\x55\x1d\x13\x01\x01\xff\x04\x05\x30\x03\x01\x01\xff";
 
+fn synthetic_ca_pem() -> String {
+    let key = signing_key();
+    let name = certificate_name(b"Culprit test CA");
+    pem(&signed_certificate(&name, &name, &*key, &*key, b"491231235959Z", BASIC_CONSTRAINTS_CA))
+}
+
+fn signing_key() -> Arc<dyn rustls::sign::SigningKey> {
     let provider = rustls::crypto::ring::default_provider();
     let mut seed = [0; 32];
     provider.secure_random.fill(&mut seed).unwrap();
     let private_key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from([PKCS8_ED25519_SEED_HEADER, &seed].concat()));
-    let key = provider.key_provider.load_private_key(private_key).unwrap();
-    let spki = key.public_key().unwrap();
+    provider.key_provider.load_private_key(private_key).unwrap()
+}
 
-    let common_name = der(0x0c, b"Culprit test CA");
-    let name = der_sequence(&[&der(0x31, &der_sequence(&[b"\x06\x03\x55\x04\x03", &common_name]))]);
-    let validity = der_sequence(&[&der(0x17, b"000101000000Z"), &der(0x17, b"491231235959Z")]);
-    let signed =
-        der_sequence(&[VERSION_3, SERIAL, ED25519, &name, &validity, &name, spki.as_ref(), BASIC_CONSTRAINTS_CA]);
-    let signature = key.choose_scheme(&[SignatureScheme::ED25519]).unwrap().sign(&signed).unwrap();
+fn certificate_name(value: &[u8]) -> Vec<u8> {
+    let common_name = der(0x0c, value);
+    der_sequence(&[&der(0x31, &der_sequence(&[b"\x06\x03\x55\x04\x03", &common_name]))])
+}
+
+fn signed_certificate(
+    issuer: &[u8],
+    subject: &[u8],
+    issuer_key: &dyn rustls::sign::SigningKey,
+    subject_key: &dyn rustls::sign::SigningKey,
+    not_after: &[u8],
+    extensions: &[u8],
+) -> Vec<u8> {
+    let spki = subject_key.public_key().unwrap();
+    let validity = der_sequence(&[&der(0x17, b"000101000000Z"), &der(0x17, not_after)]);
+    let tbs = der_sequence(&[VERSION_3, SERIAL, ED25519, issuer, &validity, subject, spki.as_ref(), extensions]);
+    let signature = issuer_key.choose_scheme(&[SignatureScheme::ED25519]).unwrap().sign(&tbs).unwrap();
     let signature = der(0x03, &[&[0], signature.as_slice()].concat());
-    pem(&der_sequence(&[&signed, ED25519, &signature]))
+    der_sequence(&[&tbs, ED25519, &signature])
+}
+
+pub(super) fn synthetic_ca_file_and_verification_errors() -> (TemporaryDirectory, PathBuf, [rustls::Error; 4]) {
+    let directory = TemporaryDirectory::new();
+    let ca = directory.0.join("private-ca.pem");
+    let ca_key = signing_key();
+    let ca_name = certificate_name(b"Culprit test CA");
+    let ca_der = signed_certificate(&ca_name, &ca_name, &*ca_key, &*ca_key, b"491231235959Z", BASIC_CONSTRAINTS_CA);
+    fs::write(&ca, pem(&ca_der)).unwrap();
+
+    let leaf_key = signing_key();
+    let leaf_name = certificate_name(b"Culprit test leaf");
+    let dns_name = "server.example";
+    let san = der_sequence(&[&der(0x82, dns_name.as_bytes())]);
+    let extensions = der(0xa3, &der_sequence(&[&der_sequence(&[b"\x06\x03\x55\x1d\x11", &der(0x04, &san)])]));
+    let leaf = CertificateDer::from(signed_certificate(
+        &ca_name,
+        &leaf_name,
+        &*ca_key,
+        &*leaf_key,
+        b"391231235959Z",
+        &extensions,
+    ));
+    let verifier = |store| {
+        rustls::client::WebPkiServerVerifier::builder_with_provider(
+            Arc::new(store),
+            Arc::new(rustls::crypto::ring::default_provider()),
+        )
+        .build()
+        .unwrap()
+    };
+    let default = verifier(roots(None).unwrap());
+    let trusted = verifier(roots(ca.to_str()).unwrap());
+    let verify = |verifier: &rustls::client::WebPkiServerVerifier, dns, timestamp| {
+        verifier.verify_server_cert(
+            &leaf,
+            &[],
+            &ServerName::try_from(dns).unwrap(),
+            &[],
+            UnixTime::since_unix_epoch(Duration::from_secs(timestamp)),
+        )
+    };
+    // These times straddle the synthetic leaf validity, independent of the test clock.
+    let inside = 1_735_689_600; // 2025-01-01
+    let before = 915_148_800; // 1999-01-01
+    let after = 2_208_988_800; // 2040-01-01
+    assert!(verify(&trusted, dns_name, inside).is_ok());
+    let errors = [
+        verify(&default, dns_name, inside).unwrap_err(),
+        verify(&trusted, dns_name, after).unwrap_err(),
+        verify(&trusted, "other.example", inside).unwrap_err(),
+        verify(&trusted, dns_name, before).unwrap_err(),
+    ];
+    (directory, ca, errors)
 }
 
 fn der_sequence(fields: &[&[u8]]) -> Vec<u8> {

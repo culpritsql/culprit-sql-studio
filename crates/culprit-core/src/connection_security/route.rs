@@ -111,6 +111,7 @@ fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings:
     names.extend(security.trust_certificate_option.as_deref());
     names.extend(security.hostname_option.as_deref());
     spec.options.retain(|key, _| !names.iter().any(|name| normalized(key) == normalized(name)));
+    spec.bundled_rds_ca_options.clear();
     if settings.mode.is_some() {
         spec.options.insert(security.mode_option.clone(), mode.value.clone());
     }

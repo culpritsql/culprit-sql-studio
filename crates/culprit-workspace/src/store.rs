@@ -61,6 +61,7 @@ impl StoredConnection {
             options: self.options.clone(),
             ssh: self.ssh.clone(),
             transport: None,
+            bundled_rds_ca_options: Default::default(),
             password: None,
             token: None,
         }
