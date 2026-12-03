@@ -239,3 +239,30 @@ async fn stdio_connection_store_admission_does_not_disclose_a_requested_row() {
     assert_eq!(repeated.stderr, hidden.stderr);
     assert_eq!(repeated.tool_replies, vec![hidden.tool_replies[0].clone(); 3]);
 }
+
+#[test]
+fn corrupt_connection_metadata_cannot_redirect_a_saved_json_alias_to_a_file() {
+    let home = home("json-alias-store-failure");
+    let alias = "shop.json";
+    fs::write(home.0.join(alias), include_str!("../../../fixtures/sqlite-demo.report.json")).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_culprit"))
+            .args(["findings", alias, "--format", "json"])
+            .current_dir(&home.0)
+            .env("CULPRIT_HOME", &home.0)
+            .env("CULPRIT_KEYCHAIN", "off")
+            .env("CULPRIT_LANG", "en")
+            .output()
+            .unwrap()
+    };
+    let genuine_miss = run();
+    assert!(genuine_miss.status.success(), "{genuine_miss:?}");
+    let row = "id = 'fixture-id'\nengine = 'sqlite'\nenvironment = 'local'\nhost = 'fixture.db'\n";
+    let store = format!("[connections.\"shop.json\"]\n{row}\n[connections.other]\n{row}");
+    fs::write(home.0.join("connections.toml"), store).unwrap();
+    let failed = run();
+    assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert!(failed.stdout.is_empty());
+    let error = String::from_utf8(failed.stderr).unwrap();
+    assert!(error.contains("connections.toml"), "{error}");
+}

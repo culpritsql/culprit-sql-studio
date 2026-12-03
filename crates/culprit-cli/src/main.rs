@@ -669,7 +669,7 @@ pub(crate) fn fail_code(report: &Report, fail_on: Option<SeverityArg>) -> u8 {
 }
 
 pub(crate) fn load(ws: &Workspace, connection: &str, path: Option<&PathBuf>) -> culprit_core::Result<Report> {
-    match select_report_source(ws, connection, path.map(PathBuf::as_path)) {
+    match select_report_source(ws, connection, path.map(PathBuf::as_path))? {
         ReportSource::File(path) => ws.analyze_file(path),
         ReportSource::Saved(source) => source.report(None, None)?.ok_or_else(|| no_saved_report(connection)),
         ReportSource::Alias => ws.latest_report(connection, None)?.ok_or_else(|| no_saved_report(connection)),
@@ -686,17 +686,17 @@ pub(crate) fn select_report_source<'a>(
     ws: &'a Workspace,
     connection: &'a str,
     path: Option<&'a std::path::Path>,
-) -> ReportSource<'a> {
+) -> culprit_core::Result<ReportSource<'a>> {
     if let Some(path) = path {
-        return ReportSource::File(path);
+        return Ok(ReportSource::File(path));
     }
     if connection.to_ascii_lowercase().ends_with(".json") {
-        return ws.agent_read(connection).map_or_else(
-            |_| ReportSource::File(std::path::Path::new(connection)),
+        return Ok(ws.agent_read_if(connection, |_| true)?.map_or_else(
+            || ReportSource::File(std::path::Path::new(connection)),
             |source| ReportSource::Saved(Box::new(source)),
-        );
+        ));
     }
-    ReportSource::Alias
+    Ok(ReportSource::Alias)
 }
 
 pub(crate) fn no_saved_report(connection: &str) -> Error {

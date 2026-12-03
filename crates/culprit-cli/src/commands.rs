@@ -77,7 +77,7 @@ pub(super) fn show(
         })
     };
     use crate::ReportSource;
-    let (report, index) = match crate::select_report_source(ws, &connection, report.as_deref()) {
+    let (report, index) = match crate::select_report_source(ws, &connection, report.as_deref())? {
         ReportSource::File(path) => ws.select_from_file(path, select)?,
         ReportSource::Saved(source) => {
             source.select_from_report(None, None, select)?.ok_or_else(|| crate::no_saved_report(&connection))?
