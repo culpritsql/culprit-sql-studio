@@ -106,7 +106,7 @@ pub(crate) fn driver_registration(engine: Engine) -> std::result::Result<Provide
         #[cfg(feature = "yugabyte")]
         Engine::Yugabyte => Some(ProviderRegistration::new(
             Arc::new(|spec, context| {
-                Ok(Box::new(culprit_yugabyte_provider::YugabyteProvider::new(spec)?.with_read_context(context)?))
+                Ok(Box::new(culprit_yugabyte_provider::YugabyteProvider::new_with_read_context(spec, context)?))
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             culprit_yugabyte_provider::telemetry_recipes(),
@@ -182,7 +182,7 @@ fn mysql_registration() -> Result<ProviderRegistration> {
 fn postgres_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| {
-            Ok(Box::new(culprit_postgres_provider::PostgresProvider::new(spec)?.with_read_context(context)?))
+            Ok(Box::new(culprit_postgres_provider::PostgresProvider::new_with_read_context(spec, context)?))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_postgres_provider::telemetry_recipes(),

@@ -436,8 +436,7 @@ impl Connections<'_> {
         self.store.try_update(name, |stored| {
             let mut spec = stored.spec();
             let engine = roster.map(|roster| roster.require(&stored.engine)).transpose()?;
-            let security = security_for_route(&spec, engine);
-            prepare_security_in(&mut spec, settings.security.as_ref(), security.as_ref())?;
+            prepare_security_in(&mut spec, settings.security.as_ref(), engine)?;
             stored.options = spec.options;
             stored.environment = settings.environment;
             Ok(())
@@ -472,7 +471,7 @@ impl Connections<'_> {
         let mut spec = route.stored.spec();
         let engine = roster.map(|roster| roster.require(&route.stored.engine)).transpose()?;
         let security = security_for_route(&spec, engine);
-        prepare_security_in(&mut spec, settings.security.as_ref(), security.as_ref())?;
+        prepare_security_in(&mut spec, settings.security.as_ref(), engine)?;
         spec.environment = settings.environment;
         self.materialize_certificates_with_security(&mut spec, security.as_ref())?;
         self.ssh.attach_in(&mut spec, engine)?;
@@ -1525,11 +1524,12 @@ fn security_for_route(spec: &ConnectionSpec, owner: Option<ResolvedEngine>) -> O
 fn prepare_security_in(
     spec: &mut ConnectionSpec,
     settings: Option<&ConnectionSecurity>,
-    security: Option<&ConnectionSecuritySpec>,
+    engine: Option<ResolvedEngine>,
 ) -> Result<()> {
-    match settings {
-        Some(settings) => settings.apply_in(spec, security),
-        None => security.map_or(Ok(()), |security| security.validate_route(spec)),
+    match (settings, engine) {
+        (Some(settings), Some(engine)) => settings.apply_in(spec, engine),
+        (Some(settings), None) => culprit_core::apply_connection_security(spec, settings),
+        (None, engine) => security_for_route(spec, engine).map_or(Ok(()), |security| security.validate_route(spec)),
     }
 }
 
@@ -1565,8 +1565,7 @@ fn merge_with_roster(new: &NewConnection, roster: Option<&Roster>) -> Result<(Co
     {
         spec.database = Some(absolute.to_string_lossy().into_owned());
     }
-    let security = security_for_route(&spec, engine);
-    prepare_security_in(&mut spec, new.security.as_ref(), security.as_ref())?;
+    prepare_security_in(&mut spec, new.security.as_ref(), engine)?;
     spec.environment = new.environment;
     spec.ssh = new.ssh.clone();
     crate::ssh::validate_spec_in(&mut spec, engine)?;

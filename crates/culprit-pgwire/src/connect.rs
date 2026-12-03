@@ -7,7 +7,8 @@ use culprit_core::error::{DatabaseCode, DatabaseFailure, FailureClass};
 use culprit_core::i18n::Message;
 use culprit_core::{
     AuthKind, ConnectionEndpoint, ConnectionSecuritySpec, ConnectionSpec, ConnectionTransport, Engine, Error,
-    ErrorCode, Result, aws_iam_host_allowed, connection::entra_host_allowed_for_suffixes, message, t, transport_error,
+    ErrorCode, ResolvedConnection, Result, aws_iam_host_allowed, connection::entra_host_allowed_for_suffixes, message,
+    t, transport_error,
 };
 use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -158,8 +159,13 @@ impl Connector {
     }
 
     /// Build the shared wire connector from the native provider's own profile.
-    pub fn new_in(spec: &ConnectionSpec, wire: &'static Profile) -> Result<Self> {
-        Self::new_with_host_policy(spec, wire, wire.entra_allowed_host_suffixes())
+    pub fn new_in(connection: ResolvedConnection<'_>) -> Result<Self> {
+        let engine = connection.engine();
+        if !matches!(engine.id(), Engine::Postgres | Engine::Yugabyte) {
+            return Err(Error::invalid(t!("collection.invalid_source")));
+        }
+        let wire = engine.spec();
+        Self::new_with_host_policy(connection.wire(), wire, wire.entra_allowed_host_suffixes())
     }
 
     fn new_with_host_policy(spec: &ConnectionSpec, wire: &'static Profile, entra_suffixes: &[&str]) -> Result<Self> {
@@ -702,6 +708,16 @@ mod trust_anchor_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admitted_wire_constructor_refuses_another_engines_profile() {
+        let spec = ConnectionSpec { engine: Some(Engine::Mssql), host: "db.example.test".into(), ..Default::default() };
+        let engine = culprit_core::builtin_roster().require(&Engine::Mssql).unwrap();
+        let connection = ResolvedConnection::open(&spec, engine).unwrap();
+        let error = Connector::new_in(connection).err().unwrap();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message, t!("collection.invalid_source"));
+    }
 
     fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect, Option<&str>)> {
         let security = Engine::Postgres.spec().connection_security().unwrap();

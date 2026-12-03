@@ -93,6 +93,52 @@ impl DiscoveryProvider for Discovery {
         Ok(DiscoveryResult::default())
     }
 }
+
+#[tokio::test]
+async fn scoped_cloud_services_filter_extension_rows_before_returning_them() {
+    struct Extension;
+    #[async_trait]
+    impl DiscoveryProvider for Extension {
+        fn cloud(&self) -> Cloud {
+            Cloud::Azure
+        }
+        async fn discover(&self, _: &DiscoveryRequest) -> Result<DiscoveryResult> {
+            Ok(DiscoveryResult {
+                items: [Engine::Mssql, Engine::Postgres]
+                    .into_iter()
+                    .map(|engine| DiscoveredDatabase {
+                        engine,
+                        alias: "shop".into(),
+                        cloud: Cloud::Azure,
+                        environment: culprit_core::Environment::Development,
+                        host: "db.example.test".into(),
+                        server: "db".into(),
+                        database: "shop".into(),
+                        location: String::new(),
+                        subscription: String::new(),
+                        resource_group: String::new(),
+                        port: None,
+                        user: None,
+                        region: None,
+                        auth: culprit_core::AuthKind::Password,
+                        saved_as: None,
+                        review: None,
+                        candidate_id: None,
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        }
+    }
+
+    let registry = CloudServices::default().with_discovery_provider(Arc::new(Extension));
+    let request = DiscoveryRequest::default();
+    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let scoped = registry.discover_in(Cloud::Azure, &request, &roster).await.unwrap();
+    assert_eq!(scoped.items.len(), 1);
+    assert_eq!(scoped.items[0].engine, Engine::Postgres);
+    assert_eq!(registry.discover(Cloud::Azure, &request).await.unwrap().items.len(), 2);
+}
 #[derive(Default)]
 struct Cache(Mutex<Option<Vec<u8>>>);
 impl MetricsCache for Cache {

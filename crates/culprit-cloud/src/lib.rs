@@ -154,7 +154,9 @@ impl CloudServices {
         request: &DiscoveryRequest,
         roster: &Roster,
     ) -> Result<DiscoveryResult> {
-        self.discover_with_roster(cloud, request, Some(roster)).await
+        let mut result = self.discover_with_roster(cloud, request, Some(roster)).await?;
+        result.items.retain(|row| roster.resolve(&row.engine).is_ok());
+        Ok(result)
     }
     async fn discover_with_roster(
         &self,

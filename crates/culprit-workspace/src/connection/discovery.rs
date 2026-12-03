@@ -128,10 +128,6 @@ impl Connections<'_> {
             Some(roster) => self.cloud.discover_in(cloud, &request, roster).await?,
             None => self.cloud.discover(cloud, &request).await?,
         };
-        if let Some(roster) = roster {
-            // Extension discovery retains its old contract. Authenticate its optional rows at this boundary.
-            found.items.retain(|row| roster.resolve(&row.engine).is_ok());
-        }
         self.mark_saved(&mut found.items, roster)?;
         Ok(found)
     }

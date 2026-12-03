@@ -44,6 +44,18 @@ fn sql(i: usize) -> Value {
 fn deadline() -> Instant {
     Instant::now() + SEARCH_TIMEOUT
 }
+
+#[tokio::test]
+async fn an_azure_roster_without_supported_resources_returns_an_empty_inventory() {
+    let fake = Fake::default();
+    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let result = azure_with(&fake, &[], deadline(), Some(&roster)).await.unwrap();
+    assert!(result.items.is_empty());
+    assert!(result.warnings.is_empty());
+    assert!(!result.has_more);
+    assert!(fake.graph_calls.lock().unwrap().is_empty());
+    assert!(fake.arm_calls.lock().unwrap().is_empty());
+}
 fn region() -> Vec<String> {
     vec!["us-east-1".into()]
 }

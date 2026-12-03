@@ -5,7 +5,7 @@ use crate::{
     ConnectionInfo, EventLog, EventsRequest, changes, cloud, connection::Connections, history, marks,
     reporting::Reports, reports, trends,
 };
-use culprit_core::{Error, ErrorCode, Result, t};
+use culprit_core::{Error, ErrorCode, ResolvedEngine, Result, t};
 
 pub(crate) struct Events<'a> {
     pub connections: Connections<'a>,
@@ -77,12 +77,11 @@ impl Events<'_> {
                     }
                     let compare_name = name.to_owned();
                     let compare_options = options.clone();
-                    let engine = info.engine;
                     let mut out = crate::run_blocking(move || {
-                        Ok(culprit_core::changes::compare(&compare_name, engine, data, &compare_options))
+                        Ok(culprit_core::changes::compare_in(&compare_name, engine, data, &compare_options))
                     })
                     .await?;
-                    changes::describe_switches(&mut out, provider, 5).await;
+                    changes::describe_switches(&mut out, provider, 5, engine, self.reports.roster).await;
                     // Query Store periods run up to now; what the database dated since the last scan isn't saved yet.
                     let last_scan = context.taken_at.clone().unwrap_or_else(|| recent.start.clone());
                     let live = match self.connections.forget_rejected_on(
@@ -104,7 +103,7 @@ impl Events<'_> {
             .await;
             let compared = observed.finish(compared).await?;
             if let Some((mut out, live)) = compared {
-                self.add_context(&info, &mut out, request.cloud, live).await;
+                self.add_context(&info, &mut out, request.cloud, live, engine).await?;
                 return Ok(out);
             }
         }
@@ -113,7 +112,6 @@ impl Events<'_> {
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let report_name = name.to_owned();
         let compare_request = request.clone();
-        let engine = info.engine;
         let mut out = self
             .reports
             .background(move |reports| {
@@ -139,10 +137,10 @@ impl Events<'_> {
                     None => changes::resolve(&compare_request, (first, last))?,
                 };
                 let data = changes::from_scans(&history, &baseline, &recent);
-                Ok(culprit_core::changes::compare(&report_name, engine, data, &options))
+                Ok(culprit_core::changes::compare_in(&report_name, engine, data, &options))
             })
             .await?;
-        self.add_context(&info, &mut out, request.cloud, Vec::new()).await;
+        self.add_context(&info, &mut out, request.cloud, Vec::new(), engine).await?;
         Ok(out)
     }
 
@@ -153,17 +151,18 @@ impl Events<'_> {
         out: &mut culprit_core::Changes,
         cloud: Option<bool>,
         live: Vec<culprit_core::ChangeEvent>,
-    ) {
+        engine: ResolvedEngine,
+    ) -> Result<()> {
         let (Some(start), Some(end)) =
             (culprit_core::changes::epoch(&out.baseline.start), culprit_core::changes::epoch(&out.recent.end))
         else {
-            return;
+            return Ok(());
         };
         let mut notes = Vec::new();
         let mut events = self.events_in(info, start, end, cloud, &mut notes).await;
         events.extend(live);
         out.notes.extend(notes);
-        culprit_core::events::correlate(out, events);
+        culprit_core::events::correlate_in(out, events, engine)
     }
 
     /// Marks, what Culprit's scans noticed and, for cloud databases, throttling episodes between `start` and `end`.

@@ -60,8 +60,19 @@ impl YugabyteProvider {
         Ok(self)
     }
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
+        Self::build(spec, None)
+    }
+
+    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
+        Self::build(spec, context.admitted_engine())?.with_read_context(context)
+    }
+
+    fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
         let spec = Self::connection_spec(spec)?;
-        let connector = Connector::new_in(&spec, Engine::Yugabyte.spec())?;
+        let connector = match owner {
+            Some(owner) => Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner)?)?,
+            None => Connector::new(&spec)?,
+        };
         Ok(Self {
             execution: SqlExecutor::with_connector(&spec, connector.clone()),
             connector,

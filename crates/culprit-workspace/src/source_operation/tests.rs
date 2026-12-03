@@ -16,6 +16,9 @@ use std::sync::{
 struct State {
     factories: AtomicUsize,
     writes: AtomicUsize,
+    plan: std::sync::Mutex<Option<Plan>>,
+    progress: std::sync::Mutex<Option<culprit_core::QueryProgress>>,
+    wait_engine: std::sync::Mutex<Option<Engine>>,
     enrichments: AtomicUsize,
     uncertain: AtomicBool,
     stop_snapshot: AtomicBool,
@@ -111,13 +114,37 @@ impl Provider for FixtureProvider {
         self.0.writes.fetch_add(1, Ordering::Relaxed);
         Err(unused())
     }
+    async fn stored_plan(&self, _: &str, _: &str) -> Result<Option<Plan>> {
+        Ok(self.0.plan.lock().unwrap().clone())
+    }
+    async fn query_progress(&self, _: &str, _: bool) -> Result<culprit_core::QueryProgress> {
+        self.0.progress.lock().unwrap().clone().ok_or_else(unused)
+    }
+
+    async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+        Ok(culprit_core::WaitSample {
+            engine: self.0.wait_engine.lock().unwrap().ok_or_else(unused)?,
+            taken_at: "2026-01-01T00:00:00Z".into(),
+            seconds: f64::from(seconds),
+            method: String::new(),
+            total_ms: 0.0,
+            categories: Vec::new(),
+            signals: Vec::new(),
+            active_sessions: None,
+            notes: Vec::new(),
+        })
+    }
 }
 fn unused() -> Error {
     Error::new(ErrorCode::Unsupported, "unused fixture operation")
 }
 fn workspace(home: &std::path::Path, state: &Arc<State>) -> Workspace {
+    workspace_with_roster(home, state, culprit_core::builtin_roster())
+}
+
+fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_core::Roster) -> Workspace {
     let state = state.clone();
-    Workspace::open_in(home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
+    Workspace::open_in(home, Arc::new(roster)).with_provider(
         Engine::Postgres,
         crate::ProviderRegistration::new(
             Arc::new(move |_, _context| {
@@ -132,6 +159,11 @@ fn workspace(home: &std::path::Path, state: &Arc<State>) -> Workspace {
 }
 fn configured(home: &std::path::Path, state: &Arc<State>) -> Workspace {
     let workspace = workspace(home, state);
+    add_pilot(&workspace);
+    workspace
+}
+
+fn add_pilot(workspace: &Workspace) {
     workspace
         .add_connection(NewConnection {
             name: "pilot".into(),
@@ -140,7 +172,69 @@ fn configured(home: &std::path::Path, state: &Arc<State>) -> Workspace {
             ..Default::default()
         })
         .unwrap();
-    workspace
+}
+
+#[tokio::test]
+async fn fetched_plan_is_admitted_before_contextual_presentation() {
+    use crate::execution::CONTEXTUAL_PLAN_ENTERED;
+
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let workspace = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    add_pilot(&workspace);
+    let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let mut foreign = plan.clone();
+    foreign.engine = Engine::Mysql;
+    *state.plan.lock().unwrap() = Some(foreign);
+    CONTEXTUAL_PLAN_ENTERED.set(false);
+    let error = workspace.query_plan("pilot", "orders", Some("current")).await.unwrap_err();
+    assert_eq!(error.hint.as_deref(), Some("mysql"));
+    assert!(!CONTEXTUAL_PLAN_ENTERED.get());
+    *state.plan.lock().unwrap() = Some(plan);
+    assert!(workspace.query_plan("pilot", "orders", Some("current")).await.unwrap().view.is_some());
+    assert!(CONTEXTUAL_PLAN_ENTERED.get());
+}
+
+#[tokio::test]
+async fn progress_refuses_a_foreign_reply_and_omits_an_excluded_optional_plan() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let workspace = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    add_pilot(&workspace);
+    let progress = |engine| culprit_core::QueryProgress::unobserved("42", engine, "2026-01-01T00:00:00Z".into());
+    *state.progress.lock().unwrap() = Some(progress(Engine::Mysql));
+    let error = workspace.query_progress("pilot", "42", true).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+
+    let mut reply = progress(Engine::Postgres);
+    reply.running = Some(true);
+    reply.elapsed_ms = Some(12.0);
+    let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    let mut foreign = plan.clone();
+    foreign.engine = Engine::Mysql;
+    reply.plan = Some(foreign);
+    *state.progress.lock().unwrap() = Some(reply.clone());
+    let shown = workspace.query_progress("pilot", "42", true).await.unwrap();
+    assert!(shown.plan.is_none());
+    assert_eq!((shown.running, shown.elapsed_ms), (Some(true), Some(12.0)));
+
+    reply.plan = Some(plan);
+    *state.progress.lock().unwrap() = Some(reply);
+    assert!(workspace.query_progress("pilot", "42", true).await.unwrap().plan.unwrap().view.is_some());
+}
+
+#[tokio::test]
+async fn wait_sampling_requires_the_saved_route_owner_even_under_the_full_roster() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let workspace = configured(home.path(), &state);
+    *state.wait_engine.lock().unwrap() = Some(Engine::Mssql);
+    let error = workspace.wait_sample("pilot", 1).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    *state.wait_engine.lock().unwrap() = Some(Engine::Postgres);
+    assert_eq!(workspace.wait_sample("pilot", 1).await.unwrap().engine, Engine::Postgres);
 }
 
 #[tokio::test]

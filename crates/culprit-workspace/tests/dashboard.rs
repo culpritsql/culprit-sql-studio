@@ -127,6 +127,25 @@ async fn a_failed_live_read_withholds_the_measurements_and_keeps_the_scan() {
 }
 
 #[tokio::test]
+async fn a_foreign_activity_frame_fails_the_live_slot_before_projection() {
+    let mut live = recorded();
+    let frame: culprit_core::telemetry::ActivityCensusRead =
+        serde_json::from_str(include_str!("../../../fixtures/session-census.native.json")).unwrap();
+    assert_eq!(frame.source.target.engine(), Engine::Mssql);
+    assert!(frame.frame().is_ok());
+    live.activity_census = Some(Box::new(frame));
+    let f = fixture("foreign-census", Ok(live));
+    let before = dashboard();
+    let reply = f.ws.dashboard_live("replayed", before.clone()).await.unwrap();
+    assert_eq!(f.reads.load(Ordering::SeqCst), 1);
+    assert!(reply.live.is_none());
+    let error = reply.error.unwrap();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert_eq!(reply.dashboard.report_id, before.report_id);
+}
+
+#[tokio::test]
 async fn another_connections_dashboard_is_rejected_before_reading() {
     let f = fixture("scope", Ok(recorded()));
     let mut board = dashboard();

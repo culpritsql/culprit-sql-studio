@@ -17,7 +17,7 @@ pub struct ProviderReadObservation {
 #[derive(Clone, Default)]
 pub struct ProviderReadContext {
     state: Option<Arc<Mutex<State>>>,
-    template_grammar: Option<&'static crate::dialect::GrammarProfile>,
+    engine: Option<crate::ResolvedEngine>,
 }
 struct State {
     id: String,
@@ -74,7 +74,7 @@ impl ProviderReadObservation {
                     omitted_readers: 0,
                     closed: false,
                 }))),
-                template_grammar: None,
+                engine: None,
             },
         })
     }
@@ -230,12 +230,16 @@ impl ProviderReadContext {
     }
     /// Supply the grammar selected by the operation that opened this reader.
     pub fn with_admitted_template_grammar(mut self, engine: crate::ResolvedEngine) -> Self {
-        self.template_grammar = Some(engine.grammar());
+        self.engine = Some(engine);
         self
     }
 
     pub fn template_grammar(&self) -> Option<&'static crate::dialect::GrammarProfile> {
-        self.template_grammar
+        self.engine.map(crate::ResolvedEngine::grammar)
+    }
+
+    pub fn admitted_engine(&self) -> Option<crate::ResolvedEngine> {
+        self.engine
     }
 
     pub fn is_observed(&self) -> bool {

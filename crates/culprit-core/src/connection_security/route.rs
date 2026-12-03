@@ -200,11 +200,21 @@ impl ResolvedConnection<'_> {
 
 pub fn apply_connection_security(spec: &mut ConnectionSpec, settings: &ConnectionSecurity) -> Result<()> {
     let security = spec.engine.and_then(|engine| engine.spec().connection_security());
-    settings.apply_in(spec, security.as_ref())
+    settings.apply_with_descriptor(spec, security.as_ref())
 }
 
 impl ConnectionSecurity {
-    pub fn apply_in(&self, spec: &mut ConnectionSpec, security: Option<&ConnectionSecuritySpec>) -> Result<()> {
+    pub fn apply_in(&self, spec: &mut ConnectionSpec, engine: crate::ResolvedEngine) -> Result<()> {
+        let connection = ResolvedConnection::open(spec, engine)?;
+        let security = connection.engine().spec().connection_security();
+        self.apply_with_descriptor(spec, security.as_ref())
+    }
+
+    fn apply_with_descriptor(
+        &self,
+        spec: &mut ConnectionSpec,
+        security: Option<&ConnectionSecuritySpec>,
+    ) -> Result<()> {
         match security {
             Some(security) => apply(security, spec, self),
             None if self == &Self::default() => Ok(()),

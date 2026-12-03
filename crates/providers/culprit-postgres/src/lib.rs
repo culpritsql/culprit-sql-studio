@@ -65,12 +65,23 @@ pub struct PostgresProvider {
 
 impl PostgresProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
+        Self::build(spec, None)
+    }
+
+    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
+        Self::build(spec, context.admitted_engine())?.with_read_context(context)
+    }
+
+    fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
         if let Some(engine) = spec.engine
             && engine != Engine::Postgres
         {
             return Err(Error::invalid(t!("provider.postgres.error.other_engine", engine = engine.to_string())));
         }
-        let connector = Connector::new_in(spec, Engine::Postgres.spec())?;
+        let connector = match owner {
+            Some(owner) => Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner)?)?,
+            None => Connector::new(spec)?,
+        };
         Ok(PostgresProvider {
             freshness: jobs::FreshnessObjectives::from_connection(spec)?,
             executor: SqlExecutor::with_connector(spec, connector.clone()),

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use culprit_core::Engine;
 pub use culprit_core::changes::{ChangeRequest, iso, resolve};
 use culprit_core::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch};
-use culprit_core::{Changes, TimelineSource, t};
+use culprit_core::{Changes, ResolvedEngine, Roster, TimelineSource, engines::PlanView, t};
 use culprit_plans::ChangeKind;
 
 use crate::trends::{self, Counters, QueryMeta, StepKind};
@@ -40,8 +40,14 @@ pub fn options(request: &ChangeRequest) -> CompareOptions {
 }
 
 /// "orders: Index Seek (ix_orders) → Index Scan (ix_orders)" from Culprit's comparison of the two plans.
-pub fn what_differs(a: &culprit_core::Plan, b: &culprit_core::Plan) -> Option<String> {
-    let diff = culprit_plans::plan_diff(a, b);
+fn what_differs(a: PlanView<'_>, b: PlanView<'_>) -> Option<String> {
+    let diff = culprit_plans::plan_diff_for_views(
+        a,
+        &t!("core.plan_diff.name.plan_a"),
+        b,
+        &t!("core.plan_diff.name.plan_b"),
+        &Default::default(),
+    );
     diff.changes
         .iter()
         .find(|c| c.kind == ChangeKind::Access)
@@ -281,7 +287,13 @@ fn short_hash(text: &str) -> String {
 }
 
 /// Explain plan switches the source can show both plans for (Query Store), most important first.
-pub async fn describe_switches(changes: &mut Changes, provider: &dyn culprit_core::Provider, limit: usize) {
+pub(crate) async fn describe_switches(
+    changes: &mut Changes,
+    provider: &dyn culprit_core::Provider,
+    limit: usize,
+    engine: ResolvedEngine,
+    roster: &Roster,
+) {
     if changes.source != TimelineSource::QueryStore {
         return;
     }
@@ -301,8 +313,12 @@ pub async fn describe_switches(changes: &mut Changes, provider: &dyn culprit_cor
         ) else {
             continue;
         };
+        let (Ok(before), Ok(after)) = (PlanView::resolve(&a, roster), PlanView::resolve(&b, roster)) else { continue };
+        let (before, after) = (before.policy(), after.policy());
         let Ok((from_label, to_label, what)) = crate::run_blocking(move || {
-            Ok((a.hottest().map(|n| n.op.clone()), b.hottest().map(|n| n.op.clone()), what_differs(&a, &b)))
+            let a = PlanView::open(&a, before)?;
+            let b = PlanView::open(&b, after)?;
+            Ok((a.wire().hottest().map(|n| n.op.clone()), b.wire().hottest().map(|n| n.op.clone()), what_differs(a, b)))
         })
         .await
         else {
@@ -312,7 +328,7 @@ pub async fn describe_switches(changes: &mut Changes, provider: &dyn culprit_cor
         switch.to_label = to_label;
         switch.what = what;
         change.headline =
-            culprit_core::changes::headline(change, changes.engine, changes.source, changes.min_executions);
+            culprit_core::changes::headline_in(change, engine.spec(), changes.source, changes.min_executions);
     }
 }
 

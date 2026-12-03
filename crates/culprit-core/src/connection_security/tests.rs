@@ -12,6 +12,19 @@ fn spec(engine: Engine) -> ConnectionSpec {
 }
 
 #[test]
+fn applying_settings_refuses_a_mismatched_admitted_engine_without_mutating_the_spec() {
+    let owner = crate::builtin_roster().require(&Engine::Postgres).unwrap();
+    let mut connection = spec(Engine::Mysql);
+    connection.options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+    let expected = crate::ResolvedConnection::open(&connection, owner).err().unwrap();
+    let before = connection.options.clone();
+    let error = ConnectionSecurity::default().apply_in(&mut connection, owner).unwrap_err();
+    assert_eq!((error.code, error.message), (expected.code, expected.message));
+    assert_eq!(connection.options, before);
+    assert_eq!(connection.engine, Some(Engine::Mysql));
+}
+
+#[test]
 fn every_provider_describes_its_security_and_defaults() {
     for engine in Engine::ALL {
         let mut remote = spec(engine);
