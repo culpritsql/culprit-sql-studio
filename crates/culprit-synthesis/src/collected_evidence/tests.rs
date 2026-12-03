@@ -469,6 +469,33 @@ async fn foreign_column_catalog() -> EvidenceCapture {
 }
 
 #[tokio::test]
+async fn catalog_context_is_bound_to_its_primary_receipt_before_roster_lookup() {
+    let (source, rows) = window_fixture::case(6, Some("orders-generation"));
+    let families = [
+        EvidenceFamily::QueryDefinitions,
+        EvidenceFamily::PlanDefinitions,
+        EvidenceFamily::QueryRuntime,
+        EvidenceFamily::QueryWaits,
+    ];
+    let columns = column_catalog(source.target.clone(), "observed_column", 433).await;
+    let first = capture_selected(source.clone(), rows.clone(), 434, "2020-01-01T12:00:00Z", &families).await;
+    let later = capture_selected(source, rows, 435, "2020-01-01T13:00:00Z", &families).await;
+    let columns = columns.verified_original().unwrap();
+    let first = first.verified_original().unwrap();
+    let other = later.verified_original().unwrap();
+    assert_eq!(first.source().target, other.source().target);
+    assert_ne!(first.original(), other.original());
+    let context = catalogs::CatalogContext::from_originals(&first, &[&columns]).unwrap();
+    assert_eq!(context.inputs(), [0]);
+    let pipeline = culprit_checks::Pipeline::builtin().with_prepare(Arc::new(NeverPrepare));
+    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+        let error =
+            analyze_original_with_catalogs_in(&other, later.range_id(), &pipeline, &context, &roster).unwrap_err();
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    }
+}
+
+#[tokio::test]
 async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target() {
     let (source, rows) = window_fixture::case(6, Some("orders-generation"));
     let target = source.target.clone();
@@ -478,7 +505,7 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     let same = same.verified_original().unwrap();
     let foreign = catalogs::CatalogContext::from_catalog_primary(&foreign, &[&foreign]).unwrap();
     assert_eq!(foreign.projected_datasets(), [SnapshotDataset::Columns]);
-    let same = catalogs::CatalogContext::from_catalog_primary(&same, &[&same]).unwrap();
+    let standalone = catalogs::CatalogContext::from_catalog_primary(&same, &[&same]).unwrap();
     let mut other_target = target.clone();
     let CollectionTarget::Database(database) = &mut other_target else { panic!("expected database target") };
     database.incarnation = Some("different-generation".into());
@@ -503,8 +530,10 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     let roster = Roster::new([Engine::Postgres]).unwrap();
     let pipeline = culprit_checks::Pipeline::builtin();
     let owner = roster.require(&Engine::Postgres).unwrap();
+    let scope = RetainedAccess::Admitted { roster: &roster, owner };
+    let query_catalogs = catalogs::CatalogContext::from_originals_with(&original, &[&same], scope).unwrap();
     let mut observed = false;
-    analyze_original_for_findings(&original, primary.range_id(), &pipeline, &same, &roster, &mut |report| {
+    analyze_original_for_findings(&original, primary.range_id(), &pipeline, &query_catalogs, &roster, &mut |report| {
         assert!(
             report.snapshot.columns.iter().any(|column| column.table == "orders" && column.name == "observed_column")
         );
@@ -513,6 +542,12 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     })
     .unwrap();
     assert!(observed);
+    for roster in [&roster, &Roster::new([Engine::Sqlite]).unwrap()] {
+        let result = analyze_original_with_catalogs_in(&original, primary.range_id(), &pipeline, &standalone, roster);
+        assert!(
+            matches!(result, Err(error) if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
+        );
+    }
     let mut foreign_was_projected = false;
     let refused =
         analyze_original_for_findings(&original, primary.range_id(), &pipeline, &foreign, &roster, &mut |report| {
@@ -565,10 +600,11 @@ async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target()
     )
     .await;
     let operation = operation.verified_original().unwrap();
-    let admitted = analyze_operational_original_in(&operation, &same, &pipeline, &roster, owner).unwrap();
+    let operation_catalogs = catalogs::CatalogContext::from_originals_with(&operation, &[&same], scope).unwrap();
+    let admitted = analyze_operational_original_in(&operation, &operation_catalogs, &pipeline, &roster, owner).unwrap();
     assert!(admitted.report.snapshot.columns.iter().any(|column| column.name == "observed_column"));
     let other = culprit_core::builtin_roster().require(&Engine::Sqlite).unwrap();
-    for (catalog, owner) in [(&same, other), (&foreign, owner)] {
+    for (catalog, owner) in [(&operation_catalogs, other), (&foreign, owner), (&query_catalogs, owner)] {
         let Err(error) = analyze_operational_original_in(&operation, catalog, &pipeline, &roster, owner) else {
             panic!("foreign catalog or handle reached retained operational projection");
         };

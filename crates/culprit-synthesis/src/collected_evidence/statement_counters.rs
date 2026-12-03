@@ -54,14 +54,12 @@ fn analyze_statement_counters_impl(
 ) -> Result<StatementCounterOutcome> {
     let (primary_snapshot, primary_rows) = counter_snapshot(primary)?;
     if let Some(roster) = roster {
+        catalogs.require_primary(primary)?;
         for original in originals {
             roster.require(&original.source().target.engine())?;
         }
     }
     let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
-    if roster.is_some() {
-        catalogs.require_target(&primary.source().target)?;
-    }
     match engine.owner() {
         Some(owner) => culprit_checks::statement_work::explain_in(
             &primary_snapshot,

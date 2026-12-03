@@ -17,10 +17,10 @@ impl<'a> RetainedAccess<'a> {
     }
 
     pub(crate) fn bind(roster: &'a Roster, owner: ResolvedEngine, id: EngineId) -> Result<Self> {
-        let admitted = roster.require(&id)?;
-        if admitted != owner {
+        if owner.id() != id {
             return Err(DeliveryProblem::Integrity.error());
         }
+        let admitted = roster.require(&id)?;
         Ok(Self::Admitted { roster, owner: admitted })
     }
 
