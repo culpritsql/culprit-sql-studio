@@ -47,6 +47,7 @@ pub enum NodeKind {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum PlanWarning {
     ImplicitConversion,
     Spill,
@@ -58,6 +59,17 @@ pub enum PlanWarning {
 }
 
 impl PlanWarning {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::MissingStatistics | Self::MemoryGrant => Some(crate::engines::admission_ids::MSSQL),
+            Self::ImplicitConversion
+            | Self::Spill
+            | Self::NoJoinPredicate
+            | Self::Misestimate
+            | Self::ResidualPredicate => None,
+        }
+    }
+
     /// The warning's label, in the current language.
     pub fn label(self) -> String {
         match self {
@@ -384,6 +396,7 @@ pub enum Guess {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct PlanIndexHint {
     pub table: String,
     pub equality: Vec<String>,

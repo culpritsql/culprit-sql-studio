@@ -40,8 +40,18 @@ mod yugabyte;
 /// Stable ids used to classify owner-bearing saved variants. These aliases expose identity only.
 pub(crate) mod admission_ids {
     #[cfg(feature = "telemetry")]
-    pub(crate) use crate::Engine::{Clickhouse as CLICKHOUSE, Postgres as POSTGRES};
-    pub(crate) use crate::Engine::{Mssql as MSSQL, Mysql as MYSQL, Yugabyte as YUGABYTE};
+    pub(crate) use crate::Engine::Clickhouse as CLICKHOUSE;
+    pub(crate) use crate::Engine::{
+        Mssql as MSSQL, Mysql as MYSQL, Postgres as POSTGRES, Sqlite as SQLITE, Yugabyte as YUGABYTE,
+    };
+
+    pub(crate) fn pg_format_owner(owner: &crate::EngineId) -> bool {
+        matches!(*owner, POSTGRES | YUGABYTE)
+    }
+
+    pub(crate) fn mssql_owner(owner: &crate::EngineId) -> bool {
+        *owner == MSSQL
+    }
 }
 
 pub use crate::dialect::grammar::SqlSyntax;

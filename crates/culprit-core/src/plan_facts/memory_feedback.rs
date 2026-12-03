@@ -8,6 +8,7 @@ use ts_rs::TS;
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = crate::engines::admission_ids::mssql_owner)]
 pub enum PlanMemoryGrantFeedbackState {
     NotRecorded,
     FirstExecution,
@@ -25,6 +26,7 @@ pub enum PlanMemoryGrantFeedbackState {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = crate::engines::admission_ids::mssql_owner)]
 pub enum PlanMemoryGrantFeedbackIssue {
     InvalidState,
     InvalidPreviousGrant,

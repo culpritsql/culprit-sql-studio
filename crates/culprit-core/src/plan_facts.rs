@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::engines::admission_ids;
+
 mod access_rows;
 pub use access_rows::PlanAccessRows;
 mod execution_count;
@@ -22,6 +24,7 @@ pub use scan_completion::{MAX_PLAN_SCAN_THREADS, PlanScanCompletion, PlanScanThr
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(validate = Self::admit_native_options)]
 pub struct PlanFacts {
     /// The single original request whose terminal record supplied this plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -157,6 +160,33 @@ pub struct PlanFacts {
     pub sample_source: Option<PlanSampleSource>,
 }
 
+impl PlanFacts {
+    fn has_showplan_metadata(&self) -> bool {
+        // Typed native choices and settings can authorize format-specific advice. Normalized measurements keep
+        // their ordinary meaning with any producer, even when only the Showplan reader reports them today.
+        self.cardinality_estimator.is_some()
+            || self.cost_threshold_for_parallelism.is_some()
+            || self.server_maxdop.is_some()
+            || self.database_maxdop.is_some()
+            || self.parallelism_blocker.is_some()
+            || self.optimization_early_abort.is_some()
+            || self.statistics_maintenance.is_some()
+            || self.compiled_parameters.is_some()
+            || self.memory_grant_warning.is_some()
+            || self.query_hash.is_some()
+    }
+
+    fn admit_native_options(&self, visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>) -> crate::OwnerWalkResult {
+        if self.has_showplan_metadata() {
+            visitor.claim(&admission_ids::MSSQL)?;
+        }
+        if self.jit_time_ms.is_some() || !self.trigger_timings.is_empty() {
+            visitor.check_context(admission_ids::pg_format_owner)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
@@ -172,6 +202,7 @@ pub enum ExecutionProtection {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = admission_ids::MYSQL)]
 pub enum PlanTemporaryTableUse {
     Grouping,
     DuplicateRemoval,
@@ -367,9 +398,59 @@ pub struct PlanNodeFacts {
 }
 
 impl PlanNodeFacts {
+    fn has_showplan_operator_metadata(&self) -> bool {
+        self.serial_execution_count.is_some()
+            || self.hash_build_input.is_some()
+            || self.parallel_operator.is_some()
+            || self.estimated_rows_without_goal.is_some()
+            || self.exchange_spill.is_some()
+            || self.many_to_many.is_some()
+            || self.functions_in_seek_only.is_some()
+            || !self.user_functions.is_empty()
+            || !self.columns_without_statistics.is_empty()
+    }
+
+    fn has_mysql_operator_metadata(&self) -> bool {
+        self.filesort.is_some()
+            || self.estimated_filtered_percent.is_some()
+            || self.sort_merge_passes.is_some()
+            || self.join_buffer.is_some()
+            || self.join_buffer_join_type.is_some()
+            || self.dependent.is_some()
+            || self.cacheable.is_some()
+            || self.expression_cache
+            || !self.used_key_parts.is_empty()
+            || !self.possible_index_names.is_empty()
+    }
+
+    fn has_shared_pg_operator_metadata(&self) -> bool {
+        self.estimated_rows_per_process.is_some()
+            || self.hash_batches.is_some()
+            || self.hash_aggregate_batches.is_some()
+            || self.workers_planned.is_some()
+            || self.workers_launched.is_some()
+            || self.rows_removed_by_recheck.is_some()
+            || self.disk_usage_kb.is_some()
+            || self.sort_space_kb.is_some()
+            || self.sort_on_disk.is_some()
+            || self.join_filter.is_some()
+            || self.subplan_name.is_some()
+            || self.aggregate_strategy.is_some()
+    }
+
     fn admit_native_options(&self, visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>) -> crate::OwnerWalkResult {
-        if self.filesort.is_some() || self.estimated_filtered_percent.is_some() {
-            visitor.claim(&crate::engines::admission_ids::MYSQL)?;
+        if self.has_showplan_operator_metadata() {
+            visitor.claim(&admission_ids::MSSQL)?;
+        }
+        if self.has_mysql_operator_metadata() {
+            visitor.claim(&admission_ids::MYSQL)?;
+        }
+        // The YugabyteDB codec clears these heap counters but keeps the shared execution shape.
+        if self.heap_fetches.is_some() || self.lossy_heap_blocks.is_some() || self.exact_heap_blocks.is_some() {
+            visitor.claim(&admission_ids::POSTGRES)?;
+        }
+        if self.has_shared_pg_operator_metadata() {
+            visitor.check_context(admission_ids::pg_format_owner)?;
         }
         Ok(())
     }
@@ -379,6 +460,7 @@ impl PlanNodeFacts {
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = admission_ids::pg_format_owner)]
 pub enum PlanParentRelationship {
     Outer,
     Inner,
@@ -404,6 +486,7 @@ impl PlanParentRelationship {
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = admission_ids::MSSQL)]
 pub enum PlanExecutionMode {
     Row,
     Batch,
@@ -534,6 +617,7 @@ mod trigger_measurements {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub struct PlanIndexColumns {
     pub name: String,
     pub columns: Vec<String>,
@@ -542,9 +626,17 @@ pub struct PlanIndexColumns {
     #[ts(optional)]
     pub hash_columns: Option<Vec<String>>,
 }
+
+impl PlanIndexColumns {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        self.hash_columns.is_some().then_some(admission_ids::YUGABYTE)
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = admission_ids::SQLITE)]
 pub struct PlanAutomaticIndex {
     pub table: String,
     pub columns: Vec<String>,
@@ -568,6 +660,7 @@ impl PlanAutomaticIndex {
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = admission_ids::mssql_owner)]
 pub enum PlanConversionIssue {
     SeekPlan,
     CardinalityEstimate,
@@ -592,6 +685,7 @@ impl PlanConversionIssue {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = admission_ids::MSSQL)]
 pub struct PlanConversion {
     pub issue: PlanConversionIssue,
     pub expression: String,
@@ -604,6 +698,7 @@ impl PlanConversion {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = admission_ids::MSSQL)]
 pub struct PlanChangedColumn {
     pub schema: Option<String>,
     pub table: String,
@@ -626,6 +721,7 @@ fn is_false(value: &bool) -> bool {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = admission_ids::MYSQL)]
 pub enum PlanSampleSource {
     Digest,
     History,
@@ -643,11 +739,56 @@ impl PlanSampleSource {
 }
 
 #[cfg(all(test, feature = "telemetry"))]
+mod native_admission_tests;
+
+#[cfg(all(test, feature = "telemetry"))]
 mod admission_tests {
     use crate::{Engine, Report, ResolvedReport, Roster, builtin_roster, engines::ValueAdmissionError};
 
     fn sqlite_report() -> Report {
         serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.report.json")).unwrap()
+    }
+
+    #[test]
+    fn a_showplan_cache_verdict_keeps_its_owner_without_parameter_rows() {
+        let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+        let mut plan = sqlite_report().snapshot.workload.unwrap().queries.into_iter().find_map(|q| q.plan).unwrap();
+        let sql_server = Roster::new([Engine::Mssql]).unwrap();
+        let native: crate::Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
+        let native_plan = native.queries().iter().find_map(|q| q.plan.as_ref()).unwrap();
+        assert_eq!(sql_server.admit_value(native_plan), Ok(()));
+        assert_eq!(sqlite.admit_value(&plan), Ok(()));
+
+        let parameters = super::PlanParameterContext {
+            retrieved_from_cache: Some(false),
+            parameters: vec![],
+            uses: vec![],
+            issues: vec![],
+        };
+        assert!(parameters.is_valid());
+        plan.facts_mut().parameter_context = Some(parameters);
+        assert_eq!(
+            sqlite.admit_value(&plan),
+            Err(ValueAdmissionError::Refused(sqlite.resolve(&Engine::Mssql).unwrap_err()))
+        );
+        assert_eq!(builtin_roster().admit_value(&plan), Ok(()));
+    }
+
+    #[test]
+    fn postgres_plan_metadata_uses_the_yugabyte_producer_when_shared() {
+        let owned: crate::Snapshot =
+            serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
+        let mut plan = owned.queries().iter().find_map(|q| q.plan.clone()).unwrap();
+        let yugabyte = Roster::new([Engine::Yugabyte]).unwrap();
+        assert_eq!(yugabyte.admit_value(&plan), Ok(()));
+
+        plan.root.facts_mut().estimated_rows_per_process = Some(0.0);
+        assert_eq!(yugabyte.admit_value(&plan), Ok(()));
+        plan.root.facts_mut().heap_fetches = Some(0.0);
+        assert_eq!(
+            yugabyte.admit_value(&plan),
+            Err(ValueAdmissionError::Refused(yugabyte.resolve(&Engine::Postgres).unwrap_err()))
+        );
     }
 
     #[test]

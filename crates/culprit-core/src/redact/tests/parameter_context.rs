@@ -100,12 +100,24 @@ fn unresolved_private_type_syntax_is_explicitly_withheld_in_both_formats() {
     }
 }
 
+fn sanitize_rejected_parameter(plan: &mut crate::Plan, roster: &crate::Roster) {
+    assert!(matches!(
+        crate::engines::PlanView::resolve(plan, roster),
+        Err(crate::engines::EngineRefusal::InvalidSource)
+    ));
+    // A malformed name cannot enter an admitted plan. The redaction leaf must still withhold it.
+    let policy = crate::test_support::engine(roster, &Engine::Mssql).plan_policy();
+    let context = plan.facts_mut().parameter_context.as_mut().unwrap();
+    crate::redact::redact_parameter_context_in(context, policy);
+}
+
 #[test]
 fn filtering_an_unchanged_invalid_name_also_withdraws_its_comparison_authority() {
     let roster = crate::builtin_roster();
     for name in [Some("@invalid name".to_string()), None] {
         let mut original = with_parameter("@customer", "int");
         original.facts_mut().parameter_context.as_mut().unwrap().parameters[0].name = name;
+        sanitize_rejected_parameter(&mut original, &roster);
         let shared = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &original));
         let context = shared.facts().parameter_context.as_ref().unwrap();
         assert_eq!(context.parameters[0].name, None);
@@ -131,6 +143,9 @@ fn integer_equivalence_is_kept_only_with_unchanged_name_and_declaration_and_shar
         let context = original.facts_mut().parameter_context.as_mut().unwrap();
         context.retrieved_from_cache = Some(true);
         context.parameters[0].integer_values_equal = Some(false);
+        if name == "@invalid name" {
+            sanitize_rejected_parameter(&mut original, &roster);
+        }
         let shared = crate::redact::redact_plan_in(crate::test_support::plan(&roster, &original));
         let context = shared.facts().parameter_context.as_ref().unwrap();
         assert!(context.is_valid());

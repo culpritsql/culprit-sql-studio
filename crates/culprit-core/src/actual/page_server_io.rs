@@ -11,6 +11,7 @@ use crate::plan_facts::MAX_PLAN_SCAN_THREADS;
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = crate::engines::admission_ids::mssql_owner)]
 pub enum PlanPageServerMetric {
     Reads,
     ReadAheads,
@@ -25,6 +26,7 @@ impl PlanPageServerMetric {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = crate::engines::admission_ids::mssql_owner)]
 pub enum PlanPageServerIoIssue {
     MissingCounter { metric: PlanPageServerMetric },
     InvalidCounter { metric: PlanPageServerMetric },

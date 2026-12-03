@@ -3,6 +3,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
+use crate::engines::admission_ids::mssql_owner;
+
 pub const MAX_PLAN_PARAMETERS: usize = 128;
 pub const MAX_PARAMETER_NAME_UTF16: usize = 128;
 pub const MAX_PARAMETER_TYPE_BYTES: usize = 512;
@@ -12,6 +14,7 @@ pub const MAX_PLAN_PARAMETER_USES: usize = 64;
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = mssql_owner)]
 pub enum PlanParameterValueState {
     /// The native attribute was observed, not that its literal is retained or describes every execution.
     Recorded,
@@ -25,6 +28,7 @@ pub enum PlanParameterValueState {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = mssql_owner)]
 pub enum PlanParameterComparison {
     /// Exact equality of the original, decoded native attribute text, not SQL value equivalence.
     SameRepresentation,
@@ -36,6 +40,7 @@ pub enum PlanParameterComparison {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = mssql_owner)]
 pub enum PlanParameterIssue {
     DuplicateName,
     InvalidMetadata,
@@ -54,6 +59,7 @@ pub enum PlanParameterIssue {
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = mssql_owner)]
 pub enum PlanParameterUseKind {
     /// One native equality seek key whose only range expression is this parameter.
     EqualitySeek,
@@ -62,6 +68,7 @@ pub enum PlanParameterUseKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = mssql_owner)]
 pub struct PlanParameterUse {
     pub parameter_index: u16,
     pub node_id: u32,
@@ -71,6 +78,7 @@ pub struct PlanParameterUse {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = mssql_owner)]
 pub struct PlanParameter {
     pub name: Option<String>,
     pub data_type: Option<String>,
@@ -106,6 +114,7 @@ impl PlanParameter {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL, validate = Self::validate_admission)]
 pub struct PlanParameterContext {
     /// The selected actual statement's native cache-use verdict, not a cache lifetime/count inference.
     /// False does not independently prove compilation time, a new incarnation, or harmful reuse.
@@ -119,6 +128,10 @@ pub struct PlanParameterContext {
 }
 
 impl PlanParameterContext {
+    fn validate_admission(&self, visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>) -> crate::OwnerWalkResult {
+        visitor.check_integrity(self.is_valid())
+    }
+
     pub fn is_valid(&self) -> bool {
         let issues: BTreeSet<_> = self.issues.iter().collect();
         if self.parameters.len() > MAX_PLAN_PARAMETERS

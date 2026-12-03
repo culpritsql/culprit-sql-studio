@@ -20,6 +20,7 @@ struct Options {
     generic_id: bool,
     owner: Option<Path>,
     fixed: Option<Path>,
+    context: Option<Path>,
     validate: Option<Path>,
 }
 
@@ -39,6 +40,8 @@ impl Options {
                     &mut options.owner
                 } else if meta.path.is_ident("fixed") {
                     &mut options.fixed
+                } else if meta.path.is_ident("context") {
+                    &mut options.context
                 } else if meta.path.is_ident("validate") {
                     &mut options.validate
                 } else {
@@ -77,7 +80,13 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
     let name = &input.ident;
     let options = Options::parse(&input.attrs)?;
     let api = options.api.unwrap_or_else(|| parse_quote!(::culprit_core));
-    if (options.generic_id && options.id.is_some()) || (options.owner.is_some() && options.fixed.is_some()) {
+    if (options.generic_id && options.id.is_some())
+        || [options.owner.is_some(), options.fixed.is_some(), options.context.is_some()]
+            .into_iter()
+            .filter(|classified| *classified)
+            .count()
+            > 1
+    {
         return Err(syn::Error::new(name.span(), "conflicting EngineOwners type attributes"));
     }
     let id = options.id.unwrap_or_else(|| {
@@ -122,6 +131,7 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
     let fixed_owner = options
         .fixed
         .map(|fixed| quote!(const FIXED_OWNER: ::core::option::Option<#id> = ::core::option::Option::Some(#fixed);));
+    let context = options.context.map(|accepts| quote!(__visitor.check_context(#accepts)?;));
     let owner = options
         .owner
         .map(|owner| quote!(#owner(self)))
@@ -132,7 +142,7 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
             #fixed_owner
 
             fn visit_engine_owners(&self, __visitor: &mut #api::OwnerVisitor<'_, #id>) -> #api::OwnerWalkResult {
-                __visitor.descend(|__visitor| { #validate #body })
+                __visitor.descend(|__visitor| { #validate #context #body })
             }
         }
     })

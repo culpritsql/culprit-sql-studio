@@ -11,6 +11,7 @@ pub const MAX_PLAN_SCAN_THREADS: usize = 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[engine_owners(context = crate::engines::admission_ids::mssql_owner)]
 pub struct PlanScanThread {
     pub thread: u32,
     pub executions: Option<String>,
