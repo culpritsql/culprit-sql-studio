@@ -57,17 +57,17 @@ impl crate::facts::MssqlFact {
     }
     pub(crate) fn redact_definition(&mut self, engine: crate::Engine) -> Result<()> {
         match self {
-            Self::MssqlCheckConstraint(constraint) => constraint.definition.redact(engine),
+            Self::MssqlCheckConstraint(constraint) => constraint.definition.redact(engine.grammar()),
             Self::MssqlCachedDefinition(definition) => definition.redact(engine),
             Self::MssqlRetainedPlan(definition) => definition.redact(engine),
             Self::MssqlPartitionBoundary(boundary) => {
                 if let Some(value) = &mut boundary.display_value {
-                    value.redact_partition_bound(engine);
+                    value.redact_partition_bound(engine.grammar());
                 }
             }
             Self::MssqlColumn(column) => {
                 for expression in [&mut column.default, &mut column.computed].into_iter().flatten() {
-                    expression.redact(engine);
+                    expression.redact(engine.grammar());
                 }
             }
             Self::MssqlForeignKey(_) | Self::MssqlObject(_) | Self::MssqlDmlTrigger(_) => {}

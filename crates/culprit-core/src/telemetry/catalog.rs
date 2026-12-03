@@ -16,17 +16,24 @@ pub struct CatalogExpression {
 }
 impl CatalogExpression {
     pub fn sql(raw: &str, engine: crate::Engine, maximum_bytes: usize) -> Self {
-        Self::new(raw, engine, maximum_bytes, DefinitionPayload::sql)
+        Self::sql_for_grammar(raw, engine.grammar(), maximum_bytes)
+    }
+
+    pub fn sql_for_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile, maximum_bytes: usize) -> Self {
+        Self::new(raw, maximum_bytes, |text| DefinitionPayload::sql_with_grammar(text, grammar))
     }
     pub fn partition_bound(raw: &str, engine: crate::Engine, maximum_bytes: usize) -> Self {
-        Self::new(raw, engine, maximum_bytes, DefinitionPayload::partition_bound)
+        Self::partition_bound_for_grammar(raw, engine.grammar(), maximum_bytes)
     }
-    fn new(
+
+    pub fn partition_bound_for_grammar(
         raw: &str,
-        engine: crate::Engine,
+        grammar: &crate::dialect::GrammarProfile,
         maximum_bytes: usize,
-        redact: fn(&str, crate::Engine) -> DefinitionPayload,
     ) -> Self {
+        Self::new(raw, maximum_bytes, |text| DefinitionPayload::partition_bound_for_grammar(text, grammar))
+    }
+    fn new(raw: &str, maximum_bytes: usize, redact: impl FnOnce(&str) -> DefinitionPayload) -> Self {
         let maximum_bytes = maximum_bytes.min(MAX_CATALOG_EXPRESSION_BYTES);
         if raw.len() > maximum_bytes {
             return Self {
@@ -34,18 +41,14 @@ impl CatalogExpression {
                 payload: DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
             };
         }
-        Self {
-            native_sha256: Some(digest(raw.as_bytes())),
-            payload: Self::bounded_payload(raw, engine, maximum_bytes, redact),
-        }
+        Self { native_sha256: Some(digest(raw.as_bytes())), payload: Self::bounded_payload(raw, maximum_bytes, redact) }
     }
     fn bounded_payload(
         raw: &str,
-        engine: crate::Engine,
         maximum_bytes: usize,
-        redact: fn(&str, crate::Engine) -> DefinitionPayload,
+        redact: impl FnOnce(&str) -> DefinitionPayload,
     ) -> DefinitionPayload {
-        let payload = redact(raw, engine);
+        let payload = redact(raw);
         if matches!(&payload, DefinitionPayload::Available { text, .. } if text.len() > maximum_bytes) {
             DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
         } else {
@@ -62,15 +65,18 @@ impl CatalogExpression {
                 DefinitionPayload::Unavailable { .. } => true,
             }
     }
-    pub(crate) fn redact(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let DefinitionPayload::Available { text, .. } = &self.payload {
-            self.payload = Self::bounded_payload(text, engine, MAX_CATALOG_EXPRESSION_BYTES, DefinitionPayload::sql);
+            self.payload = Self::bounded_payload(text, MAX_CATALOG_EXPRESSION_BYTES, |raw| {
+                DefinitionPayload::sql_with_grammar(raw, grammar)
+            });
         }
     }
-    pub(in crate::telemetry) fn redact_partition_bound(&mut self, engine: crate::Engine) {
+    pub(in crate::telemetry) fn redact_partition_bound(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let DefinitionPayload::Available { text, .. } = &self.payload {
-            self.payload =
-                Self::bounded_payload(text, engine, MAX_CATALOG_EXPRESSION_BYTES, DefinitionPayload::partition_bound);
+            self.payload = Self::bounded_payload(text, MAX_CATALOG_EXPRESSION_BYTES, |raw| {
+                DefinitionPayload::partition_bound_for_grammar(raw, grammar)
+            });
         }
     }
 }
@@ -98,9 +104,9 @@ impl NativeCatalogDefinition {
             && self.properties.iter().all(|(key, value)| valid_key(key) && value.len() <= 16 * 1024)
             && [&self.definition, &self.predicate].into_iter().flatten().all(|value| value.is_valid())
     }
-    pub(crate) fn redact(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact(&mut self, grammar: &crate::dialect::GrammarProfile) {
         for expression in [&mut self.definition, &mut self.predicate].into_iter().flatten() {
-            expression.redact(engine);
+            expression.redact(grammar);
         }
     }
 }
@@ -144,16 +150,17 @@ impl ObjectDefinitionFact {
             Self::Engine(fact) => fact.is_valid_definition(),
         }
     }
-    fn redact(&mut self, engine: crate::Engine) -> Result<()> {
+    fn redact(&mut self, source: &CollectionDescription, profile: &crate::Profile) -> Result<()> {
+        let grammar = profile.grammar();
         match self {
-            Self::NativeCatalog(catalog) => catalog.redact(engine),
-            Self::RetainedPlan(plan) => plan.redact(engine),
+            Self::NativeCatalog(catalog) => catalog.redact(grammar),
+            Self::RetainedPlan(plan) => plan.redact(profile),
             Self::Statement(statement) => {
                 if let DefinitionPayload::Available { text, .. } = &statement.sql {
-                    statement.sql = DefinitionPayload::sql(text, engine);
+                    statement.sql = DefinitionPayload::sql_with_grammar(text, grammar);
                 }
             }
-            Self::Engine(fact) => fact.redact_definition(engine)?,
+            Self::Engine(fact) => fact.redact_definition(source.target.engine())?,
         }
         Ok(())
     }
@@ -169,12 +176,12 @@ pub struct ObjectDefinitionRecord {
     pub fact: ObjectDefinitionFact,
 }
 impl ObjectDefinitionRecord {
-    pub(super) fn for_export(&self, engine: crate::Engine) -> Result<Self> {
+    pub(super) fn for_export(&self, source: &CollectionDescription, profile: &crate::Profile) -> Result<Self> {
         if !self.is_valid() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut fact = self.fact.clone();
-        fact.redact(engine)?;
+        fact.redact(source, profile)?;
         Self::new(self.source.clone(), fact)
     }
     pub fn new(source: String, fact: ObjectDefinitionFact) -> Result<Self> {

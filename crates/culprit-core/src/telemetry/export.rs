@@ -3,7 +3,7 @@ use super::*;
 use crate::locate_error;
 
 impl TelemetryRecord {
-    pub(super) fn for_export(&self, source: &CollectionDescription) -> Result<Self> {
+    pub(super) fn for_export(&self, source: &CollectionDescription, profile: &crate::Profile) -> Result<Self> {
         require_rule(source.observation.collection().streams().contains(&self.stream()), || {
             locate_error!(invalid_page(), "telemetry.export.stream_allowed")
         })?;
@@ -11,16 +11,17 @@ impl TelemetryRecord {
             locate_error!(invalid_page(), "telemetry.export.definition_payloads_valid")
         })?;
         let mut record = self.clone();
-        record.normalize_for_source(source)?;
+        record.normalize_for_source(source, profile)?;
         require_rule(record.is_valid(), || locate_error!(invalid_page(), "telemetry.export.normalized_record_valid"))?;
         Ok(record)
     }
 
-    fn normalize_for_source(&mut self, source: &CollectionDescription) -> Result<()> {
+    fn normalize_for_source(&mut self, source: &CollectionDescription, profile: &crate::Profile) -> Result<()> {
+        let grammar = profile.grammar();
         match self {
             Self::QueryDefinition(row) => {
                 if let DefinitionPayload::Available { text, .. } = &row.sql {
-                    row.sql = DefinitionPayload::sql(text, source.target.engine());
+                    row.sql = DefinitionPayload::sql_with_grammar(text, grammar);
                 }
                 require_rule(row.matches_source(source)?, || {
                     locate_error!(invalid_page(), "telemetry.export.query_definition_matches_source")
@@ -28,7 +29,7 @@ impl TelemetryRecord {
             }
             Self::PlanDefinition(row) => {
                 if let DefinitionPayload::Available { text, .. } = &row.plan {
-                    row.plan = DefinitionPayload::plan(text, source.target.engine());
+                    row.plan = DefinitionPayload::plan_for_profile(text, profile);
                 }
                 require_rule(row.id == row.identity.definition_id(source)?, || {
                     locate_error!(invalid_page(), "telemetry.export.plan_definition_id_matches")
@@ -46,24 +47,24 @@ impl TelemetryRecord {
                 validate_resource_sample(row, source)?;
             }
             Self::Activity(row) => {
-                row.redact(source.target.engine());
+                row.redact_for_grammar(grammar);
                 validate_activity(row, source)?;
             }
             Self::DiagnosticCheckpoint(row) => validate_checkpoint(row, source)?,
             Self::Deadlock(row) => {
                 row.at = canonical_time(&row.at)
                     .map_err(|error| locate_error!(error, "telemetry.export.deadlock_time_valid"))?;
-                row.redact(source.target.engine());
+                row.redact_for_grammar(grammar);
                 require_rule(source.observation.events().is_some_and(|history| history.accepts(&row.at)), || {
                     locate_error!(invalid_page(), "telemetry.export.deadlock_matches_history")
                 })?;
             }
             Self::Operational(row) => {
-                row.body.redact_sample(source.target.engine());
+                row.body.redact_sample(source.target.engine(), grammar);
                 validate_operational(row, source)?;
             }
             Self::ObjectDefinition(row) => {
-                *row = row.for_export(source.target.engine())?;
+                *row = row.for_export(source, profile)?;
                 require_rule(
                     source.observation.accepts_snapshot_record(TelemetryStream::ObjectDefinitions, &row.source),
                     || locate_error!(invalid_page(), "telemetry.export.object_stream_and_source_match"),
@@ -135,7 +136,7 @@ impl TelemetryRecord {
                 })?;
             }
             Self::DerivedIncident(row) => {
-                row.redact(source.target.engine());
+                row.redact_for_grammar(grammar);
                 let SourceObservation::DerivedDiagnosis(header) = &source.observation else {
                     return Err(locate_error!(
                         invalid_page(),
@@ -156,7 +157,7 @@ impl TelemetryRecord {
                 })?;
             }
             Self::DerivedFinding(row) => {
-                row.redact(source.target.engine());
+                row.redact_for_grammar(grammar);
                 let SourceObservation::DerivedDiagnosis(header) = &source.observation else {
                     return Err(locate_error!(
                         invalid_page(),
@@ -171,7 +172,7 @@ impl TelemetryRecord {
                 })?;
             }
             Self::DerivedChange(row) => {
-                row.redact(source.target.engine());
+                row.redact_for_grammar(grammar);
                 let SourceObservation::DerivedDiagnosis(header) = &source.observation else {
                     return Err(locate_error!(
                         invalid_page(),

@@ -262,7 +262,7 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
     row.first_execution_at = Some("invalid instant".into());
     row.executions = "-1".into();
     let invalid_time = row.canonicalize_instants().unwrap_err();
-    let error = TelemetryRecord::QueryRuntime(row).for_export(&source).err().unwrap();
+    let error = TelemetryRecord::QueryRuntime(row).for_export(&source, source.target.engine().spec()).err().unwrap();
     assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
     assert_ne!(error.diagnostic(), invalid_time.diagnostic());
     assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.stream_allowed"));
@@ -327,8 +327,16 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let foreign_query = PlanDefinition { query_definition_id: Some(digest(b"other query")), ..plan.clone() };
     let foreign_plan = PlanDefinition { id: digest(b"other plan"), ..foreign_query.clone() };
 
-    assert!(TelemetryRecord::QueryDefinition(definition).for_export(&source).is_ok());
-    assert!(TelemetryRecord::PlanDefinition(plan).for_export(&source).is_ok());
+    let roster = crate::builtin_roster();
+    let owner = roster.require(&source.target.engine()).unwrap();
+    let foreign = roster.require(&crate::Engine::Mysql).unwrap();
+    let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
+    for record in [TelemetryRecord::QueryDefinition(definition), TelemetryRecord::PlanDefinition(plan)] {
+        let saved = ExportedRecord::new(&source, &capture, record.clone()).unwrap();
+        let scoped = ExportedRecord::new_in(&source, &capture, record.clone(), owner).unwrap();
+        assert_eq!(serde_json::to_vec(&saved).unwrap(), serde_json::to_vec(&scoped).unwrap());
+        assert!(ExportedRecord::new_in(&source, &capture, record, foreign).is_err());
+    }
     let mut invalid_instants = runtime();
     invalid_instants.first_execution_at = Some("invalid instant".into());
     let mut restricted_source = source.clone();
@@ -362,7 +370,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
         (TelemetryRecord::QueryRuntime(runtime()), &restricted_source, "telemetry.export.runtime_measurement_matches"),
         (TelemetryRecord::QueryWaits(waits), &restricted_source, "telemetry.export.waits_measurement_matches"),
     ] {
-        let error = record.for_export(source).err().unwrap();
+        let error = record.for_export(source, source.target.engine().spec()).err().unwrap();
         let actual = error.diagnostic().unwrap().locator().unwrap();
         assert_eq!(actual, rule);
         assert!(rules.insert(actual.to_owned()), "{actual}");
@@ -435,7 +443,7 @@ fn export_checks_history_instants_before_native_history_membership() {
             "telemetry.export.retained_resource_sample_in_bounds",
         ),
     ] {
-        let error = record.for_export(source).err().unwrap();
+        let error = record.for_export(source, source.target.engine().spec()).err().unwrap();
         let actual = error.diagnostic().unwrap().locator().unwrap();
         assert_eq!(actual, expected);
         assert!(seen.insert(actual.to_owned()), "{actual}");

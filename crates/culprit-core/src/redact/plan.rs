@@ -281,6 +281,10 @@ pub fn redact_native_in(raw: &str, policy: PlanPolicy) -> String {
     redact_native_for(raw, policy.grammar(), policy.redact_xml_plan())
 }
 
+pub(crate) fn redact_native_for_profile(raw: &str, profile: &crate::Profile) -> String {
+    redact_native_for(raw, profile.grammar(), profile.redact_xml_plan())
+}
+
 fn redact_native_for(raw: &str, grammar: &GrammarProfile, redact_xml_plan: bool) -> String {
     let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
     if trimmed.starts_with('<') {

@@ -102,7 +102,8 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
             )),
         )
         .unwrap();
-        let error = TelemetryRecord::ObjectDefinition(row).for_export(&source).err().unwrap();
+        let error =
+            TelemetryRecord::ObjectDefinition(row).for_export(&source, source.target.engine().spec()).err().unwrap();
         assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.object_native_plan_proofs_match"));
     }
 }

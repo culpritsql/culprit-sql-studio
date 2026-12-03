@@ -203,7 +203,7 @@ fn operational_rows_require_the_exact_current_header_with_canonical_utc_bounds()
     let foreign_scope = crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::ReadableSecondaryRecoveryScope);
     let mut generic = original.clone();
     generic.observation = SourceObservation::engine_snapshot(snapshot.clone(), foreign_scope);
-    let error = TelemetryRecord::Operational(row).for_export(&generic).err().unwrap();
+    let error = TelemetryRecord::Operational(row).for_export(&generic, generic.target.engine().spec()).err().unwrap();
     assert_eq!(
         error.diagnostic().unwrap().locator(),
         Some("telemetry.export.scoped_operational_fallback_excludes_pool")

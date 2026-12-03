@@ -16,9 +16,9 @@ impl NativeRetainedPlan {
             && self.counters.identity.id==self.definition.id
             && self.first_used.as_ref().zip(self.last_used.as_ref()).is_none_or(|(first,last)|matches!((DateTime::parse_from_rfc3339(first),DateTime::parse_from_rfc3339(last)),(Ok(first),Ok(last)) if first<=last))
     }
-    pub(super) fn redact(&mut self, engine: crate::Engine) {
+    pub(super) fn redact(&mut self, profile: &crate::Profile) {
         if let DefinitionPayload::Available { text, .. } = &self.definition.plan {
-            self.definition.plan = DefinitionPayload::plan(text, engine);
+            self.definition.plan = DefinitionPayload::plan_for_profile(text, profile);
         }
     }
 }

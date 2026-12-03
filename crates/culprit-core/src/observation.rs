@@ -389,12 +389,12 @@ impl ObservationBody {
 
     #[cfg(test)]
     pub(crate) fn redact(&mut self, engine: crate::Engine) {
-        self.redact_sample(engine);
+        self.redact_sample(engine, engine.grammar());
     }
 
-    pub(crate) fn redact_sample(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact_sample(&mut self, engine: crate::Engine, grammar: &crate::dialect::GrammarProfile) {
         match self {
-            Self::CatalogCounters(counters) => counters.catalog.redact(engine),
+            Self::CatalogCounters(counters) => counters.catalog.redact(grammar),
             Self::Engine(fact) => fact.redact_sample(engine),
             _ => {}
         }

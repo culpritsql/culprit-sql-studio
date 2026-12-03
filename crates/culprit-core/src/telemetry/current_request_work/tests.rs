@@ -323,7 +323,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     let mut input = snapshot();
     let source = source(&input);
     let valid = TelemetryRecord::Operational(input.observations[0].clone());
-    assert!(valid.for_export(&source).is_ok());
+    assert!(valid.for_export(&source, source.target.engine().spec()).is_ok());
 
     let request = CollectionRequest {
         subject: CollectionSubject::Database,
@@ -372,7 +372,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
         (wrong_kind, "telemetry.export.current_request_work_fact_kind"),
         (other_owner, "telemetry.export.current_request_work_matches_source"),
     ] {
-        let error = TelemetryRecord::Operational(row).for_export(&source).err().unwrap();
+        let error = TelemetryRecord::Operational(row).for_export(&source, source.target.engine().spec()).err().unwrap();
         let rule = error.diagnostic().unwrap().locator().unwrap();
         assert_eq!(rule, expected);
         assert!(seen.insert(rule.to_owned()), "{rule}");

@@ -215,8 +215,8 @@ fn settings_rows_stay_in_the_same_declared_stream_and_scope() {
         default_value: None,
         default_source: SettingDefaultSource::Unknown,
     });
-    assert!(record.for_export(&original).is_ok());
-    assert!(record.for_export(&final_source).is_ok());
+    assert!(record.for_export(&original, original.target.engine().spec()).is_ok());
+    assert!(record.for_export(&final_source, final_source.target.engine().spec()).is_ok());
     assert!(!final_source.observation.accepts_snapshot_record(TelemetryStream::OperationalSamples, "pg_settings"));
     assert!(!final_source.observation.accepts_snapshot_record(TelemetryStream::SettingObservations, "foreign"));
 }

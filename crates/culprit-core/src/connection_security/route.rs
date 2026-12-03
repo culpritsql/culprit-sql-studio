@@ -133,8 +133,12 @@ impl ConnectionSecuritySpec {
 /// Check the route's effective TLS policy without rewriting its raw options.
 #[cfg(not(target_family = "wasm"))]
 pub fn validate_connection_security(spec: &ConnectionSpec) -> Result<()> {
-    let Some(security) = spec.engine.and_then(|engine| engine.spec().connection_security()) else { return Ok(()) };
-    security.validate_route(spec)
+    validate_route(spec, spec.engine.and_then(|engine| engine.spec().connection_security()).as_ref())
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn validate_route(spec: &ConnectionSpec, security: Option<&ConnectionSecuritySpec>) -> Result<()> {
+    security.map_or(Ok(()), |security| security.validate_route(spec))
 }
 
 fn validate_verified_authentication(
@@ -188,13 +192,22 @@ fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings:
     Ok(())
 }
 pub fn connection_security(spec: &ConnectionSpec) -> Option<ConnectionSecurityInfo> {
-    spec.engine?.spec().connection_security().map(|security| describe_connection_security(&security, spec))
+    connection_security_for(spec, spec.engine?.spec())
+}
+
+fn connection_security_for(spec: &ConnectionSpec, profile: &crate::Profile) -> Option<ConnectionSecurityInfo> {
+    profile.connection_security().map(|security| describe_connection_security(&security, spec))
 }
 
 impl ResolvedConnection<'_> {
+    /// Check the admitted route's TLS policy without changing its raw options.
+    #[cfg(not(target_family = "wasm"))]
+    pub fn validate_security(&self) -> Result<()> {
+        validate_route(self.wire(), self.engine().spec().connection_security().as_ref())
+    }
+
     pub fn connection_security(&self) -> Option<ConnectionSecurityInfo> {
-        let security = self.engine().spec().connection_security()?;
-        Some(describe_connection_security(&security, self.wire()))
+        connection_security_for(self.wire(), self.engine().spec())
     }
 }
 

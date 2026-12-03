@@ -100,7 +100,11 @@ pub enum DefinitionPayload {
 
 impl DefinitionPayload {
     pub fn partition_bound(raw: &str, engine: Engine) -> Self {
-        Self::available(crate::redact::redact_partition_bound(raw, engine))
+        Self::partition_bound_for_grammar(raw, engine.grammar())
+    }
+
+    pub fn partition_bound_for_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile) -> Self {
+        Self::available(crate::redact::redact_partition_bound_for_grammar(raw, grammar))
     }
     pub fn sql(raw: &str, engine: Engine) -> Self {
         Self::sql_with_grammar(raw, engine.grammar())
@@ -110,8 +114,13 @@ impl DefinitionPayload {
         Self::available(crate::redact::redact_sql_with_grammar(raw, grammar))
     }
     pub fn plan(raw: &str, engine: Engine) -> Self {
-        let text = crate::redact::redact_native(raw, engine);
-        Self::redacted_plan(raw, text, engine.spec().native_plan_extension())
+        Self::plan_for_profile(raw, engine.spec())
+    }
+
+    // Raw retained text is owned by the source, before a parsed plan view exists.
+    pub(super) fn plan_for_profile(raw: &str, profile: &crate::Profile) -> Self {
+        let text = crate::redact::redact_native_for_profile(raw, profile);
+        Self::redacted_plan(raw, text, profile.native_plan_extension())
     }
     /// Both the native text and the policy must come from the same checked plan view.
     pub fn plan_in(raw: &str, policy: crate::PlanPolicy) -> Self {

@@ -121,6 +121,28 @@ impl ExportedRecord {
     }
 
     pub fn new(source: &CollectionDescription, capture: &CaptureIdentity, record: TelemetryRecord) -> Result<Self> {
+        Self::new_for_profile(source, capture, record, source.target.engine().spec())
+    }
+
+    /// Export under the admitted owner of the source.
+    pub fn new_in(
+        source: &CollectionDescription,
+        capture: &CaptureIdentity,
+        record: TelemetryRecord,
+        engine: crate::ResolvedEngine,
+    ) -> Result<Self> {
+        if source.target.engine() != engine.id() {
+            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
+        }
+        Self::new_for_profile(source, capture, record, engine.spec())
+    }
+
+    fn new_for_profile(
+        source: &CollectionDescription,
+        capture: &CaptureIdentity,
+        record: TelemetryRecord,
+        profile: &crate::Profile,
+    ) -> Result<Self> {
         if !source.partition_is_consistent()
             || !source.is_partition_qualified()
                 && matches!(
@@ -135,7 +157,7 @@ impl ExportedRecord {
         {
             return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
-        let record = record.for_export(source)?;
+        let record = record.for_export(source, profile)?;
         let interval = source
             .query_history()
             .map(|history| {

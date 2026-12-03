@@ -80,7 +80,7 @@ impl MssqlIndexSnapshot {
     }
     pub(crate) fn redact(&mut self, engine: crate::Engine) {
         if let Some(filter) = &mut self.filter {
-            filter.redact(engine);
+            filter.redact(engine.grammar());
         }
     }
     pub fn is_valid(&self) -> bool {

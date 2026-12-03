@@ -7,9 +7,8 @@
 use crate::dialect::GrammarProfile;
 #[cfg(feature = "telemetry")]
 use crate::finding::Finding;
-use crate::model::Engine;
 #[cfg(feature = "telemetry")]
-use crate::model::Snapshot;
+use crate::model::{Engine, Snapshot};
 
 #[cfg(feature = "telemetry")]
 pub(crate) mod clickhouse;
@@ -41,10 +40,11 @@ mod wait_counters;
 #[cfg(feature = "telemetry")]
 pub(crate) mod yugabyte;
 
+pub(crate) use plan::redact_native_for_profile;
 pub use plan::{is_showplan_xml_document, redact_native, redact_parameter_context, redact_plan};
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
 pub(crate) use sql::redact_sql_with_grammar;
-pub use sql::{redact_prose, redact_prose_in_mode, redact_sql, redact_sql_in_mode, redact_strings, strip_database};
+pub use sql::{redact_prose, redact_prose_for_grammar, redact_sql, redact_sql_in_mode, redact_strings, strip_database};
 pub use sql::{
     redact_prose_in_mode_for_grammar, redact_sql_for_grammar, redact_sql_in_mode_for_grammar,
     redact_strings_for_grammar,
@@ -772,11 +772,7 @@ fn redact_snapshot_with<E>(
 /// Redact literal values in a partition bound expression (`FOR VALUES IN ('tenant_a', 'tenant_b')`) while keeping
 /// `DEFAULT`, `MAXVALUE`, and ISO date/timestamp range bounds (`'2026-10-01'`) so partition expiry checks still work
 /// on shared snapshots.
-pub(crate) fn redact_partition_bound(bound: &str, engine: Engine) -> String {
-    redact_partition_bound_for_grammar(bound, engine.grammar())
-}
-
-fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile) -> String {
+pub(crate) fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile) -> String {
     if bound.eq_ignore_ascii_case("default") || bound.eq_ignore_ascii_case("maxvalue") {
         return bound.to_string();
     }
@@ -896,7 +892,7 @@ fn require_finding_evidence_owners(
 }
 
 #[cfg(feature = "telemetry")]
-fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarProfile) -> Finding {
+pub(crate) fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarProfile) -> Finding {
     let prose = |t: &str| redact_prose_in_mode_for_grammar(t, grammar, false);
     let mut f = finding.clone();
     // Original editor locations authorize edits only in the original private document.

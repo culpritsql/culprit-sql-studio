@@ -326,7 +326,8 @@ fn structured_ca_settings_are_refused_only_in_modes_that_ignore_the_file() {
                 ca_certificate: Some("fixture-ca.pem".into()),
                 ..Default::default()
             };
-            let applied = crate::apply_connection_security(&mut spec, &settings);
+            let owner = crate::builtin_roster().require(&engine).unwrap();
+            let applied = settings.apply_in(&mut spec, owner);
             if mode.uses_ca {
                 applied.unwrap();
                 assert_eq!(spec.option(&security.ca_option), Some("fixture-ca.pem"));
@@ -371,6 +372,21 @@ fn profile_declares_chain_verification_for_every_tls_mode() {
         if let Some(security) = security {
             let actual: Vec<_> = security.modes.iter().map(|mode| (mode.value.as_str(), mode.verifies_chain)).collect();
             assert_eq!(actual, expected, "{engine:?}");
+        }
+    }
+}
+
+#[test]
+#[cfg(not(target_family = "wasm"))]
+fn admitted_tls_validation_preserves_saved_result() {
+    let roster = crate::builtin_roster();
+    for owner in roster.engines() {
+        for auth in [crate::AuthKind::Password, crate::AuthKind::Entra] {
+            let route = ConnectionSpec { auth, ..spec(owner.id()) };
+            let admitted = crate::ResolvedConnection::open(&route, owner).unwrap();
+            let saved = validate_connection_security(&route);
+            let scoped = admitted.validate_security();
+            assert_eq!(serde_json::to_value(saved).unwrap(), serde_json::to_value(scoped).unwrap());
         }
     }
 }

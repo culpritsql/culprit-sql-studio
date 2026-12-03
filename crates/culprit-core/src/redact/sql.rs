@@ -72,11 +72,11 @@ pub fn redact_sql_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, ansi
 /// placeholders; the words around them stay as written, apostrophes included. Checks put every piece of SQL they quote
 /// in a code span, the parameter values a plan was compiled for too.
 pub fn redact_prose(text: &str, engine: Engine) -> String {
-    redact_prose_in_mode(text, engine, false)
+    redact_prose_for_grammar(text, engine.grammar())
 }
 
-pub fn redact_prose_in_mode(text: &str, engine: Engine, ansi_quotes: bool) -> String {
-    redact_prose_in_mode_for_grammar(text, engine.grammar(), ansi_quotes)
+pub fn redact_prose_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
+    redact_prose_in_mode_for_grammar(text, grammar, false)
 }
 
 pub fn redact_prose_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, ansi_quotes: bool) -> String {
