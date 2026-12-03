@@ -30,7 +30,7 @@ async fn conflicting_same_id_findings_cannot_choose_or_pool_independent_populati
 struct PopulationDependentFinding;
 impl Check for PopulationDependentFinding {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-        super::test_support::CaptureFinding { many: false }.info()
+        <dyn culprit_core::Check>::info(&super::test_support::CaptureFinding { many: false })
     }
     fn run_in(
         &self,
@@ -38,7 +38,8 @@ impl Check for PopulationDependentFinding {
         _engine: culprit_core::EngineAccess,
         _engines: culprit_core::CheckEngines<'_>,
     ) -> Vec<Finding> {
-        let mut findings = super::test_support::CaptureFinding { many: false }.run(snapshot);
+        let mut findings =
+            <dyn culprit_core::Check>::run(&super::test_support::CaptureFinding { many: false }, snapshot);
         findings[0].summary = format!(
             "Independent native population: {:?}",
             snapshot.workload.as_ref().map(|workload| &workload.population)

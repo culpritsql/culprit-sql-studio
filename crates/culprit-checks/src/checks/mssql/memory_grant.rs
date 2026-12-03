@@ -28,7 +28,7 @@ check!(
 
 #[cfg(test)]
 pub(crate) fn memory_grant(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&MemoryGrantCheck, snapshot)
+    <dyn culprit_core::Check>::run(&MemoryGrantCheck, snapshot)
 }
 
 pub struct RecordedImbalance<'s> {

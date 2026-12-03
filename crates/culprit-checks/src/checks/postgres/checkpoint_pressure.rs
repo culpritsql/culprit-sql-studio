@@ -30,7 +30,7 @@ check!(
 /// The checkpoint-pressure findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn checkpoint_pressure(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&CheckpointPressureCheck, snapshot)
+    <dyn culprit_core::Check>::run(&CheckpointPressureCheck, snapshot)
 }
 
 /// The server's checkpoints, many of them requested rather than timed, and the WAL room a confirmed cause would need.

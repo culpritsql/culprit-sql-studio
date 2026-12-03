@@ -26,7 +26,7 @@ check!(
 /// The stale-stats findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn stale_stats(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&StaleStatsCheck, snapshot)
+    <dyn culprit_core::Check>::run(&StaleStatsCheck, snapshot)
 }
 
 /// The metric counting the changes since the statistics were updated (SQL Server's modification counter and

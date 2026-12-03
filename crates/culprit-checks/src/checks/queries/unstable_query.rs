@@ -77,7 +77,7 @@ pub struct UnstableQuery<'s> {
 /// The unstable-query findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&UnstableQueryCheck, snapshot)
+    <dyn culprit_core::Check>::run(&UnstableQueryCheck, snapshot)
 }
 
 fn unstable_queries_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<UnstableQuery<'_>> {

@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn sync_stats_refresh_stalls_recommend_async_auto_stats_when_off() {
         let snap = mssql_snapshot(120_000.0, Some("0"), Some(1.5));
-        let findings = culprit_core::Check::run(&SyncStatsRefreshCheck, &snap);
+        let findings = <dyn culprit_core::Check>::run(&SyncStatsRefreshCheck, &snap);
         assert_eq!(findings.len(), 1);
         assert_eq!(findings[0].severity, Severity::High);
         assert!(findings[0].summary.contains("AUTO_UPDATE_STATISTICS_ASYNC"));

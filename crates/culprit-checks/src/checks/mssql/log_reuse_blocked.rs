@@ -242,7 +242,7 @@ mod tests {
             ("AVAILABILITY_REPLICA", "Availability Group"),
         ] {
             let snap = log_snapshot(900.0, 1000.0, false, Some(reason));
-            let findings = culprit_core::Check::run(&LogReuseBlockedCheck, &snap);
+            let findings = <dyn culprit_core::Check>::run(&LogReuseBlockedCheck, &snap);
             assert_eq!(findings.len(), 1, "{reason}");
             assert_eq!(findings[0].severity, Severity::High, "{reason}");
             assert!(findings[0].title.contains(reason), "{reason}");

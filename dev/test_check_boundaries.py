@@ -2304,6 +2304,17 @@ class SecretBoundaryTests(unittest.TestCase):
 
 
 class SemanticBoundaryTests(unittest.TestCase):
+    def test_check_macro_internal_dispatch_is_limited_to_its_definition(self):
+        owner = Path("crates/culprit-checks/src/checks/mod.rs")
+        for form in ("@info $info, $engines, roster", "@decide $decide, $snapshot, $context, admitted"):
+            forwarding = f"macro_rules! check {{ () => {{{{ check!({form}) }}}} }}"
+            with self.subTest(form=form):
+                self.assertEqual(BOUNDARIES.check_registrations(owner, forwarding), {})
+                with self.assertRaisesRegex(RuntimeError, "unrecognized production check registration"):
+                    BOUNDARIES.check_registrations(owner.with_name("another.rs"), forwarding)
+                with self.assertRaisesRegex(RuntimeError, "unrecognized production check registration"):
+                    BOUNDARIES.check_registrations(owner, f"macro_rules! other {{ () => {{ check!({form}) }} }}")
+
     def test_saved_engine_access_is_only_constructed_at_legacy_entries(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -2312,19 +2323,46 @@ class SemanticBoundaryTests(unittest.TestCase):
             (crate / "Cargo.toml").write_text('[package]\nname = "culprit-checks"\n')
             (crate / "src/lib.rs").write_text("mod summary;")
             source = crate / "src/summary.rs"
-            legacy = "fn summarize() { EngineAccess::for_legacy_entry(id); }\n"
-            source.write_text(legacy + "#[cfg(test)] mod tests { fn fixture() { EngineAccess::for_legacy_entry(id); } }")
-            BOUNDARIES.verify_legacy_engine_access(root, BOUNDARIES.RustSources(root))
-            for appended in (
-                "fn summarize_admitted() { EngineAccess::for_legacy_entry(id); }",
-                "use EngineAccess::for_legacy_entry as saved;",
-            ):
-                source.write_text(legacy + appended)
-                with self.subTest(appended=appended), self.assertRaisesRegex(RuntimeError, r"summary\.rs:2.*legacy entries"):
-                    BOUNDARIES.verify_legacy_engine_access(root, BOUNDARIES.RustSources(root))
-            source.write_text("fn summarize() { let downgrade = EngineAccess::for_legacy_entry; }")
-            with self.assertRaisesRegex(RuntimeError, r"summary\.rs:1.*legacy entries"):
+            constructor = "EngineAccess::for_legacy_entry(id)"
+            legacy = f"fn summarize() {{ {constructor}; }}\n"
+            def verify():
                 BOUNDARIES.verify_legacy_engine_access(root, BOUNDARIES.RustSources(root))
+
+            source.write_text(legacy + f"#[cfg(test)] mod tests {{ fn fixture() {{ {constructor}; }} }}")
+            verify()
+            for mutation in (
+                legacy + f"fn summarize_admitted() {{ {constructor}; }}",
+                legacy + "use EngineAccess::for_legacy_entry as saved;",
+                legacy + f"impl Other {{ fn summarize() {{ {constructor}; }} }}",
+                legacy + f"mod nested {{ fn summarize() {{ {constructor}; }} }}",
+                legacy + f"fn outside() {{ EngineAccess {{ id, engine: None }}; }}",
+                legacy + "fn extra() { CheckEngines::Saved; }",
+                legacy + "use CheckEngines::{Admitted, Saved};",
+                f"fn summarize() {{ let manufacture = || {constructor}; manufacture(); }}",
+                f"fn summarize() {{ fn manufacture() {{ {constructor}; }} manufacture(); }}",
+                f"fn summarize() {{ macro_rules! manufacture {{ () => {{ {constructor} }} }} manufacture!(); }}",
+                f"fn summarize() {{ {constructor}; {constructor}; }}",
+                "fn summarize() { let downgrade = EngineAccess::for_legacy_entry; }",
+                "fn summarize() {}",
+            ):
+                source.write_text(mutation)
+                with self.subTest(mutation=mutation), self.assertRaisesRegex(RuntimeError, r"summary\.rs:\d+.*legacy entries"):
+                    verify()
+
+    def test_saved_check_engines_requires_the_declared_pipeline_impl(self):
+        path = Path("crates/culprit-checks/src/pipeline.rs")
+        legacy = (
+            "impl Pipeline { fn with_check(self) { CheckEngines::Saved; } "
+            "fn run(&self) { EngineAccess::for_legacy_entry(id); CheckEngines::Saved; } }"
+        )
+        permitted = BOUNDARIES.LEGACY_ENGINE_ENTRIES["culprit-checks/src/pipeline.rs"]
+        self.assertEqual(len(BOUNDARIES.legacy_access_offsets(legacy, path, permitted)), 3)
+        for mutation in (
+            legacy.replace("impl Pipeline", "impl Shadow"),
+            legacy.replace("CheckEngines::Saved;", "CheckEngines::Saved; CheckEngines::Saved;"),
+        ):
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(RuntimeError, "legacy entries"):
+                BOUNDARIES.legacy_access_offsets(mutation, path, permitted)
 
     def test_explicit_error_locators_are_unique_across_production_targets(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -26,7 +26,7 @@ check!(
 /// The dead-rows findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn dead_rows(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&DeadRowsCheck, snapshot)
+    <dyn culprit_core::Check>::run(&DeadRowsCheck, snapshot)
 }
 
 /// When autovacuum vacuums `t`: its own storage parameters, else the server's settings, else PostgreSQL's defaults

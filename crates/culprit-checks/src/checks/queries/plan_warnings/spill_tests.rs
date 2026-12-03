@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Check, NodeKind, PlanKind, actual::NodeRuntime, plan_facts::*};
+use culprit_core::{NodeKind, PlanKind, actual::NodeRuntime, plan_facts::*};
 
 fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
     let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
@@ -34,8 +34,7 @@ fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
 }
 
 fn spill(snapshot: &Snapshot) -> Finding {
-    PlanWarningsCheck
-        .run(snapshot)
+    <dyn culprit_core::Check>::run(&PlanWarningsCheck, snapshot)
         .into_iter()
         .find(|finding| finding.facts.cause == Some(culprit_core::FindingCause::Spill))
         .unwrap()

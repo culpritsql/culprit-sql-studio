@@ -29,7 +29,7 @@ check!(
 /// The row-lock-waits findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn row_lock_waits(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&RowLockWaitsCheck, snapshot)
+    <dyn culprit_core::Check>::run(&RowLockWaitsCheck, snapshot)
 }
 
 /// The server's row-lock waits since it started, a minute an hour or more, and what of them this database shows.

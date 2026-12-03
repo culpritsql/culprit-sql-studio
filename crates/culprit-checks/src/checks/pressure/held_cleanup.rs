@@ -27,7 +27,7 @@ check!(
 /// The held-cleanup findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn held_cleanup(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&HeldCleanupCheck, snapshot)
+    <dyn culprit_core::Check>::run(&HeldCleanupCheck, snapshot)
 }
 
 /// Transaction distance that raises a replication slot's cleanup finding to High.

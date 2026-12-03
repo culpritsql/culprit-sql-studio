@@ -64,7 +64,7 @@ pub struct PlanInsightCase<'s> {
 /// The plan-insights findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn plan_insights(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&PlanInsightsCheck, snapshot)
+    <dyn culprit_core::Check>::run(&PlanInsightsCheck, snapshot)
 }
 
 fn plan_insight_cases<'s>(
@@ -298,7 +298,7 @@ mod tests {
         use culprit_core::plan_facts::{
             PlanAccessRows, RelationalInput, RelationalInputKind, RelationalInputProvenance,
         };
-        use culprit_core::{Check, NodeKind, PlanFacts, PlanNode, PlanNodeFacts, Properties};
+        use culprit_core::{NodeKind, PlanFacts, PlanNode, PlanNodeFacts, Properties};
 
         let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
         let mut query = crate::support::tests::sample();
@@ -354,7 +354,7 @@ mod tests {
         workload.total_time_ms = query.total_time_ms;
         workload.queries = vec![query];
 
-        let found = PlanInsightsCheck.run(&snapshot);
+        let found = <dyn culprit_core::Check>::run(&PlanInsightsCheck, &snapshot);
         let finding = found
             .iter()
             .find(|finding| finding.id == "plan-insights:relational-input-access:@input")

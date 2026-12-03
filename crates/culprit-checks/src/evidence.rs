@@ -59,7 +59,7 @@ pub enum PostureMeasure {
     IntegrityCheck,
 }
 
-/// A reusable evidence contract. Custom checks can use the same evaluator in `Check::evidence`.
+/// A reusable evidence contract. Custom checks can use the same evaluator in `Check::evidence_in`.
 #[derive(Clone, Copy, Debug)]
 pub enum Requirement<'a> {
     Observed(Observation, &'a [&'a str]),

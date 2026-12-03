@@ -38,7 +38,7 @@ check!(
 /// The heavy-query findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn heavy_query(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&HeavyQueryCheck, snapshot)
+    <dyn culprit_core::Check>::run(&HeavyQueryCheck, snapshot)
 }
 
 /// A heavy statement and what its finding concludes.

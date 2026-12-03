@@ -26,7 +26,7 @@ check!(
 /// The duplicate-index findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn duplicate_index(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&DuplicateIndexCheck, snapshot)
+    <dyn culprit_core::Check>::run(&DuplicateIndexCheck, snapshot)
 }
 
 /// An index another one makes redundant ([`redundant_indexes`]), and what its finding concludes.

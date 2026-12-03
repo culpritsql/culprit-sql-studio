@@ -405,7 +405,7 @@ mod tests {
     fn a_native_spill_warning_keeps_its_typed_operator_but_does_not_cover_independently_measured_query_time() {
         let s = spilling_sort_snapshot();
         let id = &s.queries()[0].id;
-        let native = culprit_core::Check::run(&crate::queries::PlanWarningsCheck, &s);
+        let native = <dyn culprit_core::Check>::run(&crate::queries::PlanWarningsCheck, &s);
         let spill = native
             .into_iter()
             .find(|finding| finding.facts.cause == Some(FindingCause::Spill))

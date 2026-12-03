@@ -135,3 +135,42 @@ fn report_evidence_deduplicates_collected_snapshot_when_identical_to_input() {
         serde_json::to_value(&original).unwrap()
     );
 }
+
+#[test]
+fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
+    struct NeverCalled;
+    impl Check for NeverCalled {
+        fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> CheckInfo {
+            panic!("ownership must be checked before metadata");
+        }
+
+        fn run_in(
+            &self,
+            _: &Snapshot,
+            _: culprit_core::EngineAccess,
+            _: culprit_core::CheckEngines<'_>,
+        ) -> Vec<Finding> {
+            panic!("wrong-owner analysis cannot execute a check");
+        }
+
+        fn evidence_in(&self, _: &Snapshot, _: culprit_core::EngineAccess) -> culprit_core::CheckEvidence {
+            panic!("wrong-owner analysis cannot inspect evidence");
+        }
+
+        fn version(&self) -> Option<&str> {
+            panic!("wrong-owner analysis cannot inspect the plugin version");
+        }
+    }
+
+    let snapshot = snapshot();
+    let roster = culprit_core::builtin_roster();
+    let foreign_id = if snapshot.server.engine == culprit_core::Engine::Sqlite {
+        culprit_core::Engine::Postgres
+    } else {
+        culprit_core::Engine::Sqlite
+    };
+    let engine = roster.resolve(&foreign_id).unwrap();
+    let expected = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, engine).err().unwrap();
+    let error = crate::analyze_admitted(snapshot, &[Arc::new(NeverCalled)], &roster, engine).unwrap_err();
+    assert_eq!((error.code, error.message), (expected.code, expected.message));
+}

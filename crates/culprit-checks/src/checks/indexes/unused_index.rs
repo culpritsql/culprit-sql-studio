@@ -26,7 +26,7 @@ check!(
 /// The unused-index findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn unused_index(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&UnusedIndexCheck, snapshot)
+    <dyn culprit_core::Check>::run(&UnusedIndexCheck, snapshot)
 }
 
 /// What the unused-index check concludes about one subject.

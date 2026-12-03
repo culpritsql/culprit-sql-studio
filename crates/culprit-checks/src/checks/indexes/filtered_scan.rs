@@ -49,7 +49,7 @@ impl ScanGroup<'_> {
 /// The filtered-scan findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&FilteredScanCheck, snapshot)
+    <dyn culprit_core::Check>::run(&FilteredScanCheck, snapshot)
 }
 
 /// Full scans of large tables that keep only rows matching a filter no index leads with, grouped by table and keys.

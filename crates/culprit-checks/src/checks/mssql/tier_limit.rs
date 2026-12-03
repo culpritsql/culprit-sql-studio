@@ -26,7 +26,7 @@ check!(
 /// The tier-limit findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn tier_limit(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&TierLimitCheck, snapshot)
+    <dyn culprit_core::Check>::run(&TierLimitCheck, snapshot)
 }
 
 /// A resource Azure caps per tier.

@@ -40,9 +40,6 @@ pub trait Prepare: Send + Sync {
     /// What it corrects, in a few words.
     fn name(&self) -> &str;
     fn prepare_in(&self, snapshot: &mut Snapshot, engine: culprit_core::EngineAccess);
-    fn prepare(&self, snapshot: &mut Snapshot) {
-        self.prepare_in(snapshot, culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine));
-    }
     fn version(&self) -> Option<&str> {
         None
     }
@@ -735,7 +732,8 @@ mod tests {
                     tasks: None,
                 }];
                 for step in preparation() {
-                    step.prepare(&mut s);
+                    let engine = culprit_core::builtin_roster().resolve(&s.server.engine).unwrap();
+                    step.prepare_in(&mut s, culprit_core::EngineAccess::admitted(engine));
                 }
                 assert_eq!(s.waits.len(), 1, "{engine:?}, ratio={ratio}");
                 assert_eq!(s.waits[0].wait_ms, total * ratio);

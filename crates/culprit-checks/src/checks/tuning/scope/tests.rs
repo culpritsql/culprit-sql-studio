@@ -1,7 +1,7 @@
 use super::*;
 use crate::tuning::TuningAdviceCheck;
 use culprit_core::{
-    Check, ForcedPlan, QueryHint, RuntimePopulation, RuntimePopulationCatalog, TuningAdvice, TuningRecommendation,
+    ForcedPlan, QueryHint, RuntimePopulation, RuntimePopulationCatalog, TuningAdvice, TuningRecommendation,
     i18n::Message, telemetry::NativeIdentity,
 };
 
@@ -40,7 +40,7 @@ fn select(snapshot: &mut Snapshot, group: &str) {
 }
 
 fn findings(snapshot: &Snapshot) -> Vec<culprit_core::Finding> {
-    TuningAdviceCheck.run(snapshot)
+    <dyn culprit_core::Check>::run(&TuningAdviceCheck, snapshot)
 }
 
 fn force_snapshot() -> Snapshot {

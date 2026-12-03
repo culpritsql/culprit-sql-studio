@@ -663,7 +663,7 @@ mod unindexed_fk_escalation_tests {
                 q.executions = 1.0;
             }
         }
-        let findings = culprit_core::Check::run(&LockEscalationsCheck, &s);
+        let findings = <dyn culprit_core::Check>::run(&LockEscalationsCheck, &s);
         let finding = findings.iter().find(|f| f.id == "lock-escalations:shop.order_items").unwrap();
         assert!(finding.summary.contains("order_id"), "{}", finding.summary);
         assert!(finding.summary.contains("shop.orders"), "{}", finding.summary);

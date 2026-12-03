@@ -76,12 +76,6 @@ impl<'a> CheckEngines<'a> {
 pub trait Check: Send + Sync {
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo;
     fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess, engines: CheckEngines<'_>) -> Vec<Finding>;
-    fn info(&self) -> CheckInfo {
-        self.info_in(CheckEngines::Saved)
-    }
-    fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
-        self.run_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine), CheckEngines::Saved)
-    }
     /// The extension's version, when its author records one. It never inherits Culprit's own package version.
     fn version(&self) -> Option<&str> {
         None
@@ -90,12 +84,23 @@ pub trait Check: Send + Sync {
     fn evidence_in(&self, _snapshot: &Snapshot, _engine: EngineAccess) -> CheckEvidence {
         CheckEvidence::Insufficient(crate::t!("evidence.undeclared"))
     }
-    fn evidence(&self, snapshot: &Snapshot) -> CheckEvidence {
+}
+
+impl dyn Check + '_ {
+    pub fn info(&self) -> CheckInfo {
+        self.info_in(CheckEngines::Saved)
+    }
+
+    pub fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
+        self.run_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine), CheckEngines::Saved)
+    }
+
+    pub fn evidence(&self, snapshot: &Snapshot) -> CheckEvidence {
         self.evidence_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine))
     }
 }
 
-/// A check in two halves, the shape every built-in check has. [`Diagnosis::decide`] establishes what the evidence
+/// A check in two halves, the shape every built-in check has. [`Diagnosis::decide_in`] establishes what the evidence
 /// supports, as typed cases that hold facts (names, numbers, which advice applies) and no prose; [`Diagnosis::render`]
 /// words one case as a finding, in the current language ([`crate::i18n`]). Language lives only in `render`, so a finding
 /// can be said in another language, and its wording changed, without touching what the check concludes.
@@ -105,9 +110,6 @@ pub trait Diagnosis: Send + Sync {
     /// What the check concludes about one subject. It may borrow from the snapshot it was decided on.
     type Case<'s>;
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo;
-    fn info(&self) -> CheckInfo {
-        self.info_in(CheckEngines::Saved)
-    }
     /// The cases the snapshot establishes, in the order their findings are listed.
     fn decide_in<'s>(
         &self,
@@ -115,16 +117,13 @@ pub trait Diagnosis: Send + Sync {
         engine: EngineAccess,
         engines: CheckEngines<'_>,
     ) -> Vec<Self::Case<'s>>;
-    fn decide<'s>(&self, snapshot: &'s Snapshot) -> Vec<Self::Case<'s>> {
-        self.decide_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine), CheckEngines::Saved)
-    }
     /// One case, worded as a finding.
     fn render<'s>(&self, snapshot: &'s Snapshot, case: Self::Case<'s>) -> Finding;
     /// See [`Check::version`].
     fn version(&self) -> Option<&str> {
         None
     }
-    /// See [`Check::evidence`].
+    /// See [`Check::evidence_in`].
     fn evidence_in(&self, _snapshot: &Snapshot, _engine: EngineAccess) -> CheckEvidence {
         CheckEvidence::Insufficient(crate::t!("evidence.undeclared"))
     }

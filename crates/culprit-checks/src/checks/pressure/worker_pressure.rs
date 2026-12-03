@@ -29,7 +29,7 @@ check!(
 /// The worker-pressure findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn worker_pressure(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&WorkerPressureCheck, snapshot)
+    <dyn culprit_core::Check>::run(&WorkerPressureCheck, snapshot)
 }
 
 /// Running out of the server's workers (SQL Server) or connections (PostgreSQL, MySQL).

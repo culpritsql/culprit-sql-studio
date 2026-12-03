@@ -31,7 +31,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
 #[test]
 fn parallel_lock_totals_do_not_establish_elapsed_shares_or_a_longest_run() {
     let snapshot = capture(40_000.0);
-    let findings = LockTimeCheck.run(&snapshot);
+    let findings = <dyn culprit_core::Check>::run(&LockTimeCheck, &snapshot);
     assert_eq!(findings.len(), 1);
     let finding = &findings[0];
     assert_eq!(finding.facts.lock_wait.as_ref().unwrap().ms, 40_000.0);
@@ -165,7 +165,7 @@ fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_r
     );
     let cases = lock_waits_in(&snapshot, crate::test_engine_access(&snapshot));
     assert_eq!(cases[0].severity, Severity::Low, "ten native minutes over ten days are one minute a day");
-    let finding = LockTimeCheck.run(&snapshot).pop().unwrap();
+    let finding = <dyn culprit_core::Check>::run(&LockTimeCheck, &snapshot).pop().unwrap();
     assert!(finding.summary.contains("10 days"), "{}", finding.summary);
     assert_eq!(
         finding.metrics.iter().find(|metric| metric.is("check.lock_time.metric.lock_wait")).unwrap().value,

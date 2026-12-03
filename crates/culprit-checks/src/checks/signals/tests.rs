@@ -22,14 +22,14 @@ fn failing_runs_name_the_timeout() {
         aborted_mean_ms: Some(30_050.0),
         ..Default::default()
     });
-    let f = FailingQueryCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&FailingQueryCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].title, "A read from orders times out 6% of the time, at about 30 s");
     assert_eq!(f[0].severity, Severity::Medium);
     assert!(f[0].fix.as_ref().unwrap().summary.contains("command timeout"));
     // A handful of failures is noise.
     first_query(&mut s).costs = Some(QueryCosts { failed: Some(3.0), ..Default::default() });
-    assert!(FailingQueryCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&FailingQueryCheck, &s).is_empty());
 }
 
 #[test]
@@ -41,7 +41,7 @@ fn mysql_errors_carry_the_code_not_the_message() {
     q.query_hash = Some("abc123".into());
     q.costs =
         Some(QueryCosts { failed: Some(30.0), top_error: Some("1205 lock wait timeout".into()), ..Default::default() });
-    let f = FailingQueryCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&FailingQueryCheck, &s);
     assert_eq!(f[0].title, "An update of orders fails 15% of the time (1205 lock wait timeout)");
     assert_eq!(f[0].severity, Severity::High);
     let fix = f[0].fix.as_ref().unwrap();
@@ -58,7 +58,7 @@ fn planning_share_preserves_measured_work_without_inventing_plan_reuse() {
     q.total_time_ms = 20_000.0;
     q.mean_time_ms = 2.0;
     q.costs = Some(QueryCosts { plan_ms: Some(30_000.0), plans: Some(10_000.0), ..Default::default() });
-    let f = PlanningTimeCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&PlanningTimeCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].title, "Planning takes 60% of the time of a read from orders");
     assert!(f[0].summary.contains("recorded planning events average 3 ms"));
@@ -88,7 +88,7 @@ fn repeated_compilation_keeps_per_query_memory_separate_from_frequency_and_execu
         ..Default::default()
     });
     let query_id = query.id.clone();
-    let finding = PlanningTimeCheck.run(&snapshot).remove(0);
+    let finding = <dyn culprit_core::Check>::run(&PlanningTimeCheck, &snapshot).remove(0);
     assert!(finding.queries.iter().any(|query| query.id == query_id));
     let memories: Vec<_> = finding.metrics.iter().filter(|metric| metric.unit == Unit::Bytes).collect();
     assert_eq!(memories.len(), 3);
@@ -108,7 +108,7 @@ fn jit_longer_than_the_query() {
     q.total_time_ms = 4_000.0;
     q.mean_time_ms = 40.0;
     q.costs = Some(QueryCosts { jit_ms: Some(2_500.0), jit_functions: Some(800.0), ..Default::default() });
-    let f = JitOverheadCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&JitOverheadCheck, &s);
     assert_eq!(f[0].title, "JIT compilation takes longer than running a read from orders");
     assert!(s.setting("jit_above_cost").is_none());
     assert!(f[0].summary.contains("Culprit did not read jit_above_cost."));
@@ -130,12 +130,12 @@ fn log_volume_per_row_and_share() {
         ..Default::default()
     });
     // Whether wal_compression is on decides both what the image count means and the advice: it was assumed off.
-    let f = LogVolumeCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&LogVolumeCheck, &s);
     assert_eq!(f[0].title, "An update of orders writes 10.2 KB of WAL per row it changes");
     assert!(f[0].summary.contains("20K of its records are full-page images"), "{}", f[0].summary);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none(), "unknown wal_compression: no setting to change");
     set(&mut s, "wal_compression", "off");
-    let f = LogVolumeCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&LogVolumeCheck, &s);
     assert!(f[0].summary.contains("Up to 78% of it is full-page images"), "{}", f[0].summary);
     assert_eq!(
         f[0].fix.as_ref().unwrap().sql.as_deref(),
@@ -143,17 +143,17 @@ fn log_volume_per_row_and_share() {
     );
     // Already compressed: the checkpoint interval is the lever, not the setting it already has.
     set(&mut s, "wal_compression", "lz4");
-    let f = LogVolumeCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&LogVolumeCheck, &s);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none());
     assert!(f[0].fix.as_ref().unwrap().summary.contains("wal_compression already shrinks"));
     // On a managed service the advice is the platform's control.
     set(&mut s, "wal_compression", "off");
     s.server.set_platform(Some(culprit_core::Platform::AmazonRds));
-    let fix = LogVolumeCheck.run(&s)[0].fix.clone().unwrap();
+    let fix = <dyn culprit_core::Check>::run(&LogVolumeCheck, &s)[0].fix.clone().unwrap();
     assert!(fix.sql.is_none() && fix.summary.contains("DB parameter group"), "{}", fix.summary);
     // Reads are never log findings.
     first_query(&mut s).text = "SELECT 1".into();
-    assert!(LogVolumeCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&LogVolumeCheck, &s).is_empty());
 }
 
 // A share of the log needs a measured volume a day: 30% of a few quiet minutes is nothing.
@@ -165,15 +165,18 @@ fn a_log_share_needs_a_daily_volume() {
     q.rows = None;
     q.costs = Some(QueryCosts { log_bytes: Some(0.4 * GB), log_share: Some(0.6), ..Default::default() });
     s.workload.as_mut().unwrap().window_hours = 0.5;
-    assert!(LogVolumeCheck.run(&s).is_empty(), "0.4 GB in half an hour is a gigabyte a day only by stretching it");
+    assert!(
+        <dyn culprit_core::Check>::run(&LogVolumeCheck, &s).is_empty(),
+        "0.4 GB in half an hour is a gigabyte a day only by stretching it"
+    );
     // 2 GB inside half an hour are 2 GB inside that day: nothing is stretched.
     first_query(&mut s).costs.as_mut().unwrap().log_bytes = Some(2.0 * GB);
-    assert_eq!(LogVolumeCheck.run(&s).len(), 1);
+    assert_eq!(<dyn culprit_core::Check>::run(&LogVolumeCheck, &s).len(), 1);
     s.workload.as_mut().unwrap().window_hours = 24.0;
-    assert_eq!(LogVolumeCheck.run(&s)[0].severity, Severity::Medium);
+    assert_eq!(<dyn culprit_core::Check>::run(&LogVolumeCheck, &s)[0].severity, Severity::Medium);
     // pg_stat_statements before 14 can't say when its counts began: the window may be days longer.
     s.server.version = "13.16".into();
-    assert!(LogVolumeCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&LogVolumeCheck, &s).is_empty());
 }
 
 fn set(s: &mut Snapshot, name: &str, value: &str) {
@@ -200,7 +203,7 @@ fn lock_time_keeps_the_native_total_and_recorded_mean() {
         wait_ms: 60_000.0,
         tasks: None,
     }];
-    let f = LockTimeCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&LockTimeCheck, &s);
     assert_eq!(f[0].title, "An update of stock has at least 1 min of recorded lock waits");
     assert_eq!(f[0].facts.lock_wait.as_ref().unwrap().ms, 60_000.0);
     assert_eq!(f[0].metrics.iter().find(|metric| metric.is("check.lock_time.metric.per_run")).unwrap().value, 60.0);
@@ -216,7 +219,7 @@ fn big_results_with_bytes_from_the_plan_width() {
     q.executions = 200.0;
     q.rows = Some(200.0 * 80_000.0);
     q.costs = Some(QueryCosts { row_bytes: Some(150.0), ..Default::default() });
-    let f = BigResultCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&BigResultCheck, &s);
     assert_eq!(f[0].title, "A read from orders returns 80K rows (≈ 11.4 MB) per run");
 }
 
@@ -256,7 +259,8 @@ fn slow_tempdb_and_log() {
             file("shop_log", "shop", FileKind::Log, 0.0, 0.0, 50_000.0, 600_000.0),
         ];
     });
-    let titles: Vec<String> = SlowStorageCheck.run(&s).into_iter().map(|f| f.title).collect();
+    let titles: Vec<String> =
+        <dyn culprit_core::Check>::run(&SlowStorageCheck, &s).into_iter().map(|f| f.title).collect();
     assert_eq!(
         titles,
         vec!["Recorded reads from tempdb averaged 45 ms", "Recorded log writes to shop's log averaged 12 ms"]
@@ -269,12 +273,15 @@ fn churn_thresholds_differ_per_engine() {
         Signal::new("new-connections", "New connections", rate, SignalUnit::PerSecond, SignalScope::SinceStartup)
     };
     let pg = with_pressure(Engine::Postgres, |p| p.signals = vec![signal(3.0)]);
-    assert_eq!(ConnectionChurnCheck.run(&pg)[0].title, "This database recorded 3 new connections a second on average");
+    assert_eq!(
+        <dyn culprit_core::Check>::run(&ConnectionChurnCheck, &pg)[0].title,
+        "This database recorded 3 new connections a second on average"
+    );
     let mssql = with_pressure(Engine::Mssql, |p| p.signals = vec![signal(3.0)]);
-    assert!(ConnectionChurnCheck.run(&mssql).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&ConnectionChurnCheck, &mssql).is_empty());
     let mysql = with_pressure(Engine::Mysql, |p| p.signals = vec![signal(40.0)]);
     assert_eq!(
-        ConnectionChurnCheck.run(&mysql)[0].fix.as_ref().unwrap().sql.as_deref(),
+        <dyn culprit_core::Check>::run(&ConnectionChurnCheck, &mysql)[0].fix.as_ref().unwrap().sql.as_deref(),
         Some("SET PERSIST thread_cache_size = 64;")
     );
 }
@@ -294,11 +301,11 @@ fn hot_rows_and_last_page() {
         optimize_for_sequential_key: Some(false),
         ..Default::default()
     });
-    let hot = HotRowsCheck.run(&s);
+    let hot = <dyn culprit_core::Check>::run(&HotRowsCheck, &s);
     assert_eq!(hot[0].title, format!("{table} has 40 recorded historical lock waits"));
     assert_eq!(hot[0].actionability, culprit_core::Actionability::Information);
     assert!(hot[0].summary.contains("escalated"));
-    let page = LastPageInsertCheck.run(&s);
+    let page = <dyn culprit_core::Check>::run(&LastPageInsertCheck, &s);
     assert_eq!(page[0].title, format!("Page-latch waits on {index}"));
     assert!(page[0].fix.as_ref().unwrap().sql.is_none());
     assert!(page[0].queries.is_empty());
@@ -364,7 +371,7 @@ fn index_contention_never_borrows_server_or_workload_uptime() {
         assert!(!findings.is_empty());
         assert!(findings.iter().all(|f| f.severity == Severity::Low && !f.is_actionable()));
     }
-    let finding = &LockEscalationsCheck.run(&s)[0];
+    let finding = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
     assert!(finding.summary.contains("reset time is unknown"), "{}", finding.summary);
     assert!(!finding.summary.contains("too little time"));
 }
@@ -374,7 +381,7 @@ fn aggregating_indexes_with_different_reset_epochs_establishes_no_rate() {
     let mut s = escalations_on("orders", escalating(20.0, 0.0, 0.0), escalating(20.0, 0.0, 0.0));
     s.indexes.last_mut().unwrap().contention.as_mut().unwrap().reset =
         culprit_core::ResetMarker::At("2026-10-11T06:00:00Z".into());
-    let finding = &LockEscalationsCheck.run(&s)[0];
+    let finding = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
     assert_eq!(finding.severity, Severity::Low);
     assert!(!finding.is_actionable());
     assert!(finding.summary.contains("reset time is unknown"), "{}", finding.summary);
@@ -389,7 +396,7 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
     q.executions = 4.0;
     q.rows = Some(40_000.0);
     let id = q.id.clone();
-    let f = LockEscalationsCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&LockEscalationsCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].id, "lock-escalations:dbo.orders");
     assert_eq!(
@@ -418,15 +425,15 @@ fn lock_escalations_add_up_per_table_and_name_the_write_that_changes_the_most_ro
 #[test]
 fn lock_escalation_attempts_alone_are_not_a_finding() {
     let s = escalations_on("audit_archive", escalating(0.0, 24.0, 0.0), escalating(0.0, 24.0, 0.0));
-    assert!(LockEscalationsCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s).is_empty());
     let s = escalations_on("orders", escalating(0.0, 0.0, 90_000.0), IndexContention::default());
-    assert!(LockEscalationsCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s).is_empty());
 }
 
 #[test]
 fn a_table_with_no_statement_writing_to_it_says_where_to_look() {
     let s = escalations_on("audit_archive", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let f = LockEscalationsCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&LockEscalationsCheck, &s);
     assert_eq!(
         f[0].title,
         "Row locks on audit_archive escalated to a table lock 2 times since these counters were reset (Oct 11)"
@@ -439,7 +446,7 @@ fn a_table_with_no_statement_writing_to_it_says_where_to_look() {
 #[test]
 fn a_single_lock_escalation_is_high() {
     let s = escalations_on("orders", escalating(1.0, 1.0, 0.0), IndexContention::default());
-    let f = LockEscalationsCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&LockEscalationsCheck, &s);
     assert_eq!(
         f[0].title,
         "Row locks on orders escalated to a table lock once since these counters were reset (Oct 11)"
@@ -473,7 +480,7 @@ fn with_earlier_scan(mut s: Snapshot, counts: &[(&str, f64)], started_at: Option
 #[test]
 fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate() {
     let mut s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let f = &LockEscalationsCheck.run(&s)[0];
+    let f = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert!(f.is_actionable());
     // Counted for 12 hours: none of them is older than that (the fresh SQL Server reading said "they may be old" three
@@ -490,7 +497,7 @@ fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate(
     assert_eq!(f.metrics.len(), 1);
     // Counted for days, they may be old.
     reset_contention_at(&mut s, "2026-10-08T00:13:03Z");
-    let f = &LockEscalationsCheck.run(&s)[0];
+    let f = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::Medium);
     assert!(f.is_actionable());
     assert!(
@@ -510,18 +517,18 @@ fn escalations_without_an_earlier_scan_require_their_own_reset_epoch_for_a_rate(
 fn one_escalation_in_six_months_is_low_history_on_a_first_scan() {
     let mut s = escalations_on("orders", escalating(1.0, 0.0, 0.0), IndexContention::default());
     reset_contention_at(&mut s, "2026-04-11T12:00:00Z");
-    let f = &LockEscalationsCheck.run(&s)[0];
+    let f = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::Low);
     assert_eq!(f.actionability, culprit_core::Actionability::Information);
     assert!(f.summary.contains("less than once a week on average since then: they may all be old"), "{}", f.summary);
     // A few a week since the start is Medium: likely to happen again.
     reset_contention_at(&mut s, "2026-10-01T12:00:00Z");
     s.indexes.iter_mut().filter_map(|i| i.contention.as_mut()).for_each(|c| c.lock_escalations = 3.0);
-    assert_eq!(LockEscalationsCheck.run(&s)[0].severity, Severity::Medium);
-    assert!(LockEscalationsCheck.run(&s)[0].is_actionable());
+    assert_eq!(<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0].severity, Severity::Medium);
+    assert!(<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0].is_actionable());
     // Minutes of counting make no rate: the demo's server started 44 seconds before the scan.
     reset_contention_at(&mut s, "2026-10-11T12:13:03Z");
-    let f = &LockEscalationsCheck.run(&s)[0];
+    let f = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::Low);
     assert_eq!(f.actionability, culprit_core::Actionability::Information);
     assert!(f.summary.contains("cover too little time to assess a rate"), "{}", f.summary);
@@ -536,7 +543,7 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
     // The actual controlled native points 2,2→3,2 establish exactly one new escalation.
     let s = with_earlier_scan(s, &[("pk_orders", 2.0), ("ix_orders_created_at", 2.0)], None);
     assert_eq!(s.escalations_before.as_ref().unwrap().since(&s, "dbo", "orders"), Some(1.0));
-    let f = &LockEscalationsCheck.run(&s)[0];
+    let f = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert_eq!(f.title, "Row locks on orders escalated to a table lock once since Oct 11, 06:00 UTC");
     assert!(
@@ -558,7 +565,7 @@ fn escalations_since_the_previous_scan_are_high_and_counted() {
 fn a_count_that_fell_without_a_restart_is_not_new_escalations() {
     let s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
     let s = with_earlier_scan(s, &[("pk_orders", 5.0)], None);
-    let f = &LockEscalationsCheck.run(&s)[0];
+    let f = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
     assert!(!f.title.contains("since Oct 11, 06:00"), "{}", f.title);
     assert!(f.summary.contains("since these counters were reset"), "{}", f.summary);
 }
@@ -572,7 +579,8 @@ fn escalations_with_none_since_the_previous_scan_are_low_history() {
     q.text = "UPDATE TOP (1000) dbo.orders SET archived = 1 WHERE archived = 0".into();
     q.plan = None;
     q.rows = Some(q.executions * 900.0);
-    let f = &LockEscalationsCheck.run(&with_earlier_scan(s, &[("pk_orders", 2.0)], None))[0];
+    let f =
+        &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &with_earlier_scan(s, &[("pk_orders", 2.0)], None))[0];
     assert_eq!(f.severity, Severity::Low);
     assert_eq!(
         f.title,
@@ -613,14 +621,14 @@ fn all_timespan_windows_require_baseline_to_cover_the_window_before_silencing_es
 
         // A baseline covering only a fraction of the selected window must never silence escalations into History.
         s.escalations_before.as_mut().unwrap().taken_at = partial_at.into();
-        let f = &LockEscalationsCheck.run(&s)[0];
+        let f = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
         assert_eq!(f.severity, Severity::High, "window {window_minutes}m should keep active escalations High");
         assert!(f.is_actionable(), "window {window_minutes}m");
         assert!(!f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
 
         // When the baseline covers the full selected window with zero delta, it is History.
         s.escalations_before.as_mut().unwrap().taken_at = full_at.into();
-        let f = &LockEscalationsCheck.run(&s)[0];
+        let f = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
         assert_eq!(f.severity, Severity::Low, "window {window_minutes}m with full baseline should be Low");
         assert_eq!(f.actionability, culprit_core::Actionability::History, "window {window_minutes}m");
         assert!(f.title.contains(", no observed increase since "), "window {window_minutes}m: {}", f.title);
@@ -635,7 +643,7 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
     // why this index's total shrank.
     let s = with_earlier_scan(s, &[("pk_orders", 9.0)], Some("2026-10-01T00:00:00Z"));
     assert!(s.escalations_before.is_none());
-    let f = &LockEscalationsCheck.run(&s)[0];
+    let f = &<dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0];
     assert_eq!(f.severity, Severity::High);
     assert!(f.title.contains("2 times since these counters were reset"), "{}", f.title);
     assert!(!f.summary.contains("restarted"), "{}", f.summary);
@@ -647,7 +655,7 @@ fn a_probe_restart_cannot_reinterpret_shrinking_native_escalation_totals_as_new(
 #[test]
 fn the_fix_starts_an_event_session_that_keeps_the_statement() {
     let s = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let sql = LockEscalationsCheck.run(&s)[0].fix.clone().unwrap().sql.unwrap();
+    let sql = <dyn culprit_core::Check>::run(&LockEscalationsCheck, &s)[0].fix.clone().unwrap().sql.unwrap();
     assert!(sql.contains("CREATE EVENT SESSION culprit_lock_escalation ON SERVER"), "{sql}");
     assert!(sql.contains("WHERE sqlserver.database_name = N'culprit_demo')"), "{sql}");
     assert!(sql.contains("FROM sys.dm_xe_session_targets t"), "{sql}");
@@ -675,12 +683,12 @@ fn the_fix_starts_an_event_session_that_keeps_the_statement() {
         "{sql}"
     );
     let other = escalations_on("customers", escalating(2.0, 0.0, 0.0), IndexContention::default());
-    let again = LockEscalationsCheck.run(&other)[0].fix.clone().unwrap().sql.unwrap();
+    let again = <dyn culprit_core::Check>::run(&LockEscalationsCheck, &other)[0].fix.clone().unwrap().sql.unwrap();
     let start = |sql: &str| sql[..sql.find("-- Then read").unwrap()].to_string();
     assert_eq!(start(&sql), start(&again), "one session, defined one way for every table");
     let mut azure = escalations_on("orders", escalating(2.0, 0.0, 0.0), IndexContention::default());
     azure.server.set_platform(Some(culprit_core::Platform::AzureSqlDatabase));
-    let sql = LockEscalationsCheck.run(&azure)[0].fix.clone().unwrap().sql.unwrap();
+    let sql = <dyn culprit_core::Check>::run(&LockEscalationsCheck, &azure)[0].fix.clone().unwrap().sql.unwrap();
     assert!(sql.contains("CREATE EVENT SESSION culprit_lock_escalation ON DATABASE"), "{sql}");
     assert!(sql.contains("FROM sys.dm_xe_database_session_targets t"), "{sql}");
     assert!(!sql.contains("STARTUP_STATE") && !sql.contains("database_name ="), "{sql}");
@@ -698,21 +706,21 @@ fn untrusted_constraints_group_per_table() {
         inheritance_child: false,
     };
     s.constraints = vec![c("FK_orders_customers", ConstraintKind::ForeignKey, false)];
-    let f = UntrustedConstraintCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&UntrustedConstraintCheck, &s);
     assert_eq!(f[0].title, "SQL Server doesn't trust the foreign key FK_orders_customers on orders");
     assert_eq!(
         f[0].fix.as_ref().unwrap().sql.as_deref(),
         Some("ALTER TABLE [dbo].[orders] WITH CHECK CHECK CONSTRAINT [FK_orders_customers];")
     );
     s.constraints.push(c("CK_orders_total", ConstraintKind::Check, true));
-    let f = UntrustedConstraintCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&UntrustedConstraintCheck, &s);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].severity, Severity::Medium);
     let mut pg = snapshot_with(Engine::Postgres);
     pg.constraints =
         vec![ConstraintIssue { schema: "public".into(), ..c("orders_total_check", ConstraintKind::Check, false) }];
     assert_eq!(
-        UntrustedConstraintCheck.run(&pg)[0].fix.as_ref().unwrap().sql.as_deref(),
+        <dyn culprit_core::Check>::run(&UntrustedConstraintCheck, &pg)[0].fix.as_ref().unwrap().sql.as_deref(),
         Some("ALTER TABLE public.orders VALIDATE CONSTRAINT orders_total_check;")
     );
 }
@@ -734,7 +742,7 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
         default_value: None,
         scope: "YSQL node".into(),
     });
-    let findings = UntrustedConstraintCheck.run(&s);
+    let findings = <dyn culprit_core::Check>::run(&UntrustedConstraintCheck, &s);
     assert_eq!(findings.len(), 1);
     let f = &findings[0];
     assert_eq!(f.title, "The foreign key Customer FK on Orders was never validated");
@@ -756,14 +764,17 @@ fn ysql_deferred_constraints_name_foreign_keys_without_postgres_planner_or_lock_
         kind: ConstraintKind::Check,
         ..s.constraints[0].clone()
     });
-    assert_eq!(UntrustedConstraintCheck.run(&s)[0].title, "2 constraints on Orders were never validated");
+    assert_eq!(
+        <dyn culprit_core::Check>::run(&UntrustedConstraintCheck, &s)[0].title,
+        "2 constraints on Orders were never validated"
+    );
     s.constraints.remove(0);
     assert_eq!(
-        UntrustedConstraintCheck.run(&s)[0].title,
+        <dyn culprit_core::Check>::run(&UntrustedConstraintCheck, &s)[0].title,
         "The check constraint Positive amount on Orders was never validated"
     );
     s.constraints.clear();
-    assert!(UntrustedConstraintCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&UntrustedConstraintCheck, &s).is_empty());
 }
 
 #[test]
@@ -779,7 +790,7 @@ fn histograms_for_guessed_filter_columns() {
     // As the parser records it: the plan's facts, not its display properties, are what the checks read.
     plan.root.facts_mut().estimated_filtered_percent = Some(10.0);
     s.histograms = Some(vec![]);
-    let all = MissingHistogramCheck.run(&s);
+    let all = <dyn culprit_core::Check>::run(&MissingHistogramCheck, &s);
     let f: Vec<&Finding> = all.iter().filter(|f| f.subject.name.ends_with(&format!(".{}", table.name))).collect();
     assert_eq!(f.len(), 1, "{all:?}");
     assert_eq!(f[0].title, format!("MySQL guesses how many {} rows match flavor: no histogram", table.name));
@@ -791,23 +802,23 @@ fn histograms_for_guessed_filter_columns() {
         kind: Some("singleton".into()),
         buckets: Some(3.0),
     }]);
-    assert!(!MissingHistogramCheck.run(&s).iter().any(|f| f.title.contains("flavor")));
+    assert!(!<dyn culprit_core::Check>::run(&MissingHistogramCheck, &s).iter().any(|f| f.title.contains("flavor")));
     // MariaDB collects them with ANALYZE … PERSISTENT. Its guess is that the condition keeps every row: MySQL's 10%
     // isn't one there.
     s.histograms = Some(vec![]);
     s.server.product = "MariaDB 11.8.9".into();
-    assert!(MissingHistogramCheck.run(&s).iter().all(|f| !f.title.contains("flavor")));
+    assert!(<dyn culprit_core::Check>::run(&MissingHistogramCheck, &s).iter().all(|f| !f.title.contains("flavor")));
     let q = s.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
     let root = &mut q.plan.as_mut().unwrap().root;
     root.props.insert("filtered".into(), "100".into());
     root.facts_mut().estimated_filtered_percent = Some(100.0);
-    let maria = MissingHistogramCheck.run(&s);
+    let maria = <dyn culprit_core::Check>::run(&MissingHistogramCheck, &s);
     let f = maria.iter().find(|f| f.title.contains("flavor")).unwrap();
     assert!(f.title.starts_with("MariaDB guesses"));
     assert!(f.fix.as_ref().unwrap().sql.as_ref().unwrap().contains("PERSISTENT FOR COLUMNS (`flavor`) INDEXES ()"));
     // MySQL 5.7 has no histograms: no finding at all.
     s.histograms = None;
-    assert!(MissingHistogramCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&MissingHistogramCheck, &s).is_empty());
 }
 
 #[test]
@@ -823,11 +834,11 @@ fn hot_updates_say_why() {
         ..Default::default()
     });
     let name = t.name.clone();
-    let f = HotUpdatesCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&HotUpdatesCheck, &s);
     assert_eq!(f[0].title, format!("Only 10% of updates to {name} are HOT: the rest rewrite every index"));
     assert!(f[0].fix.as_ref().unwrap().sql.as_ref().unwrap().contains("fillfactor = 85"));
     s.tables[0].storage.as_mut().unwrap().new_page_updates = Some(1_000.0);
-    let f = HotUpdatesCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&HotUpdatesCheck, &s);
     assert!(f[0].fix.as_ref().unwrap().sql.is_none());
     assert!(f[0].summary.contains("changed an indexed column"));
 }
@@ -839,9 +850,12 @@ fn bloat_needs_size_and_share() {
     t.data_bytes = Some(4.0 * GB);
     t.storage = Some(TableStorage { bloat_bytes: Some(2.4 * GB), ..Default::default() });
     let name = t.name.clone();
-    assert_eq!(TableBloatCheck.run(&s)[0].title, format!("{name} is about 60% empty space (≈ 2.4 GB)"));
+    assert_eq!(
+        <dyn culprit_core::Check>::run(&TableBloatCheck, &s)[0].title,
+        format!("{name} is about 60% empty space (≈ 2.4 GB)")
+    );
     s.tables[0].storage.as_mut().unwrap().bloat_bytes = Some(50.0 * MB);
-    assert!(TableBloatCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&TableBloatCheck, &s).is_empty());
 }
 
 /// The demo's support tickets (its events on PostgreSQL) made into a table of 9.7K rows taking 2.9 GB, almost all
@@ -881,7 +895,7 @@ fn large_rows_snapshot(engine: Engine) -> Snapshot {
 
 fn large_rows_of(s: &Snapshot) -> Option<Finding> {
     let name = if s.server.engine == Engine::Postgres { "public.events" } else { "shop.support_tickets" };
-    LargeRowsCheck.run(s).into_iter().find(|f| f.id == format!("large-rows:{name}"))
+    <dyn culprit_core::Check>::run(&LargeRowsCheck, s).into_iter().find(|f| f.id == format!("large-rows:{name}"))
 }
 
 /// A statement loading one whole support ticket by id, `runs` times over a 24-hour window, 280 pages a run.
@@ -910,15 +924,15 @@ fn large_rows_stay_quiet_for_small_tables_small_rows_or_rows_kept_in_row() {
     // A small table: 110 MB.
     let t = s.tables.iter_mut().find(|t| t.name == "support_tickets").unwrap();
     (t.rows, t.in_row_bytes, t.lob_bytes) = (Some(1_000.0), Some(10.0 * MB), Some(100.0 * MB));
-    assert!(LargeRowsCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&LargeRowsCheck, &s).is_empty());
     // Large rows kept in the rows' own pages: wide, but not large values.
     let t = s.tables.iter_mut().find(|t| t.name == "support_tickets").unwrap();
     (t.rows, t.in_row_bytes, t.lob_bytes) = (Some(10_000.0), Some(300.0 * MB), Some(100.0 * MB));
-    assert!(LargeRowsCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&LargeRowsCheck, &s).is_empty());
     // An engine that doesn't split its pages says nothing.
     let t = s.tables.iter_mut().find(|t| t.name == "support_tickets").unwrap();
     (t.in_row_bytes, t.lob_bytes) = (None, None);
-    assert!(LargeRowsCheck.run(&s).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&LargeRowsCheck, &s).is_empty());
 }
 
 #[test]
@@ -1051,7 +1065,7 @@ fn large_rows_on_postgres_count_toast() {
     // MySQL doesn't report the split.
     let mut m = snapshot_with(Engine::Mysql);
     m.tables.iter_mut().for_each(|t| (t.rows, t.data_bytes) = (Some(9_728.0), Some(2_931.0 * MB)));
-    assert!(LargeRowsCheck.run(&m).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&LargeRowsCheck, &m).is_empty());
 }
 
 #[test]
@@ -1071,7 +1085,8 @@ fn replicas_lagging_stopped_and_slots() {
             r("old_etl", ReplicaRole::Slot, C::SlotInactive, None, None, Some(14.0 * GB)),
         ];
     });
-    let titles: Vec<String> = ReplicaLagCheck.run(&s).into_iter().map(|f| f.title).collect();
+    let titles: Vec<String> =
+        <dyn culprit_core::Check>::run(&ReplicaLagCheck, &s).into_iter().map(|f| f.title).collect();
     assert_eq!(
         titles,
         vec![
@@ -1080,12 +1095,14 @@ fn replicas_lagging_stopped_and_slots() {
         ]
     );
     // What it finds holds in another language: it decides on the conditions, not on their words.
-    let ids = |s: &Snapshot| ReplicaLagCheck.run(s).into_iter().map(|f| f.id).collect::<Vec<_>>();
+    let ids = |s: &Snapshot| {
+        <dyn culprit_core::Check>::run(&ReplicaLagCheck, s).into_iter().map(|f| f.id).collect::<Vec<_>>()
+    };
     assert_eq!(culprit_core::i18n::scope("fr", || ids(&s)), ids(&s));
     let mut stopped = r("from 10.0.0.5", ReplicaRole::ThisServer, C::ApplyingStopped, None, None, None);
     stopped.error = Some("1062 duplicate key".into());
     let s = with_pressure(Engine::Mysql, |p| p.replicas = vec![stopped]);
-    let f = ReplicaLagCheck.run(&s);
+    let f = <dyn culprit_core::Check>::run(&ReplicaLagCheck, &s);
     assert_eq!(f[0].title, "Replication to this server has stopped (applying stopped (SQL thread))");
     assert!(f[0].summary.contains("1062 duplicate key"));
 }
@@ -1100,7 +1117,7 @@ fn bloated_default_partition_is_flagged() {
     part.data_bytes = Some(120.0 * MB);
     part.storage = Some(TableStorage { options: vec!["partition_bound=DEFAULT".into()], ..Default::default() });
     s.tables.push(part);
-    let out = TableBloatCheck.run(&s);
+    let out = <dyn culprit_core::Check>::run(&TableBloatCheck, &s);
     let f = out.iter().find(|f| f.id.starts_with("table-bloat:default-partition:")).expect("default partition finding");
     assert!(f.title.contains("DEFAULT partition events_default holds 250K rows"), "{}", f.title);
     assert!(f.summary.contains("ACCESS EXCLUSIVE lock"), "{}", f.summary);
@@ -1118,7 +1135,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
         ..Default::default()
     });
     s.tables.push(oct);
-    let out = TableBloatCheck.run(&s);
+    let out = <dyn culprit_core::Check>::run(&TableBloatCheck, &s);
     let f = out
         .iter()
         .find(|f| f.id == "table-bloat:expiring-partition:public.events")
@@ -1132,7 +1149,11 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     def.partition_of = Some("public.events".into());
     def.storage = Some(TableStorage { options: vec!["partition_bound=DEFAULT".into()], ..Default::default() });
     s.tables.push(def);
-    assert!(!TableBloatCheck.run(&s).iter().any(|f| f.id == "table-bloat:expiring-partition:public.events"));
+    assert!(
+        !<dyn culprit_core::Check>::run(&TableBloatCheck, &s)
+            .iter()
+            .any(|f| f.id == "table-bloat:expiring-partition:public.events")
+    );
 
     // MySQL's explicitly bounded last partition is also checked via sequence_capacity.
     let mut mysql = snapshot_with(Engine::Mysql);
@@ -1142,7 +1163,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
         ..Default::default()
     });
     let qual = mysql.tables[0].qualified();
-    let out = sequence_capacity::SequenceCapacityCheck.run(&mysql);
+    let out = <dyn culprit_core::Check>::run(&sequence_capacity::SequenceCapacityCheck, &mysql);
     let f = out
         .iter()
         .find(|f| f.id == format!("table-bloat:expiring-partition:{qual}"))
@@ -1153,8 +1174,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     let mut mssql = mysql.clone();
     mssql.server.engine = Engine::Mssql;
     assert!(
-        !sequence_capacity::SequenceCapacityCheck
-            .run(&mssql)
+        !<dyn culprit_core::Check>::run(&sequence_capacity::SequenceCapacityCheck, &mssql)
             .iter()
             .any(|finding| finding.id.starts_with("table-bloat:expiring-partition:"))
     );
@@ -1162,8 +1182,7 @@ fn expiring_range_partition_is_flagged_unless_default_exists() {
     // Adding an explicit MAXVALUE catch-all partition suppresses the warning on MySQL.
     mysql.tables[0].storage.as_mut().unwrap().options.push("partition_bound=VALUES LESS THAN (MAXVALUE):pmax".into());
     assert!(
-        !sequence_capacity::SequenceCapacityCheck
-            .run(&mysql)
+        !<dyn culprit_core::Check>::run(&sequence_capacity::SequenceCapacityCheck, &mysql)
             .iter()
             .any(|f| f.id == format!("table-bloat:expiring-partition:{qual}"))
     );
@@ -1185,7 +1204,7 @@ fn large_rows_flags_json_column_on_large_postgres_tables() {
         generated: false,
         ordinal: 77,
     });
-    let out = LargeRowsCheck.run(&s);
+    let out = <dyn culprit_core::Check>::run(&LargeRowsCheck, &s);
     let f = out
         .iter()
         .find(|f| f.id == format!("large-rows:json-column:{schema}.{table}.raw_event"))
@@ -1258,7 +1277,7 @@ fn checksum_failures_raise_high_database_attention_while_shared_connection_failu
             before: None,
         },
     ]);
-    let out = operational_errors::OperationalErrorsCheck.run(&s);
+    let out = <dyn culprit_core::Check>::run(&operational_errors::OperationalErrorsCheck, &s);
     let checksum = out.iter().find(|f| f.id == "operational-errors:checksum-failures:shop").expect("checksum finding");
     assert_eq!(checksum.severity, Severity::High);
     assert_eq!(checksum.actionability, Actionability::NeedsAttention);
@@ -1298,7 +1317,7 @@ fn sequence_capacity_flags_32bit_int_primary_keys_on_hundred_million_row_tables(
         generated: false,
         ordinal: 1,
     });
-    let out = sequence_capacity::SequenceCapacityCheck.run(&s);
+    let out = <dyn culprit_core::Check>::run(&sequence_capacity::SequenceCapacityCheck, &s);
     let f = out.iter().find(|f| f.id == format!("sequence-capacity:int32-pk:{qual}.id")).expect("int32 pk finding");
     assert_eq!(f.severity, Severity::High);
     assert!(f.title.contains("32-bit integer primary key"), "{}", f.title);
@@ -1314,7 +1333,7 @@ fn postgres_non_hot_updates_on_referenced_parent_escalate_fk_lock_contention() {
     st.hot_updates = Some(10_000.0);
     st.counter_hours = Some(24.0);
 
-    let hot = HotUpdatesCheck.run(&s);
+    let hot = <dyn culprit_core::Check>::run(&HotUpdatesCheck, &s);
     let f = hot.iter().find(|f| f.id == "hot-updates:public.orders").expect("orders hot-updates finding");
     assert_eq!(f.severity, Severity::Medium, "referencing FKs lower the non-HOT Medium threshold");
     assert!(f.summary.contains("FOR KEY SHARE"), "{}", f.summary);
@@ -1352,7 +1371,7 @@ fn large_btree_index_on_append_only_postgres_time_series_table_recommends_brin()
     idx.size_bytes = Some(420.0 * MB);
     s.indexes.push(idx);
 
-    let out = TableBloatCheck.run(&s);
+    let out = <dyn culprit_core::Check>::run(&TableBloatCheck, &s);
     let f = out
         .iter()
         .find(|f| f.id == "table-bloat:brin-candidate:public.audit_events.ix_audit_events_created_at")
@@ -1385,7 +1404,7 @@ fn genuine_cumulative_checksum_events_keep_exact_new_counts_and_database_attenti
     assert!(previous.same_database(&current));
     culprit_core::operations::compare(&previous, &mut current);
     assert_eq!(current.counters_mut().next().unwrap().before.as_ref().unwrap().count, 3.0);
-    let findings = operational_errors::OperationalErrorsCheck.run(&current);
+    let findings = <dyn culprit_core::Check>::run(&operational_errors::OperationalErrorsCheck, &current);
     let [finding] = findings.as_slice() else { panic!("one genuine native checksum event counter") };
     assert_eq!(
         finding.title,
@@ -1410,7 +1429,7 @@ fn checksum_counter_reset_unknown_reset_and_shrink_do_not_manufacture_new_events
         let mut current = checksum_counter_snapshot("2026-10-21T11:00:00Z", count, since);
         culprit_core::operations::compare(&previous, &mut current);
         assert!(current.counters_mut().next().unwrap().before.is_none());
-        let findings = operational_errors::OperationalErrorsCheck.run(&current);
+        let findings = <dyn culprit_core::Check>::run(&operational_errors::OperationalErrorsCheck, &current);
         let [finding] = findings.as_slice() else { panic!("the genuine cumulative total remains visible") };
         assert_eq!(
             finding.title,

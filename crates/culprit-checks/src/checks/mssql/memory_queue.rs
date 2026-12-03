@@ -30,7 +30,7 @@ check!(
 /// The memory-queue findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn memory_queue(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&MemoryQueueCheck, snapshot)
+    <dyn culprit_core::Check>::run(&MemoryQueueCheck, snapshot)
 }
 
 /// Queries waiting for memory: on record over a measured period, from grant waits since the start, or queueing when

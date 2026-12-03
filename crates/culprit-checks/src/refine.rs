@@ -413,7 +413,7 @@ mod tests {
         plan.root.facts = Default::default();
         plan.root.facts.hash_batches = Some(8);
         plan.root.facts.disk_usage_kb = Some(65_536.0);
-        let native = culprit_core::Check::run(&crate::queries::PlanWarningsCheck, &snapshot);
+        let native = <dyn culprit_core::Check>::run(&crate::queries::PlanWarningsCheck, &snapshot);
         let warning = native
             .iter()
             .find(|finding| finding.facts.cause == Some(FindingCause::Spill))

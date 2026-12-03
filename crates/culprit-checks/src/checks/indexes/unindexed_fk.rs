@@ -26,7 +26,7 @@ check!(
 /// The unindexed-fk findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn unindexed_fk(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&UnindexedFkCheck, snapshot)
+    <dyn culprit_core::Check>::run(&UnindexedFkCheck, snapshot)
 }
 
 /// What the unindexed-fk check concludes about one subject.

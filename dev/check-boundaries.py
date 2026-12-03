@@ -790,6 +790,12 @@ def location(path, body, offset, description):
 
 def check_registrations(path, syntax):
     registered = {}
+    internal_macro = None
+    if path.parts[-5:] == ("crates", "culprit-checks", "src", "checks", "mod.rs"):
+        declarations = list(re.finditer(r"\bmacro_rules\s*!\s*check\s*\{", module_surface(syntax)))
+        if len(declarations) == 1:
+            declaration = declarations[0]
+            internal_macro = (declaration.end(), after_balanced(syntax, declaration.end(), BRACES, "{"))
     for call in CHECK_INVOCATION.finditer(syntax):
         opening = syntax[call.end():call.end() + 1]
         site = location(path, syntax, call.start(), "unrecognized production check registration")
@@ -801,8 +807,11 @@ def check_registrations(path, syntax):
         except RuntimeError as err:
             raise RuntimeError(site) from err
         arguments = syntax[start:end]
-        if re.match(r"\s*@(?:requirements\b|info\s+\$info\b|decide\s+\$decide\b)", arguments):
-            continue  # Internal arms of check! dispatch the registered metadata, decision and evidence.
+        if re.match(r"\s*@requirements\b", arguments):
+            continue
+        if internal_macro and internal_macro[0] <= call.start() < internal_macro[1] \
+                and re.match(r"\s*@(?:info\s+\$info\b|decide\s+\$decide\b)", arguments):
+            continue
         info = CHECK_REGISTRATION.match(arguments)
         if not info:
             raise RuntimeError(site)
@@ -2583,18 +2592,82 @@ def verify_native_failure_text(root, rust):
                 raise RuntimeError(location(rel, body, sink.start(), "native failure text reaches a public diagnostic"))
 
 
-# Remove with EngineAccess in landing 5. Only these pre-roster entry methods may create the saved input.
+# Landing 5 removes this migration guard and the saved forms. It enforces which
+# entries our own lanes may use, not what an external embedder can write.
+# Test-only code is exempt: parity fixtures intentionally exercise saved entry
+# behavior as well as admitted behavior.
 LEGACY_ENGINE_ENTRIES = {
-    "culprit-core/src/engines/inputs.rs": ("for_legacy_entry",),
-    "culprit-core/src/check.rs": ("run", "evidence", "decide"),
-    "culprit-core/src/provider.rs": ("deadlocks", "recorded_changes"),
-    "culprit-core/src/dialect/snapshot_ddl.rs": ("snapshot_table_ddls", "table_ddl"),
-    "culprit-checks/src/summary.rs": ("summarize",),
-    "culprit-checks/src/pipeline.rs": ("prepare", "run"),
-    "culprit-checks/src/support/mod.rs": ("since_phrase",),
-    "culprit-checks/src/evidence.rs": ("index_catalog", "index_catalog_for_table", "assess"),
-    "culprit-checks/src/checks/indexes/mod.rs": ("redundant_indexes",),
+    "culprit-core/src/engines/inputs.rs": (("EngineAccess", "for_legacy_entry", ("for_legacy_entry",)),),
+    "culprit-core/src/check.rs": (
+        ("dyn Check + '_", "info", ("CheckEngines::Saved",)),
+        ("dyn Check + '_", "run", ("for_legacy_entry", "CheckEngines::Saved")),
+        ("dyn Check + '_", "evidence", ("for_legacy_entry",)),
+    ),
+    "culprit-core/src/provider.rs": (
+        ("dyn Provider + '_", "deadlocks", ("for_legacy_entry",)),
+        ("dyn Provider + '_", "recorded_changes", ("for_legacy_entry",)),
+    ),
+    "culprit-core/src/dialect/snapshot_ddl.rs": (
+        (None, "snapshot_table_ddls", ("for_legacy_entry",)),
+        (None, "table_ddl", ("for_legacy_entry",)),
+    ),
+    "culprit-checks/src/summary.rs": ((None, "summarize", ("for_legacy_entry",)),),
+    "culprit-checks/src/pipeline.rs": (
+        ("Pipeline", "with_check", ("CheckEngines::Saved",)),
+        ("Pipeline", "run", ("for_legacy_entry", "CheckEngines::Saved")),
+    ),
+    "culprit-checks/src/support/mod.rs": ((None, "since_phrase", ("for_legacy_entry",)),),
+    "culprit-checks/src/evidence.rs": (
+        (None, "index_catalog", ("for_legacy_entry",)),
+        (None, "index_catalog_for_table", ("for_legacy_entry",)),
+        (None, "assess", ("for_legacy_entry",)),
+    ),
+    "culprit-checks/src/checks/indexes/mod.rs": ((None, "redundant_indexes", ("for_legacy_entry",)),),
 }
+SAVED_FORMS = re.compile(
+    r"\bfor_legacy_entry\b|\bCheckEngines\s*::\s*(?:Saved\b|\{[^{}]*\bSaved\b[^{}]*\})"
+)
+ENGINE_ACCESS_OWNER = "culprit-core/src/engines/inputs.rs"
+
+
+def legacy_access_offsets(syntax, relative, permitted):
+    def refuse(at):
+        raise RuntimeError(location(relative, syntax, at, "saved EngineAccess is limited to legacy entries"))
+
+    module = module_surface(syntax)
+    approved = set()
+    for owner, name, forms in permitted:
+        start, end = 0, len(syntax)
+        if owner is not None:
+            header = rf"\bimpl\s+{re.escape(owner)}\s*\{{"
+            impls = list(re.finditer(header, module))
+            if len(impls) != 1:
+                refuse(impls[0].start() if impls else 0)
+            start = impls[0].end()
+            end = after_balanced(syntax, start, BRACES, "{") - 1
+        members = module_surface(syntax[start:end])
+        declarations = list(re.finditer(rf"\bfn\s+{name}\s*\(", members))
+        if len(declarations) != 1:
+            refuse(start + (declarations[0].start() if declarations else 0))
+        declaration = start + declarations[0].start()
+        parameters = function_params_end(syntax, start + declarations[0].end() - 1)
+        opening = syntax.find("{", parameters, end)
+        if opening < 0 or ";" in syntax[parameters:opening]:
+            refuse(declaration)
+        closing = after_balanced(syntax, opening + 1, BRACES, "{")
+        body = syntax[opening + 1:closing - 1]
+        uses = list(SAVED_FORMS.finditer(syntax, declaration, closing))
+        if tuple(re.sub(r"\s+", "", use[0]) for use in uses) != forms:
+            refuse(declaration)
+        if re.search(r"\b(?:fn|macro_rules)\b|\|", body):
+            refuse(opening)
+        for use in uses:
+            if use[0] == "for_legacy_entry" and not re.match(r"\s*\(", syntax[use.end():]):
+                refuse(use.start())
+        if name == "for_legacy_entry" and re.sub(r"\s+", "", body) != "Self{id,engine:None}":
+            refuse(opening)
+        approved.update(use.start() for use in uses)
+    return approved
 
 
 def verify_legacy_engine_access(root, rust):
@@ -2606,21 +2679,43 @@ def verify_legacy_engine_access(root, rust):
     for path in paths:
         body = rust.read(path).code
         syntax = mask_tokens(body, literals=True)
-        uses = list(re.finditer(r"\bfor_legacy_entry\b", syntax))
-        if not uses:
-            continue
         relative = path.relative_to(root)
-        permitted = LEGACY_ENGINE_ENTRIES.get(relative.as_posix().removeprefix("crates/"), ())
-        regions = []
-        for name in permitted:
-            for declaration in re.finditer(rf"\bfn\s+{name}\s*(?:<[^{{}}()]*>\s*)?\(", syntax):
-                end_of_parameters = function_params_end(syntax, declaration.end() - 1)
-                opening = syntax.find("{", end_of_parameters)
-                if opening != -1 and ";" not in syntax[end_of_parameters:opening]:
-                    regions.append((declaration.start(), after_balanced(syntax, opening + 1, BRACES, "{")))
+        file = relative.as_posix().removeprefix("crates/")
+        permitted = LEGACY_ENGINE_ENTRIES.get(file)
+        uses = list(SAVED_FORMS.finditer(syntax))
+        literals = [
+            occurrence for occurrence in re.finditer(r"\bEngineAccess\s*\{", syntax)
+            if not re.search(r"(?:\bstruct\s+|\bimpl\s+|->\s*(?:\w+\s*::\s*)*)$", syntax[:occurrence.start()])
+        ]
+        for literal in literals:
+            raise RuntimeError(location(relative, body, literal.start(), "saved EngineAccess is limited to legacy entries"))
+        if file == "culprit-core/src/check.rs":
+            # Self::Saved is only the existing match arm in the two accessors on CheckEngines.
+            for impl in re.finditer(r"\bimpl\s*<'a>\s+CheckEngines<'a>\s*\{", module_surface(syntax)):
+                close = after_balanced(syntax, impl.end(), BRACES, "{")
+                scope = syntax[impl.end():close - 1]
+                for accessor in ("roster", "where_supported"):
+                    member = re.search(rf"\bfn\s+{accessor}\s*\(", module_surface(scope))
+                    if not member:
+                        raise RuntimeError(location(relative, body, impl.start(), "saved CheckEngines accessor changed"))
+                    opening = scope.index("{", function_params_end(scope, member.end() - 1))
+                    closing = after_balanced(scope, opening + 1, BRACES, "{")
+                    if len(re.findall(r"\bSelf\s*::\s*Saved\b", scope[opening:closing])) != 1:
+                        raise RuntimeError(location(relative, body, impl.start(), "saved CheckEngines accessor changed"))
+                if len(re.findall(r"\bSelf\s*::\s*Saved\b", scope)) != 2:
+                    raise RuntimeError(location(relative, body, impl.start(), "saved CheckEngines is limited to legacy entries"))
+        if file == ENGINE_ACCESS_OWNER and permitted:
+            # The only struct expressions in the type's impl are its two constructors.
+            impl = re.search(r"\bimpl\s+EngineAccess\s*\{", module_surface(syntax))
+            if impl:
+                close = after_balanced(syntax, impl.end(), BRACES, "{")
+                if len(re.findall(r"\bSelf\s*\{", syntax[impl.end():close])) != 4:
+                    raise RuntimeError(location(relative, body, impl.start(), "EngineAccess constructor sites changed"))
+        if not uses and not permitted:
+            continue
+        approved = legacy_access_offsets(syntax, relative, permitted or ())
         for use in uses:
-            if not any(start <= use.start() < end for start, end in regions) \
-                    or not re.match(r"\s*\(", syntax[use.end():]):
+            if use.start() not in approved:
                 raise RuntimeError(location(relative, body, use.start(), "saved EngineAccess is limited to legacy entries"))
 
 

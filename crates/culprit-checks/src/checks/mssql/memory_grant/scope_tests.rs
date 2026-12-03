@@ -198,13 +198,19 @@ fn no_current_pressure_assessment_is_inferred_from_complete_or_failed_cache_read
     let source = snapshot.sources.iter_mut().find(|source| source.source == source_id::GRANTS).unwrap();
     source.state = culprit_core::SourceState::Collected;
     source.reason = None;
-    assert!(matches!(Check::evidence(&MemoryGrantCheck, &snapshot), culprit_core::CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        <dyn culprit_core::Check>::evidence(&MemoryGrantCheck, &snapshot),
+        culprit_core::CheckEvidence::Insufficient(_)
+    ));
     snapshot.pressure.as_mut().unwrap().grants.clear();
-    assert!(matches!(Check::evidence(&MemoryGrantCheck, &snapshot), culprit_core::CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        <dyn culprit_core::Check>::evidence(&MemoryGrantCheck, &snapshot),
+        culprit_core::CheckEvidence::Insufficient(_)
+    ));
     let source = snapshot.sources.iter_mut().find(|source| source.source == source_id::GRANTS).unwrap();
     source.state = culprit_core::SourceState::Unavailable;
     source.reason = Some("Original cache source was denied".into());
     assert!(
-        matches!(Check::evidence(&MemoryGrantCheck, &snapshot), culprit_core::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
+        matches!(<dyn culprit_core::Check>::evidence(&MemoryGrantCheck, &snapshot), culprit_core::CheckEvidence::Unavailable(reason) if reason == "Original cache source was denied")
     );
 }

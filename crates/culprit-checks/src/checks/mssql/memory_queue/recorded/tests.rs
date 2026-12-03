@@ -1,6 +1,6 @@
 use super::*;
 use crate::views::request_memory::tests::{associated, context, observation};
-use culprit_core::{Check, CheckStatus, OpenTransaction, SourceOutcome, TransactionActivity};
+use culprit_core::{CheckStatus, OpenTransaction, SourceOutcome, TransactionActivity};
 use serde_json::json;
 
 fn grant(id: &str, state: ExecutionGrantState) -> ExecutionGrantObservation {
@@ -156,7 +156,7 @@ fn partial_native_reads_never_establish_a_healthy_queue_from_missing_or_unowned_
         let snapshot = partial_snapshot(rows);
         assert!(finding_at_point(&snapshot).is_none());
         assert!(matches!(
-            super::super::MemoryQueueCheck.evidence(&snapshot),
+            <dyn culprit_core::Check>::evidence(&super::super::MemoryQueueCheck, &snapshot),
             culprit_core::CheckEvidence::Insufficient(_)
         ));
         let report = crate::analyze(snapshot);
@@ -245,7 +245,7 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
         let mut snapshot = snapshot(vec![grant("41", ExecutionGrantState::Waiting)]);
         snapshot.sources.last_mut().unwrap().state = state;
         assert!(matches!(
-            super::super::MemoryQueueCheck.evidence(&snapshot),
+            <dyn culprit_core::Check>::evidence(&super::super::MemoryQueueCheck, &snapshot),
             culprit_core::CheckEvidence::Insufficient(_)
         ));
         let report = crate::analyze(snapshot);

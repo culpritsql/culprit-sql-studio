@@ -19,7 +19,7 @@ fn measured(engine: Engine, events: Option<f64>, text: &str) -> Snapshot {
 }
 
 fn diagnose(snapshot: &Snapshot) -> Finding {
-    let mut findings = PlanningTimeCheck.run(snapshot);
+    let mut findings = <dyn culprit_core::Check>::run(&PlanningTimeCheck, snapshot);
     assert_eq!(findings.len(), 1);
     findings.remove(0)
 }
@@ -114,7 +114,7 @@ fn measured_postgres_planning_does_not_assert_missing_preparation_or_reuse() {
 fn a_compile_count_without_measured_planning_work_does_not_create_a_compilation_finding() {
     let mut snapshot = measured(Engine::Mssql, Some(100.0), "SELECT id FROM dbo.orders");
     snapshot.workload.as_mut().unwrap().queries[0].costs.as_mut().unwrap().plan_ms = None;
-    assert!(PlanningTimeCheck.run(&snapshot).is_empty());
+    assert!(<dyn culprit_core::Check>::run(&PlanningTimeCheck, &snapshot).is_empty());
 }
 
 #[test]

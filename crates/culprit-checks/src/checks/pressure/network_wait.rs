@@ -27,7 +27,7 @@ check!(
 /// The network-wait findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn network_wait(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&NetworkWaitCheck, snapshot)
+    <dyn culprit_core::Check>::run(&NetworkWaitCheck, snapshot)
 }
 
 /// A material observed network-wait total, with no exclusive elapsed-time or client-cause inference.

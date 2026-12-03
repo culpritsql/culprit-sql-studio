@@ -1,8 +1,8 @@
 use super::*;
 use crate::support::tests::sample;
 use culprit_core::{
-    Check, DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration,
-    RuntimeHistogramBucket, RuntimeQuantile, Spread,
+    DistributionPopulation, RuntimeDistribution, RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket,
+    RuntimeQuantile, Spread,
 };
 
 fn plan(id: &str, executions: f64, mean_time_ms: f64) -> PlanVariant {
@@ -31,7 +31,7 @@ fn snapshot(query: QueryStat) -> Snapshot {
 }
 fn observation(query: QueryStat) -> Finding {
     let snapshot = snapshot(query);
-    let mut findings = ParameterSensitiveCheck.run(&snapshot);
+    let mut findings = <dyn culprit_core::Check>::run(&ParameterSensitiveCheck, &snapshot);
     assert_eq!(findings.len(), 1);
     findings.remove(0)
 }
@@ -264,7 +264,7 @@ fn the_same_typed_distribution_remains_an_observation_on_every_engine() {
         let mut snapshot = snapshot(histogram());
         snapshot.server.engine = engine;
         snapshot.pressure.get_or_insert_default().uptime_hours = Some(0.5);
-        let findings = ParameterSensitiveCheck.run(&snapshot);
+        let findings = <dyn culprit_core::Check>::run(&ParameterSensitiveCheck, &snapshot);
         assert_eq!(findings.len(), 1, "{engine:?}");
         assert_eq!(findings[0].actionability, Actionability::Information);
         assert!(findings[0].fix.as_ref().unwrap().sql.is_none());

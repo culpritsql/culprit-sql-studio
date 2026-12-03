@@ -148,14 +148,20 @@ fn invalid_native_values_and_aggregate_overflow_do_not_authorize_storage_advice(
     let mut second = first.clone();
     second.name = "overflow-b".into();
     assert!(slow_groups(&[first.clone(), second.clone()]).is_empty());
-    assert!(matches!(SlowStorageCheck.evidence(&snapshot(vec![first, second])), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot(vec![first, second])),
+        CheckEvidence::Insufficient(_)
+    ));
     let mut first = file("time-overflow-a");
     first.read_ms = Some(f64::MAX);
     let mut second = first.clone();
     second.name = "time-overflow-b".into();
     let observed = snapshot(vec![first, second]);
     assert!(slow_files(&observed).is_empty());
-    assert!(matches!(SlowStorageCheck.evidence(&observed), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &observed),
+        CheckEvidence::Insufficient(_)
+    ));
 }
 
 #[test]
@@ -167,7 +173,7 @@ fn native_log_grouping_keeps_each_reference_once_and_zero_operation_unknown_timi
     idle.writes = 0.0;
     idle.write_ms = None;
     let observed = snapshot(vec![active.clone(), idle]);
-    assert!(matches!(SlowStorageCheck.evidence(&observed), CheckEvidence::Available));
+    assert!(matches!(<dyn culprit_core::Check>::evidence(&SlowStorageCheck, &observed), CheckEvidence::Available));
     let cases = slow_files(&observed);
     assert_eq!(cases.len(), 1);
     assert_eq!(cases[0].references, [active.reference()]);
@@ -191,14 +197,14 @@ fn complete_storage_assessment_accepts_native_zeroes_and_explicitly_nondurable_l
     non_durable.kind = FileKind::Log;
     non_durable.context.write = IoAccounting::NonDurableLog;
     let observed = snapshot(vec![file("data"), idle, non_durable]);
-    assert!(matches!(SlowStorageCheck.evidence(&observed), CheckEvidence::Available));
+    assert!(matches!(<dyn culprit_core::Check>::evidence(&SlowStorageCheck, &observed), CheckEvidence::Available));
     let mut first = file("quiet-a");
     first.reads = 500.0;
     first.read_ms = Some(15_000.0);
     let mut second = first.clone();
     second.name = "quiet-b".into();
     let combined = snapshot(vec![first, second]);
-    assert!(matches!(SlowStorageCheck.evidence(&combined), CheckEvidence::Available));
+    assert!(matches!(<dyn culprit_core::Check>::evidence(&SlowStorageCheck, &combined), CheckEvidence::Available));
     assert_eq!(slow_files(&combined).len(), 1, "the operation floor applies to the same qualified population");
 }
 
@@ -209,15 +215,24 @@ fn mixed_unqualified_population_retains_physical_positives_but_cannot_look_healt
         unsupported.context.read = accounting;
         let snapshot = snapshot(vec![file("physical"), unsupported]);
         assert_eq!(slow_files(&snapshot).len(), 1);
-        assert!(matches!(SlowStorageCheck.evidence(&snapshot), CheckEvidence::Insufficient(_)));
+        assert!(matches!(
+            <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot),
+            CheckEvidence::Insufficient(_)
+        ));
     }
     let mut no_reads = file("idle");
     no_reads.reads = 0.0;
     no_reads.read_ms = Some(0.0);
-    assert!(matches!(SlowStorageCheck.evidence(&snapshot(vec![no_reads])), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot(vec![no_reads])),
+        CheckEvidence::Insufficient(_)
+    ));
     let mut too_few = file("too-few");
     too_few.reads = 999.0;
-    assert!(matches!(SlowStorageCheck.evidence(&snapshot(vec![too_few])), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot(vec![too_few])),
+        CheckEvidence::Insufficient(_)
+    ));
 }
 
 #[test]
@@ -227,11 +242,17 @@ fn native_file_source_failure_partial_and_missing_outcome_prevent_complete_stora
         let outcome =
             snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::FILE_LATENCY).unwrap();
         outcome.state = state;
-        assert!(!matches!(SlowStorageCheck.evidence(&snapshot), CheckEvidence::Available), "{state:?}");
+        assert!(
+            !matches!(<dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot), CheckEvidence::Available),
+            "{state:?}"
+        );
         assert_eq!(slow_files(&snapshot).len(), 1, "partial source metadata does not erase a measured positive");
     }
     snapshot.sources.retain(|source| source.source != culprit_core::source_id::FILE_LATENCY);
-    assert!(matches!(SlowStorageCheck.evidence(&snapshot), CheckEvidence::Insufficient(_)));
+    assert!(matches!(
+        <dyn culprit_core::Check>::evidence(&SlowStorageCheck, &snapshot),
+        CheckEvidence::Insufficient(_)
+    ));
 }
 
 #[test]

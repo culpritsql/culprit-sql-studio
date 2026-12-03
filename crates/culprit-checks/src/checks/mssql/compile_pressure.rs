@@ -29,7 +29,7 @@ check!(
 /// The compile-pressure findings of `snapshot`: its cases, each worded.
 #[cfg(test)]
 pub(crate) fn compile_pressure(snapshot: &Snapshot) -> Vec<Finding> {
-    culprit_core::Check::run(&CompilePressureCheck, snapshot)
+    <dyn culprit_core::Check>::run(&CompilePressureCheck, snapshot)
 }
 
 /// The instance's compile ratio since it started, as context for this database's literal query families: it doesn't
