@@ -125,8 +125,12 @@ mod tests {
         };
         let reply = DashboardLive { dashboard, live: Some(live), error: None };
         let excluded = Roster::new([Engine::Postgres]).unwrap();
-        let error = dashboard_live_reply(&excluded, reply).unwrap_err();
+        let error = dashboard_live_reply(&excluded, reply.clone()).unwrap_err();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
+        let full = culprit_core::builtin_roster();
+        let mismatched = dashboard_live_reply(&full, reply).unwrap_err();
+        assert_eq!(mismatched.message, culprit_core::t!("collection.invalid_source"));
+        assert!(mismatched.hint.is_none());
     }
 }

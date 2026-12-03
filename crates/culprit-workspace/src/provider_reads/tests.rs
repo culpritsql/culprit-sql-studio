@@ -15,6 +15,7 @@ struct State {
     factories: AtomicUsize,
     mode: AtomicUsize,
     entered: tokio::sync::Notify,
+    progress: std::sync::Mutex<Option<culprit_core::QueryProgress>>,
     fail_finalization: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 struct FixtureProvider {
@@ -82,6 +83,10 @@ impl Provider for FixtureProvider {
         snapshot.connection = name.into();
         Ok(snapshot)
     }
+    async fn query_progress(&self, _: &str, _: bool) -> Result<culprit_core::QueryProgress> {
+        self.state.progress.lock().unwrap().clone().ok_or_else(|| Error::internal("no progress fixture"))
+    }
+
     async fn recorded_changes_in(
         &self,
         _: &str,
@@ -108,7 +113,9 @@ fn workspace(path: &std::path::Path, state: &Arc<State>, policy: ProviderConstru
         Engine::Postgres,
         ProviderRegistration::new(
             Arc::new(move |_, context| {
-                assert!(context.is_observed(), "context reaches the factory before any provider method");
+                if state.progress.lock().unwrap().is_none() {
+                    assert!(context.is_observed(), "context reaches the factory before any provider method");
+                }
                 context.complete_reader_coverage();
                 state.factories.fetch_add(1, Ordering::SeqCst);
                 Ok(Box::new(FixtureProvider { state: state.clone(), context }))
@@ -210,6 +217,67 @@ async fn foreign_probe_payload_never_replaces_the_native_finalization_or_escapes
     for (actual, expected) in replies {
         assert_eq!(actual, Some(expected));
     }
+}
+
+#[tokio::test]
+async fn agent_and_workspace_progress_share_discard_and_structural_refusal_order() {
+    use culprit_core::{DatabaseIdentity, QueryProgress, SessionProgressContext};
+
+    let state = Arc::new(State::default());
+    let home = tempfile::tempdir().unwrap();
+    let mut ws = saved(home.path(), &state);
+    let at = "2026-01-01T12:00:01Z";
+    let mut progress = QueryProgress::unobserved("42", Engine::Postgres, at.into());
+    let (source, records) = culprit_evidence::analytical::test_support::current_request_work_evidence_cases().remove(0);
+    let (profile, snapshot, result) = source.observation.current_request_work_result().unwrap();
+    let [TelemetryRecord::Operational(observation)] = records.as_slice() else { panic!("native work fixture") };
+    let work = CurrentRequestWorkSnapshot {
+        profile,
+        source: source.source.clone(),
+        context: result.read_context(&source, snapshot),
+        coverage: snapshot.sources[0].clone(),
+        result: result.clone(),
+        observations: vec![observation.clone()],
+    };
+    progress.current_work_report = Some(Box::new(culprit_checks::current_request_work::explain(&work, true).unwrap()));
+    assert_ne!(progress.current_work_report.as_ref().unwrap().context.target.engine(), progress.engine);
+    *state.progress.lock().unwrap() = Some(progress.clone());
+    let direct = ws.query_progress("pilot", "42", true).await.unwrap();
+    let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap();
+    assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
+    assert!(agent.current_work_report.is_none());
+
+    ws.roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+    let mut excluded =
+        culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    excluded.engine = Engine::Mysql;
+    excluded.raw = Some("unreadable excluded native text".into());
+    progress.plan = Some(excluded);
+    *state.progress.lock().unwrap() = Some(progress.clone());
+    let direct = ws.query_progress("pilot", "42", true).await.unwrap();
+    let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap();
+    assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
+    assert!(agent.plan.is_none());
+
+    progress.session_context = Some(Box::new(SessionProgressContext {
+        source: "fixture".into(),
+        context: NativeReadContext {
+            target: DatabaseIdentity::server(Engine::Postgres, "demo", "fixture.invalid", 5432, None).into(),
+            partition: SourcePartition::Target,
+            observed_from: "2026-01-01T12:00:00Z".into(),
+            observed_until: at.into(),
+            database_writable: None,
+        },
+        observed_at: at.into(),
+        session: "different-session".into(),
+        database: "demo".into(),
+    }));
+    *state.progress.lock().unwrap() = Some(progress);
+    let direct = ws.query_progress("pilot", "42", true).await.unwrap_err();
+    let agent = ws.agent_read("pilot").unwrap().query_progress("42").await.unwrap_err();
+    assert_eq!(serde_json::to_vec(&direct).unwrap(), serde_json::to_vec(&agent).unwrap());
+    assert_eq!(agent.message, culprit_core::t!("collection.invalid_source"));
+    assert!(agent.hint.is_none());
 }
 
 fn original_failure(original: OriginalProbeResult) -> Option<String> {

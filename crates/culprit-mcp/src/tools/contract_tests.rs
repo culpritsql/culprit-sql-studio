@@ -620,6 +620,10 @@ fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection()
     let error = result.unwrap_err();
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("mssql"));
+    let full = host.standard_server_with_warehouse();
+    let error = full.progress_reply(Engine::Postgres, &progress).unwrap_err();
+    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+    assert!(error.hint.is_none());
 }
 
 #[tokio::test]

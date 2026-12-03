@@ -168,6 +168,9 @@ async fn window_without_workload_refuses_a_typed_excluded_blocking_context() {
         }],
         ..Default::default()
     });
+    let full_reader = self::reader(&host, false, false);
+    *full_reader.value.lock().unwrap() = reader.value.lock().unwrap().clone();
+    let (full, _) = host.install(full_reader.clone());
     let (_, delegation) = host.install(reader.clone());
     let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
     let ws = culprit_workspace::Workspace::open_in(host.server.ws.paths().config.clone(), roster);
@@ -177,6 +180,11 @@ async fn window_without_workload_refuses_a_typed_excluded_blocking_context() {
     assert_eq!(reader.finished.load(Ordering::SeqCst), 1);
     assert_eq!(result.is_error, Some(true));
     assert_eq!(body(&result)["error"]["hint"], "mssql");
+    let mismatched = full.handle("window-test", WINDOW_TOOL, arguments(&host)).await;
+    assert_eq!(mismatched.is_error, Some(true));
+    assert_eq!(body(&mismatched)["error"], json!(DeliveryProblem::DestinationChanged.error()));
+    assert_eq!(full_reader.finished.load(Ordering::SeqCst), 1);
+    host.assert_source_free();
 }
 #[tokio::test]
 async fn window_cancellation_and_revocation_wait_for_the_same_started_owner_and_withhold_late_success() {
