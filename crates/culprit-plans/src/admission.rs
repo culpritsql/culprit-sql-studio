@@ -28,7 +28,7 @@ impl PlanReadError {
         use culprit_core::{Error, ErrorCode, message};
         match self {
             Self::Invalid(error) => error,
-            Self::Refused(EngineRefusal::InvalidSource) => {
+            Self::Refused(EngineRefusal::InvalidSource | EngineRefusal::DepthLimit) => {
                 Error::invalid(culprit_core::t!("collection.invalid_source"))
             }
             Self::Refused(EngineRefusal::UnknownEngine { tag }) => {
@@ -115,6 +115,13 @@ mod tests {
 
     const POSTGRES_PLAN: &str =
         r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100}}]"#;
+
+    #[test]
+    fn typed_depth_refusal_keeps_the_existing_external_invalid_source() {
+        let expected = PlanReadError::from(EngineRefusal::InvalidSource).into_error();
+        let actual = PlanReadError::from(EngineRefusal::DepthLimit).into_error();
+        assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
+    }
 
     #[test]
     fn plan_admission_distinguishes_excluded_engine_missing_parser_and_wrong_owner() {

@@ -27,7 +27,8 @@ impl From<ValueAdmissionError> for EngineRefusal {
     fn from(error: ValueAdmissionError) -> Self {
         match error {
             ValueAdmissionError::Refused(refusal) => refusal,
-            ValueAdmissionError::InvalidValue | ValueAdmissionError::DepthLimit => Self::InvalidSource,
+            ValueAdmissionError::InvalidValue => Self::InvalidSource,
+            ValueAdmissionError::DepthLimit => Self::DepthLimit,
         }
     }
 }
@@ -359,6 +360,24 @@ mod tests {
                     .join()
                     .unwrap();
             });
+
+            report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(too_deep);
+            assert_eq!(roster.admit_value(&report), Err(ValueAdmissionError::DepthLimit));
+            assert_eq!(ResolvedSnapshot::resolve(&report.snapshot, &roster).err(), Some(EngineRefusal::DepthLimit));
+            assert_eq!(crate::ResolvedReport::resolve(&report, &roster).err(), Some(EngineRefusal::DepthLimit));
+            let open_error =
+                ResolvedSnapshot::open(&report.snapshot, &roster, roster.require(&Engine::Sqlite).unwrap())
+                    .err()
+                    .unwrap();
+            assert_eq!(
+                serde_json::to_value(open_error).unwrap(),
+                serde_json::to_value(crate::Error::from(EngineRefusal::InvalidSource)).unwrap()
+            );
+
+            report.snapshot.server.engine = Engine::Mysql;
+            let root_refusal = roster.resolve(&Engine::Mysql).err();
+            assert_eq!(ResolvedSnapshot::resolve(&report.snapshot, &roster).err(), root_refusal);
+            assert_eq!(crate::ResolvedReport::resolve(&report, &roster).err(), root_refusal);
         }
 
         #[test]
