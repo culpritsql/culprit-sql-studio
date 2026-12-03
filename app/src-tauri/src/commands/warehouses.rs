@@ -176,22 +176,7 @@ pub(crate) async fn warehouse_window(
                     }
                     None => ws.warehouse_window(&connection, &request, token).await,
                 }?;
-                if let Some(workload) = report.workload.analysis() {
-                    for section in &workload.sections {
-                        if let Some(changes) = &section.comparison.changes {
-                            ws.roster().require(&changes.engine)?;
-                        }
-                        if let Some(workload) = &section.analysis.workload {
-                            for query in &workload.queries {
-                                for plan in query.plan.iter().chain(
-                                    query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()),
-                                ) {
-                                    ws.plan_view(plan)?;
-                                }
-                            }
-                        }
-                    }
-                }
+                culprit_workspace::admit_window_reply(ws.roster(), &report, &request.resource.database)?;
                 Ok(report)
             };
             culprit_core::i18n::scope_async(&lang, fut).await

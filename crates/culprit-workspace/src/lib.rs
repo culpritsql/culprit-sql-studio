@@ -70,6 +70,7 @@ mod provider_registration;
 mod query_log;
 pub mod reading;
 pub mod registry;
+mod reply_admission;
 mod reporting;
 pub mod reports;
 pub mod saved;
@@ -107,6 +108,7 @@ pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration
 pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
+pub use reply_admission::{admit_progress_reply, admit_window_reply};
 pub use reporting::{resolve_report, resolve_snapshot};
 pub use reports::ReportSummary;
 pub use scan::PopulationReports;

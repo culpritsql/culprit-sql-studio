@@ -129,6 +129,55 @@ async fn delegated_window_is_source_free_and_returns_bound_continuation_and_unkn
     assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
     host.assert_source_free();
 }
+
+#[tokio::test]
+async fn window_without_workload_refuses_a_typed_excluded_blocking_context() {
+    use culprit_core::telemetry::{ActivityFrameRow, DiagnosticCaptureRef, TelemetryRecord};
+    use culprit_evidence::analytical::test_support::{OutputBlockingCaseFixture, output_blocking_fixture};
+
+    let host = Host::new();
+    let reader = reader(&host, false, false);
+    let fixture = output_blocking_fixture(OutputBlockingCaseFixture::Mssql);
+    let rows = fixture
+        .records
+        .iter()
+        .map(|record| {
+            let TelemetryRecord::Activity(observation) = record else { panic!("blocking fixture") };
+            ActivityFrameRow { observation, reference: None }
+        })
+        .collect::<Vec<_>>();
+    let blocking = culprit_checks::focused_blocking::explain(&fixture.source, &rows, true).unwrap();
+    let original = DiagnosticCaptureRef {
+        capture: blocking.original.capture.clone(),
+        manifest_sha256: blocking.original.manifest_sha256.clone(),
+        source_scope_id: blocking.original.source_scope_id.clone(),
+    };
+    reader.value.lock().unwrap().as_mut().unwrap().telemetry = Some(WindowTelemetry {
+        activity: vec![WindowActivityPoint {
+            original,
+            native_clock: WindowNativeClock::Unknown,
+            read_complete: true,
+            active_sessions: 1,
+            blocked_sessions: 1,
+            idle_in_transaction_sessions: 0,
+            waiting_on_lock_sessions: 1,
+            max_elapsed_ms: None,
+            max_wait_ms: None,
+            max_transaction_age_ms: None,
+            blocking: Some(blocking),
+        }],
+        ..Default::default()
+    });
+    let (_, delegation) = host.install(reader.clone());
+    let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let ws = culprit_workspace::Workspace::open_in(host.server.ws.paths().config.clone(), roster);
+    let server = CulpritMcp::new(Arc::new(ws), crate::Options::default()).with_warehouse(delegation);
+    let result = server.handle("window-test", WINDOW_TOOL, arguments(&host)).await;
+    host.assert_source_free();
+    assert_eq!(reader.finished.load(Ordering::SeqCst), 1);
+    assert_eq!(result.is_error, Some(true));
+    assert_eq!(body(&result)["error"]["hint"], "mssql");
+}
 #[tokio::test]
 async fn window_cancellation_and_revocation_wait_for_the_same_started_owner_and_withhold_late_success() {
     for revoke in [false, true] {

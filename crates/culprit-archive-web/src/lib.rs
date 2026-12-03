@@ -330,23 +330,21 @@ impl ArchiveWebApp {
                         respond_result(
                             culprit_core::i18n::scope_async(lang, async {
                                 let report = self.incidents.window(&envelope.request, cancellation).await?;
-                                if let Some(workload) = report.workload.analysis() {
-                                    for section in &workload.sections {
-                                        if let Some(changes) = &section.comparison.changes {
-                                            self.roster.require(&changes.engine)?;
-                                        }
-                                        if let Some(workload) = &section.analysis.workload {
-                                            for query in &workload.queries {
-                                                for plan in query.plan.iter().chain(
-                                                    query
-                                                        .plan_history
-                                                        .iter()
-                                                        .filter_map(|history| history.captured_plan.as_ref()),
-                                                ) {
-                                                    plan_view(&self.roster, plan)?;
-                                                }
-                                            }
-                                        }
+                                self.roster.admit_value(&report)?;
+                                let database = Some(envelope.request.resource.database.clone());
+                                let blocking = report
+                                    .telemetry
+                                    .iter()
+                                    .flat_map(|telemetry| &telemetry.activity)
+                                    .filter_map(|activity| activity.blocking.as_ref());
+                                for blocking in blocking {
+                                    if !culprit_core::derived_diagnosis::IncidentDatabaseSelector::matches_target(
+                                        &database,
+                                        &blocking.context.target,
+                                    ) {
+                                        return Err(
+                                            culprit_core::telemetry::DeliveryProblem::DestinationChanged.error()
+                                        );
                                     }
                                 }
                                 Ok(report)

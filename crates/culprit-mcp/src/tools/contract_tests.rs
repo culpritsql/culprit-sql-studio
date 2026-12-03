@@ -490,6 +490,40 @@ fn embedding_hosts_can_trace_the_unvalidated_peer_request() {
     assert!(format!("{request:?}").contains(PRIVATE));
 }
 
+#[test]
+fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection() {
+    use culprit_core::{Engine, QueryProgress, Roster, SessionProgressContext, telemetry};
+    use std::sync::Arc;
+
+    let host = Host::new();
+    let ws = culprit_workspace::Workspace::open_in(
+        host.server.ws.paths().config.clone(),
+        Arc::new(Roster::new([Engine::Postgres]).unwrap()),
+    );
+    let server = CulpritMcp::new(Arc::new(ws), crate::Options::default());
+    let census: telemetry::ActivityCensusRead = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/session-census.native.json"
+    )))
+    .unwrap();
+    let context = telemetry::NativeReadContext::from_activity(&census.source).unwrap();
+    let database = context.target.database().unwrap().database.clone();
+    let observed_at = context.observed_until.clone();
+    let mut progress = QueryProgress::unobserved("42", Engine::Postgres, observed_at.clone());
+    progress.session_context = Some(Box::new(SessionProgressContext {
+        source: census.source.source,
+        context,
+        database,
+        observed_at,
+        session: "42".into(),
+    }));
+    let result = server.progress_reply(culprit_core::Engine::Postgres, &progress);
+    host.assert_source_free();
+    let error = result.unwrap_err();
+    assert_eq!(error.message, "Can't tell which database engine this is");
+    assert_eq!(error.hint.as_deref(), Some("mssql"));
+}
+
 #[tokio::test]
 async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
     let host = Host::new();

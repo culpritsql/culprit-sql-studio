@@ -836,8 +836,7 @@ impl CulpritMcp {
                 let engine = self.roster().require(&info.engine)?;
                 admitted.session_in(engine.spec(), &a.session)?;
                 let progress = self.ws.query_progress(&a.connection, &a.session, true).await?;
-                let plan = progress.plan.as_ref().map(|plan| self.ws.plan_view(plan)).transpose()?;
-                Ok(view::progress_in(&progress, plan))
+                Ok(self.progress_reply(info.engine, &progress)?)
             }),
             "what_changed" => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: WhatChangedArgs| {
@@ -1068,6 +1067,12 @@ impl CulpritMcp {
             }
             other => Err(unknown_tool(other).into()),
         }
+    }
+
+    fn progress_reply(&self, expected: culprit_core::Engine, progress: &culprit_core::QueryProgress) -> Result<Value> {
+        culprit_workspace::admit_progress_reply(self.roster(), expected, progress)?;
+        let plan = progress.plan.as_ref().map(|plan| self.ws.plan_view(plan)).transpose()?;
+        Ok(view::progress_in(progress, plan))
     }
 
     fn list_connections(&self) -> Result<Value> {

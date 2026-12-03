@@ -23,7 +23,24 @@ pub(crate) async fn dashboard_live(
     dashboard: culprit_core::Dashboard,
 ) -> Result<culprit_core::DashboardLive> {
     let reply = ws.dashboard_live(&name, dashboard).await?;
-    ws.roster().require(&reply.dashboard.engine)?;
+    dashboard_live_reply(ws.roster(), reply)
+}
+
+fn dashboard_live_reply(
+    roster: &culprit_core::Roster,
+    reply: culprit_core::DashboardLive,
+) -> Result<culprit_core::DashboardLive> {
+    roster.admit_value(&reply)?;
+    if let Some(live) = &reply.live {
+        let expected = reply.dashboard.engine;
+        let targets = [
+            live.activity_census.as_ref().map(|census| &census.source.target),
+            live.session_census.as_ref().map(|census| &census.context.target),
+        ];
+        if targets.into_iter().flatten().any(|target| target.engine() != expected) {
+            return Err(culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source")));
+        }
+    }
     Ok(reply)
 }
 /// Where the latest scan's database time went, by wait category with the queries behind each.
@@ -74,4 +91,42 @@ pub(crate) async fn deadlocks(
 #[tauri::command]
 pub(crate) async fn parse_deadlock(text: String) -> Result<Vec<culprit_core::Deadlock>> {
     culprit_workspace::run_blocking(move || culprit_plans::parse_deadlocks(&text)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::{DashboardLive, Engine, Report, Roster};
+
+    #[test]
+    fn live_dashboard_refuses_a_foreign_census_before_publication() {
+        let report: Report = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/pg-demo.report.json"
+        )))
+        .unwrap();
+        let dashboard = culprit_workspace::dashboard_report(&report);
+        let census = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/session-census.native.json"
+        )))
+        .unwrap();
+        let live = LiveState {
+            activity_census: Some(Box::new(census)),
+            session_census: None,
+            notes: vec![],
+            taken_at: "2020-01-01T12:00:00Z".into(),
+            sessions: vec![],
+            waits: vec![],
+            session_actions: vec![],
+            session_actions_note: None,
+            session_action_route: None,
+            blocking: None,
+        };
+        let reply = DashboardLive { dashboard, live: Some(live), error: None };
+        let excluded = Roster::new([Engine::Postgres]).unwrap();
+        let error = dashboard_live_reply(&excluded, reply).unwrap_err();
+        assert_eq!(error.message, "Can't tell which database engine this is");
+        assert_eq!(error.hint.as_deref(), Some("mssql"));
+    }
 }
