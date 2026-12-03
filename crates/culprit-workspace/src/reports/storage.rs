@@ -306,7 +306,7 @@ pub(super) fn analysis_input(mut value: Value) -> ReadResult<crate::analysis::In
         crate::analysis::Input::prepared(read_snapshot(snapshot)?)
     }
     .with_provenance(provenance);
-    share_snapshots(std::iter::once(input.snapshot.as_mut()).chain(input.collected.as_deref_mut()));
+    share_snapshots(std::iter::once(input.snapshot.as_mut()).chain(input.retained.collected.as_deref_mut()));
     Ok(input)
 }
 
@@ -448,10 +448,10 @@ mod tests {
                 serde_json::to_value(decoded.analysis_input()).unwrap()
             );
             assert_eq!(
-                serde_json::to_value(&input.collected).unwrap(),
+                serde_json::to_value(&input.retained.collected).unwrap(),
                 serde_json::to_value(&decoded.evidence.as_ref().unwrap().collected).unwrap()
             );
-            assert!(std::sync::Arc::ptr_eq(&raw(&input.snapshot), &raw(input.collected.as_ref().unwrap())));
+            assert!(std::sync::Arc::ptr_eq(&raw(&input.snapshot), &raw(input.retained.collected.as_ref().unwrap())));
             assert_eq!(input.origin, culprit_core::AnalysisOrigin::RetainedInput);
         }
         let mut expected = serde_json::to_value(&report).unwrap();
@@ -489,7 +489,7 @@ mod tests {
         let value: Value = serde_json::from_slice(&encode(&report).unwrap()).unwrap();
         assert!(value[KEY]["collected"]["changes"].as_array().unwrap().is_empty());
         let replay = analysis_input(value).unwrap();
-        let collected = replay.collected.as_ref().unwrap();
+        let collected = replay.retained.collected.as_ref().unwrap();
         assert_eq!(serde_json::to_value(&replay.snapshot).unwrap(), serde_json::to_value(collected).unwrap());
         assert_eq!(
             serde_json::to_value(&replay.snapshot).unwrap(),

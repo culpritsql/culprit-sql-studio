@@ -274,6 +274,39 @@ fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
 }
 
 #[test]
+fn report_selection_binds_collected_copy_after_the_selection_succeeds() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_core::builtin_roster());
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
+    let mut report: Report =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
+    let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let query = report.snapshot.queries()[0].id.clone();
+    report.evidence = Some(culprit_core::ReportEvidence {
+        input: Box::new(report.snapshot.clone()),
+        collected: Some(Box::new(collected)),
+        recorded_changes: Vec::new(),
+    });
+    let directory = paths.reports_dir("shop");
+    reports::save(&directory, &report).unwrap();
+    let path = directory.join(format!("{}.json", report.snapshot.id));
+    let missing = Error::not_found("Missing fixture query");
+    let actual = service.select_from_file(&path, |_| Err::<(), _>(missing.clone())).unwrap_err();
+    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(missing).unwrap());
+
+    let Err(actual) = service.select_from_file(&path, |selection| {
+        assert_eq!(selection.contains_query(&query), Some(true));
+        Ok(())
+    }) else {
+        panic!("a successful selection must not return a foreign collected copy");
+    };
+    assert_eq!(actual.message, t!("collection.invalid_source"));
+    assert!(actual.hint.is_none());
+}
+
+#[test]
 fn duplicate_saved_id_blocks_named_report_readers_and_history() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());

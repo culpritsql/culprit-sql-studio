@@ -11,7 +11,11 @@ use std::sync::Arc;
 /// The identifiers needed to select an item before the complete replayed report is admitted.
 pub struct ReportSelection<'a>(&'a Report);
 
-impl ReportSelection<'_> {
+impl<'a> ReportSelection<'a> {
+    pub(crate) fn new(report: &'a Report) -> Self {
+        Self(report)
+    }
+
     pub fn finding_index(&self, id: &str) -> Option<usize> {
         self.0.findings.iter().position(|finding| finding.id == id)
     }
@@ -117,14 +121,8 @@ impl Reports<'_> {
         path: &std::path::Path,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
-        let (mut input, engine) = load_rebased_input(path, self.roster)?;
-        // The collected copy is carried as evidence. Only the replay input can affect selection.
-        let collected = input.collected.take();
-        let mut report = analysis::admitted(input, self.checks, self.roster, engine)?;
-        let selected = select(ReportSelection(&report))?;
-        if let Some(evidence) = &mut report.evidence {
-            evidence.collected = collected;
-        }
+        let (input, engine) = load_rebased_input(path, self.roster)?;
+        let (report, selected) = analysis::admitted_selection(input, self.checks, self.roster, engine, select)?;
         resolve_report(&report, self.roster)?;
         Ok((report, selected))
     }
