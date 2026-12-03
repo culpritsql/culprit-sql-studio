@@ -1116,7 +1116,7 @@ fn every_builtin_editor_catalog_uses_tagged_reads_and_quotes_supplemental_table_
 fn saved_engine_facts_use_the_same_complete_admitted_projection() {
     let roster = crate::builtin_roster();
     for owner in roster.engines() {
-        let saved = serde_json::to_value(super::builtin_engine_facts(owner.id())).unwrap();
+        let saved = serde_json::to_value(owner.id().facts()).unwrap();
         let scoped = serde_json::to_value(owner.facts()).unwrap();
         assert_eq!(saved, scoped, "{owner}");
     }
