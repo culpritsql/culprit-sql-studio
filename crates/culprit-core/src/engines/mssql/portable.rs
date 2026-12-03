@@ -11,6 +11,7 @@ use crate::dialect::{
 };
 #[cfg(feature = "telemetry")]
 use crate::dialect::{CreateIndexGrammar, MaintenanceGrammar};
+use crate::engines::PlanCoverageWording;
 use crate::engines::{
     CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
     ConstraintValidation, CounterResetBasis, IndexWriteAccounting, LockCapture, LockHistory, OnlineIndexDdlKind,
@@ -148,6 +149,11 @@ pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: true,
     date_cast_index_use: DateCastIndexUse::MaySeek,
     parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: true, unit: ParallelWorkerUnit::Threads }),
+    plan_export_flavor_labels: &[],
+    coverage_wording: PlanCoverageWording {
+        generic_override: None,
+        regular: Some(|input| (!input.observed_actuals).then_some(catalog_key!("insight.note.mssql_estimated"))),
+    },
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
         args: &[("error", "1205")],

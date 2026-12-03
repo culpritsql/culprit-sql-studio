@@ -1158,9 +1158,11 @@ PORTABLE_STD_TYPES = {"Option": "option", "String": "string", "Vec": "vec", "Res
 # Direct record, callback and accessor types on the Profile. Concrete aliases are followed below.
 PROFILE_SURFACE_TYPES = {
     "Ability", "CatalogKey", "CheckSupport", "CleanupEvidence", "Connect", "ConnectionChurnSpec",
-    "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "DateCastIndexUse", "Dialect", "EngineAbilities",
+    "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CoverageInput", "DateCastIndexUse",
+    "Dialect", "EngineAbilities",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
-    "MeasurementScope", "Message", "OnlineIndexDdlKind", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail", "QueryFamilyGrouping", "Refusal",
+    "MeasurementScope", "Message", "OnlineIndexDdlKind", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail",
+    "PlanCoverageWording", "PlanFlavorLabel", "QueryFamilyGrouping", "Refusal",
     "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionIdFormat", "SettingChange",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
     "WaitSampling",
@@ -2232,7 +2234,7 @@ BROWSER_CATALOG_RAW = {
         "Self::Catalog", "Self::Catalog", "Self::catalog(pair)", "Self::Catalog", "super::t(borrow_catalog_key(key))",
     ),
     # Rules and variants selected from checked catalog_key! literals.
-    "crates/culprit-plans/src/insights/mod.rs": ("i18n::t(self.0)",),
+    "crates/culprit-plans/src/insights/mod.rs": ("i18n::t(key)",),
     "crates/culprit-plans/src/insights/parallelism.rs": ("i18n::t(message)",),
     "crates/culprit-plans/src/plan_diff.rs": ("i18n::t(key)", "i18n::t(key)"),
 }

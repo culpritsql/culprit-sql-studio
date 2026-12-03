@@ -54,6 +54,8 @@ pub struct PlanProfile {
     pub infer_unqualified_catalog_objects: bool,
     pub date_cast_index_use: DateCastIndexUse,
     pub parallel_worker_rows: Option<ParallelWorkerRows>,
+    pub plan_export_flavor_labels: &'static [PlanFlavorLabel],
+    pub coverage_wording: PlanCoverageWording,
     pub deadlock_retry_detail: Option<TextSpec>,
     pub deadlock_limitation: Option<TextSpec>,
     pub dialect: &'static dyn Dialect,
@@ -97,6 +99,29 @@ pub struct ParallelWorkerRows {
 pub enum ParallelWorkerUnit {
     Threads,
     Processes,
+}
+
+pub struct PlanFlavorLabel {
+    pub token: &'static str,
+    pub label: &'static str,
+}
+
+pub struct CoverageInput<'a> {
+    pub observed_actuals: bool,
+    pub flavor: Option<&'a str>,
+    pub version: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+pub struct PlanCoverageWording {
+    pub generic_override: Option<CatalogKey<'static>>,
+    pub regular: Option<fn(CoverageInput<'_>) -> Option<CatalogKey<'static>>>,
+}
+
+impl PlanCoverageWording {
+    pub fn regular_note(self, input: CoverageInput<'_>) -> Option<CatalogKey<'static>> {
+        self.regular.and_then(|note| note(input))
+    }
 }
 
 pub struct CatalogProfile {
@@ -419,6 +444,14 @@ impl StatementMetricValues {
 impl PlanProfile {
     pub fn plan_work_threshold(&self, input: PlanCostInput<'_>) -> Option<f64> {
         (self.plan_work_threshold)(input)
+    }
+
+    pub fn label_for_saved_flavor(&self, flavor: Option<&str>, primary_label: &'static str) -> &'static str {
+        flavor
+            .and_then(|flavor| {
+                self.plan_export_flavor_labels.iter().find(|alias| alias.token.eq_ignore_ascii_case(flavor))
+            })
+            .map_or(primary_label, |alias| alias.label)
     }
 }
 

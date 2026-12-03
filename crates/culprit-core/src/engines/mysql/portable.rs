@@ -24,6 +24,7 @@ use crate::engines::{
         validate_numeric_session_id,
     },
 };
+use crate::engines::{CoverageInput, PlanCoverageWording, PlanFlavorLabel};
 #[cfg(feature = "telemetry")]
 use crate::engines::{
     profile::{WaitPolicyPeriod, storage_file_name},
@@ -190,6 +191,8 @@ pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: None,
+    plan_export_flavor_labels: &[PlanFlavorLabel { token: MARIADB_PRODUCT.id, label: MARIADB_PRODUCT.label }],
+    coverage_wording: PlanCoverageWording { generic_override: None, regular: Some(plan_coverage_note) },
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
         args: &[("error", "1213")],
@@ -423,6 +426,21 @@ fn plan_work_threshold(input: PlanCostInput<'_>) -> Option<f64> {
         1.0
     } else {
         1_000.0
+    })
+}
+
+fn plan_coverage_note(input: CoverageInput<'_>) -> Option<crate::i18n::CatalogKey<'static>> {
+    let mariadb = input.flavor.is_some_and(|flavor| flavor.eq_ignore_ascii_case(MARIADB_PRODUCT.id))
+        || input.version.is_some_and(|version| version.contains(MARIADB_PRODUCT.label));
+    Some(match (mariadb, input.observed_actuals) {
+        (true, false) => catalog_key!("insight.note.mariadb_estimated"),
+        (true, true) => catalog_key!("insight.note.mariadb_actual"),
+        // EXPLAIN ANALYZE arrived in 8.0.18. An unparseable version does not establish that it is older.
+        (false, false) if input.version.is_some_and(|version| !crate::version_at_least(version, [8, 0, 18])) => {
+            catalog_key!("insight.note.mysql_cannot_analyze")
+        }
+        (false, false) => catalog_key!("insight.note.mysql_estimated"),
+        (false, true) => catalog_key!("insight.note.mysql_actual"),
     })
 }
 

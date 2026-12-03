@@ -1,6 +1,7 @@
 //! Portable PostgreSQL policy, proven alongside the legacy trait during staging.
 
 use super::{Postgres, USER_SETTINGS};
+use crate::engines::PlanCoverageWording;
 use crate::engines::{DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit};
 use crate::{
     Ability, Dialect, EngineAbilities, Fix, SessionAction, catalog_key,
@@ -105,6 +106,17 @@ pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: false, unit: ParallelWorkerUnit::Processes }),
+    plan_export_flavor_labels: &[],
+    coverage_wording: PlanCoverageWording {
+        generic_override: None,
+        regular: Some(|input| {
+            Some(if input.observed_actuals {
+                catalog_key!("insight.note.postgres_actual")
+            } else {
+                catalog_key!("insight.note.postgres_estimated")
+            })
+        }),
+    },
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.postgres.deadlocks"), args: &[] }),
     dialect: &Postgres,

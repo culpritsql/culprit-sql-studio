@@ -85,10 +85,14 @@ pub fn plan_engine_label(plan: &Plan) -> &'static str {
 }
 
 fn plan_engine_label_for(plan: &Plan, policy: Option<PlanPolicy>) -> &'static str {
-    let owner = policy.map_or(plan.engine, PlanPolicy::id);
-    let mariadb =
-        owner == Engine::Mysql && plan.facts().flavor.as_ref().is_some_and(|f| f.eq_ignore_ascii_case("mariadb"));
-    if mariadb { "MariaDB" } else { policy.map_or_else(|| owner.label(), PlanPolicy::label) }
+    let flavor = plan.facts().flavor.as_deref();
+    match policy {
+        Some(policy) => policy.label_for_saved_flavor(flavor),
+        None => {
+            let profile = plan.engine.spec();
+            profile.plan.label_for_saved_flavor(flavor, profile.label())
+        }
+    }
 }
 
 pub fn kind_label(kind: PlanKind) -> String {

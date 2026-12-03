@@ -299,6 +299,14 @@ impl PlanPolicy {
         self.plan.parallel_worker_rows
     }
 
+    pub fn label_for_saved_flavor(self, flavor: Option<&str>) -> &'static str {
+        self.plan.label_for_saved_flavor(flavor, self.label)
+    }
+
+    pub fn coverage_wording(self) -> super::PlanCoverageWording {
+        self.plan.coverage_wording
+    }
+
     pub fn nested_loop_conditions_support_cross_join_inference(self) -> bool {
         self.plan.nested_loop_conditions_support_cross_join_inference
     }

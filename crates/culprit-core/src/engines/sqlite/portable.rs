@@ -8,6 +8,7 @@ use crate::dialect::{
 #[cfg(feature = "telemetry")]
 use crate::dialect::{MaintenanceGrammar, MaintenanceKind, SqlToken};
 use crate::engines::DateCastIndexUse;
+use crate::engines::PlanCoverageWording;
 use crate::engines::WriteRows;
 use crate::engines::profile::validate_numeric_session_id;
 use crate::engines::profile::{
@@ -147,6 +148,11 @@ pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: None,
+    plan_export_flavor_labels: &[],
+    coverage_wording: PlanCoverageWording {
+        generic_override: Some(catalog_key!("insight.note.generic_sqlite")),
+        regular: Some(|_| Some(catalog_key!("insight.note.sqlite"))),
+    },
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_code"),
         args: &[("code", "SQLITE_BUSY")],

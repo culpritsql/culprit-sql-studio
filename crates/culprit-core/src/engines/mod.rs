@@ -67,7 +67,8 @@ pub use profile::WaitPolicyPeriod;
 #[cfg(feature = "telemetry")]
 pub(crate) use profile::wait_per_unit;
 pub use profile::{
-    DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, Profile, ServerPolicyInput,
+    CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, PlanCoverageWording,
+    PlanFlavorLabel, Profile, ServerPolicyInput,
 };
 pub use roster::{EngineRefusal, ResolveResult, ResolvedEngine, Roster, RosterBuildError, builtin_roster};
 pub use statement_metrics::{PlanningStep, ReadUnit, StatementMetrics, WriteLog, WriteRows};

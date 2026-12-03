@@ -874,7 +874,8 @@ fn setting_parts(change: SettingChange) -> (String, Option<String>) {
 fn transcript(locale: &str) -> Vec<Answer> {
     crate::i18n::scope(locale, || {
         let mut rows: Vec<_> = Engine::ALL.into_iter().flat_map(|engine| capture(engine, engine.spec())).collect();
-        for engine in crate::builtin_roster().engines() {
+        let roster = crate::builtin_roster();
+        for engine in roster.engines() {
             let policy = engine.plan_policy();
             let mut recorder = Recorder { engine: engine.id(), rows: &mut rows };
             recorder.record(
@@ -891,16 +892,74 @@ fn transcript(locale: &str) -> Vec<Answer> {
                 })),
             );
         }
+        for engine in roster.engines() {
+            let mut recorder = Recorder { engine: engine.id(), rows: &mut rows };
+            record_plan_wording_answers(engine.plan_policy(), &mut recorder);
+        }
         rows
     })
+}
+
+fn record_plan_wording_answers(policy: crate::PlanPolicy, recorder: &mut Recorder<'_>) {
+    use crate::engines::CoverageInput;
+
+    for (case, flavor) in [
+        None,
+        Some("mariadb"),
+        Some("mArIaDb"),
+        Some("x-mariadb"),
+        Some("mariadb-11"),
+        Some(" mariadb"),
+        Some("mariadb "),
+        Some("timescale"),
+        Some("TimescaleDB"),
+        Some(""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        recorder.record("label_for_saved_flavor", case.to_string(), policy.label_for_saved_flavor(flavor));
+    }
+
+    let wording = policy.coverage_wording();
+    let note = |key| json!({"key": crate::i18n::catalog_key_text(key), "text": crate::i18n::t(key, &[])});
+    recorder.record("generic_coverage_override", "default", wording.generic_override.map(note));
+    for (case, (flavor, version, observed_actuals)) in [
+        (None, None, false),
+        (None, None, true),
+        (Some("mArIaDb"), Some("8.0.17"), false),
+        (Some("mariadb"), Some("8.0.18"), true),
+        (Some("mysql"), Some("10.6.1-MariaDB"), false),
+        (None, Some("10.6.1-MariaDB"), true),
+        (None, Some("10.6.1-mariadb"), false),
+        (Some("mariadb-prefix"), Some("8.0.18"), false),
+        (Some("prefix-mariadb"), None, false),
+        (Some(" mariadb "), None, false),
+        (Some("timescale"), None, false),
+        (Some("TimescaleDB"), None, true),
+        (None, Some("5.7.44-log"), false),
+        (None, Some("8.0.17"), false),
+        (None, Some("8.0.18"), false),
+        (None, Some("unreported"), false),
+        (None, Some("5.7.44-log"), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let input = CoverageInput { observed_actuals, flavor, version };
+        recorder.record("plan_coverage_note", case.to_string(), wording.regular_note(input).map(note));
+    }
 }
 
 fn encode(rows: &[Answer]) -> String {
     let mut json = String::from("[\n");
     for (index, row) in rows.iter().enumerate() {
         if index != 0 {
-            if row.engine == Engine::ALL[0] && row.method == "infer_unqualified_catalog_objects" {
-                // Append new questions without changing the last line of the standing transcript.
+            if row.engine == Engine::ALL[0]
+                && (row.method == "infer_unqualified_catalog_objects"
+                    || (row.method == "label_for_saved_flavor" && row.case == "0"))
+            {
+                // Keep the last line of each prior transcript unchanged.
                 json.push_str("\n,\n");
             } else {
                 json.push_str(",\n");

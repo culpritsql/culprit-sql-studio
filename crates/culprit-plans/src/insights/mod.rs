@@ -15,7 +15,7 @@ use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan
 use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_core::{
     catalog_key,
-    engines::{DateCastIndexUse, ParallelWorkerUnit, PlanView},
+    engines::{CoverageInput, DateCastIndexUse, ParallelWorkerUnit, PlanCoverageWording, PlanView},
     t,
 };
 
@@ -140,8 +140,12 @@ pub struct RuleLine(culprit_core::i18n::CatalogKey<'static>);
 
 impl std::fmt::Display for RuleLine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&culprit_core::i18n::t(self.0, &[]))
+        f.write_str(&render_plan_key(self.0))
     }
+}
+
+fn render_plan_key(key: culprit_core::i18n::CatalogKey<'static>) -> String {
+    culprit_core::i18n::t(key, &[])
 }
 
 const ALL: &[Engine] = &[Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql];
@@ -256,6 +260,13 @@ impl<'a> PlanInput<'a> {
         }
     }
 
+    fn coverage_wording(self) -> PlanCoverageWording {
+        match self {
+            Self::Saved(plan) => plan.engine.spec().plan.coverage_wording,
+            Self::Resolved(view) => view.policy().coverage_wording(),
+        }
+    }
+
     fn parallel_distribution(self, node: &PlanNode) -> Option<(usize, f64, f64, ParallelWorkerUnit)> {
         match self {
             Self::Saved(plan) => {
@@ -318,10 +329,8 @@ pub fn coverage_note(plan: &Plan) -> Option<String> {
 pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
     let plan = input.wire();
     if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
-        if input.engine() == Engine::Sqlite {
-            return Some(t!("insight.note.generic_sqlite"));
-        }
-        return Some(t!("insight.note.generic"));
+        let key = input.coverage_wording().generic_override.unwrap_or(catalog_key!("insight.note.generic"));
+        return Some(render_plan_key(key));
     }
     if updates_statistics(plan) {
         return Some(statistics_note());
@@ -329,27 +338,12 @@ pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
     if changes_schema(plan) {
         return Some(t!("insight.note.changes_schema"));
     }
-    let actual = has_actuals(plan);
-    let mariadb = is_mariadb(plan);
-    match (input.engine(), actual) {
-        (Engine::Sqlite, _) => Some(t!("insight.note.sqlite")),
-        (Engine::Mysql, false) if mariadb => Some(t!("insight.note.mariadb_estimated")),
-        (Engine::Mysql, true) if mariadb => Some(t!("insight.note.mariadb_actual")),
-        (Engine::Mssql, false) => Some(t!("insight.note.mssql_estimated")),
-        (Engine::Mssql, true) | (Engine::Clickhouse, _) => None,
-        (Engine::Yugabyte, false) => Some(t!("insight.note.yugabyte_estimated")),
-        (Engine::Yugabyte, true) => Some(t!("insight.note.yugabyte_actual")),
-        (Engine::Postgres, false) => Some(t!("insight.note.postgres_estimated")),
-        (Engine::Postgres, true) => Some(t!("insight.note.postgres_actual")),
-        // EXPLAIN ANALYZE arrived in MySQL 8.0.18: older servers can't add actual rows at all.
-        (Engine::Mysql, false)
-            if plan.facts().server_version.as_ref().is_some_and(|v| !culprit_core::version_at_least(v, [8, 0, 18])) =>
-        {
-            Some(t!("insight.note.mysql_cannot_analyze"))
-        }
-        (Engine::Mysql, false) => Some(t!("insight.note.mysql_estimated")),
-        (Engine::Mysql, true) => Some(t!("insight.note.mysql_actual")),
-    }
+    let coverage = CoverageInput {
+        observed_actuals: has_actuals(plan),
+        flavor: plan.facts().flavor.as_deref(),
+        version: plan.facts().server_version.as_deref(),
+    };
+    input.coverage_wording().regular_note(coverage).map(render_plan_key)
 }
 
 fn has_actuals(plan: &Plan) -> bool {

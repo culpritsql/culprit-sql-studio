@@ -6,6 +6,7 @@ use crate::dialect::{
 #[cfg(feature = "telemetry")]
 use crate::dialect::{MaintenanceGrammar, MaintenanceKind, SqlToken};
 use crate::engines::DateCastIndexUse;
+use crate::engines::PlanCoverageWording;
 use crate::engines::profile::{
     CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, EvidenceValues, PlanProfile, Profile,
     RefusalKeys, ReportingProfile, ServerPolicyInput, StatementMetricValues, default_missing_connection_signal_reason,
@@ -176,6 +177,8 @@ pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: None,
+    plan_export_flavor_labels: &[],
+    coverage_wording: PlanCoverageWording { generic_override: None, regular: None },
     deadlock_retry_detail: None,
     deadlock_limitation: None,
     dialect: &ClickHouse,

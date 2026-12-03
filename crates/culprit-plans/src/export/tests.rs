@@ -2,6 +2,36 @@ use super::*;
 const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 
 #[test]
+fn plan_policy_saved_flavor_label_matrix() {
+    let mut plan = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+    for engine in Engine::ALL {
+        plan.engine = engine;
+        let roster = culprit_core::Roster::new([engine]).unwrap();
+        let policy = roster.require(&engine).unwrap().plan_policy();
+        for (flavor, recognizes) in [
+            (None, false),
+            (Some("mariadb"), true),
+            (Some("mArIaDb"), true),
+            (Some("x-mariadb"), false),
+            (Some("mariadb-11"), false),
+            (Some(" mariadb"), false),
+            (Some("mariadb "), false),
+            (Some("timescale"), false),
+            (Some("TimescaleDB"), false),
+            (Some(""), false),
+        ] {
+            plan.facts_mut().flavor = flavor.map(str::to_owned);
+            for version in [None, Some("10.6.1-MariaDB")] {
+                plan.facts_mut().server_version = version.map(str::to_owned);
+                let expected = if engine == Engine::Mysql && recognizes { "MariaDB" } else { engine.label() };
+                assert_eq!(plan_engine_label(&plan), expected, "{engine} {flavor:?} {version:?}");
+                assert_eq!(plan_engine_label_for(&plan, Some(policy)), expected, "{engine} {flavor:?} {version:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn scoped_plan_and_diff_exports_keep_the_same_bytes() {
     let roster = culprit_core::builtin_roster();
     let before = crate::parse_plan(
