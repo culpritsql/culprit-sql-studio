@@ -225,10 +225,8 @@ fn core_review_finding_masks_literals_under_each_possible_owner() {
     let roster = crate::builtin_roster();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let redacted = redact_finding_in(&finding, &checked).unwrap();
-    for text in [&redacted.summary, redacted.fix.as_ref().unwrap().sql.as_ref().unwrap()] {
-        assert!(!text.contains("foreign-finding-marker"), "{text}");
-        assert!(!text.contains("snapshot-finding-marker"), "{text}");
-    }
+    assert_eq!(redacted.summary, "…");
+    assert_eq!(redacted.fix.as_ref().unwrap().sql, None);
 
     let bytes = serde_json::to_string(&redacted).unwrap();
     assert!(!bytes.contains("foreign-finding-marker"));
@@ -941,4 +939,75 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
         assert_eq!(crate::telemetry::digest(&serde_json::to_vec(&scoped).unwrap()), snapshot_digests.next().unwrap());
     }
     assert!(snapshot_digests.next().is_none());
+}
+
+fn finding_with_current_plan() -> (Snapshot, Finding) {
+    let report: crate::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+    let mut snapshot = report.snapshot;
+    let mut finding = report.findings.into_iter().next().unwrap();
+    let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
+    query.plan_id = Some("current".into());
+    query.plan_history = None;
+    finding.queries = vec![crate::QueryRef { id: query.id.clone(), plan_node: None, note: None }];
+    finding.facts.plan_baseline = None;
+    finding.facts.plan_change = None;
+    finding.facts.recommended_plan = None;
+    (snapshot, finding)
+}
+
+#[test]
+fn f67_explicit_plan_references_resolve_independently() {
+    let (snapshot, mut original) = finding_with_current_plan();
+    let roster = crate::builtin_roster();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let sql = "SELECT $body$foreign-finding-marker$body$";
+    original.summary = format!("Observed `{sql}` during sampling.");
+    original.fix = Some(crate::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
+
+    let mut missing_previous = original.clone();
+    missing_previous.facts.plan_change =
+        Some(crate::FindingPlanChange { from: "previous".into(), to: "current".into() });
+    let mut missing_recommendation = original.clone();
+    missing_recommendation.facts.recommended_plan =
+        Some(crate::FindingPlanRecommendation { plan: "recommended".into(), cpu_saved_share: None });
+    let mut missing_node = original.clone();
+    missing_node.queries[0].plan_node = Some(u32::MAX);
+
+    let observed = [missing_previous, missing_recommendation, missing_node].map(|finding| {
+        let redacted = redact_finding_in(&finding, &checked).unwrap();
+        (redacted.summary, serde_json::to_string(&redacted.fix).unwrap())
+    });
+    for (summary, fix) in observed {
+        assert_eq!(summary, "Observed `SELECT '?'` during sampling.");
+        assert!(!fix.contains("foreign-finding-marker"), "{fix}");
+    }
+
+    let current = snapshot.queries().iter().find(|q| q.id == original.queries[0].id).unwrap().plan.as_ref().unwrap();
+    original.queries[0].plan_node = Some(current.root.id);
+    original.facts.recommended_plan =
+        Some(crate::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
+    let redacted = redact_finding_in(&original, &checked).unwrap();
+    assert_eq!(redacted.summary, original.summary);
+    assert_eq!(redacted.fix.unwrap().sql.as_deref(), Some(sql));
+}
+
+#[test]
+fn f67_conflicting_masks_withhold_executable_sql() {
+    let (snapshot, mut finding) = finding_with_current_plan();
+    let sql = r#"SELECT "column", 'value' FROM orders"#;
+    finding.queries[0].id = "missing-query".into();
+    finding.summary = format!("Observed `{sql}` before deployment.");
+    finding.fix = Some(crate::Fix {
+        summary: "Compare `SELECT $body$sample$body$` before deployment.".into(),
+        sql: Some(sql.into()),
+        cost: None,
+    });
+    let roster = crate::builtin_roster();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let redacted = redact_finding_in(&finding, &checked).unwrap();
+    assert_eq!(redacted.summary, "…");
+    let fix = redacted.fix.unwrap();
+    assert_eq!(fix.summary, "Compare `SELECT '?'` before deployment.");
+    assert_eq!(fix.sql, None);
 }

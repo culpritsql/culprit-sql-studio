@@ -861,7 +861,7 @@ pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
 }
 
 /// Redact a finding under the snapshot's grammar and the grammar of each referenced plan.
-/// For a reference without a plan, apply every grammar in the roster.
+/// If any query, plan id, or pinned step is unresolved, apply every grammar in the roster.
 #[cfg(feature = "telemetry")]
 pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Finding> {
     let mut grammars = vec![snapshot.engine().grammar()];
@@ -879,27 +879,50 @@ fn add_finding_evidence_grammars(
     if finding.facts.statement_grant.is_some() {
         roster.require(&crate::StatementGrantReference::ENGINE)?;
     }
-    let references: std::collections::BTreeSet<_> = finding
-        .queries
+    let mut references = std::collections::BTreeMap::<&str, Vec<u32>>::new();
+    for reference in &finding.queries {
+        references.entry(&reference.id).or_default().extend(reference.plan_node);
+    }
+    if let Some(baseline) = &finding.facts.plan_baseline {
+        references.entry(&baseline.query).or_default();
+    }
+    let mut plan_ids: std::collections::BTreeSet<_> = finding
+        .facts
+        .plan_change
         .iter()
-        .map(|reference| reference.id.as_str())
-        .chain(finding.facts.plan_baseline.iter().map(|baseline| baseline.query.as_str()))
+        .flat_map(|change| [change.from.as_str(), change.to.as_str()])
+        .chain(finding.facts.recommended_plan.iter().map(|plan| plan.plan.as_str()))
         .collect();
-    let mut unresolved = references.clone();
     let mut add = |grammar: &'static GrammarProfile| {
         if !grammars.iter().any(|existing| std::ptr::eq(*existing, grammar)) {
             grammars.push(grammar);
         }
     };
-    for query in snapshot.queries().iter().filter(|query| references.contains(query.id.as_str())) {
-        for plan in
-            query.plan.iter().chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
-        {
+    let mut missing_query_plans: std::collections::BTreeSet<_> = references.keys().copied().collect();
+    let mut unresolved_node = false;
+    for query in snapshot.queries() {
+        let Some(pinned_nodes) = references.get(query.id.as_str()) else { continue };
+        let current = query.plan.as_ref().map(|plan| (plan, query.plan_id.as_deref()));
+        let retained = query
+            .plan_history
+            .as_ref()
+            .and_then(|history| history.captured_plan.as_ref().map(|plan| (plan, history.captured_plan_id.as_deref())));
+        for (plan, id) in current.into_iter().chain(retained) {
             add(roster.require(&plan.engine)?.grammar());
-            unresolved.remove(query.id.as_str());
+            missing_query_plans.remove(query.id.as_str());
+            if let Some(id) = id {
+                plan_ids.remove(id);
+            }
+        }
+        if !pinned_nodes.is_empty() {
+            // QueryRef pins the step of the attached plan shown with the query.
+            unresolved_node |= current.is_none_or(|(plan, _)| {
+                let nodes = plan.nodes();
+                pinned_nodes.iter().any(|id| !nodes.iter().any(|node| node.id == *id))
+            });
         }
     }
-    if !unresolved.is_empty() {
+    if unresolved_node || !missing_query_plans.is_empty() || !plan_ids.is_empty() {
         for engine in roster.engines() {
             add(engine.grammar());
         }
@@ -914,7 +937,7 @@ pub(crate) fn redact_finding_for_grammar(finding: &Finding, grammar: &GrammarPro
 
 #[cfg(feature = "telemetry")]
 fn redact_finding_with_grammars(finding: &Finding, grammars: &[&GrammarProfile]) -> Finding {
-    let prose = |text: &str| mask_finding_text(text, grammars, redact_prose_for_grammar);
+    let prose = |text: &str| mask_finding_text(text, grammars, redact_prose_for_grammar).unwrap_or_else(|| "…".into());
     let sql = |text: &str| mask_finding_text(text, grammars, redact_sql_for_grammar);
     let mut f = finding.clone();
     // Original editor locations authorize edits only in the original private document.
@@ -934,13 +957,17 @@ fn redact_finding_with_grammars(finding: &Finding, grammars: &[&GrammarProfile])
     if let Some(fix) = &mut f.fix {
         fix.summary = prose(&fix.summary);
         fix.cost = fix.cost.as_deref().map(prose);
-        fix.sql = fix.sql.as_deref().map(sql);
+        fix.sql = fix.sql.as_deref().and_then(sql);
     }
     f
 }
 
 #[cfg(feature = "telemetry")]
-fn mask_finding_text(text: &str, grammars: &[&GrammarProfile], redact: fn(&str, &GrammarProfile) -> String) -> String {
+fn mask_finding_text(
+    text: &str,
+    grammars: &[&GrammarProfile],
+    redact: fn(&str, &GrammarProfile) -> String,
+) -> Option<String> {
     let mut masked = None;
     for grammar in grammars {
         let candidate = redact(text, grammar);
@@ -950,11 +977,11 @@ fn mask_finding_text(text: &str, grammars: &[&GrammarProfile], redact: fn(&str, 
         // Every reader sees the original bytes. If two masks disagree, withhold the field
         // so an earlier substitution cannot hide a literal from another reader.
         if masked.as_ref().is_some_and(|previous| previous != &candidate) {
-            return "…".into();
+            return None;
         }
         masked = Some(candidate);
     }
-    masked.unwrap_or_else(|| text.to_owned())
+    Some(masked.unwrap_or_else(|| text.to_owned()))
 }
 
 #[cfg(all(test, feature = "telemetry"))]
