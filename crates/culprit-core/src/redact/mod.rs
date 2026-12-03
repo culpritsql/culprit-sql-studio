@@ -4,6 +4,7 @@
 //! Server's `[names]` and `N'…'`, Postgres's `"names"`, `E'…'` and `$$…$$`, MySQL's `` `names` ``, `"…"` strings and
 //! backslash escapes.
 
+use crate::dialect::GrammarProfile;
 #[cfg(feature = "telemetry")]
 use crate::finding::Finding;
 use crate::model::Engine;
@@ -469,12 +470,13 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
         missing.fix = None;
         missing.action = None;
     }
-    let ansi_quotes = profile.grammar().ansi_quotes_sql_mode
+    let grammar = profile.grammar();
+    let ansi_quotes = grammar.ansi_quotes_sql_mode
         && snapshot
             .setting("sql_mode")
             .is_some_and(|m| m.value.split(',').any(|f| f.trim().eq_ignore_ascii_case("ANSI_QUOTES")));
-    let redact_stmt = |text: &str| redact_sql_in_mode(text, engine, ansi_quotes);
-    let redact_words = |text: &str| redact_prose_in_mode(text, engine, ansi_quotes);
+    let redact_stmt = |text: &str| redact_sql_in_mode_for_grammar(text, grammar, ansi_quotes);
+    let redact_words = |text: &str| redact_prose_in_mode_for_grammar(text, grammar, ansi_quotes);
     for failure in s.log_failures_mut() {
         failure.statement = redact_stmt(&failure.statement);
     }
@@ -559,7 +561,7 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
         if let Some(storage) = &mut table.storage {
             for option in &mut storage.options {
                 if let Some(bound) = option.strip_prefix("partition_bound=") {
-                    *option = format!("partition_bound={}", redact_partition_bound(bound, engine));
+                    *option = format!("partition_bound={}", redact_partition_bound_for_grammar(bound, grammar));
                 }
             }
         }
@@ -752,6 +754,10 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
 /// `DEFAULT`, `MAXVALUE`, and ISO date/timestamp range bounds (`'2026-10-01'`) so partition expiry checks still work
 /// on shared snapshots.
 pub(crate) fn redact_partition_bound(bound: &str, engine: Engine) -> String {
+    redact_partition_bound_for_grammar(bound, engine.grammar())
+}
+
+fn redact_partition_bound_for_grammar(bound: &str, grammar: &GrammarProfile) -> String {
     if bound.eq_ignore_ascii_case("default") || bound.eq_ignore_ascii_case("maxvalue") {
         return bound.to_string();
     }
@@ -778,7 +784,7 @@ pub(crate) fn redact_partition_bound(bound: &str, engine: Engine) -> String {
         break;
     }
     masked.push_str(rest);
-    let mut redacted = redact_sql(&masked, engine);
+    let mut redacted = redact_sql_for_grammar(&masked, grammar);
     for (idx, date_lit) in dates.iter().enumerate() {
         redacted = redacted.replace(&format!("__culprit_date_{idx}__"), date_lit);
     }
@@ -873,4 +879,22 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
         serde_json::to_string(&redact_snapshot_in(&admitted)).unwrap(),
         serde_json::to_string(&redact_snapshot(&snapshot)).unwrap(),
     );
+}
+
+#[cfg(all(test, feature = "telemetry"))]
+#[test]
+fn admitted_postgres_and_mssql_snapshot_redaction_matches_saved_output() {
+    for fixture in
+        [include_str!("../../../../fixtures/postgres-demo.json"), include_str!("../../../../fixtures/mssql-demo.json")]
+    {
+        let snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
+        let roster = crate::Roster::new([snapshot.server.engine]).unwrap();
+        let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        assert_eq!(
+            serde_json::to_string(&redact_snapshot_in(&admitted)).unwrap(),
+            serde_json::to_string(&redact_snapshot(&snapshot)).unwrap(),
+            "{:?}",
+            snapshot.server.engine,
+        );
+    }
 }
