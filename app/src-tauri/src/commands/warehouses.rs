@@ -69,7 +69,14 @@ pub(crate) async fn warehouse_resources(
         .0
         .run_settled(window.label(), &request_id, token, |permit| async move {
             let _permit = permit;
-            culprit_core::i18n::scope_async(&lang, ws.warehouse_resources(&connection, &request, token)).await
+            culprit_core::i18n::scope_async(&lang, async {
+                let report = ws.warehouse_resources(&connection, &request, token).await?;
+                for resource in &report.resources {
+                    ws.roster().require(&resource.engine)?;
+                }
+                Ok(report)
+            })
+            .await
         })
         .await
 }
@@ -89,7 +96,7 @@ pub(crate) async fn warehouse_fleet(
         .0
         .run_settled(window.label(), &request_id, token, |permit| async move {
             let fut = async {
-                match permit {
+                let report = match permit {
                     Some(permit) => {
                         ws.warehouse_fleet_with_permit(
                             &connection,
@@ -100,7 +107,18 @@ pub(crate) async fn warehouse_fleet(
                         .await
                     }
                     None => ws.warehouse_fleet(&connection, &request, token).await,
+                }?;
+                for engine in report
+                    .request
+                    .filter
+                    .engine
+                    .into_iter()
+                    .chain(report.rows.iter().map(|row| row.engine))
+                    .chain(report.collector_targets.iter().flatten().map(|target| target.engine))
+                {
+                    ws.roster().require(&engine)?;
                 }
+                Ok(report)
             };
             culprit_core::i18n::scope_async(&lang, fut).await
         })
@@ -146,7 +164,7 @@ pub(crate) async fn warehouse_window(
         .0
         .run_settled(window.label(), &request_id, token, |permit| async move {
             let fut = async {
-                match permit {
+                let report = match permit {
                     Some(permit) => {
                         ws.warehouse_window_with_permit(
                             &connection,
@@ -157,7 +175,24 @@ pub(crate) async fn warehouse_window(
                         .await
                     }
                     None => ws.warehouse_window(&connection, &request, token).await,
+                }?;
+                if let Some(workload) = report.workload.analysis() {
+                    for section in &workload.sections {
+                        if let Some(changes) = &section.comparison.changes {
+                            ws.roster().require(&changes.engine)?;
+                        }
+                        if let Some(workload) = &section.analysis.workload {
+                            for query in &workload.queries {
+                                for plan in query.plan.iter().chain(
+                                    query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()),
+                                ) {
+                                    ws.plan_view(plan)?;
+                                }
+                            }
+                        }
+                    }
                 }
+                Ok(report)
             };
             culprit_core::i18n::scope_async(&lang, fut).await
         })
@@ -179,7 +214,7 @@ pub(crate) async fn warehouse_artifacts(
         .0
         .run_settled(window.label(), &request_id, token, |permit| async move {
             let fut = async {
-                match permit {
+                let report = match permit {
                     Some(permit) => {
                         ws.warehouse_artifacts_with_permit(
                             &connection,
@@ -190,7 +225,14 @@ pub(crate) async fn warehouse_artifacts(
                         .await
                     }
                     None => ws.warehouse_artifacts(&connection, &request, token).await,
+                }?;
+                for record in &report.records {
+                    ws.roster().require(&record.engine)?;
+                    for plan in record.artifacts.iter().filter_map(|artifact| artifact.plan.as_deref()) {
+                        ws.plan_view(plan)?;
+                    }
                 }
+                Ok(report)
             };
             culprit_core::i18n::scope_async(&lang, fut).await
         })

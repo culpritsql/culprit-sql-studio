@@ -9,7 +9,9 @@ pub(crate) async fn changes(
     name: String,
     request: culprit_workspace::changes::ChangeRequest,
 ) -> Result<culprit_core::Changes> {
-    ws.changes(&name, &request).await
+    let changes = ws.changes(&name, &request).await?;
+    ws.roster().require(&changes.engine)?;
+    Ok(changes)
 }
 /// What changed around a connection over a period: marks, schema, settings, restarts and cloud throttling.
 #[tauri::command]

@@ -16,7 +16,10 @@ pub(crate) async fn explain(
     confirmed: bool,
     asked_for: Option<bool>,
 ) -> DesktopResult<Plan> {
-    ws.explain(&name, &sql, mode, confirmed).await.map_err(DesktopError::for_call(asked_for))
+    let reject = DesktopError::for_call(asked_for);
+    let plan = ws.explain(&name, &sql, mode, confirmed).await.map_err(reject)?;
+    ws.plan_view(&plan).map_err(reject)?;
+    Ok(plan)
 }
 #[tauri::command]
 pub(crate) async fn query_plan(
@@ -31,6 +34,7 @@ pub(crate) async fn query_plan(
         .query_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
         .await
         .map_err(DesktopError::for_call(asked_for))?;
+    ws.plan_view(&plan).map_err(DesktopError::for_call(asked_for))?;
     plan.raw = None;
     Ok(plan)
 }
@@ -48,6 +52,7 @@ pub(crate) async fn last_actual_plan(
         .last_actual_plan_at(&name, &query_id, plan_id.as_deref(), report_id.as_deref())
         .await
         .map_err(DesktopError::for_call(asked_for))?;
+    ws.plan_view(&plan).map_err(DesktopError::for_call(asked_for))?;
     plan.raw = None;
     Ok(plan)
 }
@@ -59,7 +64,12 @@ pub(crate) async fn query_progress(
     session: String,
     with_plan: bool,
 ) -> Result<culprit_core::QueryProgress> {
-    ws.query_progress(&name, &session, with_plan).await
+    let progress = ws.query_progress(&name, &session, with_plan).await?;
+    ws.roster().require(&progress.engine)?;
+    if let Some(plan) = &progress.plan {
+        ws.plan_view(plan)?;
+    }
+    Ok(progress)
 }
 /// A plan pasted or opened in the Plans view (.sqlplan, EXPLAIN JSON or text, MySQL JSON or tree).
 #[tauri::command]

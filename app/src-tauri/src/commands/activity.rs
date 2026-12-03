@@ -22,7 +22,9 @@ pub(crate) async fn dashboard_live(
     name: String,
     dashboard: culprit_core::Dashboard,
 ) -> Result<culprit_core::DashboardLive> {
-    ws.dashboard_live(&name, dashboard).await
+    let reply = ws.dashboard_live(&name, dashboard).await?;
+    ws.roster().require(&reply.dashboard.engine)?;
+    Ok(reply)
 }
 /// Where the latest scan's database time went, by wait category with the queries behind each.
 #[tauri::command]
@@ -45,7 +47,10 @@ pub(crate) async fn wait_sample(
     seconds: u32,
     asked_for: Option<bool>,
 ) -> DesktopResult<culprit_core::WaitSample> {
-    ws.wait_sample(&name, seconds).await.map_err(DesktopError::for_call(asked_for))
+    let reject = DesktopError::for_call(asked_for);
+    let sample = ws.wait_sample(&name, seconds).await.map_err(reject)?;
+    ws.roster().require(&sample.engine).map_err(reject)?;
+    Ok(sample)
 }
 #[tauri::command]
 pub(crate) async fn interrupt_session(

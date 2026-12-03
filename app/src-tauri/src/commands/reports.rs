@@ -110,7 +110,8 @@ pub(crate) async fn brief(ws: Ws<'_>, name: String, report_id: String, finding_i
                 report.findings.iter().find(|f| f.id == finding_id).ok_or_else(|| {
                     Error::not_found(culprit_core::message!("engine.brief.no_finding", id = finding_id))
                 })?;
-            Ok(culprit_workspace::agent_brief(&report, finding))
+            let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+            culprit_workspace::agent_brief_in(&admitted, finding)
         })
     })
     .await
@@ -164,7 +165,8 @@ pub(crate) async fn dashboard(
             Error::not_found(culprit_core::message!("engine.no_saved_report", name = &name))
                 .with_hint(culprit_core::message!("engine.scan_first", name = &name))
         })?;
-        let mut dashboard = culprit_workspace::dashboard_report(&report);
+        let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
+        let mut dashboard = culprit_workspace::dashboard_report_in(&admitted)?;
         dashboard.connection = name;
         Ok(dashboard)
     })
@@ -172,6 +174,28 @@ pub(crate) async fn dashboard(
 }
 #[cfg(test)]
 mod report_projection_tests {
+    use super::*;
+    use std::sync::Arc;
+    use tauri::Manager;
+
+    #[tokio::test]
+    async fn dashboard_refuses_an_excluded_report_before_rendering() {
+        let home = std::env::temp_dir().join(format!("culprit-dashboard-admission-{}", std::process::id()));
+        let roster = Arc::new(culprit_core::Roster::new([]).unwrap());
+        let ws = Arc::new(culprit_workspace::Workspace::open_in(&home, roster));
+        let fixture =
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
+        let report = culprit_workspace::reports::load(fixture).unwrap();
+        culprit_workspace::reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
+        let app = tauri::test::mock_app();
+        assert!(app.manage(ws));
+        let error = dashboard(app.state(), "shop".into(), None, None).await.unwrap_err();
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, "Can't tell which database engine this is");
+        assert_eq!(error.hint.as_deref(), Some("mssql"));
+    }
+
     #[test]
     fn ui_renders_population_messages_without_changing_native_selection_or_catalog_context() {
         use culprit_core::{RuntimePopulation, RuntimePopulationCatalog, telemetry::NativeIdentity};

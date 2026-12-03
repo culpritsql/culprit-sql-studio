@@ -3,6 +3,7 @@
 mod request_policy;
 pub use request_policy::{PublicOrigin, RequestRefusal};
 
+use culprit_core::engines::PlanView;
 use culprit_core::{
     Error, ErrorCode, Plan, PublishedResourceRequest, PublishedResourceSelector, Result, WarehouseArtifactQuery,
     WarehouseAwsProfile, WarehouseAzureProfile, WarehouseConnectionInfo, WarehouseConnectionRef,
@@ -14,7 +15,7 @@ use culprit_core::{
     telemetry::digest,
 };
 use culprit_plans::PlanDiff;
-use culprit_plans::export::{DiffExport, export_diff, export_plan};
+use culprit_plans::export::{export_diff_in, export_plan_in};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::{WarehouseFleetReader, WarehouseIncidentReader, evidence::EvidenceConfig};
 use serde::{Deserialize, Serialize};
@@ -260,8 +261,21 @@ impl ArchiveWebApp {
                             return json_error(409, &err);
                         }
                         respond_result(
-                            culprit_core::i18n::scope_async(lang, self.fleet.fleet(&envelope.request, cancellation))
-                                .await,
+                            culprit_core::i18n::scope_async(lang, async {
+                                let report = self.fleet.fleet(&envelope.request, cancellation).await?;
+                                for engine in report
+                                    .request
+                                    .filter
+                                    .engine
+                                    .into_iter()
+                                    .chain(report.rows.iter().map(|row| row.engine))
+                                    .chain(report.collector_targets.iter().flatten().map(|target| target.engine))
+                                {
+                                    self.roster.require(&engine)?;
+                                }
+                                Ok(report)
+                            })
+                            .await,
                         )
                     }
                     Err(err) => json_error(400, &err),
@@ -275,10 +289,13 @@ impl ArchiveWebApp {
                             return json_error(409, &err);
                         }
                         respond_result(
-                            culprit_core::i18n::scope_async(
-                                lang,
-                                self.incidents.resources(&envelope.request, cancellation),
-                            )
+                            culprit_core::i18n::scope_async(lang, async {
+                                let report = self.incidents.resources(&envelope.request, cancellation).await?;
+                                for resource in &report.resources {
+                                    self.roster.require(&resource.engine)?;
+                                }
+                                Ok(report)
+                            })
                             .await,
                         )
                     }
@@ -311,10 +328,29 @@ impl ArchiveWebApp {
                             return json_error(409, &err);
                         }
                         respond_result(
-                            culprit_core::i18n::scope_async(
-                                lang,
-                                self.incidents.window(&envelope.request, cancellation),
-                            )
+                            culprit_core::i18n::scope_async(lang, async {
+                                let report = self.incidents.window(&envelope.request, cancellation).await?;
+                                if let Some(workload) = report.workload.analysis() {
+                                    for section in &workload.sections {
+                                        if let Some(changes) = &section.comparison.changes {
+                                            self.roster.require(&changes.engine)?;
+                                        }
+                                        if let Some(workload) = &section.analysis.workload {
+                                            for query in &workload.queries {
+                                                for plan in query.plan.iter().chain(
+                                                    query
+                                                        .plan_history
+                                                        .iter()
+                                                        .filter_map(|history| history.captured_plan.as_ref()),
+                                                ) {
+                                                    plan_view(&self.roster, plan)?;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Ok(report)
+                            })
                             .await,
                         )
                     }
@@ -329,10 +365,17 @@ impl ArchiveWebApp {
                             return json_error(409, &err);
                         }
                         respond_result(
-                            culprit_core::i18n::scope_async(
-                                lang,
-                                self.incidents.artifacts(&envelope.request, cancellation),
-                            )
+                            culprit_core::i18n::scope_async(lang, async {
+                                let report = self.incidents.artifacts(&envelope.request, cancellation).await?;
+                                for record in &report.records {
+                                    self.roster.require(&record.engine)?;
+                                    for plan in record.artifacts.iter().filter_map(|artifact| artifact.plan.as_deref())
+                                    {
+                                        plan_view(&self.roster, plan)?;
+                                    }
+                                }
+                                Ok(report)
+                            })
                             .await,
                         )
                     }
@@ -366,15 +409,9 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<PlanDiff> {
                             culprit_core::i18n::scope(&lang, || {
-                                roster.require(&req.a.engine)?;
-                                roster.require(&req.b.engine)?;
-                                Ok(culprit_plans::compare_plans(
-                                    &req.a,
-                                    &req.name_a,
-                                    &req.b,
-                                    &req.name_b,
-                                    &Default::default(),
-                                ))
+                                let a = plan_view(&roster, &req.a)?;
+                                let b = plan_view(&roster, &req.b)?;
+                                Ok(culprit_plans::compare_plans_in(a, &req.name_a, b, &req.name_b, &Default::default()))
                             })
                         })
                         .await;
@@ -391,8 +428,8 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
-                                roster.require(&req.plan.engine)?;
-                                export_plan(&req.plan, &req.title, req.format, &req.options, &exported_at())
+                                let plan = plan_view(&roster, &req.plan)?;
+                                export_plan_in(plan, &req.title, req.format, &req.options, &exported_at())
                             })
                         })
                         .await;
@@ -409,23 +446,23 @@ impl ArchiveWebApp {
                         let roster = self.roster.clone();
                         let res = run_blocking(move || -> Result<ExportFile> {
                             culprit_core::i18n::scope(&lang, || {
-                                roster.require(&req.a.engine)?;
-                                roster.require(&req.b.engine)?;
-                                let diff = culprit_plans::compare_plans(
-                                    &req.a,
+                                let a = plan_view(&roster, &req.a)?;
+                                let b = plan_view(&roster, &req.b)?;
+                                let diff = culprit_plans::compare_plans_in(
+                                    a,
                                     &req.name_a,
-                                    &req.b,
+                                    b,
                                     &req.name_b,
                                     &Default::default(),
                                 );
-                                let comparison = DiffExport {
-                                    before: &req.a,
-                                    after: &req.b,
-                                    difference: &diff,
-                                    before_name: &req.name_a,
-                                    after_name: &req.name_b,
-                                };
-                                export_diff(&comparison, req.format, &req.options, &exported_at())
+                                export_diff_in(
+                                    (a, &req.name_a),
+                                    (b, &req.name_b),
+                                    &diff,
+                                    req.format,
+                                    &req.options,
+                                    &exported_at(),
+                                )
                             })
                         })
                         .await;
@@ -599,6 +636,10 @@ fn respond_result<T: Serialize>(result: Result<T>) -> HttpResponse {
 }
 
 static BLOCKING_TASKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+fn plan_view<'a>(roster: &culprit_core::Roster, plan: &'a culprit_core::Plan) -> Result<PlanView<'a>> {
+    PlanView::open(plan, roster.require(&plan.engine)?.plan_policy())
+}
 
 fn exported_at() -> String {
     chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string()
@@ -881,6 +922,90 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn full_roster_plan_front_doors_keep_the_legacy_wire_values() {
+        let app = test_app(test_options());
+        let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let other = culprit_plans::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        let diff = culprit_plans::compare_plans(&plan, "a", &other, "b", &Default::default());
+        let export = culprit_plans::export::export_plan(
+            &plan,
+            "orders",
+            ExportFormat::Native,
+            &ExportOptions::default(),
+            &exported_at(),
+        )
+        .unwrap();
+        let headers = BTreeMap::from([
+            ("host".into(), "127.0.0.1:8080".into()),
+            ("content-type".into(), "application/json".into()),
+        ]);
+        for (endpoint, request, expected) in [
+            (
+                "diff",
+                serde_json::json!({"a":plan,"b":other,"nameA":"a","nameB":"b"}),
+                serde_json::to_vec(&diff).unwrap(),
+            ),
+            (
+                "export-plan",
+                serde_json::json!({"plan":plan,"title":"orders","format":"native","options":{}}),
+                serde_json::to_vec(&export).unwrap(),
+            ),
+        ] {
+            let body = serde_json::to_vec(&request).unwrap();
+            let response = app
+                .dispatch(
+                    LOOPBACK.parse().unwrap(),
+                    "POST",
+                    &format!("/api/plans/{endpoint}"),
+                    &headers,
+                    &body,
+                    &Default::default(),
+                )
+                .await;
+            assert_eq!(response.status, 200, "{endpoint}");
+            assert_eq!(response.body, expected, "{endpoint}");
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_compare_and_export_refuse_an_excluded_reply_owner() {
+        use culprit_core::{Engine, Roster};
+        let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+        let reader = Arc::new(StubReader);
+        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
+        let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let admitted = culprit_plans::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        let headers = BTreeMap::from([
+            ("host".into(), "127.0.0.1:8080".into()),
+            ("content-type".into(), "application/json".into()),
+        ]);
+        for (endpoint, request) in [
+            ("diff", serde_json::json!({"a":admitted,"b":plan,"nameA":"a","nameB":"b"})),
+            ("export-plan", serde_json::json!({"plan":plan,"title":"plan","format":"markdown","options":{}})),
+            (
+                "export-diff",
+                serde_json::json!({"a":admitted,"b":plan,"nameA":"a","nameB":"b","format":"markdown","options":{}}),
+            ),
+        ] {
+            let body = serde_json::to_vec(&request).unwrap();
+            let response = app
+                .dispatch(
+                    LOOPBACK.parse().unwrap(),
+                    "POST",
+                    &format!("/api/plans/{endpoint}"),
+                    &headers,
+                    &body,
+                    &Default::default(),
+                )
+                .await;
+            assert_eq!(response.status, 400, "{endpoint}");
+            let error: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+            assert_eq!(error["message"], "Can't tell which database engine this is", "{endpoint}");
+            assert_eq!(error["hint"], "postgres", "{endpoint}");
+        }
+    }
+
+    #[tokio::test]
     async fn plan_import_reopens_a_maximum_depth_saved_plan() {
         let body = serde_json::to_vec(&serde_json::json!({ "text": maximum_depth_saved_plan() })).unwrap();
         let headers =
@@ -981,6 +1106,27 @@ mod tests {
             "request": WarehouseFleetRequest { as_of: "2026-04-01T12:00:00Z".into(), ..Default::default() }
         }))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn archive_fleet_refuses_an_excluded_engine_in_the_reply() {
+        use culprit_core::{Engine, Roster};
+        let reader = Arc::new(StubReader);
+        let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
+        let mut request = WarehouseFleetRequest { as_of: "2026-04-01T12:00:00Z".into(), ..Default::default() };
+        request.filter.engine = Some(Engine::Postgres);
+        let body = serde_json::to_vec(&serde_json::json!({"connection":test_connection().reference,"request":request}))
+            .unwrap();
+        let headers =
+            BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
+        let response = app
+            .dispatch(LOOPBACK.parse().unwrap(), "POST", "/api/archive/fleet", &headers, &body, &Default::default())
+            .await;
+        assert_eq!(response.status, 400);
+        let error: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(error["message"], "Can't tell which database engine this is");
+        assert_eq!(error["hint"], "postgres");
     }
 
     #[tokio::test]
