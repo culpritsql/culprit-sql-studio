@@ -863,8 +863,10 @@ pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
 }
 
 /// Build a detached sharing projection under the admitted snapshot and evidence grammars.
-/// If provenance is unresolved, apply every grammar in the roster. Display names can survive a
-/// literal-looking spelling when the admitted catalog corroborates them. Use the original for joins.
+/// Admit the finding's engine-bearing references, including any statement grant, before masking
+/// and removing its private receipts. Unresolved provenance requires every grammar in the roster.
+/// Display names can survive a literal-looking spelling when the admitted catalog corroborates
+/// them. Use the original for joins.
 #[cfg(feature = "telemetry")]
 pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Finding> {
     let mut grammars = vec![snapshot.engine().grammar()];
@@ -898,30 +900,31 @@ fn add_finding_evidence_grammars(
         .first()
         .map(|query| query.id.as_str())
         .filter(|id| finding.queries.iter().all(|query| query.id == *id));
-    let mut missing: BTreeSet<_> = finding.queries.iter().map(|query| query.id.as_str()).collect();
-    missing.extend(finding.facts.plan_baseline.as_ref().map(|baseline| baseline.query.as_str()));
-    let unreferenced = missing.is_empty();
+    let baseline = finding.facts.plan_baseline.as_ref().map(|baseline| baseline.query.as_str());
+    let disjoint_baseline = baseline.is_some_and(|id| Some(id) != primary_query);
+    let referenced: BTreeSet<_> = finding.queries.iter().map(|query| query.id.as_str()).chain(baseline).collect();
+    let mut missing = referenced.clone();
+    let mut seen = BTreeSet::new();
+    let mut ambiguous_query = false;
     // QueryRef stores a node ID without the plan ID. A new plan may reuse the same node ID.
     let unbound_node = finding.queries.iter().any(|query| query.plan_node.is_some());
-    let averages = match &finding.facts.runtime_variation {
-        Some(crate::FindingRuntimeVariation::PlanAverages { faster_plan, slower_plan }) => {
-            Some([faster_plan.as_str(), slower_plan.as_str()])
-        }
-        _ => None,
-    };
+    // A timing comparison relates measurements, and neither ID binds the finding's text.
+    let timing_comparison =
+        matches!(finding.facts.runtime_variation, Some(crate::FindingRuntimeVariation::PlanAverages { .. }));
     let mut plan_ids: BTreeSet<_> = finding
         .facts
         .plan_change
         .iter()
         .flat_map(|change| [change.from.as_str(), change.to.as_str()])
         .chain(finding.facts.recommended_plan.iter().map(|plan| plan.plan.as_str()))
-        .chain(averages.into_iter().flatten())
         .collect();
+    let unbound_text = plan_ids.is_empty();
 
     for query in snapshot.queries() {
-        if !missing.contains(query.id.as_str()) {
+        if !referenced.contains(query.id.as_str()) {
             continue;
         }
+        ambiguous_query |= !seen.insert(query.id.as_str());
         let current = query.plan.as_ref().map(|plan| (plan, query.plan_id.as_deref()));
         let retained = query
             .plan_history
@@ -941,7 +944,15 @@ fn add_finding_evidence_grammars(
     }
     // A grant belongs to an admitted read, but the finding does not bind its wording
     // to that read instead of the linked plans.
-    if has_grant || unreferenced || unbound_node || !missing.is_empty() || !plan_ids.is_empty() {
+    if has_grant
+        || unbound_text
+        || unbound_node
+        || timing_comparison
+        || disjoint_baseline
+        || ambiguous_query
+        || !missing.is_empty()
+        || !plan_ids.is_empty()
+    {
         for engine in roster.engines() {
             add(engine.grammar());
         }

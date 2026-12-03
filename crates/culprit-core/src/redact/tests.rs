@@ -1295,6 +1295,103 @@ fn f67_missing_plan_provenance_enables_every_admitted_grammar() {
 }
 
 #[test]
+fn f67_queries_and_timings_without_bound_plan_text_require_every_admitted_grammar() {
+    let (mut snapshot, mut bare_query) = finding_with_current_plan();
+    bare_query.summary = "Observed `SELECT $body$foreign-finding-marker$body$` during sampling.".into();
+    bare_query.facts.runtime_variation = None;
+    let query_id = bare_query.queries[0].id.clone();
+    let mut baseline_only = bare_query.clone();
+    baseline_only.queries.clear();
+    baseline_only.facts.plan_baseline = Some(crate::PlanBaseline {
+        query: query_id.clone(),
+        mean_ms: 20.0,
+        observed_until: "2020-01-01T00:00:00Z".into(),
+    });
+
+    let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == query_id).unwrap();
+    query.plan_history = Some(crate::PlanHistory {
+        source: crate::LocalizedText::raw("Fixture"),
+        kind: crate::PlanHistoryKind::Cache,
+        note: crate::LocalizedText::raw("Fixture"),
+        captured_plan_id: Some("retained".into()),
+        captured_plan: query.plan.clone(),
+    });
+    let mut matched_timings = bare_query.clone();
+    matched_timings.facts.runtime_variation = Some(crate::FindingRuntimeVariation::PlanAverages {
+        faster_plan: "current".into(),
+        slower_plan: "retained".into(),
+    });
+    matched_timings.facts.recommended_plan =
+        Some(crate::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
+
+    let roster = crate::Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    for (name, finding) in [
+        ("query without a plan ID", bare_query),
+        ("baseline only", baseline_only),
+        ("matched timings", matched_timings),
+    ] {
+        let shared = redact_finding_in(&finding, &checked).unwrap();
+        assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.", "{name}");
+        assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"), "{name}");
+    }
+}
+
+#[test]
+fn f67_a_primary_plan_does_not_bind_a_disjoint_baseline_or_ambiguous_query() {
+    let (mut snapshot, mut finding) = finding_with_current_plan();
+    let roster = crate::Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+    let sql = "SELECT $body$foreign-finding-marker$body$";
+    finding.summary = format!("Observed `{sql}` during sampling.");
+    finding.fix = Some(crate::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
+    finding.facts.recommended_plan =
+        Some(crate::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
+    finding.facts.runtime_variation = None;
+    finding.facts.statement_grant = None;
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let bound = redact_finding_in(&finding, &checked).unwrap();
+    assert_eq!(bound.summary, "Observed `SELECT $body$foreign-finding-marker$body$` during sampling.");
+    assert_eq!(bound.fix.unwrap().sql.as_deref(), Some(sql));
+
+    let index = snapshot.queries().iter().position(|query| query.id == finding.queries[0].id).unwrap();
+    let mut baseline = snapshot.queries()[index].clone();
+    baseline.id = "unbound-baseline".into();
+    let workload = snapshot.workload.as_mut().unwrap();
+    let other = workload.queries.len();
+    workload.queries.push(baseline);
+    finding.facts.plan_baseline = Some(crate::PlanBaseline {
+        query: "unbound-baseline".into(),
+        mean_ms: 20.0,
+        observed_until: "2020-01-01T00:00:00Z".into(),
+    });
+
+    let masked = |finding: &Finding, snapshot: &Snapshot| {
+        let checked = crate::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let shared = redact_finding_in(finding, &checked).unwrap();
+        assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
+        assert_eq!(shared.fix.as_ref().unwrap().sql.as_deref(), Some("SELECT '?'"));
+        shared
+    };
+    masked(&finding, &snapshot);
+
+    finding.facts.plan_baseline = None;
+    let duplicate = snapshot.queries()[index].clone();
+    snapshot.workload.as_mut().unwrap().queries[other] = duplicate;
+    // Both rows use SQL Server plans. Only ambiguity can bring PostgreSQL into this mask.
+    masked(&finding, &snapshot);
+
+    let postgres: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let workload = snapshot.workload.as_mut().unwrap();
+    let mut duplicate = workload.queries[index].clone();
+    duplicate.plan = Some(postgres.queries().iter().find_map(|query| query.plan.clone()).unwrap());
+    workload.queries[other] = duplicate;
+    let first = masked(&finding, &snapshot);
+    snapshot.workload.as_mut().unwrap().queries.swap(index, other);
+    let reversed = masked(&finding, &snapshot);
+    assert_eq!(serde_json::to_value(first).unwrap(), serde_json::to_value(reversed).unwrap());
+}
+
+#[test]
 fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     let (mut snapshot, mut finding) = finding_with_current_plan();
     let sql = "SELECT $body$foreign-finding-marker$body$";
@@ -1309,7 +1406,7 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
         captured_plan_id: Some("retained".into()),
         captured_plan: Some(current.clone()),
     });
-    let roster = crate::Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+    let roster = crate::Roster::new([Engine::Mssql, Engine::Postgres, Engine::Mysql]).unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
@@ -1322,9 +1419,17 @@ fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
     query.plan_history.as_mut().unwrap().captured_plan = Some(retained);
     finding.facts.recommended_plan =
         Some(crate::FindingPlanRecommendation { plan: "retained".into(), cpu_saved_share: None });
+    let mysql_literal = r#"SELECT "third-grammar-sample""#;
+    finding.fix =
+        Some(crate::Fix { summary: "Review the statement".into(), sql: Some(mysql_literal.into()), cost: None });
+    assert_eq!(
+        redact_sql_for_grammar(mysql_literal, roster.require(&Engine::Mysql).unwrap().grammar()),
+        r#"SELECT "?""#
+    );
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_finding_in(&finding, &checked).unwrap();
     assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
+    assert_eq!(shared.fix.unwrap().sql.as_deref(), Some(mysql_literal));
     let restricted = crate::Roster::new([Engine::Mssql]).unwrap();
     assert!(matches!(
         crate::ResolvedSnapshot::resolve(&snapshot, &restricted),
