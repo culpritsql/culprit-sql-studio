@@ -143,7 +143,6 @@ pub(crate) fn mcp_server(ws: Workspace, args: McpArgs) -> Result<culprit_mcp::Cu
     } else {
         culprit_mcp::ToolMode::Standard
     };
-    check_saved_names(&ws, &args.connections)?;
     let options = culprit_mcp::Options { tool_mode, connections: args.connections, ..Default::default() };
     let roster = ws.shared_roster();
     let mut server = culprit_mcp::CulpritMcp::new(Arc::new(ws), options);

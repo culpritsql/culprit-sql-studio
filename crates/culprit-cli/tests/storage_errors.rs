@@ -152,11 +152,16 @@ struct StdioReply {
 }
 
 async fn call_stdio(home: &Home, aliases: &[&str]) -> StdioReply {
+    call_configured_stdio(home, None, aliases).await
+}
+
+async fn call_configured_stdio(home: &Home, configured: Option<&str>, aliases: &[&str]) -> StdioReply {
     use std::process::Stdio;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     let mut child = tokio::process::Command::from(cli(home))
         .arg("mcp")
+        .args(configured.into_iter().flat_map(|name| ["--connection", name]))
         .env("CULPRIT_LANG", "en")
         .env("NO_COLOR", "1")
         .stdin(Stdio::piped())
@@ -249,12 +254,116 @@ async fn malformed_and_unreadable_stores_have_the_same_concurrent_stdio_refusal(
     fs::write(malformed.0.join("connections.toml"), b"[private-fixture").unwrap();
     fs::create_dir(unreadable.0.join("connections.toml")).unwrap();
     let aliases = ["visible", "hidden", "missing", "again"];
-    let left = call_stdio(&malformed.0, &aliases).await;
-    let right = call_stdio(&unreadable.0, &aliases).await;
+    let left = call_stdio(&malformed, &aliases).await;
+    let right = call_stdio(&unreadable, &aliases).await;
     assert!(left.status.success());
     assert_eq!(left.stderr, b"Culprit could not read the connection store.\n");
     assert_eq!(left.tool_replies, vec![left.tool_replies[0].clone(); aliases.len()]);
     assert_eq!(left, right);
+}
+
+#[test]
+fn configured_mcp_startup_sanitizes_store_failures_and_missing_names() {
+    let bad = home("mcp-configured-bad-store");
+    let missing = home("mcp-configured-missing-name");
+    let file = bad.0.join("connections.toml");
+    fs::write(&file, b"[private-fixture").unwrap();
+    let run = |home: &Home, name: &str| {
+        cli(home)
+            .args(["mcp", "--connection", name, "--format", "json"])
+            .env("CULPRIT_LANG", "en")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let disputed = run(&bad, "configured");
+    assert_eq!(disputed.status.code(), Some(1));
+    assert!(disputed.stdout.is_empty());
+    let stderr = serde_json::from_slice::<Value>(&disputed.stderr).unwrap();
+    assert_eq!(stderr["error"]["message"], "Culprit could not read the connection store.");
+    assert!(!String::from_utf8_lossy(&disputed.stderr).contains("private-fixture"));
+    assert!(!String::from_utf8_lossy(&disputed.stderr).contains("connections.toml"));
+    for (alias, damage) in
+        [("another-configured-name", None), ("configured", Some("directory")), ("other", Some("duplicate"))]
+    {
+        match damage {
+            Some("directory") => {
+                fs::remove_file(&file).unwrap();
+                fs::create_dir(&file).unwrap();
+            }
+            Some("duplicate") => {
+                fs::remove_dir(&file).unwrap();
+                let row = "id = 'same-fixture-id'\nengine = 'sqlite'\nenvironment = 'local'\nhost = 'fixture.db'\n";
+                fs::write(&file, format!("[connections.configured]\n{row}\n[connections.other]\n{row}")).unwrap();
+            }
+            _ => (),
+        }
+        let reply = run(&bad, alias);
+        assert_eq!(
+            (reply.status, reply.stdout, reply.stderr),
+            (disputed.status, disputed.stdout.clone(), disputed.stderr.clone())
+        );
+    }
+    let absent = run(&missing, "configured");
+    assert_eq!(absent.status.code(), Some(1));
+    assert!(absent.stdout.is_empty());
+    let stderr = serde_json::from_slice::<Value>(&absent.stderr).unwrap();
+    assert_eq!(stderr["error"]["code"], "not_found");
+    assert_eq!(stderr["error"]["message"], culprit_core::t!("mcp.error.no_connection", name = "configured"));
+    assert!(stderr["error"]["hint"].is_null());
+}
+
+#[tokio::test]
+async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_validation() {
+    const CONFIGURED: &str = "configured";
+    let dir = home("configured-stdio-and-agent-init");
+    let ws = culprit_workspace::Workspace::open_in(&dir.0, std::sync::Arc::new(culprit_core::builtin_roster()));
+    ws.add_connection(culprit_workspace::NewConnection {
+        name: CONFIGURED.into(),
+        input: "postgres://reader@fixture.invalid/orders".into(),
+        auth: Some(culprit_core::AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    ws.set_agent_access(CONFIGURED, culprit_workspace::AgentAccess::Off).unwrap();
+    let reply = call_configured_stdio(&dir, Some(CONFIGURED), &[CONFIGURED]).await;
+    assert!(reply.status.success());
+    assert!(reply.stderr.is_empty());
+    assert_eq!(reply.tool_replies.len(), 1);
+    let body: Value = serde_json::from_str(reply.tool_replies[0]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(body["error"]["code"], "not_found");
+
+    let root = home("agent-init-existing-and-missing");
+    let initial = |alias| {
+        Command::new(env!("CARGO_BIN_EXE_culprit"))
+            .args([
+                "agent",
+                "init",
+                "--dir",
+                root.0.to_str().unwrap(),
+                "--connection",
+                alias,
+                "--no-mcp",
+                "--format",
+                "json",
+            ])
+            .env("CULPRIT_HOME", &dir.0)
+            .env("CULPRIT_KEYCHAIN", "off")
+            .env("CULPRIT_LANG", "en")
+            .output()
+            .unwrap()
+    };
+    let missing = initial("absent");
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(missing.stdout.is_empty());
+    let missing: Value = serde_json::from_slice(&missing.stderr).unwrap();
+    assert_eq!(missing["error"]["code"], "not_found");
+    assert!(missing["error"]["hint"].is_string());
+    assert!(!root.0.join("AGENTS.md").exists());
+    let existing = initial(CONFIGURED);
+    assert!(existing.status.success(), "{existing:?}");
+    assert!(serde_json::from_slice::<Value>(&existing.stdout).unwrap().is_object());
+    assert!(root.0.join("AGENTS.md").exists());
 }
 
 #[test]

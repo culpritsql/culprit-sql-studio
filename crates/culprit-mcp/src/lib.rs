@@ -516,9 +516,24 @@ fn store_unavailable_error() -> culprit_core::Error {
     )))
 }
 
+fn validate_stdio_allowlist(server: &CulpritMcp) -> culprit_core::Result<()> {
+    if server.options.connections.is_empty() {
+        return Ok(());
+    }
+    // A fatal startup refusal is printed by the launcher. The in-process warning is for tool replies.
+    let snapshot = server.ws.agent_connection_snapshot().map_err(|_| store_unavailable_error())?;
+    for name in &server.options.connections {
+        if !snapshot.contains(name) {
+            return Err(culprit_core::Error::not_found(culprit_core::t!("mcp.error.no_connection", name = name)));
+        }
+    }
+    Ok(())
+}
+
 /// Serve MCP over stdin/stdout until the client disconnects. Nothing else may write to stdout meanwhile.
 pub async fn serve_stdio(mut server: CulpritMcp) -> culprit_core::Result<()> {
     server.warn_on_store_failure = true;
+    culprit_core::i18n::scope("en", || validate_stdio_allowlist(&server))?;
     let running = server
         .serve(rmcp::transport::stdio())
         .await
