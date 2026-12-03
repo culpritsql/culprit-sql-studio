@@ -237,9 +237,9 @@ async fn a_foreign_canonical_point_inserted_into_a_frozen_plan_is_refused_before
                 let previous = before.key().unwrap();
                 let next = reference.key().unwrap();
                 plan["context"][0] = serde_json::to_value(reference).unwrap();
-                for key in plan["points"].as_array_mut().unwrap() {
-                    if key.as_str() == Some(&previous) {
-                        *key = serde_json::Value::String(next.clone());
+                for binding in plan["points"].as_array_mut().unwrap() {
+                    if binding["point"].as_str() == Some(&previous) {
+                        binding["point"] = serde_json::Value::String(next.clone());
                     }
                 }
                 files
@@ -545,6 +545,211 @@ async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
 }
 
 #[tokio::test]
+async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership() {
+    use culprit_core::{Engine, Roster};
+    use culprit_evidence::analytical::test_support::{self, QueryCohortCase};
+
+    for (point_role, wrong_target) in [(false, false), (true, true), (true, false)] {
+        for excluded in [false, true] {
+            let temporary = tempfile::tempdir().unwrap();
+            let (root, mut outbox) = box_at(&temporary);
+            let roster = Arc::new(if excluded {
+                Roster::new([Engine::Sqlite]).unwrap()
+            } else {
+                culprit_core::builtin_roster()
+            });
+            let seen = Arc::new(Mutex::new(vec![]));
+            let worker = AutomaticSynthesis::new_in(
+                Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
+                CompletedCaptureBudget::default(),
+                roster.clone(),
+            )
+            .unwrap();
+            install(&mut outbox, &worker).await;
+            let mut fixtures =
+                commit_pipeline_fixture(if wrong_target { Case::ForeignMember } else { Case::Exact }).originals;
+            let primary = fixtures.remove(0);
+            let engine = primary.source.target.engine();
+            let primary = captured_fixture(&mut outbox, primary.source, primary.records).await;
+            let (source, rows) = if point_role {
+                let point = fixtures.remove(usize::from(wrong_target));
+                (point.source, point.records)
+            } else {
+                test_support::query_cohort_evidence(QueryCohortCase::PlanVariation)
+            };
+            let point = captured_fixture(&mut outbox, source, rows).await;
+            let primary = original(&root, &primary);
+            let reference = original(&root, &point);
+            let row = anchor_row(&outbox, &primary).await;
+            let plan = serde_json::json!({
+                "context": [reference], "catalogs": [], "points": [point_binding(&primary, &reference, &row)], "issues": [],
+                "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
+            });
+            let primary_id = primary.capture.observation_id.clone();
+            outbox
+                .files
+                .run(move || {
+                    move |files| {
+                        assert_eq!(
+                            files
+                                .journal
+                                .conn
+                                .execute(
+                                    "UPDATE synthesis_jobs SET plan_json=?1 WHERE primary_id=?2",
+                                    rusqlite::params![plan.to_string(), primary_id],
+                                )
+                                .unwrap(),
+                            1
+                        );
+                        Ok(())
+                    }
+                })
+                .await
+                .unwrap();
+            let result = turn(&outbox, &worker).await;
+            if !point_role || wrong_target || excluded {
+                let SynthesisTurn::Failed { code, primary: selected } = result else {
+                    panic!("expected a refusal: {result:?}")
+                };
+                let expected = if point_role && !wrong_target {
+                    roster.require(&engine).unwrap_err().code
+                } else {
+                    DeliveryProblem::Integrity.error().code
+                };
+                assert_eq!((code, selected), (expected, primary));
+                assert!(seen.lock().unwrap().is_empty());
+            } else {
+                assert!(matches!(result, SynthesisTurn::Committed { .. }));
+                assert_eq!(seen.lock().unwrap()[0].context, [reference]);
+            }
+        }
+    }
+}
+
+async fn anchor_row(outbox: &Outbox, anchor: &DiagnosticCaptureRef) -> DiagnosticEvidenceRef {
+    let request = selected(anchor.clone(), vec![]);
+    let operation = OperationGuard::new(request.budget.timeout).unwrap();
+    outbox
+        .delivery()
+        .with_synthesis_inputs(request, operation.handle(), (), |input| input.primary().reference(0))
+        .await
+        .unwrap()
+}
+
+fn point_binding(
+    anchor: &DiagnosticCaptureRef,
+    point: &DiagnosticCaptureRef,
+    row: &DiagnosticEvidenceRef,
+) -> serde_json::Value {
+    serde_json::json!({
+        "point": point.key().unwrap(), "anchor": anchor,
+        "witness": { "purpose": "commit-wait", "row": row }
+    })
+}
+
+#[tokio::test]
+async fn ordinary_waiter_has_no_frozen_commit_witness() {
+    use culprit_core::{Engine, Roster};
+    let mut full_error = None;
+    for exclude in [false, true] {
+        let temporary = tempfile::tempdir().unwrap();
+        let (root, mut outbox) = box_at(&temporary);
+        let roster =
+            Arc::new(if exclude { Roster::new([Engine::Sqlite]).unwrap() } else { culprit_core::builtin_roster() });
+        let seen = Arc::new(Mutex::new(vec![]));
+        let cancellation = Arc::new(Mutex::new(None));
+        let budget = CompletedCaptureBudget::default();
+        let observer = AutomaticSynthesis::new_in(
+            Arc::new(QueueAnalysis { seen: seen.clone(), cancel: Some(cancellation.clone()) }),
+            budget,
+            roster,
+        )
+        .unwrap();
+        install(&mut outbox, &observer).await;
+        let mut originals = commit_pipeline_fixture(Case::Exact).originals;
+        let mut activity = originals.remove(0);
+        let mut waits = 0;
+        for record in &mut activity.records {
+            if let TelemetryRecord::Activity(observation) = record
+                && let Some(wait) = &mut observation.wait
+            {
+                wait.class = None;
+                wait.native_type = Some("ordinary-wait".into());
+                waits += 1;
+            }
+        }
+        assert!(waits > 0);
+        let primary = captured_fixture(&mut outbox, activity.source, activity.records).await;
+        let point = originals.remove(0);
+        let point = captured_fixture(&mut outbox, point.source, point.records).await;
+        let anchor = original(&root, &primary);
+        let point = original(&root, &point);
+        let primary_id = anchor.capture.observation_id.clone();
+        if !exclude {
+            let owner = OperationGuard::new(budget.timeout).unwrap();
+            let handle = owner.handle();
+            *cancellation.lock().unwrap() = Some(owner);
+            let error = outbox.delivery().synthesize_pending(&observer, handle, ()).await.unwrap_err();
+            assert_eq!(error.detail, CollectionStop::Cancelled.error().detail);
+            let id = primary_id.clone();
+            outbox
+                .files
+                .run(move || {
+                    move |files| {
+                        let plan: String = files
+                            .journal
+                            .conn
+                            .query_row("SELECT plan_json FROM synthesis_jobs WHERE primary_id=?1", [&id], |row| {
+                                row.get(0)
+                            })
+                            .unwrap();
+                        let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+                        assert!(plan["points"].as_array().unwrap().is_empty());
+                        Ok(())
+                    }
+                })
+                .await
+                .unwrap();
+        }
+        seen.lock().unwrap().clear();
+        let plan = serde_json::json!({
+            "context": [point], "catalogs": [], "points": [{ "point": point.key().unwrap(), "anchor": anchor }],
+            "issues": [], "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
+        });
+        outbox
+            .files
+            .run(move || {
+                move |files| {
+                    assert_eq!(
+                        files
+                            .journal
+                            .conn
+                            .execute(
+                                "UPDATE synthesis_jobs SET plan_json=?1 WHERE primary_id=?2",
+                                rusqlite::params![plan.to_string(), primary_id],
+                            )
+                            .unwrap(),
+                        1
+                    );
+                    Ok(())
+                }
+            })
+            .await
+            .unwrap();
+        let operation = OperationGuard::new(budget.timeout).unwrap();
+        let error = outbox.delivery().synthesize_pending(&observer, operation.handle(), ()).await.unwrap_err();
+        assert_eq!(error.detail, DeliveryProblem::Integrity.error().detail);
+        let wire = serde_json::to_value(error).unwrap();
+        if let Some(full) = &full_error {
+            assert_eq!(full, &wire);
+        } else {
+            full_error = Some(wire);
+        }
+        assert!(seen.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
 async fn frozen_plan_checks_the_later_eof_before_disclosing_the_first_owner() {
     let saved = corrupt_frozen_plan(None).await;
     assert_eq!(saved, DeliveryProblem::Integrity.error().code);
@@ -573,12 +778,14 @@ async fn corrupt_frozen_plan(roster: Option<Arc<culprit_core::Roster>>) -> culpr
     let second = fixtures.remove(0);
     let corrupt = captured_fixture(&mut outbox, second.source, second.records).await;
     let references = vec![original(&root, &excluded), original(&root, &corrupt)];
+    let primary_ref = original(&root, &primary);
+    let row = anchor_row(&outbox, &primary_ref).await;
     let plan = serde_json::json!({
         "context": references, "catalogs": [],
-        "points": [references[0].key().unwrap(), references[1].key().unwrap()], "issues": [],
+        "points": [point_binding(&primary_ref, &references[0], &row), point_binding(&primary_ref, &references[1], &row)],
+        "issues": [],
         "recorded_at": canonical_time("2020-01-01T12:00:00Z").unwrap(),
     });
-    let primary_ref = original(&root, &primary);
     let primary_id = primary_ref.capture.observation_id.clone();
     outbox
         .files

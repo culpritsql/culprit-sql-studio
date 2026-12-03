@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct ContextPlan {
     pub context: Vec<DiagnosticCaptureRef>,
     pub catalogs: Vec<String>,
-    pub points: Vec<String>,
+    pub points: Vec<points::FrozenPoint>,
     pub issues: Vec<SynthesisContextIssue>,
     pub recorded_at: String,
 }
@@ -27,7 +27,8 @@ impl ContextPlan {
                 .iter()
                 .any(|capture| !capture.is_valid() || !identities.insert(&capture.capture.observation_id))
             || self.catalogs.len() + self.points.len() > self.context.len()
-            || self.catalogs.iter().chain(&self.points).any(|key| {
+            || self.points.iter().any(|point| !point.is_valid())
+            || self.catalogs.iter().chain(self.points.iter().map(|point| &point.point)).any(|key| {
                 !selected_keys.insert(key)
                     || !self.context.iter().any(|capture| capture.key().as_ref().is_ok_and(|capture| capture == key))
             })
@@ -51,7 +52,7 @@ pub(super) fn decode_plan(value: &str) -> Result<ContextPlan> {
     if value.len() > MAX_SYNTHESIS_PLAN_BYTES {
         return Err(locate_error!(integrity()));
     }
-    let plan: ContextPlan = capture_journal::decode(value)?;
+    let plan: ContextPlan = capture_journal::decode(value).map_err(|_| locate_error!(integrity()))?;
     plan.validate()?;
     Ok(plan)
 }
@@ -106,7 +107,7 @@ fn references(capture: &SynthesisCapture) -> Result<ReferencedTargets<'_>> {
 
 enum RetainedContextKind {
     Catalog,
-    NativePoint,
+    NativePoint(points::FrozenPoint),
 }
 
 struct Selection {
@@ -114,7 +115,7 @@ struct Selection {
     issues: Vec<SynthesisContextIssue>,
     known: BTreeMap<String, DiagnosticCaptureRef>,
     catalogs: Vec<String>,
-    points: Vec<String>,
+    points: Vec<points::FrozenPoint>,
 }
 impl Selection {
     fn issue(&mut self, issue: SynthesisContextIssue) {
@@ -222,13 +223,13 @@ impl Files {
                     point_issues.push(issue);
                 }
             }
-            for hint in points.hints {
+            for (hint, binding) in points.hints {
                 if point_hints.len() >= crate::synthesis::MAX_SYNTHESIS_RETAINED_HEADS as usize {
                     point_issues.push(SynthesisContextIssue::ContextLimit);
                     break;
                 }
-                if !point_hints.iter().any(|before: &heads::Hint| before.capture == hint.capture) {
-                    point_hints.push(hint);
+                if !point_hints.iter().any(|(before, _): &(heads::Hint, _)| before.capture == hint.capture) {
+                    point_hints.push((hint, binding));
                 }
             }
             match catalog::select(&self.journal.conn, anchor)? {
@@ -253,7 +254,7 @@ impl Files {
         }
         let retained = point_hints
             .into_iter()
-            .map(|hint| (RetainedContextKind::NativePoint, hint))
+            .map(|(hint, binding)| (RetainedContextKind::NativePoint(binding), hint))
             .chain(hints.into_iter().map(|hint| (RetainedContextKind::Catalog, hint)));
         // Exact ancestry is already selected. Required log endpoints get the remaining finite context slots
         // before optional catalog enrichment; any omitted context still records ContextLimit.
@@ -273,7 +274,7 @@ impl Files {
             }
             match kind {
                 RetainedContextKind::Catalog => selection.catalogs.push(capture.original().key()?),
-                RetainedContextKind::NativePoint => selection.points.push(capture.original().key()?),
+                RetainedContextKind::NativePoint(binding) => selection.points.push(binding),
             }
             selection.context.push(capture);
         }
@@ -322,8 +323,9 @@ impl Files {
         validate_row_links(&primary, &context, &references)?;
         for capture in &context {
             let key = capture.original().key()?;
+            let point = plan.points.iter().find(|point| point.point == key);
             let linked = references.iter().any(|reference| reference.capture() == *capture.original());
-            if !linked && !plan.catalogs.contains(&key) && !plan.points.contains(&key) {
+            if !linked && !plan.catalogs.contains(&key) && point.is_none() {
                 return Err(locate_error!(integrity()));
             }
             if plan.catalogs.contains(&key)
@@ -335,14 +337,19 @@ impl Files {
             {
                 return Err(locate_error!(integrity()));
             }
+            if let Some(point) = point {
+                let anchor = frozen_anchor(point, &primary, &context)?;
+                if !point.matches_structure(capture, anchor)? {
+                    return Err(locate_error!(integrity()));
+                }
+            }
         }
         let input =
             SynthesisInput::new_with_context_issues(primary, context, plan.recorded_at.clone(), plan.issues.clone())?;
         admit_originals(input.captures(), read, roster)?;
-        for capture in input.context() {
-            if plan.points.contains(&capture.original().key()?)
-                && !matches_point_anchor(capture, input.primary(), input.context(), roster)?
-            {
+        for point in &plan.points {
+            let anchor = frozen_anchor(point, input.primary(), input.context())?;
+            if !point.matches_native_purpose(anchor, admit_original(anchor, roster)?)? {
                 return Err(locate_error!(integrity()));
             }
         }
@@ -374,20 +381,15 @@ fn admit_original(capture: &SynthesisCapture, roster: Option<&Roster>) -> Result
     roster.map(|roster| roster.require(&capture.source().target.engine())).transpose()
 }
 
-fn matches_point_anchor(
-    capture: &SynthesisCapture,
-    primary: &SynthesisCapture,
-    context: &[SynthesisCapture],
-    roster: Option<&Roster>,
-) -> Result<bool> {
-    for anchor in std::iter::once(primary).chain(context) {
-        if anchor.original() != capture.original()
-            && points::matches_anchor(capture, anchor, admit_original(anchor, roster)?)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+fn frozen_anchor<'a>(
+    point: &points::FrozenPoint,
+    primary: &'a SynthesisCapture,
+    context: &'a [SynthesisCapture],
+) -> Result<&'a SynthesisCapture> {
+    std::iter::once(primary)
+        .chain(context)
+        .find(|capture| capture.original() == &point.anchor)
+        .ok_or_else(|| locate_error!(integrity()))
 }
 
 enum RequiredTarget {
