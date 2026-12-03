@@ -62,6 +62,60 @@ fn scoped_plan_and_diff_exports_keep_the_same_bytes() {
 }
 
 #[test]
+fn scoped_share_and_redacted_exports_keep_the_parent_output_of_a_mixed_plan() {
+    use culprit_core::{Roster, engines::EngineRefusal, signals::DocdbMetrics};
+
+    let mut before = crate::parse_plan(
+        r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100,"Filter":"(status = 'open'::text)"}}]"#,
+    )
+    .unwrap();
+    before.root.facts_mut().docdb = Some(DocdbMetrics { read_requests: Some(0.0), ..DocdbMetrics::default() });
+    let after = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+    let postgres = Roster::new([Engine::Postgres]).unwrap();
+    assert!(matches!(
+        PlanView::resolve(&before, &postgres).err(),
+        Some(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == "yugabyte"
+    ));
+    let full = culprit_core::builtin_roster();
+    let before_view = PlanView::resolve(&before, &full).unwrap();
+    let after_view = PlanView::resolve(&after, &full).unwrap();
+    let difference = crate::compare::compare_redacted(&before, "Before", &after, "After");
+    let scoped_difference = crate::compare::compare_redacted_in(before_view, "Before", after_view, "After");
+    assert_eq!(serde_json::to_vec(&scoped_difference).unwrap(), serde_json::to_vec(&difference).unwrap());
+    let redacted = crate::redact_plan_in(before_view);
+    assert_eq!(serde_json::to_vec(&redacted).unwrap(), serde_json::to_vec(&crate::redact_plan(&before)).unwrap());
+    assert!(redacted.root.facts.docdb.is_some());
+    let comparison = DiffExport {
+        before: &before,
+        after: &after,
+        difference: &difference,
+        before_name: "Before",
+        after_name: "After",
+    };
+    for format in [ExportFormat::Markdown, ExportFormat::Html] {
+        let options = ExportOptions::default();
+        let saved = export_plan(&before, "Before", format, &options, EXPORTED_AT).unwrap();
+        let scoped = export_plan_in(before_view, "Before", format, &options, EXPORTED_AT).unwrap();
+        assert_eq!((scoped.name, scoped.contents), (saved.name, saved.contents));
+        let saved = export_diff(&comparison, format, &options, EXPORTED_AT).unwrap();
+        let scoped =
+            export_diff_in((before_view, "Before"), (after_view, "After"), &difference, format, &options, EXPORTED_AT)
+                .unwrap();
+        assert_eq!((scoped.name, scoped.contents), (saved.name, saved.contents));
+    }
+
+    let leaf = before.root.clone();
+    for _ in 1..160 {
+        let mut parent = leaf.clone();
+        parent.children = vec![before.root];
+        before.root = parent;
+    }
+    assert_eq!(before.depth(), 160);
+    assert_eq!(PlanView::resolve(&before, &full).err(), Some(EngineRefusal::DepthLimit));
+    assert_eq!(PlanView::resolve(&before, &postgres).err(), Some(EngineRefusal::DepthLimit));
+}
+
+#[test]
 fn landing_two_pin_standalone_share_export_uses_only_the_plan() {
     let plan = crate::parse_plan(
         r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"items","Plan Rows":1,"Total Cost":0.001}}]"#,

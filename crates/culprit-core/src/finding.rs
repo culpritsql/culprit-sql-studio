@@ -671,7 +671,7 @@ mod telemetry_finding {
     }
 
     impl Report {
-        pub(crate) fn snapshot_identities_match(&self) -> bool {
+        fn snapshot_identities_match(&self) -> bool {
             self.snapshot.identity_names_this_database()
                 && self.evidence.as_ref().is_none_or(|evidence| {
                     evidence.input.identity_names_this_database()

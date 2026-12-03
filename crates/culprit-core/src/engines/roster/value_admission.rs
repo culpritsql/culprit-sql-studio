@@ -200,6 +200,24 @@ mod tests {
             println!("{name}: {ids}");
         }
 
+        fn set_plan_depth(plan: &mut crate::Plan, depth: usize) {
+            plan.root.children.clear();
+            let leaf = plan.root.clone();
+            let mut node = leaf.clone();
+            for _ in 1..depth {
+                let mut parent = leaf.clone();
+                parent.children.push(node);
+                node = parent;
+            }
+            plan.root = node;
+            assert_eq!(plan.depth(), depth);
+        }
+
+        fn fixture_plan(input: &str) -> crate::Plan {
+            let snapshot: Snapshot = serde_json::from_str(input).unwrap();
+            snapshot.workload.unwrap().queries.into_iter().find_map(|query| query.plan).unwrap()
+        }
+
         #[test]
         fn every_demo_snapshot_and_report_passes_the_full_roster() {
             let roster = builtin_roster();
@@ -329,24 +347,11 @@ mod tests {
                 return;
             }
 
-            fn set_depth(plan: &mut crate::Plan, depth: usize) {
-                plan.root.children.clear();
-                let leaf = plan.root.clone();
-                let mut node = leaf.clone();
-                for _ in 1..depth {
-                    let mut parent = leaf.clone();
-                    parent.children.push(node);
-                    node = parent;
-                }
-                plan.root = node;
-                assert_eq!(plan.depth(), depth);
-            }
-
             let mut report: Report = serde_json::from_str(fixture!("sqlite-demo.report")).unwrap();
             let mut at_limit = report.snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
-            set_depth(&mut at_limit, crate::plan::MAX_PLAN_DEPTH);
+            set_plan_depth(&mut at_limit, crate::plan::MAX_PLAN_DEPTH);
             let mut too_deep = at_limit.clone();
-            set_depth(&mut too_deep, usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH) + 32);
+            set_plan_depth(&mut too_deep, usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH) + 32);
             let mut input = report.snapshot.clone();
             input.workload.as_mut().unwrap().queries[0].plan = Some(at_limit.clone());
             report.evidence = Some(crate::ReportEvidence {
@@ -386,6 +391,96 @@ mod tests {
             report.snapshot.identity.as_mut().unwrap().engine = Engine::Mysql;
             assert_eq!(ResolvedSnapshot::resolve(&report.snapshot, &roster).err(), Some(EngineRefusal::DepthLimit));
             assert_eq!(crate::ResolvedReport::resolve(&report, &roster).err(), Some(EngineRefusal::DepthLimit));
+        }
+
+        #[test]
+        fn a_deep_plan_subtree_wins_even_with_an_earlier_excluded_claim() {
+            use crate::engines::lookup_observer::observe;
+
+            let full = builtin_roster();
+            let narrow = sqlite_only();
+            let other = Roster::new([Engine::Postgres]).unwrap();
+            let handle = full.require(&Engine::Sqlite).unwrap();
+            let mut snapshot: Snapshot = serde_json::from_str(fixture!("sqlite-demo")).unwrap();
+            let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+            queries[0].plan = Some(fixture_plan(fixture!("mysql-demo")));
+            queries[1].plan = Some(fixture_plan(fixture!("sqlite-demo")));
+            assert_eq!(snapshot.queries()[0].plan.as_ref().unwrap().engine, Engine::Mysql);
+            assert_eq!(snapshot.queries()[1].plan.as_ref().unwrap().engine, Engine::Sqlite);
+            assert_eq!(narrow.admit_value(&snapshot), Err(refused(&narrow, Engine::Mysql)));
+            assert_eq!(ResolvedSnapshot::resolve(&snapshot, &other).err(), other.resolve(&handle.id()).err());
+            assert!(ResolvedSnapshot::open(&snapshot, &full, handle).is_ok());
+            let public_error = serde_json::to_value(crate::Error::from(EngineRefusal::DepthLimit)).unwrap();
+
+            for index in 0..=1 {
+                let mut deep = snapshot.clone();
+                let plan = deep.workload.as_mut().unwrap().queries[index].plan.as_mut().unwrap();
+                set_plan_depth(plan, usize::from(culprit_model::engine_owners::MAX_OWNER_DEPTH) + 32);
+                for roster in [&full, &narrow, &other] {
+                    assert_eq!(observe(|| roster.admit_value(&deep)), (Err(ValueAdmissionError::DepthLimit), 0, 0));
+                    assert_eq!(
+                        observe(|| ResolvedSnapshot::resolve(&deep, roster).err()),
+                        (Some(EngineRefusal::DepthLimit), 0, 0)
+                    );
+                    let (error, roster_calls, native_calls) =
+                        observe(|| ResolvedSnapshot::open(&deep, roster, handle).err());
+                    assert_eq!(
+                        (serde_json::to_value(error.unwrap()).unwrap(), roster_calls, native_calls),
+                        (public_error.clone(), 0, 0)
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn plan_views_refuse_operator_depth_before_a_lookup_or_handle_check() {
+            use crate::engines::{PlanView, lookup_observer::observe};
+
+            let full = builtin_roster();
+            let narrow = sqlite_only();
+            let mut plan = fixture_plan(fixture!("postgres-demo"));
+            let postgres = full.require(&Engine::Postgres).unwrap();
+            let sqlite = narrow.require(&Engine::Sqlite).unwrap();
+            assert_eq!(plan.engine, postgres.id());
+            for depth in [56, 57] {
+                set_plan_depth(&mut plan, depth);
+                assert!(PlanView::resolve(&plan, &full).is_ok());
+                assert!(PlanView::open(&plan, postgres.plan_policy()).is_ok());
+                assert_eq!(PlanView::resolve(&plan, &narrow).err(), narrow.resolve(&postgres.id()).err());
+            }
+
+            set_plan_depth(&mut plan, 160);
+            let public_error = serde_json::to_value(crate::Error::from(EngineRefusal::DepthLimit)).unwrap();
+            for roster in [&full, &narrow] {
+                assert_eq!(observe(|| PlanView::resolve(&plan, roster).err()), (Some(EngineRefusal::DepthLimit), 0, 0));
+            }
+            for policy in [postgres.plan_policy(), sqlite.plan_policy()] {
+                let (error, roster_calls, native_calls) = observe(|| PlanView::open(&plan, policy).err());
+                assert_eq!(
+                    (serde_json::to_value(error.unwrap()).unwrap(), roster_calls, native_calls),
+                    (public_error.clone(), 0, 0)
+                );
+            }
+        }
+
+        #[test]
+        fn plan_views_admit_nested_claims_even_when_the_root_matches() {
+            use crate::engines::PlanView;
+            use crate::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
+
+            let mut plan = fixture_plan(fixture!("sqlite-demo"));
+            let roster = sqlite_only();
+            let policy = roster.require(&plan.engine).unwrap().plan_policy();
+            assert!(PlanView::open(&plan, policy).is_ok());
+            plan.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
+                "2026-11-19T12:00:00Z".into(),
+                MssqlCurrentTypeSchemaStatus::Restricted,
+            )));
+            let excluded = roster.resolve(&Engine::Mssql).unwrap_err();
+            assert_eq!(roster.admit_value(&plan), Err(ValueAdmissionError::Refused(excluded.clone())));
+            assert_eq!(PlanView::resolve(&plan, &roster).err(), Some(excluded.clone()));
+            assert!(PlanView::open(&plan, policy).is_ok());
+            assert!(PlanView::resolve(&plan, &builtin_roster()).is_ok());
         }
 
         #[test]

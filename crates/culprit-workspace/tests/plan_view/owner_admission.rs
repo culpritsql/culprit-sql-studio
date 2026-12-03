@@ -1,0 +1,199 @@
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use culprit_core::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
+use culprit_core::{
+    Engine, Error, ExplainMode, LiveState, Plan, PlanKind, Provider, QueryProgress, Result, ResultSet, Roster,
+    ServerInfo, Snapshot, SnapshotOptions, TimelineSource,
+    signals::DocdbMetrics, telemetry::NativeIdentity,
+};
+use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+
+#[derive(Clone)]
+struct PlanSource {
+    first: Plan,
+    second: Option<Plan>,
+}
+
+#[async_trait]
+impl Provider for PlanSource {
+    fn engine(&self) -> Engine {
+        self.first.engine
+    }
+
+    async fn probe(&self) -> Result<ServerInfo> {
+        Err(Error::invalid("unexpected probe"))
+    }
+
+    async fn snapshot(&self, connection: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+        Ok(postgres_snapshot(connection, &self.first))
+    }
+
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        Ok(self.first.clone())
+    }
+
+    async fn query_progress(&self, session: &str, _: bool) -> Result<QueryProgress> {
+        let mut reply = QueryProgress::unobserved(session, self.engine(), "2026-10-10T00:00:00Z".into());
+        reply.running = Some(true);
+        reply.plan = Some(self.first.clone());
+        Ok(reply)
+    }
+
+    async fn live(&self) -> Result<LiveState> {
+        Err(Error::invalid("unexpected live call"))
+    }
+
+    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+        Err(Error::invalid("unexpected execution"))
+    }
+
+    async fn period_stats(
+        &self,
+        baseline: &Period,
+        recent: &Period,
+        _: Option<&NativeIdentity>,
+    ) -> Result<Option<PeriodData>> {
+        let before = PeriodStats::new(20.0, 40.0);
+        let after = PeriodStats::new(20.0, 400.0);
+        Ok(Some(PeriodData {
+            source: TimelineSource::QueryStore,
+            baseline: baseline.clone(),
+            recent: recent.clone(),
+            baseline_total: before.clone(),
+            recent_total: after.clone(),
+            baseline_coverage: 1.0,
+            queries: vec![QueryPeriods {
+                query_id: "42".into(),
+                text: self.first.statement.clone().unwrap(),
+                baseline: Some(before.clone()),
+                recent: Some(after.clone()),
+                plans: vec![
+                    PlanPeriods { id: "101".into(), baseline: Some(before), ..Default::default() },
+                    PlanPeriods { id: "102".into(), recent: Some(after), ..Default::default() },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }))
+    }
+
+    async fn stored_plan(&self, query: &str, plan: &str) -> Result<Option<Plan>> {
+        assert_eq!(query, "42");
+        match plan {
+            "101" => Ok(Some(self.first.clone())),
+            "102" => Ok(self.second.clone()),
+            other => panic!("unexpected plan {other}"),
+        }
+    }
+}
+
+fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input: &str) -> Workspace {
+    let engine = provider.engine();
+    let workspace = Workspace::open_in(path, Arc::new(roster)).with_provider(
+        engine,
+        ProviderRegistration::new(
+            Arc::new(move |_, _| Ok(Box::new(provider.clone()))),
+            ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    workspace
+        .add_connection(NewConnection {
+            name: "sample".into(),
+            input: input.into(),
+            auth: Some(culprit_core::AuthKind::None),
+            environment: culprit_core::Environment::Development,
+            ..Default::default()
+        })
+        .unwrap();
+    workspace
+}
+
+fn postgres_snapshot(connection: &str, plan: &Plan) -> Snapshot {
+    let mut snapshot: Snapshot =
+        serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    snapshot.connection = connection.into();
+    snapshot.identity = None;
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    query.plan = Some(plan.clone());
+    snapshot
+}
+
+/// A simulated QUERY PLAN field passed to the same decoder that reads wire and live workload replies.
+fn postgres_wire_plan(depth: usize) -> Plan {
+    let branch = r#"{"Node Type":"Result","Total Cost":16,"Plan Rows":100,"Plans":["#.repeat(depth - 1);
+    let leaf = r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12,"Plan Rows":100}"#;
+    let end = "]}".repeat(depth - 1);
+    let wire = format!(r#"[{{"Plan":{branch}{leaf}{end}}}]"#);
+    let plan = culprit_plans::postgres::parse(&wire, PlanKind::Estimated, Some("SELECT id FROM orders")).unwrap();
+    assert_eq!(plan.depth(), depth);
+    plan
+}
+
+#[tokio::test]
+async fn postgres_wire_plans_keep_their_full_explain_and_progress_views() {
+    for depth in [56, 57] {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = postgres_wire_plan(depth);
+        let scoped = workspace(
+            dir.path(),
+            Roster::new([Engine::Postgres]).unwrap(),
+            PlanSource { first: plan.clone(), second: None },
+            "postgres://reader@sample.invalid/postgres",
+        );
+        let explained = scoped.explain("sample", "SELECT id FROM orders", ExplainMode::Estimated, false).await.unwrap();
+        assert_eq!(explained.depth(), depth);
+        assert_eq!(
+            serde_json::to_value(explained.view.unwrap()).unwrap(),
+            serde_json::to_value(culprit_plans::view::plan_view(&plan, None)).unwrap()
+        );
+        let progress = scoped.query_progress("sample", "42", true).await.unwrap().plan.unwrap();
+        assert_eq!(progress.depth(), depth);
+        let mut saved = plan;
+        culprit_plans::view::present_progress_plan(&mut saved);
+        assert_eq!(
+            serde_json::to_value(progress.view.unwrap()).unwrap(),
+            serde_json::to_value(saved.view.unwrap()).unwrap(),
+        );
+    }
+}
+
+#[tokio::test]
+async fn query_store_distinguishes_a_missing_plan_pair_from_a_refused_pair() {
+    let first = culprit_plans::parse_plan(include_str!("../plans/mssql-seek.sqlplan")).unwrap();
+    let mut second = culprit_plans::parse_plan(include_str!("../plans/mssql-scan.sqlplan")).unwrap();
+    second.facts.docdb = Some(DocdbMetrics { read_requests: Some(0.0), ..Default::default() });
+    let request = ChangeRequest { cloud: Some(false), ..Default::default() };
+    let input = "mssql://reader@sample.invalid/culprit_demo";
+    let dir = tempfile::tempdir().unwrap();
+    let full = workspace(
+        dir.path(),
+        culprit_core::builtin_roster(),
+        PlanSource { first: first.clone(), second: Some(second.clone()) },
+        input,
+    );
+    let result = full.changes("sample", &request).await.unwrap();
+    let switch = result.queries[0].plan_switch.as_ref().unwrap();
+    assert_eq!((switch.from.as_str(), switch.to.as_str()), ("101", "102"));
+    assert_eq!(switch.from_label.as_deref(), first.hottest().map(|node| node.op.as_str()));
+    assert_eq!(switch.to_label.as_deref(), second.hottest().map(|node| node.op.as_str()));
+    assert_eq!(
+        switch.what.as_deref(),
+        Some("customers: Index Seek (ix_customers_email) → Index Scan (ix_customers_email)")
+    );
+
+    let root_only = || Roster::new([Engine::Mssql]).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let scoped = workspace(dir.path(), root_only(), PlanSource { first: first.clone(), second: Some(second) }, input);
+    let expected = culprit_core::Error::from(root_only().resolve(&Engine::Yugabyte).unwrap_err());
+    let refused = scoped.changes("sample", &request).await.unwrap_err();
+    assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(expected).unwrap());
+
+    let dir = tempfile::tempdir().unwrap();
+    let no_pair = workspace(dir.path(), root_only(), PlanSource { first, second: None }, input);
+    let missing = no_pair.changes("sample", &request).await.unwrap();
+    let switch = missing.queries[0].plan_switch.as_ref().unwrap();
+    assert_eq!((switch.from_label.as_ref(), switch.to_label.as_ref(), switch.what.as_ref()), (None, None, None));
+}

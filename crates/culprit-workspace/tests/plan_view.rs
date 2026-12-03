@@ -1,5 +1,7 @@
 #[path = "support/plan_view_cases.rs"]
 pub(super) mod inputs;
+#[path = "plan_view/owner_admission.rs"]
+mod owner_admission;
 
 #[test]
 fn landing_two_pin_current_view_uses_qualified_measurements_original_view_does_not() {

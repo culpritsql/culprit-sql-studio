@@ -87,6 +87,62 @@ fn diff_abi_keeps_names_explicit_statistics_and_core_unknown_cost_semantics() {
 }
 
 #[test]
+fn mixed_portable_facts_keep_the_comparison_and_export_output() {
+    use culprit_core::signals::DocdbMetrics;
+    use culprit_plans::export::{ExportFormat, ExportOptions};
+
+    let mut a = plan();
+    let b = a.clone();
+    a.root.facts_mut().docdb = Some(DocdbMetrics { read_requests: Some(0.0), ..DocdbMetrics::default() });
+    let context = CompareContext::default();
+    let a_json = serde_json::to_string(&a).unwrap();
+    let b_json = serde_json::to_string(&b).unwrap();
+    let expected = culprit_plans::compare_plans(&a, "earlier", &b, "later", &context);
+    let actual = response(diff_plans(&a_json, "earlier", &b_json, "later", "{}"));
+    assert_eq!(actual["Ok"], serde_json::to_value(expected).unwrap());
+    let clock = "2026-11-22 13:00 UTC";
+    let expected =
+        culprit_plans::export::export_plan(&a, "mixed", ExportFormat::Markdown, &ExportOptions::default(), clock)
+            .unwrap();
+    let actual = response(export_plan(&a_json, "mixed", "\"markdown\"", r#"{"redact":true}"#, clock));
+    assert_eq!(actual["Ok"], serde_json::to_value(expected).unwrap());
+}
+
+#[test]
+fn portable_compare_and_export_keep_deep_wire_plans_while_import_stays_bounded() {
+    use culprit_plans::export::{ExportFormat, ExportOptions};
+
+    let other = plan();
+    let other_json = serde_json::to_string(&other).unwrap();
+    let clock = "2026-11-22 13:00 UTC";
+    for depth in [56, 57] {
+        let branch = r#"{"Node Type":"Result","Total Cost":16,"Plan Rows":100,"Plans":["#.repeat(depth - 1);
+        let leaf = r#"{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12,"Plan Rows":100}"#;
+        let end = "]}".repeat(depth - 1);
+        let wire = format!(r#"[{{"Plan":{branch}{leaf}{end}}}]"#);
+        let deep = culprit_plans::postgres::parse(&wire, culprit_core::PlanKind::Estimated, None).unwrap();
+        assert_eq!(deep.depth(), depth);
+        let encoded = serde_json::to_string(&deep).unwrap();
+        let compared = response(diff_plans(&encoded, "earlier", &other_json, "later", "{}"));
+        let expected = culprit_plans::compare_plans(&deep, "earlier", &other, "later", &CompareContext::default());
+        assert_eq!(compared["Ok"], serde_json::to_value(expected).unwrap(), "{depth} operators");
+        let exported = response(export_plan(&encoded, "deep", "\"markdown\"", r#"{"redact":true}"#, clock));
+        let expected =
+            culprit_plans::export::export_plan(&deep, "deep", ExportFormat::Markdown, &ExportOptions::default(), clock)
+                .unwrap();
+        assert_eq!(exported["Ok"], serde_json::to_value(expected).unwrap(), "{depth} operators");
+
+        let imported = response(parse_plan(&wire, "null"));
+        if depth == 56 {
+            assert!(imported.get("Ok").is_some());
+        } else {
+            assert_eq!(imported["Err"]["code"], "invalid_input");
+            assert!(imported["Err"]["message"].as_str().unwrap().ends_with(&culprit_core::plan::too_deep().message));
+        }
+    }
+}
+
+#[test]
 fn deadlock_abi_is_the_same_core_observation_vector_with_native_clock_and_error_hint() {
     let expected = culprit_plans::parse_deadlocks(DEADLOCK).unwrap();
     let actual = response(parse_deadlock(DEADLOCK));

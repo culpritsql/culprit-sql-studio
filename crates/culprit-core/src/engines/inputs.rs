@@ -1,9 +1,8 @@
 //! Borrow a saved value with its admitted policy. The saved value retains its wire representation.
-#[cfg(feature = "telemetry")]
 use super::roster::{admit_claims, collect_claims};
 use super::{ProductDescriptor, ReadUnit, ServerPolicyInput, profile::PlanProfile};
 use crate::{
-    ConnectionSpec, EngineId, Error, Plan, ResolveResult, ResolvedEngine, Result, Roster, ServerInfo,
+    ConnectionSpec, EngineId, EngineRefusal, Error, Plan, ResolveResult, ResolvedEngine, Result, Roster, ServerInfo,
     dialect::{Dialect, GrammarProfile},
     engines::PlanCostInput,
     t,
@@ -230,7 +229,6 @@ impl<'a> ResolvedReport<'a> {
     }
 }
 
-#[cfg(feature = "telemetry")]
 fn admit_children(
     claims: culprit_model::engine_owners::OwnerClaims<EngineId>,
     root: EngineId,
@@ -406,14 +404,27 @@ pub struct PlanView<'a> {
 
 impl<'a> PlanView<'a> {
     pub fn resolve(wire: &'a Plan, roster: &Roster) -> ResolveResult<Self> {
-        Ok(Self { wire, policy: roster.resolve(&wire.engine)?.plan_policy() })
+        let claims = Self::collect_plan_claims(wire)?;
+        let engine = roster.resolve(&wire.engine)?;
+        admit_children(claims, engine.id(), roster)?;
+        Ok(Self { wire, policy: engine.plan_policy() })
     }
 
+    /// Reopen structurally valid evidence under its root policy. Use resolve to admit nested owners.
     pub fn open(wire: &'a Plan, policy: PlanPolicy) -> Result<Self> {
+        Self::collect_plan_claims(wire)?;
         if wire.engine != policy.id() {
             return Err(Error::invalid(t!("engine.plans.source_engine_mismatch")));
         }
         Ok(Self { wire, policy })
+    }
+
+    fn collect_plan_claims(wire: &Plan) -> ResolveResult<culprit_model::engine_owners::OwnerClaims<EngineId>> {
+        use culprit_model::engine_owners::MAX_OWNER_DEPTH;
+        if !wire.fits_owner_operator_budget(MAX_OWNER_DEPTH - 1) {
+            return Err(EngineRefusal::DepthLimit);
+        }
+        collect_claims(wire).map_err(Into::into)
     }
 
     pub fn wire(&self) -> &'a Plan {
@@ -443,7 +454,6 @@ pub(super) fn invalid_source() -> Error {
 #[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
-    use crate::EngineRefusal;
     use crate::{BaselinePurpose, BaselineReference, Engine, ReportEvidence, ScanReference};
 
     #[test]

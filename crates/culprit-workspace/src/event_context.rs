@@ -99,7 +99,7 @@ impl Events<'_> {
                         Ok(culprit_core::changes::compare_in(&compare_name, engine, data, &compare_options))
                     })
                     .await?;
-                    changes::describe_switches(&mut out, provider, 5, engine, self.reports.roster).await;
+                    changes::describe_switches(&mut out, provider, 5, engine, self.reports.roster).await?;
                     // Query Store periods run up to now; what the database dated since the last scan isn't saved yet.
                     let last_scan = context.taken_at.clone().unwrap_or_else(|| recent.start.clone());
                     let live = match self.connections.forget_rejected_on(

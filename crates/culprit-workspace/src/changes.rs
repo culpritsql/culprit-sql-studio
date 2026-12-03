@@ -293,9 +293,9 @@ pub(crate) async fn describe_switches(
     limit: usize,
     engine: ResolvedEngine,
     roster: &Roster,
-) {
+) -> culprit_core::Result<()> {
     if changes.source != TimelineSource::QueryStore {
-        return;
+        return Ok(());
     }
     let mut described = 0;
     for change in changes.queries.iter_mut() {
@@ -307,29 +307,27 @@ pub(crate) async fn describe_switches(
             continue;
         }
         described += 1;
-        let (Ok(Some(a)), Ok(Some(b))) = (
-            provider.stored_plan(&change.query_id, &switch.from).await,
-            provider.stored_plan(&change.query_id, &switch.to).await,
+        let (Some(a), Some(b)) = (
+            provider.stored_plan(&change.query_id, &switch.from).await?,
+            provider.stored_plan(&change.query_id, &switch.to).await?,
         ) else {
             continue;
         };
-        let (Ok(before), Ok(after)) = (PlanView::resolve(&a, roster), PlanView::resolve(&b, roster)) else { continue };
-        let (before, after) = (before.policy(), after.policy());
-        let Ok((from_label, to_label, what)) = crate::run_blocking(move || {
+        let before = PlanView::resolve(&a, roster)?.policy();
+        let after = PlanView::resolve(&b, roster)?.policy();
+        let (from_label, to_label, what) = crate::run_blocking(move || {
             let a = PlanView::open(&a, before)?;
             let b = PlanView::open(&b, after)?;
             Ok((a.wire().hottest().map(|n| n.op.clone()), b.wire().hottest().map(|n| n.op.clone()), what_differs(a, b)))
         })
-        .await
-        else {
-            continue;
-        };
+        .await?;
         switch.from_label = from_label;
         switch.to_label = to_label;
         switch.what = what;
         change.headline =
             culprit_core::changes::headline_in(change, engine.spec(), changes.source, changes.min_executions);
     }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -172,9 +172,9 @@ pub(crate) fn late_filter_rewrite_in(
     let kind = match input {
         culprit_plans::insights::PlanInput::Saved(_) => kind_of(q),
         culprit_plans::insights::PlanInput::Resolved(view) => {
-            let attached =
-                q.plan.as_ref().and_then(|plan| culprit_core::engines::PlanView::open(plan, view.policy()).ok());
-            kind_of_with_plan(q, attached.map(|plan| plan.wire()))
+            // Scoped callers checked the attached plan directly or admitted its enclosing snapshot.
+            // For a separately fetched plan, only a same-engine attached plan can inform the statement kind.
+            kind_of_with_plan(q, q.plan.as_ref().filter(|plan| plan.engine == view.id()))
         }
     };
     if monitoring

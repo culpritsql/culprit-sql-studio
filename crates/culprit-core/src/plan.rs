@@ -421,12 +421,11 @@ pub struct Plan {
     pub view: Option<crate::plan_view::PlanView>,
 }
 
-/// The deepest operator tree a plan keeps. A saved report has to read back under serde_json's nesting limit of 128,
-/// and each step of a plan is two levels of its JSON (the step and the list of its inputs): measured, a report holding
-/// a 60-deep plan reads back and a 62-deep one doesn't. This leaves room for the facts inside a step.
+/// Standalone plan imports reserve room within serde_json's nesting limit for the enclosing report and node facts.
+/// Live and saved model values use the separate typed owner depth budget.
 pub const MAX_PLAN_DEPTH: usize = 56;
 
-/// A plan nested deeper than [`MAX_PLAN_DEPTH`]: refused, so it can't make a saved scan unreadable.
+/// A standalone import nested deeper than [`MAX_PLAN_DEPTH`].
 pub fn too_deep() -> crate::Error {
     crate::Error::invalid(crate::t!("core.plan.too_deep", depth = MAX_PLAN_DEPTH.to_string()))
 }
@@ -450,11 +449,31 @@ impl Plan {
 
     /// How many steps deep the operator tree goes (the root alone is 1), counted without recursion.
     pub fn depth(&self) -> usize {
-        let mut deepest = 0;
-        let mut pending = vec![(&self.root, 1usize)];
-        while let Some((node, depth)) = pending.pop() {
-            deepest = deepest.max(depth);
-            pending.extend(node.children.iter().map(|c| (c, depth + 1)));
+        self.depth_until(usize::MAX)
+    }
+
+    /// Each operator consumes one nominal owner level. The typed walk accounts for the operator's other fields.
+    pub(crate) fn fits_owner_operator_budget(&self, remaining: u16) -> bool {
+        let remaining = usize::from(remaining);
+        self.depth_until(remaining + 1) <= remaining
+    }
+
+    // Keep an iterator per level. A wide operator does not allocate a stack entry for every child.
+    fn depth_until(&self, stop_at: usize) -> usize {
+        let mut levels = vec![std::slice::from_ref(&self.root).iter()];
+        let mut deepest = 1;
+        while let Some(level) = levels.last_mut() {
+            let Some(node) = level.next() else {
+                levels.pop();
+                continue;
+            };
+            deepest = deepest.max(levels.len());
+            if deepest == stop_at {
+                break;
+            }
+            if !node.children.is_empty() {
+                levels.push(node.children.iter());
+            }
         }
         deepest
     }

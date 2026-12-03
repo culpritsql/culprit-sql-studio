@@ -24,7 +24,7 @@ pub enum EngineRefusal {
 }
 
 impl EngineRefusal {
-    fn unknown(tag: &str) -> Self {
+    pub(super) fn unknown(tag: &str) -> Self {
         const MAX_TAG_CHARS: usize = 64;
         let tag = tag
             .chars()
