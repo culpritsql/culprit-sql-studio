@@ -380,7 +380,7 @@ mod tests {
             .unwrap();
         let store = crate::store::Store::new(workspace.paths());
         let mut replacement = store.get("orders").unwrap();
-        replacement.id = crate::store::new_connection_id();
+        replacement.id = crate::store::new_connection_id().unwrap();
         replacement.host = "replacement.example.test".into();
         crate::connection::route_change_test::change_once(move || {
             store.insert_or_replace("orders", replacement, true).unwrap();

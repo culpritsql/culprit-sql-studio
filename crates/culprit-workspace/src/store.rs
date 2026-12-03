@@ -12,6 +12,8 @@ use crate::private_fs;
 
 mod generations;
 use generations::Generations;
+mod password_accounts;
+use password_accounts::PasswordAccounts;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
@@ -76,12 +78,10 @@ impl StoredConnection {
 }
 
 #[derive(Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct ConnectionsFile {
     #[serde(default)]
     connections: BTreeMap<String, StoredConnection>,
-    /// Register accounts before writing a secret. Accounts without a committed row can be collected after a crash.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    password_accounts: BTreeSet<String>,
     /// Only the password-edit lock holder can reserve or consume a staged new connection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     new_connection_reservation: Option<NewConnectionReservation>,
@@ -175,18 +175,23 @@ pub(crate) fn windows_safe(mut name: String) -> String {
     name
 }
 
-pub fn new_connection_id() -> String {
+pub fn new_connection_id() -> Result<String> {
     use ring::rand::{SecureRandom, SystemRandom};
     let mut bytes = [0u8; 16];
-    if SystemRandom::new().fill(&mut bytes).is_ok() {
-        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        return format!("conn-{hex}");
+    #[cfg(test)]
+    if DENY_ID_RANDOMNESS.get() {
+        return Err(Error::internal(culprit_core::t!("engine.agent.no_randomness")));
     }
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let fallback = format!("conn-{}-{now}-{seq}", std::process::id());
-    format!("conn-{}", &culprit_core::telemetry::digest(fallback.as_bytes())[..32])
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| Error::internal(culprit_core::t!("engine.agent.no_randomness")))?;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!("conn-{hex}"))
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DENY_ID_RANDOMNESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub fn validate_name(name: &str) -> Result<()> {
@@ -235,6 +240,9 @@ impl Store {
         let text = match fs::read_to_string(&self.file) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if !PasswordAccounts::load(self)?.is_empty() {
+                    return Err(self.disputed_id());
+                }
                 return Ok((ConnectionsFile::default(), culprit_core::telemetry::digest(b"")));
             }
             Err(error) => return Err(io_error(&self.file, error)),
@@ -254,9 +262,6 @@ impl Store {
             }
         }
         self.validate_bindings(&parsed)?;
-        for account in &parsed.password_accounts {
-            validate_name(account)?;
-        }
         Ok((parsed, culprit_core::telemetry::digest(text.as_bytes())))
     }
 
@@ -272,6 +277,11 @@ impl Store {
     }
 
     fn validate_bindings(&self, file: &ConnectionsFile) -> Result<()> {
+        let passwords = PasswordAccounts::load(self)?;
+        self.validate_password_bindings(file, &passwords)
+    }
+
+    fn validate_password_bindings(&self, file: &ConnectionsFile, passwords: &PasswordAccounts) -> Result<()> {
         let mut ids = BTreeSet::new();
         let mut report_keys = BTreeSet::new();
         let mut accounts = BTreeSet::new();
@@ -280,7 +290,7 @@ impl Store {
             let valid_account = row
                 .password_account
                 .as_ref()
-                .is_none_or(|account| file.password_accounts.contains(account) && accounts.insert(account));
+                .is_none_or(|account| passwords.allows(account, &id) && accounts.insert(account));
             if !report_keys.insert(report_key(&id)) || !ids.insert(id) || !valid_account {
                 return Err(self.disputed_id());
             }
@@ -290,7 +300,7 @@ impl Store {
             if ids.contains(reservation.id.as_str())
                 || report_keys.contains(&report_key(&reservation.id))
                 || accounts.contains(&reservation.account)
-                || !file.password_accounts.contains(&reservation.account)
+                || !passwords.allows(&reservation.account, &reservation.id)
             {
                 return Err(self.disputed_id());
             }
@@ -378,7 +388,7 @@ impl Store {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         validate_name(name)?;
         if connection.id.is_empty() {
-            connection.id = new_connection_id();
+            connection.id = new_connection_id()?;
         } else {
             validate_name(&connection.id)?;
         }
@@ -405,7 +415,7 @@ impl Store {
         let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
         validate_name(name)?;
         if connection.id.is_empty() {
-            connection.id = new_connection_id();
+            connection.id = new_connection_id()?;
         } else {
             validate_name(&connection.id)?;
         }
@@ -442,7 +452,7 @@ impl Store {
                     .with_hint(culprit_core::t!("engine.connection.name_taken_hint")));
             }
             if connection.id.is_empty() {
-                connection.id = new_connection_id();
+                connection.id = new_connection_id()?;
             } else {
                 validate_name(&connection.id)?;
             }
@@ -499,41 +509,88 @@ impl Store {
     }
 
     #[cfg(test)]
-    pub(crate) fn stage_password_account(&self) -> Result<String> {
-        self.stage_password_account_for(None)
+    pub(crate) fn stage_password_account(&self, id: &str) -> Result<String> {
+        let row = self.find_by_id(id)?.ok_or_else(culprit_core::SessionActionTarget::changed)?.1;
+        self.stage_password_account_for(id, &password_accounts::destination(&row.spec())?, false)
     }
 
-    pub(crate) fn stage_password_account_for(&self, new_id: Option<&str>) -> Result<String> {
+    pub(crate) fn stage_password_account_for(
+        &self,
+        id: &str,
+        destination: &str,
+        reserve_new_id: bool,
+    ) -> Result<String> {
         let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
         let mut file = self.load_locked()?;
-        let account = format!("password-{}", new_connection_id());
-        if !file.password_accounts.insert(account.clone()) {
+        if !reserve_new_id && !file.connections.values().any(|row| row.id == id) {
             return Err(culprit_core::SessionActionTarget::changed());
         }
-        file.new_connection_reservation =
-            new_id.map(|id| NewConnectionReservation { id: id.into(), account: account.clone() });
-        self.save(&mut file, BTreeSet::new())?;
+        let account = format!("password-{}", new_connection_id()?);
+        let mut passwords = PasswordAccounts::load(self)?;
+        passwords.issue(self, account.clone(), id, destination)?;
+        if reserve_new_id {
+            file.new_connection_reservation =
+                Some(NewConnectionReservation { id: id.into(), account: account.clone() });
+        }
+        self.validate_password_bindings(&file, &passwords)?;
+        // A first staged password always has an actual empty declaration to recover against.
+        // Never reinterpret a missing declaration next to registered accounts as an empty one.
+        if fs::symlink_metadata(&self.file).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
+            private_fs::create_empty_file(&self.file).map_err(|error| io_error(&self.file, error))?;
+        }
+        passwords.write(self)?;
+        if reserve_new_id {
+            self.save(&mut file, BTreeSet::new())?;
+        }
         Ok(account)
+    }
+
+    pub(crate) fn password_destination(spec: &culprit_core::ConnectionSpec) -> Result<String> {
+        password_accounts::destination(spec)
+    }
+
+    pub(crate) fn require_password_destination(&self, row: &StoredConnection, account: &str) -> Result<()> {
+        let accounts = PasswordAccounts::load(self)?;
+        if !accounts.allows(account, &row.id) {
+            return Err(self.disputed_id());
+        }
+        if !accounts.matches_destination(account, &row.id, &Self::password_destination(&row.spec())?) {
+            return Err(Error::new(
+                culprit_core::ErrorCode::AuthFailed,
+                culprit_core::t!("engine.connection.password_destination_changed"),
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn unclaimed_password_accounts(&self) -> Result<Vec<String>> {
         let file = self.load()?;
         let claimed =
             file.connections.values().filter_map(|row| row.password_account.as_ref()).collect::<BTreeSet<_>>();
-        Ok(file.password_accounts.iter().filter(|account| !claimed.contains(account)).cloned().collect())
+        Ok(PasswordAccounts::load(self)?.into_accounts().filter(|account| !claimed.contains(account)).collect())
+    }
+
+    /// Recheck the declaration and record irrevocable retirement before releasing the lock for keychain I/O.
+    pub(crate) fn authorize_password_cleanup(&self, account: &str) -> Result<bool> {
+        let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
+        let mut file = self.load_locked()?;
+        if file.connections.values().any(|row| row.password_account.as_deref() == Some(account)) {
+            return Ok(false);
+        }
+        let mut passwords = PasswordAccounts::load(self)?;
+        if file.new_connection_reservation.as_ref().is_some_and(|reserved| reserved.account == account) {
+            file.new_connection_reservation = None;
+            self.save(&mut file, BTreeSet::new())?;
+        }
+        passwords.retire(self, account)
     }
 
     pub(crate) fn finish_password_cleanup(&self, account: &str) -> Result<()> {
         let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
-        let mut file = self.load_locked()?;
-        if file.connections.values().any(|row| row.password_account.as_deref() == Some(account)) {
-            return Err(culprit_core::SessionActionTarget::changed());
-        }
-        if file.password_accounts.remove(account) {
-            if file.new_connection_reservation.as_ref().is_some_and(|reserved| reserved.account == account) {
-                file.new_connection_reservation = None;
-            }
-            self.save(&mut file, BTreeSet::new())?;
+        let _file = self.load_locked()?;
+        let mut passwords = PasswordAccounts::load(self)?;
+        if passwords.remove(account) {
+            passwords.write(self)?;
         }
         Ok(())
     }
@@ -698,8 +755,8 @@ mod concurrent_tests {
         let row: StoredConnection =
             toml::from_str("engine='postgres'\nhost='fixture.invalid'\nenvironment='local'\n").unwrap();
         store.put("orders", row).unwrap();
-        let account = store.stage_password_account().unwrap();
         let original = store.get("orders").unwrap();
+        let account = store.stage_password_account(&original.id).unwrap();
         let mut altered = original.clone();
         altered.password_account = Some(account.clone());
         assert!(store.put("orders", altered).is_err());

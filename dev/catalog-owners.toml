@@ -2607,6 +2607,7 @@ keys = [
     "engine.connection.not_a_file",
     "engine.connection.not_password_auth",
     "engine.connection.password_cleanup_warning",
+    "engine.connection.password_destination_changed",
     "engine.connection.password_env_hint",
     "engine.connection.password_env_unset",
     "engine.connection.preview_too_large",

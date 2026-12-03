@@ -296,7 +296,8 @@ fn native_route_revision_reads_only_saved_metadata_with_hostile_authentication_a
     let directory = tempfile::tempdir().unwrap();
     let state = Arc::new(Boundaries::default());
     let workspace = configured(directory.path(), &state);
-    let account = workspace.store.stage_password_account().unwrap();
+    let id = workspace.connection_id("pilot").unwrap();
+    let account = workspace.store.stage_password_account(&id).unwrap();
     workspace
         .store
         .try_update("pilot", |saved| {

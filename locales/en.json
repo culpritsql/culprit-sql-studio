@@ -4262,6 +4262,7 @@
   "engine.connection.not_a_file": "{path} isn't a file",
   "engine.connection.not_password_auth": "'{name}' does not use password authentication",
   "engine.connection.password_cleanup_warning": "A password may remain in the OS keychain under service {service} and account {account}.",
+  "engine.connection.password_destination_changed": "The connection destination has changed, so enter its password again before connecting.",
   "engine.connection.password_env_hint": "Connection '{name}' reads its password from {variable}",
   "engine.connection.password_env_unset": "Environment variable {variable} is not set",
   "engine.connection.preview_too_large": "This connection list is too large to preview.",

@@ -57,6 +57,43 @@ mod tests {
 
 /// Write through a unique, exclusively created sibling. Concurrent writers cannot truncate a published inode.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_with(path, bytes, |source, target| fs::rename(source, target))
+}
+
+pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_with(path, bytes, |source, target| match link_new(source, target) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
+        // Some writable volumes return a permissions error for hard links. An exclusive open
+        // still checks the actual create permission and never replaces an existing entry.
+        Err(_) => write_exclusive(target, bytes),
+    })
+}
+
+fn link_new(source: &Path, target: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if WITHOUT_HARD_LINKS.get() {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    fs::hard_link(source, target)
+}
+
+fn write_exclusive(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = private_options().write(true).create_new(true).open(path)?;
+    let result = io::Write::write_all(&mut file, bytes);
+    drop(file);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static WITHOUT_HARD_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn write_with(path: &Path, bytes: &[u8], publish: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     for _ in 0..128 {
@@ -75,14 +112,66 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let result = (|| {
             io::Write::write_all(&mut file, bytes)?;
             drop(file);
-            fs::rename(&tmp, path)
+            publish(&tmp, path)
         })();
-        if result.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
+        let _ = fs::remove_file(&tmp);
         return result;
     }
     Err(io::Error::new(io::ErrorKind::AlreadyExists, culprit_core::t!("engine.private_fs.no_unique_temp")))
+}
+
+pub(crate) fn create_empty_file(path: &Path) -> io::Result<()> {
+    private_options().write(true).create_new(true).open(path).map(drop)
+}
+
+/// Refuse links, reparse points, pipes and other non-regular objects before reading them.
+pub(crate) fn open_regular(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x00200000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+    }
+    Ok(file)
+}
+
+pub(crate) fn open_private_regular(path: &Path) -> io::Result<fs::File> {
+    let file = open_regular(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no arguments or memory access supplied by the caller.
+        let owner = unsafe { libc::geteuid() };
+        let metadata = file.metadata()?;
+        if metadata.uid() != owner || metadata.mode() & 0o077 != 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let directory = fs::metadata(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+        if directory.uid() != owner || directory.mode() & 0o077 != 0 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(file)
 }
 
 fn private_options() -> fs::OpenOptions {

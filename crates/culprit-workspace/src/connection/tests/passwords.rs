@@ -13,10 +13,13 @@ struct Refusing {
     secrets: secrets::Memory,
     refuse: AtomicBool,
     after_set: std::sync::Mutex<Option<SetHook>>,
+    reads: std::sync::atomic::AtomicUsize,
+    deletions: std::sync::atomic::AtomicUsize,
 }
 
 impl SecretStore for Refusing {
     fn get(&self, account: &str) -> Result<Option<Secret>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         self.secrets.get(account)
     }
     fn set(&self, account: &str, secret: &Secret) -> Result<()> {
@@ -28,6 +31,7 @@ impl SecretStore for Refusing {
         Ok(())
     }
     fn delete(&self, account: &str) -> Result<()> {
+        self.deletions.fetch_add(1, Ordering::SeqCst);
         if self.refuse.load(Ordering::SeqCst) {
             return Err(Error::new(ErrorCode::Internal, "OS keychain: denied for example-password"));
         }
@@ -191,7 +195,7 @@ fn password_edit_does_not_change_the_replacement_row_or_leave_an_old_secret() {
     let (_home, workspace, secrets) = password_fixture();
     let original = workspace.store.get("orders").unwrap();
     let replacement = StoredConnection {
-        id: store::new_connection_id(),
+        id: store::new_connection_id().unwrap(),
         engine: Engine::Mysql,
         host: "replacement.example.test".into(),
         options: Default::default(),
@@ -271,7 +275,7 @@ fn add_and_replace_reserve_the_generated_report_identity_before_keychain_io() {
 fn a_concurrent_writer_cannot_take_a_connection_id_reserved_for_a_password() {
     let (_home, workspace, keychain) = password_fixture();
     let mut competing = workspace.store.get("orders").unwrap();
-    let id = store::new_connection_id();
+    let id = store::new_connection_id().unwrap();
     competing.id.clone_from(&id);
     competing.password_account = None;
     let store = Store::new(workspace.paths());
@@ -293,7 +297,10 @@ fn a_reopened_store_preserves_the_reserved_normalized_report_key() {
     let mut competing = workspace.store.get("orders").unwrap();
     competing.password_account = None;
     competing.id = "Reserved-Orders".into();
-    let account = workspace.store.stage_password_account_for(Some("reserved-orders")).unwrap();
+    let account = workspace
+        .store
+        .stage_password_account_for("reserved-orders", &Store::password_destination(&competing.spec()).unwrap(), true)
+        .unwrap();
     drop(workspace);
 
     let reopened = Store::new(&Paths { config: home.path().into(), data: home.path().into() });
@@ -301,6 +308,229 @@ fn a_reopened_store_preserves_the_reserved_normalized_report_key() {
     assert_eq!(reopened.put("competing", competing.clone()).unwrap_err().code, ErrorCode::InvalidInput);
     assert_eq!(std::fs::read(home.path().join("connections.toml")).unwrap(), before);
     assert_eq!(reopened.unclaimed_password_accounts().unwrap().as_slice(), std::slice::from_ref(&account));
+    assert!(reopened.authorize_password_cleanup(&account).unwrap());
     reopened.finish_password_cleanup(&account).unwrap();
     reopened.put("after-cleanup", competing).unwrap();
+}
+
+#[tokio::test]
+async fn editing_the_declaration_cannot_transfer_or_retire_another_accounts_secret() {
+    let (_home, workspace, keychain) = password_fixture();
+    workspace.add_connection_in(connection("other", false)).unwrap();
+    let current = workspace.store.get("orders").unwrap();
+    let account = current.password_account.unwrap();
+    const SENTINEL: &str = "fixture-unrelated-account";
+    keychain.secrets.set(SENTINEL, &"fixture-marker".into()).unwrap();
+    let file = workspace.paths().connections_file();
+    let original = std::fs::read_to_string(&file).unwrap();
+    let mut edited: toml::Value = toml::from_str(&original).unwrap();
+    edited["connections"]["orders"].as_table_mut().unwrap().remove("password_account");
+    edited["connections"]["other"].as_table_mut().unwrap().insert("password_account".into(), account.clone().into());
+    std::fs::write(&file, toml::to_string(&edited).unwrap()).unwrap();
+
+    let reads = keychain.reads.load(Ordering::SeqCst);
+    let deletes = keychain.deletions.load(Ordering::SeqCst);
+    let connections = workspace.connection_service();
+    assert_eq!(connections.provider_in("other", workspace.roster()).await.err().unwrap().code, ErrorCode::InvalidInput);
+    connections.try_clean_passwords(None);
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), reads);
+    assert_eq!(keychain.deletions.load(Ordering::SeqCst), deletes);
+
+    let forged = format!("password_accounts = ['{account}', '{SENTINEL}']\n{original}");
+    std::fs::write(&file, forged).unwrap();
+    assert_eq!(workspace.store.check_integrity().unwrap_err().code, ErrorCode::InvalidInput);
+    connections.try_clean_passwords(None);
+    assert_eq!(keychain.deletions.load(Ordering::SeqCst), deletes);
+    assert!(keychain.secrets.get(SENTINEL).unwrap().is_some());
+}
+
+#[test]
+fn a_copied_credential_registry_cannot_authorize_another_workspace() {
+    let (_home, original, keychain) = password_fixture();
+    let home = tempfile::tempdir().unwrap();
+    let copied =
+        Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_secrets(keychain.clone());
+    let from = original.paths().connections_file();
+    let to = copied.paths().connections_file();
+    crate::private_fs::create_dir(to.parent().unwrap()).unwrap();
+    std::fs::copy(&from, &to).unwrap();
+    let registry = std::fs::read(from.with_extension("credentials.json")).unwrap();
+    crate::private_fs::write_atomic(&to.with_extension("credentials.json"), &registry).unwrap();
+    let deletions = keychain.deletions.load(Ordering::SeqCst);
+    assert_eq!(copied.store.check_integrity().unwrap_err().code, ErrorCode::InvalidInput);
+    copied.connection_service().try_clean_passwords(None);
+    assert_eq!(keychain.deletions.load(Ordering::SeqCst), deletions);
+}
+
+#[test]
+fn first_credential_issuance_works_without_hard_links() {
+    crate::private_fs::WITHOUT_HARD_LINKS.set(true);
+    let (_home, workspace, keychain) = password_fixture();
+    crate::private_fs::WITHOUT_HARD_LINKS.set(false);
+    let path = workspace.paths().connections_file();
+    assert!(path.is_file());
+    assert!(path.with_extension("credential-key").is_file());
+    let account = workspace.store.get("orders").unwrap().password_account.unwrap();
+    assert!(keychain.secrets.get(&account).unwrap().is_some());
+}
+
+#[test]
+fn rng_failure_refuses_to_stage_or_publish_a_password() {
+    let (_home, workspace, keychain) = password_fixture();
+    let bytes = std::fs::read(workspace.paths().connections_file()).unwrap();
+    let account_file = workspace.paths().connections_file().with_extension("credentials.json");
+    let accounts = std::fs::read(&account_file).unwrap();
+    let touched = Arc::new(AtomicBool::new(false));
+    let probe = touched.clone();
+    *keychain.after_set.lock().unwrap() = Some(Box::new(move || probe.store(true, Ordering::SeqCst)));
+    store::DENY_ID_RANDOMNESS.set(true);
+    let add = workspace.add_connection_in(connection("other", true));
+    let edit = workspace.set_password_in("orders", &"fixture-marker".into());
+    store::DENY_ID_RANDOMNESS.set(false);
+    for error in [add.unwrap_err(), edit.unwrap_err()] {
+        assert_eq!(error.code, ErrorCode::Internal);
+        assert_eq!(error.message, culprit_core::t!("engine.agent.no_randomness"));
+    }
+    assert!(!touched.load(Ordering::SeqCst));
+    assert_eq!(std::fs::read(workspace.paths().connections_file()).unwrap(), bytes);
+    assert_eq!(std::fs::read(account_file).unwrap(), accounts);
+}
+
+#[tokio::test]
+async fn a_missing_declaration_does_not_retire_saved_passwords() {
+    let (_home, workspace, keychain) = password_fixture();
+    let path = workspace.paths().connections_file();
+    let original = std::fs::read(&path).unwrap();
+    let registry = path.with_extension("credentials.json");
+    let authority = std::fs::read(&registry).unwrap();
+    let active = workspace.store.get("orders").unwrap().password_account.unwrap();
+    let deletes = keychain.deletions.load(Ordering::SeqCst);
+    std::fs::remove_file(&path).unwrap();
+
+    let result = workspace.add_connection_in(connection("other", true));
+    assert_eq!(keychain.deletions.load(Ordering::SeqCst), deletes);
+    assert_eq!(std::fs::read(registry).unwrap(), authority);
+    assert!(result.is_err());
+    assert!(!path.exists());
+
+    std::fs::write(&path, original).unwrap();
+    assert_eq!(workspace.store.get("orders").unwrap().password_account.as_deref(), Some(active.as_str()));
+    assert!(keychain.secrets.get(&active).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn editing_the_saved_destination_cannot_redirect_a_saved_password() {
+    let (_home, workspace, keychain) = password_fixture();
+    workspace.rename_connection("orders", "renamed").unwrap();
+    let service = workspace.connection_service();
+    let row = workspace.store.get("renamed").unwrap();
+    assert!(service.saved_spec("renamed", &row, row.ssh.clone()).await.unwrap().password.is_some());
+
+    let file = workspace.paths().connections_file();
+    let before = std::fs::read_to_string(&file).unwrap();
+    let reads = keychain.reads.load(Ordering::SeqCst);
+    let deletes = keychain.deletions.load(Ordering::SeqCst);
+    std::fs::write(&file, before.replace("old.example.test", "changed.example.test")).unwrap();
+    let retargeted = workspace.store.get("renamed").unwrap();
+    let error = service
+        .saved_spec("renamed", &retargeted, retargeted.ssh.clone())
+        .await
+        .err()
+        .expect("an edited destination must not use the saved password");
+    assert_eq!(error.code, ErrorCode::AuthFailed);
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), reads);
+    assert_eq!(keychain.deletions.load(Ordering::SeqCst), deletes);
+    workspace.set_password_in("renamed", &"fixture-reentered-password".into()).unwrap();
+    let current = workspace.store.get("renamed").unwrap();
+    assert!(service.saved_spec("renamed", &current, current.ssh.clone()).await.unwrap().password.is_some());
+}
+
+#[test]
+fn the_registry_alone_cannot_schedule_another_workspaces_password_for_deletion() {
+    let (_home, first, keychain) = password_fixture();
+    let home = tempfile::tempdir().unwrap();
+    let second =
+        Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_secrets(keychain.clone());
+    second.add_connection_in(connection("other", true)).unwrap();
+    let foreign = second.store.get("other").unwrap().password_account.unwrap();
+    let from = second.paths().connections_file().with_extension("credentials.json");
+    let to = first.paths().connections_file().with_extension("credentials.json");
+    let own: serde_json::Value = serde_json::from_slice(&std::fs::read(&to).unwrap()).unwrap();
+    let other: serde_json::Value = serde_json::from_slice(&std::fs::read(from).unwrap()).unwrap();
+    let mut forged = own;
+    forged["accounts"][&foreign] = other["accounts"][&foreign].clone();
+    std::fs::write(&to, serde_json::to_vec(&forged).unwrap()).unwrap();
+    let before = keychain.deletions.load(Ordering::SeqCst);
+    first.connection_service().try_clean_passwords(None);
+    assert_eq!(keychain.deletions.load(Ordering::SeqCst), before);
+    assert!(first.store.check_integrity().is_err());
+    assert!(keychain.secrets.get(&foreign).unwrap().is_some());
+}
+
+#[test]
+fn ambiguous_and_oversized_password_registries_cannot_reach_the_keychain() {
+    let (_home, workspace, keychain) = password_fixture();
+    let path = workspace.paths().connections_file().with_extension("credentials.json");
+    let original = std::fs::read_to_string(&path).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&original).unwrap();
+    let row = workspace.store.get("orders").unwrap();
+    let account = row.password_account.unwrap();
+    let entry = &parsed["accounts"][&account];
+    let version = &parsed["format"];
+    let workspace_id = &parsed["workspace"];
+    let duplicate = format!(
+        "{{\"format\":{version},\"workspace\":{workspace_id},\"accounts\":{{\"{account}\":{entry},\"{account}\":{entry}}}}}"
+    );
+    let mut wrong_version = parsed;
+    wrong_version["format"] = 2.into();
+    let padded = format!("{}{}", original, " ".repeat(4 * 1024 * 1024));
+    let before = keychain.deletions.load(Ordering::SeqCst);
+    let reads = keychain.reads.load(Ordering::SeqCst);
+    for invalid in [duplicate, wrong_version.to_string(), padded] {
+        std::fs::write(&path, invalid).unwrap();
+        assert_eq!(workspace.store.check_integrity().unwrap_err().code, ErrorCode::InvalidInput);
+        workspace.connection_service().try_clean_passwords(None);
+        assert_eq!(keychain.deletions.load(Ordering::SeqCst), before);
+        assert_eq!(keychain.reads.load(Ordering::SeqCst), reads);
+    }
+    std::fs::write(&path, &original).unwrap();
+    assert!(workspace.store.check_integrity().is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_registry_cannot_select_or_retire_passwords() {
+    let (_home, workspace, keychain) = password_fixture();
+    let path = workspace.paths().connections_file().with_extension("credentials.json");
+    let original = path.with_extension("original");
+    std::fs::rename(&path, &original).unwrap();
+    std::os::unix::fs::symlink(&original, &path).unwrap();
+    let deletes = keychain.deletions.load(Ordering::SeqCst);
+    let reads = keychain.reads.load(Ordering::SeqCst);
+    assert!(workspace.store.check_integrity().is_err());
+    workspace.connection_service().try_clean_passwords(None);
+    assert_eq!(keychain.deletions.load(Ordering::SeqCst), deletes);
+    assert_eq!(keychain.reads.load(Ordering::SeqCst), reads);
+}
+
+#[test]
+fn password_cleanup_rechecks_the_declaration_and_a_retired_account_stays_unusable() {
+    let (_home, workspace, keychain) = password_fixture();
+    let path = workspace.paths().connections_file();
+    let store = Store::new(workspace.paths());
+    let saved = std::fs::read(&path).unwrap();
+    let account = store.get("orders").unwrap().password_account.unwrap();
+
+    store.update("orders", |row| row.password_account = None).unwrap();
+    assert_eq!(store.unclaimed_password_accounts().unwrap().as_slice(), std::slice::from_ref(&account));
+    std::fs::write(&path, &saved).unwrap();
+    assert!(!store.authorize_password_cleanup(&account).unwrap());
+    assert_eq!(keychain.deletions.load(Ordering::SeqCst), 0);
+
+    store.update("orders", |row| row.password_account = None).unwrap();
+    assert!(store.authorize_password_cleanup(&account).unwrap());
+    std::fs::write(&path, &saved).unwrap();
+    let reopened = Store::new(workspace.paths());
+    assert_eq!(reopened.check_integrity().unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(keychain.deletions.load(Ordering::SeqCst), 0);
 }

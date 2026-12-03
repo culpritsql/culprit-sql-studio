@@ -257,7 +257,7 @@ async fn hypothetical_verification_does_not_explain_a_replacement_route() {
     *state.plan.lock().unwrap() = Some(plan);
     let store = crate::store::Store::new(workspace.paths());
     let mut replacement = store.get("pilot").unwrap();
-    replacement.id = crate::store::new_connection_id();
+    replacement.id = crate::store::new_connection_id().unwrap();
     replacement.host = "replacement.example.test".into();
     *state.after_hypothetical.lock().unwrap() = Some(Box::new(move || {
         store.insert_or_replace("pilot", replacement, true).unwrap();
@@ -1378,7 +1378,7 @@ async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
         assert!(successor.dashboard(None, false).await.is_ok());
 
         let mut replacement = ws.store.get("orders").unwrap();
-        replacement.id = crate::store::new_connection_id();
+        replacement.id = crate::store::new_connection_id().unwrap();
         replacement.agent = Some(crate::AgentAccess::Off);
         ws.store.insert_or_replace("orders", replacement, true).unwrap();
         let hidden = crate::store::connection_not_found("orders");
@@ -1447,7 +1447,7 @@ fn lint_refuses_a_replacement_after_selecting_the_summary() {
     crate::reports::save(&ws.connection_reports_dir("pilot"), &culprit_checks::analyze(snapshot)).unwrap();
     let store = crate::store::Store::new(ws.paths());
     let mut replacement = store.get("pilot").unwrap();
-    replacement.id = crate::store::new_connection_id();
+    replacement.id = crate::store::new_connection_id().unwrap();
     crate::AFTER_LINT_SELECTION.set(Some(Box::new(move || {
         store.insert_or_replace("pilot", replacement, true).unwrap();
     })));

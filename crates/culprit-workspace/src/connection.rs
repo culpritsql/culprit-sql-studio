@@ -544,11 +544,13 @@ impl Connections<'_> {
         })?;
         let password_env = new.password_env.clone().filter(|v| !v.is_empty());
         let password = spec.password.as_ref().filter(|p| !p.expose_secret().is_empty() && password_env.is_none());
-        let id = store::new_connection_id();
+        let id = store::new_connection_id()?;
         #[cfg(test)]
         let id = generated_id_test::take().unwrap_or(id);
         let password_edit = password.map(|_| self.store.lock_password_edits()).transpose()?;
-        let password_account = password.map(|password| self.stage_password(password, Some(&id))).transpose()?;
+        let password_account = password
+            .map(|password| self.stage_password(password, &id, &Store::password_destination(&spec)?, true))
+            .transpose()?;
         let stored = StoredConnection {
             id: id.clone(),
             generation: String::new(),
@@ -632,7 +634,8 @@ impl Connections<'_> {
         if self.route_revision(name)? != revision {
             return Err(culprit_core::SessionActionTarget::changed());
         }
-        let account = self.stage_password(password, None)?;
+        let account =
+            self.stage_password(password, &stored.id, &Store::password_destination(&stored.spec())?, false)?;
         let updated = self.store.try_update(name, |current| {
             if current.id != stored.id || self.revision_for(name, current)? != revision {
                 return Err(culprit_core::SessionActionTarget::changed());
@@ -668,8 +671,8 @@ impl Connections<'_> {
     }
 
     /// Persist the cleanup record before writing any secret. The caller holds the separate password-edit lock.
-    fn stage_password(&self, password: &Secret, new_id: Option<&str>) -> Result<String> {
-        let account = self.store.stage_password_account_for(new_id)?;
+    fn stage_password(&self, password: &Secret, id: &str, destination: &str, reserve_new_id: bool) -> Result<String> {
+        let account = self.store.stage_password_account_for(id, destination, reserve_new_id)?;
         if let Err(error) = self.secrets.set(&account, password) {
             let warning = self.clean_unclaimed_passwords(Some(&account));
             return Err(with_password_cleanup_warning(error, warning.as_deref()));
@@ -692,7 +695,13 @@ impl Connections<'_> {
         };
         let mut warning = None;
         for account in accounts {
-            let deleted = self.secrets.delete(&account).and_then(|()| self.store.finish_password_cleanup(&account));
+            let deleted = self.store.authorize_password_cleanup(&account).and_then(|permitted| {
+                if permitted {
+                    self.secrets.delete(&account)?;
+                    self.store.finish_password_cleanup(&account)?;
+                }
+                Ok(())
+            });
             if deleted.is_err() && report_account == Some(account.as_str()) {
                 warning = Some(Self::password_cleanup_warning(&account));
             }
@@ -1427,6 +1436,12 @@ impl Connections<'_> {
         spec: &mut ConnectionSpec,
         engine: Option<ResolvedEngine>,
     ) -> Result<()> {
+        if matches!(spec.auth, AuthKind::Password)
+            && stored.password_env.is_none()
+            && let Some(account) = stored.password_account.as_deref()
+        {
+            self.store.require_password_destination(stored, account)?;
+        }
         self.try_clean_passwords(None);
         match (spec.auth, stored.password_env.as_deref()) {
             (AuthKind::Entra | AuthKind::AwsIam, _) => self.resolve_token_in(Some(name), spec, engine).await?,

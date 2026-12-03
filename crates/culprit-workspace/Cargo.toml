@@ -23,7 +23,7 @@ yugabyte = ["dep:culprit-yugabyte-provider"]
 mysql = ["dep:culprit-mysql-provider"]
 sqlite = ["dep:culprit-sqlite-provider"]
 clickhouse = ["dep:culprit-clickhouse-provider"]
-collector = ["dep:culprit-collector", "evidence", "dep:libc", "dep:winapi-util"]
+collector = ["dep:culprit-collector", "evidence", "dep:winapi-util"]
 evidence = ["dep:culprit-evidence", "dep:culprit-synthesis", "dep:culprit-warehouse"]
 warehouse-adx = ["evidence", "dep:culprit-store-adx", "culprit-warehouse/warehouse-adx"]
 warehouse-clickhouse = ["evidence", "dep:culprit-store-clickhouse", "culprit-warehouse/warehouse-clickhouse"]
@@ -103,7 +103,7 @@ ts-rs.workspace = true
 ureq = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
-libc = { version = "0.2", optional = true }
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 winapi-util = { version = "0.1", optional = true }

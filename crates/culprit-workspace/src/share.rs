@@ -907,7 +907,7 @@ mod context_tests {
 
         save(&mut report, &route.stored.id);
         let mut replacement = route.stored.clone();
-        replacement.id = crate::store::new_connection_id();
+        replacement.id = crate::store::new_connection_id().unwrap();
         report.snapshot.server.database = "replacement".into();
         save(&mut report, &replacement.id);
         let writer = crate::store::Store::new(workspace.paths());

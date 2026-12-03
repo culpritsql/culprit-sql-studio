@@ -78,6 +78,14 @@ For a recorded query incident, the fleet collector attaches an automatic focused
 - Any saved connection, imported, discovered or added by hand, can be removed from its card's footer after an inline confirmation (Escape cancels). Removing forgets its metadata and this device's scratch editor tabs, and leaves the workspace if it was open. Culprit attempts to delete a saved keychain password. If deletion fails, a dialog identifies the keychain account for manual cleanup even if retiring saved reports also fails. A connection the CLI already removed simply leaves the list.
 - Saved reports outlive a removed connection, like `culprit conn rm`, but never another connection that takes its name: adding, importing, discovering or renaming into the name first moves the old reports to `reports/.removed/`, so the card and the first open show only this database's scans. A connection saved without a password never reads one from the keychain, so a password left under a reused name can't reach another server.
 - Secrets live in the OS keychain. Connection metadata lives in `~/.config/culprit/connections.toml`, shared with the CLI.
+- Culprit keeps keychain account ownership in the private `connections.credentials.json` beside the connection file.
+  A separate private `connections.credential-key` authenticates the records. The registry holds account identifiers,
+  saved IDs, destination fingerprints and retirement state. It contains no passwords. Keep both files with the
+  workspace when backing up credentials. Copying these files to another workspace does not transfer keychain access.
+  Changing the engine, host, port, user, authentication kind or SSH route requires entering the password again.
+  Renaming a connection or editing display settings keeps its stored password. A missing declaration alongside an
+  existing registry requires recovery. Culprit leaves the registered passwords alone. Restore the matching declaration
+  with Culprit and its collectors stopped.
 - The workspace keeps derived route generations in `connections.generations.json` beside the connection file.
   It holds digests, counters and random issuance identifiers, and no credentials. Deleting it invalidates outstanding
   grants, approvals, queued work and scoped local captures. Every application write issues a fresh generation for that
