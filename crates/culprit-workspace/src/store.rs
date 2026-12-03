@@ -76,6 +76,16 @@ struct ConnectionsFile {
     /// Register accounts before writing a secret. Accounts without a committed row can be collected after a crash.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     password_accounts: BTreeSet<String>,
+    /// Only the password-edit lock holder can reserve or consume a staged new connection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    new_connection_reservation: Option<NewConnectionReservation>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewConnectionReservation {
+    id: String,
+    account: String,
 }
 
 pub struct Paths {
@@ -250,6 +260,16 @@ impl Store {
                 return Err(self.disputed_id());
             }
         }
+        if let Some(reservation) = &file.new_connection_reservation {
+            validate_name(&reservation.id)?;
+            if ids.contains(reservation.id.as_str())
+                || report_keys.contains(&report_key(&reservation.id))
+                || accounts.contains(&reservation.account)
+                || !file.password_accounts.contains(&reservation.account)
+            {
+                return Err(self.disputed_id());
+            }
+        }
         Ok(())
     }
 
@@ -318,6 +338,12 @@ impl Store {
             return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = name))
                 .with_hint(culprit_core::t!("engine.connection.replace_hint")));
         }
+        if let Some(reservation) = &file.new_connection_reservation
+            && reservation.id == connection.id
+            && connection.password_account.as_ref() == Some(&reservation.account)
+        {
+            file.new_connection_reservation = None;
+        }
         let previous = file.connections.insert(name.to_string(), connection);
         self.save(&file)?;
         Ok(previous)
@@ -384,13 +410,20 @@ impl Store {
         private_fs::try_lock(&path).map_err(|error| io_error(&path, error))
     }
 
+    #[cfg(test)]
     pub(crate) fn stage_password_account(&self) -> Result<String> {
+        self.stage_password_account_for(None)
+    }
+
+    pub(crate) fn stage_password_account_for(&self, new_id: Option<&str>) -> Result<String> {
         let _lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
         let mut file = self.load()?;
         let account = format!("password-{}", new_connection_id());
         if !file.password_accounts.insert(account.clone()) {
             return Err(culprit_core::SessionActionTarget::changed());
         }
+        file.new_connection_reservation =
+            new_id.map(|id| NewConnectionReservation { id: id.into(), account: account.clone() });
         self.save(&file)?;
         Ok(account)
     }
@@ -409,6 +442,9 @@ impl Store {
             return Err(culprit_core::SessionActionTarget::changed());
         }
         if file.password_accounts.remove(account) {
+            if file.new_connection_reservation.as_ref().is_some_and(|reserved| reserved.account == account) {
+                file.new_connection_reservation = None;
+            }
             self.save(&file)?;
         }
         Ok(())

@@ -523,8 +523,10 @@ impl Connections<'_> {
         let password_env = new.password_env.clone().filter(|v| !v.is_empty());
         let password = spec.password.as_ref().filter(|p| !p.expose_secret().is_empty() && password_env.is_none());
         let id = store::new_connection_id();
+        #[cfg(test)]
+        let id = generated_id_test::take().unwrap_or(id);
         let password_edit = password.map(|_| self.store.lock_password_edits()).transpose()?;
-        let password_account = password.map(|password| self.stage_password(password)).transpose()?;
+        let password_account = password.map(|password| self.stage_password(password, Some(&id))).transpose()?;
         let stored = StoredConnection {
             id: id.clone(),
             engine,
@@ -607,7 +609,7 @@ impl Connections<'_> {
         if self.route_revision(name)? != revision {
             return Err(culprit_core::SessionActionTarget::changed());
         }
-        let account = self.stage_password(password)?;
+        let account = self.stage_password(password, None)?;
         let updated = self.store.try_update(name, |current| {
             if current.id != stored.id || self.revision_for(name, current)? != revision {
                 return Err(culprit_core::SessionActionTarget::changed());
@@ -643,8 +645,8 @@ impl Connections<'_> {
     }
 
     /// Persist the cleanup record before writing any secret. The caller holds the separate password-edit lock.
-    fn stage_password(&self, password: &Secret) -> Result<String> {
-        let account = self.store.stage_password_account()?;
+    fn stage_password(&self, password: &Secret, new_id: Option<&str>) -> Result<String> {
+        let account = self.store.stage_password_account_for(new_id)?;
         if let Err(error) = self.secrets.set(&account, password) {
             let warning = self.clean_unclaimed_passwords(Some(&account));
             return Err(with_password_cleanup_warning(error, warning.as_deref()));
@@ -2356,5 +2358,22 @@ mod raw_tls_spellings_tests {
         culprit_core::validate_connection_security(&spec).unwrap();
         assert_eq!(culprit_core::connection_security(&spec).unwrap().effective_mode, canonical, "{engine:?} {raw}");
         assert_eq!(native_tls_mode(&spec), canonical, "{engine:?} {raw}");
+    }
+}
+
+#[cfg(test)]
+mod generated_id_test {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static NEXT: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn set(id: String) {
+        NEXT.set(Some(id));
+    }
+
+    pub(super) fn take() -> Option<String> {
+        NEXT.take()
     }
 }

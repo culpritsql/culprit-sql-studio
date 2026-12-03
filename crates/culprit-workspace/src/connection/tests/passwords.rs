@@ -241,3 +241,66 @@ fn password_edit_preserves_the_prior_secret_when_the_same_routes_revision_change
 }
 
 mod crash_tests;
+
+#[test]
+fn add_and_replace_reserve_the_generated_report_identity_before_keychain_io() {
+    let (_home, workspace, keychain) = password_fixture();
+    let before = workspace.store.get("orders").unwrap();
+    let original_account = before.password_account.as_deref().unwrap();
+    let original_file = std::fs::read(workspace.paths().connections_file()).unwrap();
+    let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for (name, replace) in [("second", false), ("orders", true)] {
+        let writes_in_hook = writes.clone();
+        *keychain.after_set.lock().unwrap() = Some(Box::new(move || {
+            writes_in_hook.fetch_add(1, Ordering::SeqCst);
+        }));
+        generated_id_test::set(before.id.clone());
+        let result = if replace {
+            workspace.replace_connection(connection(name, true)).map(|(row, _)| row)
+        } else {
+            workspace.add_connection(connection(name, true))
+        };
+        assert_eq!(writes.load(Ordering::SeqCst), 0, "collision reached a keychain write");
+        assert_eq!(result.unwrap_err().code, ErrorCode::InvalidInput);
+        assert!(keychain.get(original_account).unwrap().is_some(), "original account disappeared");
+        assert_eq!(std::fs::read(workspace.paths().connections_file()).unwrap(), original_file);
+    }
+}
+
+#[test]
+fn a_concurrent_writer_cannot_take_a_connection_id_reserved_for_a_password() {
+    let (_home, workspace, keychain) = password_fixture();
+    let mut competing = workspace.store.get("orders").unwrap();
+    let id = store::new_connection_id();
+    competing.id.clone_from(&id);
+    competing.password_account = None;
+    let store = Store::new(workspace.paths());
+    *keychain.after_set.lock().unwrap() = Some(Box::new(move || {
+        assert!(store.put("competing", competing).is_err(), "pending identity was available to another writer");
+    }));
+    generated_id_test::set(id.clone());
+
+    workspace.add_connection(connection("new-orders", true)).unwrap();
+    let created = workspace.store.get("new-orders").unwrap();
+    assert_eq!(created.id, id);
+    assert!(created.password_account.is_some());
+    assert!(workspace.store.get_optional("competing").unwrap().is_none());
+}
+
+#[test]
+fn a_reopened_store_preserves_the_reserved_normalized_report_key() {
+    let (home, workspace, _) = password_fixture();
+    let mut competing = workspace.store.get("orders").unwrap();
+    competing.password_account = None;
+    competing.id = "Reserved-Orders".into();
+    let account = workspace.store.stage_password_account_for(Some("reserved-orders")).unwrap();
+    drop(workspace);
+
+    let reopened = Store::new(&Paths { config: home.path().into(), data: home.path().into() });
+    let before = std::fs::read(home.path().join("connections.toml")).unwrap();
+    assert_eq!(reopened.put("competing", competing.clone()).unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(std::fs::read(home.path().join("connections.toml")).unwrap(), before);
+    assert_eq!(reopened.unclaimed_password_accounts().unwrap().as_slice(), std::slice::from_ref(&account));
+    reopened.finish_password_cleanup(&account).unwrap();
+    reopened.put("after-cleanup", competing).unwrap();
+}
