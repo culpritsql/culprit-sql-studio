@@ -20,6 +20,11 @@ mod live_evidence;
 pub(crate) mod approval;
 pub(crate) mod dashboard_binding;
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CENSUS_PRESENTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) struct Execution<'a> {
     pub connections: Connections<'a>,
     pub reports: Reports<'a>,
@@ -791,8 +796,14 @@ impl Execution<'_> {
                 if let Some(read) = live.activity_census.as_deref() {
                     self.reports.roster.admit_value(read)?;
                 }
-                live.session_census =
-                    frame.as_ref().map(culprit_checks::session_census::explain_frame).transpose()?.map(Box::new);
+                live.session_census = frame
+                    .as_ref()
+                    .map(|frame| {
+                        #[cfg(test)]
+                        CENSUS_PRESENTATIONS.with(|count| count.set(count.get() + 1));
+                        culprit_checks::session_census::explain_frame(frame).map(Box::new)
+                    })
+                    .transpose()?;
                 crate::progress_presentation::qualify_live_in(&mut live.sessions, frame.as_ref(), engine);
             }
             // Lock details are read only when someone waits, so a quiet server costs one query per refresh.

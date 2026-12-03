@@ -361,7 +361,10 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
     assert_eq!(deep.depth(), culprit_core::plan::MAX_PLAN_DEPTH + 1);
     let mut deep_foreign = deep.clone();
     deep_foreign.facts_mut().current_type_schema = foreign_child.facts().current_type_schema.clone();
+    let mut shallow_foreign = plan.clone();
+    shallow_foreign.engine = Engine::Mysql;
     for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+        let admits_optional = roster.require(&Engine::Mysql).is_ok();
         ws.roster = Arc::new(roster);
         progress.plan = Some(at_limit.clone());
         *state.progress.lock().unwrap() = Some(progress.clone());
@@ -369,6 +372,13 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
         let reply = ws.query_progress("pilot", "42", true).await.unwrap();
         assert!(reply.plan.unwrap().view.is_some());
         assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 1);
+
+        progress.plan = Some(shallow_foreign.clone());
+        *state.progress.lock().unwrap() = Some(progress.clone());
+        PLAN_PRESENTATIONS.with(|count| count.set(0));
+        let reply = ws.query_progress("pilot", "42", true).await.unwrap();
+        assert_eq!(reply.plan.is_some(), admits_optional);
+        assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), usize::from(admits_optional));
 
         for (invalid, expected) in [
             (&foreign_child, Error::from(EngineRefusal::InvalidSource)),
@@ -382,6 +392,65 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
             assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
             assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(expected).unwrap());
         }
+
+        // A conflicting session context must never hide an over-deep plan.
+        progress.plan = Some(deep_foreign.clone());
+        progress.session_context = Some(Box::new(culprit_core::SessionProgressContext {
+            source: "fixture".into(),
+            context: NativeReadContext {
+                target: culprit_core::DatabaseIdentity::server(Engine::Postgres, "demo", "fixture.invalid", 5432, None)
+                    .into(),
+                partition: SourcePartition::Target,
+                observed_from: "2026-01-01T12:00:00Z".into(),
+                observed_until: at.into(),
+                database_writable: None,
+            },
+            observed_at: at.into(),
+            session: "42".into(),
+            database: "demo".into(),
+        }));
+        assert!(progress.session_context.as_ref().unwrap().is_valid());
+        *state.progress.lock().unwrap() = Some(progress.clone());
+        PLAN_PRESENTATIONS.with(|count| count.set(0));
+        let reply = ws.query_progress("pilot", "42", true).await.unwrap_err();
+        assert_eq!(PLAN_PRESENTATIONS.with(std::cell::Cell::get), 0);
+        assert_eq!(serde_json::to_value(reply).unwrap(), serde_json::to_value(culprit_core::plan::too_deep()).unwrap());
+        progress.session_context = None;
+    }
+}
+
+#[tokio::test]
+async fn live_provider_checks_the_census_row_cap_before_admitting_its_owner() {
+    use crate::execution::CENSUS_PRESENTATIONS;
+
+    let fixtures: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/session-census.sample.json")).unwrap();
+    let mut census: ActivityCensusRead = serde_json::from_value(fixtures["mars"]["read"].clone()).unwrap();
+    assert!(census.frame().is_ok());
+    census.observations.resize(MAX_ACTIVITY_FRAME_OBSERVATIONS + 1, census.observations[0].clone());
+    let live = LiveState {
+        taken_at: "2020-01-01T12:00:01Z".into(),
+        activity_census: Some(Box::new(census)),
+        session_census: None,
+        sessions: vec![],
+        waits: vec![],
+        notes: vec![],
+        session_actions: vec![],
+        session_actions_note: None,
+        session_action_route: None,
+        blocking: None,
+    };
+    let state = Arc::new(State::default());
+    let home = tempfile::tempdir().unwrap();
+    let mut ws = saved(home.path(), &state);
+    let structural = serde_json::to_value(CollectionStop::InvalidPage.error()).unwrap();
+    *state.live.lock().unwrap() = Some(live);
+    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+        ws.roster = Arc::new(roster);
+        CENSUS_PRESENTATIONS.with(|count| count.set(0));
+        let error = ws.live("pilot").await.unwrap_err();
+        assert_eq!(serde_json::to_value(error).unwrap(), structural);
+        assert_eq!(CENSUS_PRESENTATIONS.with(std::cell::Cell::get), 0);
     }
 }
 

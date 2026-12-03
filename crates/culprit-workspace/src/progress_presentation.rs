@@ -67,10 +67,10 @@ pub(super) fn present_in(
     if progress.session != session {
         return Err(invalid());
     }
-    validate_session_point(&progress)?;
     if progress.plan.as_ref().is_some_and(|plan| plan.depth() > culprit_core::plan::MAX_PLAN_DEPTH) {
         return Err(culprit_core::plan::too_deep());
     }
+    validate_session_point(&progress)?;
     // Provider-supplied projections are discarded. Walk the actual reply, including a plan we may omit.
     progress.current_work_report = None;
     progress.page_server_reads_report = None;
