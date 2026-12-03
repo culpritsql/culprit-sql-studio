@@ -15,6 +15,8 @@ use culprit_core::{
     SessionActionTarget, engines::PlanView, t,
 };
 
+mod live_evidence;
+
 pub(crate) struct Execution<'a> {
     pub connections: Connections<'a>,
     pub reports: Reports<'a>,
@@ -575,8 +577,11 @@ impl Execution<'_> {
                 if let Some(census) = live.session_census.as_deref() {
                     owner.require_owner(census.context.target.engine())?;
                 }
-                for action in live.sessions.iter().filter_map(|session| session.action_target.as_ref()) {
-                    owner.require_owner(action.context.target.engine())?;
+                for session in &live.sessions {
+                    live_evidence::require_session_owner(session, owner)?;
+                }
+                if let Some(blocking) = &live.blocking {
+                    live_evidence::require_blocking_owner(blocking, owner)?;
                 }
                 let frame = live.activity_census.as_deref().map(|read| read.frame()).transpose()?;
                 live.session_census =
@@ -595,6 +600,9 @@ impl Execution<'_> {
                         Vec::new()
                     }
                 };
+                for lock in &locks {
+                    live_evidence::require_lock_owner(lock, owner)?;
+                }
                 let unqualified_owners = live
                     .activity_census
                     .iter()
@@ -615,6 +623,9 @@ impl Execution<'_> {
                 live.session_action_route = None;
                 for session in &mut live.sessions {
                     session.action_target = None;
+                }
+                if let Some(blocking) = &mut live.blocking {
+                    live_evidence::clear_blocking_targets(blocking);
                 }
             } else {
                 let supported = provider.session_actions();

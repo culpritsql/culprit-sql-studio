@@ -14,6 +14,7 @@ use std::sync::{
 struct Reader {
     reads: Arc<AtomicUsize>,
     response: Result<LiveState>,
+    locks: Vec<culprit_core::LockWait>,
 }
 
 #[async_trait]
@@ -33,6 +34,9 @@ impl Provider for Reader {
     async fn live(&self) -> Result<LiveState> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.response.clone()
+    }
+    async fn lock_waits(&self) -> Result<Vec<culprit_core::LockWait>> {
+        Ok(self.locks.clone())
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::invalid("not needed"))
@@ -66,10 +70,19 @@ impl Drop for Fixture {
 }
 
 fn fixture(tag: &str, response: Result<LiveState>) -> Fixture {
+    fixture_in(tag, response, Vec::new(), culprit_core::builtin_roster())
+}
+
+fn fixture_in(
+    tag: &str,
+    response: Result<LiveState>,
+    locks: Vec<culprit_core::LockWait>,
+    roster: culprit_core::Roster,
+) -> Fixture {
     let home = std::env::temp_dir().join(format!("culprit-dashboard-{tag}-{}", std::process::id()));
     let reads = Arc::new(AtomicUsize::new(0));
-    let reader = Reader { reads: reads.clone(), response };
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
+    let reader = Reader { reads: reads.clone(), response, locks };
+    let ws = Workspace::open_in(&home, Arc::new(roster)).with_provider(
         Engine::Postgres,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _context| Ok(Box::new(reader.clone()))),
@@ -86,6 +99,95 @@ fn fixture(tag: &str, response: Result<LiveState>) -> Fixture {
     })
     .unwrap();
     Fixture { ws, home, reads }
+}
+
+fn actor(id: &str) -> culprit_core::telemetry::ActivityKey {
+    use culprit_core::telemetry::{ActivityKey, NativeActivityIdentity};
+    ActivityKey {
+        session: NativeActivityIdentity { id: id.into(), generation: "fixture-generation".into() },
+        request: Some(NativeActivityIdentity { id: "1".into(), generation: "fixture-request".into() }),
+        transaction: None,
+    }
+}
+
+fn nested_session(live: &mut LiveState) -> &mut culprit_core::Session {
+    live.blocking.as_mut().unwrap().chains[0].tree.children[0].children[0].context.as_mut().unwrap()
+}
+
+fn with_nested_target(engine: Engine) -> LiveState {
+    let mut live = recorded();
+    let session = nested_session(&mut live);
+    session.action_target = Some(culprit_core::SessionActionTarget {
+        context: culprit_core::telemetry::NativeReadContext {
+            target: culprit_core::DatabaseIdentity::server(engine, "db", "fixture.invalid", 5432, None).into(),
+            partition: culprit_core::telemetry::SourcePartition::InstanceLocal { member: None, epoch: None },
+            observed_from: "2020-01-01T12:00:00Z".into(),
+            observed_until: "2020-01-01T12:00:01Z".into(),
+            database_writable: None,
+        },
+        activity: actor(&session.id),
+        statement: None,
+    });
+    let mut frame: culprit_core::telemetry::ActivityCensusRead =
+        serde_json::from_str(include_str!("../../../fixtures/session-census.native.json")).unwrap();
+    frame.source.target =
+        culprit_core::DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into();
+    for row in &mut frame.observations {
+        row.session_context = None;
+    }
+    assert!(frame.frame().is_ok());
+    live.activity_census = Some(Box::new(frame));
+    live
+}
+
+#[tokio::test]
+async fn a_foreign_nested_blocking_target_refuses_the_live_slot_under_both_rosters() {
+    for (tag, roster) in
+        [("full", culprit_core::builtin_roster()), ("narrow", culprit_core::Roster::new([Engine::Postgres]).unwrap())]
+    {
+        let f = fixture_in(tag, Ok(with_nested_target(Engine::Mssql)), Vec::new(), roster);
+        let before = dashboard();
+        let reply = f.ws.dashboard_live("replayed", before.clone()).await.unwrap();
+        assert!(reply.live.is_none());
+        let error = reply.error.unwrap();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+        for tile in before.tiles.iter().filter(|tile| tile.key != TileKey::Now) {
+            assert_eq!(reply.dashboard.tile(tile.key), Some(tile));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_foreign_native_lock_is_refused_before_fallback_blocking_analysis() {
+    let mut live = recorded();
+    live.blocking = None;
+    let waiting = live.sessions.iter().find(|session| session.blocked_by.is_some()).unwrap();
+    let lock = culprit_core::LockWait {
+        session: waiting.id.clone(),
+        native: Some(Box::new(culprit_core::blocking::NativeLockEvidence::MssqlBlockingSession(Box::new(
+            culprit_core::blocking::MssqlBlockingSessionPoint {
+                observed_at: "2020-01-01T12:00:00Z".into(),
+                waiter: actor(&waiting.id),
+                owners: Vec::new(),
+            },
+        )))),
+        ..Default::default()
+    };
+    let f = fixture_in("fallback-lock", Ok(live), vec![lock], culprit_core::builtin_roster());
+    let error = f.ws.live("replayed").await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
+}
+
+#[tokio::test]
+async fn a_production_blocking_subtree_preserves_context_and_clears_its_action_target() {
+    let mut live = with_nested_target(Engine::Postgres);
+    let f = fixture("production-blocking", Ok(live.clone()));
+    f.ws.set_environment("replayed", culprit_core::Environment::Production).unwrap();
+    nested_session(&mut live).action_target = None;
+    let reply = f.ws.live("replayed").await.unwrap();
+    assert_eq!(reply.blocking, live.blocking);
 }
 
 #[tokio::test]
