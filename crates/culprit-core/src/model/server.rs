@@ -53,11 +53,21 @@ impl ServerInfo {
 
     /// Record the managed service it runs on, with the label `cloud` shows for it, as a provider does.
     pub fn set_platform(&mut self, platform: Option<crate::platform::Platform>) {
-        self.set_platform_in(platform, self.engine.spec());
+        self.set_platform_with_profile(platform, self.engine.spec());
     }
 
     /// Set the platform and its display label using this server's admitted profile.
-    pub fn set_platform_in(&mut self, platform: Option<crate::platform::Platform>, profile: &crate::Profile) {
+    pub fn set_platform_in(
+        &mut self,
+        platform: Option<crate::platform::Platform>,
+        engine: crate::ResolvedEngine,
+    ) -> crate::Result<()> {
+        crate::ResolvedServer::open(self, engine)?;
+        self.set_platform_with_profile(platform, engine.spec());
+        Ok(())
+    }
+
+    fn set_platform_with_profile(&mut self, platform: Option<crate::platform::Platform>, profile: &crate::Profile) {
         self.platform = platform;
         self.cloud = platform.map(|p| p.label_in(profile).to_string());
     }
@@ -88,6 +98,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn core_review_platform_refuses_a_foreign_owner_without_mutation() {
+        let wire: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+        let mut server: ServerInfo = serde_json::from_value(wire["server"].clone()).unwrap();
+        let roster = crate::builtin_roster();
+        let foreign = roster.require(&Engine::Mysql).unwrap();
+        let before = serde_json::to_vec(&server).unwrap();
+        let expected = crate::ResolvedServer::open(&server, foreign).err().unwrap();
+        let error = server.set_platform_in(Some(crate::Platform::AzureDatabase), foreign).unwrap_err();
+        assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&expected).unwrap());
+        assert_eq!(serde_json::to_vec(&server).unwrap(), before);
+    }
+
+    #[test]
     fn scoped_platform_label_matches_saved_for_each_engine() {
         let wire: serde_json::Value =
             serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
@@ -97,7 +121,7 @@ mod tests {
             saved.engine = owner.id();
             let mut scoped = saved.clone();
             for platform in [Some(crate::Platform::AzureDatabase), Some(crate::Platform::AmazonRds), None] {
-                scoped.set_platform_in(platform, owner.spec());
+                scoped.set_platform_in(platform, owner).unwrap();
                 saved.set_platform(platform);
                 assert_eq!(serde_json::to_value(&scoped).unwrap(), serde_json::to_value(&saved).unwrap());
             }
