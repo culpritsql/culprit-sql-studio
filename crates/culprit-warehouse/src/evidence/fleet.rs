@@ -14,7 +14,10 @@ use culprit_evidence::{
         recovery::{RecoveryRead, reopen},
     },
 };
-use culprit_read::cancellation::CollectionCancellation;
+use culprit_read::{
+    cancellation::CollectionCancellation,
+    warehouse_fleet::{FleetReadFailure, FleetRequestTask},
+};
 use std::collections::BTreeMap;
 
 enum FleetOriginal {
@@ -79,10 +82,17 @@ impl EvidenceService {
 
 impl EvidenceSession<'_> {
     pub async fn fleet(&mut self, request: &WarehouseFleetRequest) -> Result<WarehouseFleetReport> {
+        self.read_fleet_request(request).await.map_err(FleetReadFailure::into_error)
+    }
+
+    async fn read_fleet_request(
+        &mut self,
+        request: &WarehouseFleetRequest,
+    ) -> std::result::Result<WarehouseFleetReport, FleetReadFailure> {
         self.perform(
             |budget| {
-                request.validate()?;
-                budget.validate()
+                request.validate().map_err(FleetReadFailure::Request)?;
+                budget.validate().map_err(FleetReadFailure::Reader)
             },
             |service, budget, fence| async move { evaluate_fleet(service, request, budget, fence).await },
         )
@@ -98,6 +108,14 @@ impl crate::WarehouseFleetReader for EvidenceService {
     ) -> crate::WarehouseFleetTask<'a> {
         Box::pin(self.fleet(request, Self::fleet_budget(), cancellation))
     }
+
+    fn fleet_for_request<'a>(
+        &'a self,
+        request: &'a WarehouseFleetRequest,
+        cancellation: &'a CollectionCancellation,
+    ) -> FleetRequestTask<'a> {
+        Box::pin(async move { self.session(Self::fleet_budget(), cancellation)?.read_fleet_request(request).await })
+    }
 }
 
 async fn evaluate_fleet(
@@ -105,12 +123,15 @@ async fn evaluate_fleet(
     selection: &WarehouseFleetRequest,
     budget: EvidenceReadBudget,
     fence: ReadFence,
-) -> Result<(WarehouseFleetReport, SessionUsage)> {
+) -> std::result::Result<(WarehouseFleetReport, SessionUsage), FleetReadFailure> {
     let accounting =
         MetadataAccounting::new(service.recovery.clone(), budget.max_queries, budget.max_proof_bytes, fence.clone());
     let recovery = ObjectRecoveryReader::open(accounting.clone(), service.contract.clone()).await?;
     let namespace_id = resource_namespace_id(&service.contract, recovery.id())?;
     let query = FleetResourceQuery { selection: selection.clone(), recovery_store_id: recovery.id().into() };
+    if !query.cursor_matches(&service.contract)? {
+        return Err(FleetReadFailure::Request(DeliveryProblem::InvalidContract.error()));
+    }
     fence.check()?;
     let page = service.reader.fleet_candidates(&service.contract, &query, budget).await?;
     let mut remaining = deduct(budget, &page.metrics)?;
@@ -126,10 +147,10 @@ async fn evaluate_fleet(
                 gaps.push(WarehouseFleetGap::OriginalUnavailable);
                 continue;
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(error.into()),
         };
         if !hint.matches_original(&range)? {
-            return Err(DeliveryProblem::Integrity.error());
+            return Err(DeliveryProblem::Integrity.error().into());
         }
         if !selection.accepts_acquisition(&range.manifest().collected_from, &range.manifest().collected_until) {
             gaps.push(WarehouseFleetGap::AcquisitionClockBoundary);
@@ -156,7 +177,7 @@ async fn evaluate_fleet(
                 gaps.push(WarehouseFleetGap::IncompleteDerivedAnalysis);
             }
             if capture.derived_description().is_none() {
-                return Err(invalid());
+                return Err(FleetReadFailure::Reader(invalid()));
             }
             FleetOriginal::Derived(capture)
         } else {
@@ -171,7 +192,7 @@ async fn evaluate_fleet(
         };
         let source = original.source();
         if range.manifest().source != *source {
-            return Err(invalid());
+            return Err(FleetReadFailure::Reader(invalid()));
         }
         let database = source.target.database().ok_or_else(invalid)?;
         let selector = PublishedResourceSelector {

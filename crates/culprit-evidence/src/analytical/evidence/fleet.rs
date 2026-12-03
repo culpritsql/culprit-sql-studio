@@ -38,16 +38,15 @@ impl FleetResourceQuery {
     pub fn validate(&self, contract: &Contract) -> Result<()> {
         contract.validate()?;
         self.selection.validate()?;
-        if !valid_digest(&self.recovery_store_id)
-            || self
-                .selection
-                .after
-                .as_ref()
-                .is_some_and(|cursor| self.key(contract).ok().as_ref() != Some(&cursor.selection_key))
-        {
+        if !valid_digest(&self.recovery_store_id) || !self.cursor_matches(contract)? {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }
         Ok(())
+    }
+
+    /// The recovery namespace is authenticated before a reader classifies a bad cursor as a client request fault.
+    pub fn cursor_matches(&self, contract: &Contract) -> Result<bool> {
+        self.selection.after.as_ref().map_or(Ok(true), |cursor| Ok(self.key(contract)? == cursor.selection_key))
     }
 
     pub fn within_budget(&self, contract: &Contract, budget: EvidenceReadBudget) -> Result<Self> {

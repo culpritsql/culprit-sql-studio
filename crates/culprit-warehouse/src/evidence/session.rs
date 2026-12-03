@@ -2,7 +2,7 @@ mod metadata;
 mod original;
 use super::{EvidenceRequest, EvidenceService};
 use culprit_core::{
-    Result,
+    Error, Result,
     telemetry::{CollectionStop, DeliveryProblem, DiagnosticCaptureRef, DiagnosticEvidenceRef, valid_digest},
 };
 use culprit_evidence::analytical::evidence::EvidenceCapture;
@@ -250,14 +250,15 @@ impl<'a> EvidenceSession<'a> {
         .await
     }
 
-    pub(super) async fn perform<T, F, Reading>(
+    pub(super) async fn perform<T, E, F, Reading>(
         &mut self,
-        validate: impl FnOnce(EvidenceReadBudget) -> Result<()>,
+        validate: impl FnOnce(EvidenceReadBudget) -> std::result::Result<(), E>,
         read: F,
-    ) -> Result<T>
+    ) -> std::result::Result<T, E>
     where
+        E: From<Error>,
         F: FnOnce(&'a EvidenceService, EvidenceReadBudget, ReadFence) -> Reading,
-        Reading: Future<Output = Result<(T, SessionUsage)>>,
+        Reading: Future<Output = std::result::Result<(T, SessionUsage), E>>,
     {
         // Failed or cancelled work may have consumed an unreturned response. Its allowance cannot be renewed.
         let mut budget = self.remaining.take().ok_or_else(capacity)?;
@@ -266,23 +267,23 @@ impl<'a> EvidenceSession<'a> {
         budget.validate()?;
         validate(budget)?;
         if Instant::now() >= self.deadline {
-            return Err(CollectionStop::TimedOut.error());
+            return Err(CollectionStop::TimedOut.error().into());
         }
         let fence = self.fence();
         let (result, used) = tokio::select! {
             biased;
-            _ = self.cancellation.cancelled() => return Err(CollectionStop::Cancelled.error()),
+            _ = self.cancellation.cancelled() => return Err(CollectionStop::Cancelled.error().into()),
             result = tokio::time::timeout_at(self.deadline, read(self.service, budget, fence)) => {
                 result.map_err(|_| CollectionStop::TimedOut.error())??
             }
         };
         if Instant::now() >= self.deadline {
-            return Err(CollectionStop::TimedOut.error());
+            return Err(CollectionStop::TimedOut.error().into());
         }
         // A final ready response can signal cancellation in the same poll that completed the read branch.
         // The consumed action cannot return evidence or regain allowance after that signal.
         if self.cancellation.is_cancelled() {
-            return Err(CollectionStop::Cancelled.error());
+            return Err(CollectionStop::Cancelled.error().into());
         }
         let mut remaining = deduct(budget, &used.metrics)?;
         remaining.max_rows = remaining.max_rows.checked_sub(used.candidate_rows).ok_or_else(capacity)?;

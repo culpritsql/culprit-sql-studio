@@ -19,7 +19,10 @@ use crate::{
     },
 };
 use serde_json::{Map, Value};
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 pub struct ReadOnlyFixture {
     pub contract: Contract,
@@ -31,6 +34,8 @@ pub struct ReadOnlyStore {
     catalog: Arc<PhysicalCatalog<JsonProjection>>,
     rows: BTreeMap<String, Vec<Vec<Value>>>,
     publications: BTreeMap<String, Vec<Value>>,
+    fleet_lookahead: Option<Vec<Value>>,
+    fleet_queries: AtomicUsize,
 }
 impl ReadOnlyFixture {
     pub async fn capture(source: CollectionDescription, records: Vec<TelemetryRecord>) -> Self {
@@ -171,13 +176,36 @@ impl ReadOnlyFixture {
             contract: manifest.contract.clone(),
             manifest,
             objects,
-            store: Arc::new(ReadOnlyStore { catalog, rows, publications }),
+            store: Arc::new(ReadOnlyStore {
+                catalog,
+                rows,
+                publications,
+                fleet_lookahead: None,
+                fleet_queries: AtomicUsize::new(0),
+            }),
         }
     }
+    /// Simulate one more discovery hint followed by an empty next page. Only the first hint is reopened.
+    pub fn with_fleet_lookahead(mut self) -> Self {
+        let store = Arc::get_mut(&mut self.store).unwrap();
+        let mut hint = store.publications[&self.manifest.range_id].clone();
+        let resource =
+            store.catalog.publication().columns().iter().position(|column| column.name == "ResourceId").unwrap();
+        hint[resource] = Value::String("f".repeat(64));
+        store.fleet_lookahead = Some(hint);
+        self
+    }
+
     pub fn transport(&self) -> Arc<dyn ObjectReadTransport> {
         self.objects.clone()
     }
 }
+impl ReadOnlyStore {
+    pub fn fleet_queries(&self) -> usize {
+        self.fleet_queries.load(Ordering::SeqCst)
+    }
+}
+
 // The query result contains physical cells, not the logical input used to compute its immutable projection digest.
 fn physical_values(schema: &JsonProjection, projected: &[Value]) -> Vec<Value> {
     let object: Map<String, Value> = serde_json::from_slice(&schema.encode(projected).unwrap()).unwrap();
@@ -221,6 +249,7 @@ impl AnalyticalReadStore for ReadOnlyStore {
         request: &crate::analytical::evidence::FleetResourceQuery,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
+        self.fleet_queries.fetch_add(1, Ordering::SeqCst);
         request.validate(contract)?;
         let contract_id = contract.id()?;
         let mut selected = Vec::new();
@@ -241,6 +270,12 @@ impl AnalyticalReadStore for ReadOnlyStore {
             if include {
                 selected.push((values["ResourceId"].as_str().unwrap().to_owned(), publication.clone()));
             }
+        }
+        if !selected.is_empty()
+            && request.selection.after.is_none()
+            && let Some(hint) = &self.fleet_lookahead
+        {
+            selected.push(("f".repeat(64), hint.clone()));
         }
         selected.sort_by(|(left, _), (right, _)| left.cmp(right));
         let rows =

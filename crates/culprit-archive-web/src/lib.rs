@@ -17,7 +17,7 @@ use culprit_core::{
 use culprit_plans::PlanDiff;
 use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
 use culprit_plans::export::{export_diff_in, export_plan_in};
-use culprit_read::cancellation::CollectionCancellation;
+use culprit_read::{cancellation::CollectionCancellation, warehouse_fleet::FleetReadFailure};
 use culprit_warehouse::{WarehouseFleetReader, WarehouseIncidentReader, evidence::EvidenceConfig};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -265,16 +265,22 @@ impl ArchiveWebApp {
                             if let Err(error) = envelope.request.validate() {
                                 return json_error(400, &error);
                             }
-                            let result = async {
-                                if let Some(engine) = envelope.request.filter.engine {
-                                    self.roster.require(&engine)?;
-                                }
-                                let report = self.fleet.fleet(&envelope.request, cancellation).await?;
-                                self.roster.admit_value(&report)?;
-                                Ok(report)
+                            if let Some(engine) = envelope.request.filter.engine
+                                && let Err(error) = self.roster.require(&engine)
+                            {
+                                return json_error(400, &error);
                             }
-                            .await;
-                            respond_result(result)
+                            match self.fleet.fleet_for_request(&envelope.request, cancellation).await {
+                                Ok(report) => {
+                                    if self.roster.admit_value(&report).is_err() {
+                                        archive_reader_failure()
+                                    } else {
+                                        json_ok(&report)
+                                    }
+                                }
+                                Err(FleetReadFailure::Request(error)) => json_error(400, &error),
+                                Err(FleetReadFailure::Reader(error)) => archive_reader_error(&error),
+                            }
                         })
                         .await
                     }
@@ -612,6 +618,19 @@ fn json_error(status: u16, error: &Error) -> HttpResponse {
     let body = serde_json::to_vec(error)
         .unwrap_or_else(|_| br#"{"code":"internal","message":"internal error","hint":null}"#.to_vec());
     HttpResponse { status, content_type: "application/json; charset=utf-8", body }
+}
+
+fn archive_reader_failure() -> HttpResponse {
+    json_error(500, &Error::internal(t!("collection.source_stopped")))
+}
+
+fn archive_reader_error(error: &Error) -> HttpResponse {
+    use culprit_core::{ErrorDetail, telemetry::CollectionStop};
+
+    if error.detail == Some(ErrorDetail::CollectionStopped(CollectionStop::TimedOut)) {
+        return json_error(504, &CollectionStop::TimedOut.error());
+    }
+    archive_reader_failure()
 }
 
 fn respond_result<T: Serialize>(result: Result<T>) -> HttpResponse {
@@ -1182,30 +1201,145 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn archive_fleet_reader_contract_failure_remains_a_server_error() {
+    async fn archive_fleet_reader_failures_do_not_become_client_refusals() {
         use culprit_core::{Engine, Roster, telemetry::DeliveryProblem};
 
+        let failures: [fn() -> Error; 6] = [
+            || DeliveryProblem::InvalidContract.error(),
+            || Error::invalid("private reader input"),
+            || Error::new(ErrorCode::AuthFailed, "private warehouse credential"),
+            || Error::not_found("private warehouse row"),
+            || Error::new(ErrorCode::Unsupported, "private warehouse schema"),
+            || Error::new(ErrorCode::Timeout, "private transport timeout"),
+        ];
+        for failure in failures {
+            let reader = Arc::new(StubReader { fleet_error: Some(failure), ..Default::default() });
+            let roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+            let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
+            let reply = fleet_request(&app, &filtered_fleet_body()).await;
+            assert_eq!(reply.status, 500);
+            assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), 1);
+            assert_eq!(reply.body, archive_reader_failure().body);
+        }
         let reader = Arc::new(StubReader {
-            fleet_error: Some(|| DeliveryProblem::InvalidContract.error()),
+            fleet_error: Some(|| culprit_core::telemetry::CollectionStop::TimedOut.error()),
             ..Default::default()
         });
-        let roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
-        let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
+        let app = ArchiveWebApp::new(
+            test_connection(),
+            reader.clone(),
+            reader,
+            test_options(),
+            Arc::new(Roster::new([Engine::Postgres]).unwrap()),
+        );
+        assert_eq!(fleet_request(&app, &filtered_fleet_body()).await.status, 504);
+    }
+
+    async fn fleet_request(app: &ArchiveWebApp, body: &[u8]) -> HttpResponse {
         let headers =
             BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
-        let reply = app
-            .dispatch(
-                LOOPBACK.parse().unwrap(),
-                "POST",
-                "/api/archive/fleet",
-                &headers,
-                &filtered_fleet_body(),
-                &Default::default(),
-            )
-            .await;
-        assert_eq!(reply.status, 500);
-        assert_eq!(reader.fleet_reads.load(Ordering::SeqCst), 1);
-        assert_eq!(reply.body, json_error(500, &DeliveryProblem::InvalidContract.error()).body);
+        app.dispatch(LOOPBACK.parse().unwrap(), "POST", "/api/archive/fleet", &headers, body, &Default::default()).await
+    }
+
+    #[tokio::test]
+    async fn archive_fleet_validates_the_issued_cursor_before_the_warehouse_query() {
+        use culprit_core::{WarehouseFleetCursor, WarehouseFleetSort};
+        use culprit_evidence::{
+            analytical::{
+                read_store::AnalyticalReadStore,
+                test_support::{ReadOnlyFixture, derived_diagnosis_evidence_cases},
+            },
+            delivery::object_store::transport::ObjectReadTransport,
+        };
+        use culprit_warehouse::{
+            CredentialProfile,
+            evidence::{EvidenceRecoveryProvider, EvidenceRuntime, EvidenceStoreConfig, EvidenceStoreProvider},
+            recovery_config::RecoveryConfig,
+        };
+
+        struct FixtureAdapters(ReadOnlyFixture);
+        impl EvidenceRecoveryProvider for FixtureAdapters {
+            fn name(&self) -> &str {
+                "fixture-recovery"
+            }
+            fn configure(
+                &self,
+                _: &serde_json::Value,
+                _: &str,
+                _: &dyn culprit_auth::CredentialResolver,
+            ) -> Result<Arc<dyn ObjectReadTransport>> {
+                Ok(self.0.transport())
+            }
+        }
+        impl EvidenceStoreProvider for FixtureAdapters {
+            fn name(&self) -> &str {
+                "fixture-store"
+            }
+            fn configure(
+                &self,
+                _: &serde_json::Value,
+                _: &str,
+                _: &dyn culprit_auth::CredentialResolver,
+            ) -> Result<Arc<dyn AnalyticalReadStore>> {
+                Ok(self.0.store.clone())
+            }
+        }
+
+        let (source, rows) = derived_diagnosis_evidence_cases().remove(0);
+        let fixture =
+            ReadOnlyFixture::capture_at(source, rows, 880_001, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
+        let adapters = Arc::new(FixtureAdapters(fixture.with_fleet_lookahead()));
+        let roster = Arc::new(culprit_core::builtin_roster());
+        let runtime = EvidenceRuntime::empty(roster.clone())
+            .with_recovery_provider(adapters.clone())
+            .unwrap()
+            .with_evidence_store_provider(adapters.clone())
+            .unwrap();
+        let config = EvidenceConfig {
+            pipeline: "pipeline".into(),
+            shard: "shard-0".into(),
+            credentials: BTreeMap::from([(
+                "fixture".into(),
+                CredentialProfile::PasswordEnvironment {
+                    username: "fixture".into(),
+                    variable: "CULPRIT_TEST_PASSWORD".into(),
+                },
+            )]),
+            recovery: RecoveryConfig {
+                provider: "fixture-recovery".into(),
+                options: serde_json::json!({}),
+                credential: "fixture".into(),
+            },
+            warehouse: EvidenceStoreConfig {
+                provider: "fixture-store".into(),
+                options: serde_json::json!({}),
+                credential: "fixture".into(),
+            },
+        };
+        let service = Arc::new(runtime.evidence(&config).unwrap());
+        let app = ArchiveWebApp::new(test_connection(), service.clone(), service, test_options(), roster);
+        let mut request =
+            WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), page_rows: 1, ..Default::default() };
+        let body = |request: &WarehouseFleetRequest| {
+            serde_json::to_vec(&serde_json::json!({
+                "connection": test_connection().reference, "request": request
+            }))
+            .unwrap()
+        };
+        let first = fleet_request(&app, &body(&request)).await;
+        assert_eq!(first.status, 200);
+        let first: serde_json::Value = serde_json::from_slice(&first.body).unwrap();
+        let cursor: WarehouseFleetCursor = serde_json::from_value(first["next"].clone()).unwrap();
+        request.after = Some(cursor);
+        assert_eq!(adapters.0.store.fleet_queries(), 1);
+        let mut different_selection = request.clone();
+        different_selection.sort = WarehouseFleetSort::Resource;
+        let bad = fleet_request(&app, &body(&different_selection)).await;
+        assert_eq!(bad.status, 400);
+        assert_eq!(adapters.0.store.fleet_queries(), 1);
+        let resumed = fleet_request(&app, &body(&request)).await;
+        assert_eq!(resumed.status, 200);
+        assert_eq!(adapters.0.store.fleet_queries(), 2);
     }
 
     fn filtered_fleet_body() -> Vec<u8> {
@@ -1236,7 +1370,7 @@ mod tests {
         let headers =
             BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
         let request = fleet_request_body();
-        for (engine, status) in [(Engine::Postgres, 200), (Engine::Sqlite, 400)] {
+        for (engine, status) in [(Engine::Postgres, 200), (Engine::Sqlite, 500)] {
             let roster = Arc::new(Roster::new([engine]).unwrap());
             let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
             let reply = app
@@ -1254,7 +1388,7 @@ mod tests {
             if status == 200 {
                 assert_eq!(body["collector_targets"][0]["engine"], "postgres");
             } else {
-                assert_eq!(body["hint"], "postgres");
+                assert_eq!(reply.body, archive_reader_failure().body);
             }
         }
     }
