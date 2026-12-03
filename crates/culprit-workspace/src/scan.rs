@@ -363,7 +363,7 @@ impl CollectedScan {
                 .filter(|p| p.id != snapshot.id)
                 .and_then(|p| reports::load_snapshot(&dir.join(format!("{}.json", p.id))).ok());
             // A replica's usage counters are its own reads: set them aside before anything compares or judges them.
-            history::set_aside_replica_usage(&mut snapshot);
+            history::set_aside_replica_usage_in(&mut snapshot, engine);
             let same_database = previous.as_ref().filter(|p| history::same_database(p, &snapshot));
             let evictions = trends::evictions(&snapshot);
             if snapshot.workload.as_ref().is_some_and(|w| w.is_cumulative()) {

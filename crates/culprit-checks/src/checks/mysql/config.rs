@@ -344,7 +344,7 @@ fn buffer_pool_finding(
                     "check.config.buffer_pool.fix_managed",
                     controlled = if platform.settings_control().is_some() { "yes" } else { "no" },
                     control = platform.settings_control().unwrap_or_default(),
-                    platform = platform.label(access.id())
+                    platform = platform.label_in(access.profile())
                 ),
                 None => t!("check.config.buffer_pool.fix"),
             },

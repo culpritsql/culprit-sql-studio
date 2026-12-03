@@ -108,6 +108,8 @@ fn scan_groups_for<'s>(
                 .unwrap_or(0.0);
             // An estimate is the optimizer's word only where it isn't a default guess: PostgreSQL's for a parameter
             // compared by range, MySQL's fixed 10% for an equality it has no statistics for.
+            // This estimate is judged under the snapshot's read units, just like the workload counters below.
+            // For a plan owned by another engine those units can differ from the plan owner's.
             let guessed = node.facts().selectivity_guess.is_some()
                 || (profile.statement_metrics().reads == culprit_core::ReadUnit::RowsExamined
                     && node.facts().estimated_filtered_percent.is_some_and(|f| {
@@ -135,7 +137,7 @@ fn scan_groups_for<'s>(
             let keeps_few = if node.kind == culprit_core::NodeKind::Seek {
                 estimate_keeps_few
             } else {
-                measured_keeps_few(id, profile, q, rows).unwrap_or(estimate_keeps_few)
+                measured_keeps_few(profile, q, rows).unwrap_or(estimate_keeps_few)
             };
             if rows < 10_000.0 || !keeps_few {
                 continue;
@@ -222,10 +224,11 @@ pub(crate) fn scan_rows(snapshot: &Snapshot, node: &culprit_core::PlanNode, sche
 /// only when the statement returns every row it keeps (see [`returns_every_kept_row`]): `SELECT COUNT(*) … WHERE
 /// created_at > ?` returns one row however many the filter keeps, so there the plan's own estimate decides.
 /// `None` where the runs can't say: another engine, or a statement whose rows returned don't measure its filter.
-fn measured_keeps_few(engine: Engine, profile: &culprit_core::Profile, q: &QueryStat, table_rows: f64) -> Option<bool> {
+fn measured_keeps_few(profile: &culprit_core::Profile, q: &QueryStat, table_rows: f64) -> Option<bool> {
+    let grammar = profile.grammar();
     if profile.statement_metrics().reads != culprit_core::ReadUnit::RowsExamined
         || q.executions <= 0.0
-        || !returns_every_kept_row(&q.text, profile.grammar())
+        || !returns_every_kept_row(&q.text, grammar)
     {
         return None;
     }
@@ -233,7 +236,7 @@ fn measured_keeps_few(engine: Engine, profile: &culprit_core::Profile, q: &Query
     let returned = q.rows.map(|r| r / q.executions)?;
     // These totals group runs whose LIMIT values can differ. A literal in a sample or its captured plan establishes
     // no common limit for them, so returned rows cannot establish the filter's selectivity under a LIMIT.
-    if culprit_core::sql::has_limit(&q.text, engine) {
+    if culprit_core::sql::has_limit_for_grammar(&q.text, grammar) {
         return None;
     }
     (examined >= table_rows * 0.5).then_some(returned <= table_rows * culprit_core::INDEX_KEEPS_AT_MOST)
@@ -270,7 +273,7 @@ pub fn mark_measured_kept(snapshot: &mut Snapshot, engine: culprit_core::EngineA
         }
         let Some((schema, table)) = scan.object.as_deref().and_then(split_object) else { continue };
         let Some(rows) = scan_rows(snapshot, scan, &schema, &table) else { continue };
-        if measured_keeps_few(engine.id(), engine.profile(), q, rows).is_none() {
+        if measured_keeps_few(engine.profile(), q, rows).is_none() {
             continue;
         }
         let (Some(examined), Some(returned)) = (q.reads_per_execution(), q.rows_per_execution()) else { continue };

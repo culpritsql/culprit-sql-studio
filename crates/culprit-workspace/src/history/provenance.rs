@@ -174,6 +174,15 @@ pub fn growth_baseline(dir: &Path, current: &Snapshot) -> Option<SizeBaseline> {
 /// reason, and the counters are set aside rather than read as zero. A standby doesn't count the writes it replays
 /// either. Providers say they reached a replica with [`culprit_core::REPLICA_SETTING`].
 pub fn set_aside_replica_usage(snapshot: &mut Snapshot) {
+    let standby = snapshot.server.engine == Engine::Postgres;
+    set_aside_replica_usage_with(snapshot, standby);
+}
+
+pub(crate) fn set_aside_replica_usage_in(snapshot: &mut Snapshot, engine: culprit_core::ResolvedEngine) {
+    set_aside_replica_usage_with(snapshot, engine.replica_table_write_counters_unavailable());
+}
+
+fn set_aside_replica_usage_with(snapshot: &mut Snapshot, standby: bool) {
     let Some(role) = snapshot.setting(culprit_core::REPLICA_SETTING).map(|s| s.value.clone()) else { return };
     snapshot.server.capabilities.retain(|c| *c != Capability::IndexUsage);
     snapshot.server.missing.retain(|m| m.capability != Capability::IndexUsage);
@@ -194,7 +203,6 @@ pub fn set_aside_replica_usage(snapshot: &mut Snapshot) {
     for i in &mut snapshot.indexes {
         (i.reads, i.writes, i.seeks, i.scans, i.lookups, i.last_read) = (None, None, None, None, None, None);
     }
-    let standby = snapshot.server.engine == Engine::Postgres;
     for t in &mut snapshot.tables {
         (t.seq_scans, t.seq_rows_read, t.index_scans) = (None, None, None);
         if standby {

@@ -16,10 +16,10 @@ use culprit_core::{ChangeEvent, EventKind, Snapshot};
 
 use crate::{private_fs, reports};
 
-pub(crate) use self::provenance::date_new_indexes_admitted;
 #[cfg(test)]
 use self::provenance::date_new_indexes_traced;
 pub use self::provenance::{date_new_indexes, growth_baseline, set_aside_replica_usage};
+pub(crate) use self::provenance::{date_new_indexes_admitted, set_aside_replica_usage_in};
 #[cfg(test)]
 pub(super) use culprit_checks::history_diff::setting_text;
 pub use culprit_checks::history_diff::{SAME_TIME, USAGE, diff, same_database};

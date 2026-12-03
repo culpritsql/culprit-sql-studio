@@ -51,7 +51,9 @@ fn new_connections(snapshot: &Snapshot, access: EngineAccess) -> Vec<ConnectionC
         if !read.target.snapshot_namespace_comparison(snapshot).allows_comparison() {
             return Vec::new();
         }
-        let Some(rate) = read.rate(culprit_core::ConnectionOutcomeMetricKind::SessionsEstablished) else {
+        let metric = culprit_core::ConnectionOutcomeMetricKind::SessionsEstablished;
+        let rate = access.resolved().map_or_else(|| read.rate(metric), |engine| read.rate_in(metric, engine));
+        let Some(rate) = rate else {
             return Vec::new();
         };
         (rate.per_second, rate.seconds / 3600.0, Some(rate))

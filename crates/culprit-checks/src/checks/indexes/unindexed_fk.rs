@@ -3,6 +3,7 @@
 use super::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::{ForeignKey, t};
+use culprit_plans::insights::PlanInput;
 
 pub fn unindexed_fk_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
@@ -151,7 +152,7 @@ pub(crate) fn enforced_foreign_keys(snapshot: &Snapshot) -> impl Iterator<Item =
 /// compares the key with a value: it reads every row that index finds and checks the key on each (`customer_id = ? AND
 /// status = ?` searching an index on status).
 pub(crate) fn plan_reads_whole(snapshot: &Snapshot, q: &QueryStat, table: &str, columns: &[String]) -> bool {
-    plan_reads_whole_for(snapshot, q, q.plan.as_ref(), table, columns)
+    plan_reads_whole_for(snapshot, q, check_query_plan(q, None), table, columns)
 }
 
 pub(crate) fn plan_reads_whole_in(
@@ -161,18 +162,19 @@ pub(crate) fn plan_reads_whole_in(
     columns: &[String],
     plans: culprit_core::CheckPlans<'_>,
 ) -> bool {
-    let plan = check_query_plan(q, Some(plans)).map(|input| input.wire());
+    let plan = check_query_plan(q, Some(plans));
     plan_reads_whole_for(snapshot, q, plan, table, columns)
 }
 
 fn plan_reads_whole_for(
     snapshot: &Snapshot,
     q: &QueryStat,
-    plan: Option<&culprit_core::Plan>,
+    input: Option<PlanInput<'_>>,
     table: &str,
     columns: &[String],
 ) -> bool {
-    let Some(plan) = plan else { return false };
+    let Some(input) = input else { return false };
+    let plan = input.wire();
     let leaf = |name: &str| {
         name.rsplit('.')
             .next()
@@ -204,9 +206,12 @@ fn plan_reads_whole_for(
         })
     };
     // SQLite's plans name no conditions: there the statement says what it looks the rows up by.
-    let sqlite = plan.engine.spec().plan_omits_filter_predicates();
+    let omits_filter_predicates = match input {
+        PlanInput::Resolved(view) => view.policy().plan_omits_filter_predicates(),
+        PlanInput::Saved(plan) => plan.engine.spec().plan_omits_filter_predicates(),
+    };
     let by_key = |n: &culprit_core::PlanNode| {
-        let names_key = if sqlite {
+        let names_key = if omits_filter_predicates {
             names(&q.text, true)
         } else {
             [n.predicate.as_deref(), n.seek_predicate.as_deref()].into_iter().flatten().any(|f| names(f, false))
@@ -223,7 +228,7 @@ fn plan_reads_whole_for(
             .is_some_and(|i| !i.is_unique && !i.is_primary_key)
     };
     let searches_past_key = |n: &culprit_core::PlanNode| {
-        sqlite
+        omits_filter_predicates
             && n.kind == NodeKind::Seek
             && n.index.as_deref().is_some_and(not_unique)
             && !n.seek_predicate.as_deref().is_some_and(|s| names(s, false))
@@ -895,9 +900,7 @@ fn through_foreign_key_for<'a>(
 ) -> Vec<&'a QueryStat> {
     crate::support::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, plans)
         .filter(|(q, _)| crate::advisor::uses_foreign_key_in(grammar, &q.text, fk))
-        .filter(|(q, plan)| {
-            plan.is_none() || plan_reads_whole_for(snapshot, q, plan.map(|p| p.wire()), &fk.table, &fk.columns)
-        })
+        .filter(|(q, plan)| plan.is_none() || plan_reads_whole_for(snapshot, q, *plan, &fk.table, &fk.columns))
         .map(|(q, _)| q)
         .collect()
 }

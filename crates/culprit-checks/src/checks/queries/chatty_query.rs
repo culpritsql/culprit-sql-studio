@@ -409,7 +409,12 @@ impl WriteKind {
                 (Some(column), Some(table)) => {
                     let table = table.rsplit('.').next().unwrap_or(&table).to_string();
                     WriteKind::Counter {
-                        isolated: culprit_core::sql::isolated_counter_update(text, engine, &column),
+                        isolated: access.map_or_else(
+                            || culprit_core::sql::isolated_counter_update(text, engine, &column),
+                            |access| {
+                                culprit_core::sql::isolated_counter_update_for_grammar(text, access.grammar(), &column)
+                            },
+                        ),
                         column,
                         table,
                     }
