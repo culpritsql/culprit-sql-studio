@@ -1,10 +1,12 @@
-"""Run probe self-tests and optionally the external public-API tests for a Cargo build."""
+"""Exercise the probe matcher and check public signatures in a normal Core build."""
 
+import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
-from signature_probes import Probe, check, dependencies
+from signature_probes import Probe, check, current_check_dependencies, dependencies
 
 
 ARTIFACTS = None
@@ -55,12 +57,32 @@ class SignatureProbeTests(unittest.TestCase):
                 check(Probe("unrelated error", source))
 
     def test_core_external_signatures(self):
-        if ARTIFACTS is None:
-            self.skipTest("pass --artifacts with Cargo's JSON output to check the built crate")
-        args = dependencies(ARTIFACTS, "culprit_core")
+        args = (current_check_dependencies("culprit-core", "culprit_core", {"default", "locales", "telemetry"})
+                if ARTIFACTS is None else dependencies(ARTIFACTS, "culprit_core"))
         for probe in CORE_PROBES:
             with self.subTest(probe=probe.name):
                 check(probe, args)
+
+    def test_artifact_log_must_be_present_current_and_from_the_expected_profile(self):
+        with TemporaryDirectory() as temporary:
+            log = Path(temporary) / "log.jsonl"
+            with self.assertRaisesRegex(ValueError, "missing Cargo artifact log"):
+                dependencies(log, "culprit_core", checked_since=1)
+            log.touch()
+            with self.assertRaisesRegex(ValueError, "stale Cargo artifact log"):
+                dependencies(log, "culprit_core", checked_since=log.stat().st_mtime_ns + 1)
+            with self.assertRaisesRegex(ValueError, "no successful Cargo build"):
+                dependencies(log, "culprit_core")
+            artifact = {
+                "reason": "compiler-artifact", "target": {"name": "culprit_core"},
+                "profile": {"test": False, "opt_level": "3", "debug_assertions": False},
+                "features": ["default", "locales", "telemetry"],
+                "filenames": [str(Path(temporary) / "libculprit_core.rmeta")],
+            }
+            finished = {"reason": "build-finished", "success": True}
+            log.write_text(f"{json.dumps(artifact)}\n{json.dumps(finished)}\n")
+            with self.assertRaisesRegex(ValueError, "required dev check and features"):
+                dependencies(log, "culprit_core", features={"default", "locales", "telemetry"})
 
 
 if __name__ == "__main__":

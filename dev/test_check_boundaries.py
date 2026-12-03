@@ -11,6 +11,8 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
+
 SPEC = importlib.util.spec_from_file_location("check_boundaries", Path(__file__).with_name("check-boundaries.py"))
 BOUNDARIES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BOUNDARIES)

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from time import time_ns
 
 
 @dataclass(frozen=True)
@@ -14,13 +15,20 @@ class Probe:
     code: str = "E0308"
 
 
-def dependencies(events, crate):
+def dependencies(events, crate, *, checked_since=None, features=None):
     """Use Cargo's normal library artifact, including its feature-resolved dependencies."""
+    if not events.is_file():
+        raise ValueError(f"missing Cargo artifact log: {events}")
+    if checked_since is not None and events.stat().st_mtime_ns < checked_since:
+        raise ValueError(f"stale Cargo artifact log: {events}")
     directories, libraries = set(), set()
+    completed = False
     for line in events.read_text().splitlines():
         if not line.startswith("{"):
             continue
         event = json.loads(line)
+        if event.get("reason") == "build-finished":
+            completed = event["success"]
         if event.get("reason") != "compiler-artifact":
             continue
         for filename in event["filenames"]:
@@ -28,14 +36,42 @@ def dependencies(events, crate):
             directories.add(path.parent)
             if event["target"]["name"] == crate and not event["profile"]["test"]:
                 if path.suffix in (".rmeta", ".rlib"):
+                    if features is not None and (
+                        set(event["features"]) != features or event["profile"]["opt_level"] != "0"
+                        or not event["profile"]["debug_assertions"] or path.suffix != ".rmeta"
+                    ):
+                        raise ValueError(f"{crate} artifact is not from the required dev check and features")
                     libraries.add(path)
+    if not completed:
+        raise ValueError(f"no successful Cargo build in {events}")
     library = {path for path in libraries if path.suffix == ".rmeta"} or libraries
     if len(library) != 1:
         raise ValueError(f"expected one normal {crate} artifact, found {sorted(library)}")
-    arguments = ["--extern", f"{crate}={library.pop()}"]
+    artifact = library.pop()
+    if not artifact.is_file():
+        raise ValueError(f"missing {crate} artifact: {artifact}")
+    arguments = ["--extern", f"{crate}={artifact}"]
     for path in sorted(directories):
         arguments.extend(("-L", f"dependency={path}"))
     return arguments
+
+
+def current_check_dependencies(package, crate, features):
+    """Check the requested library in this checkout and use only that invocation's log."""
+    root = Path(__file__).resolve().parent.parent
+    command = ["cargo", "check", "--locked", "-p", package, "--lib", "--profile", "dev", "--message-format=json"]
+    with TemporaryDirectory(prefix="culprit-signature-cargo-") as temporary:
+        log = Path(temporary) / "artifacts.jsonl"
+        started = time_ns()
+        with log.open("x", encoding="utf-8") as output:
+            result = subprocess.run(command, cwd=root, stdout=output, check=False)
+        if result.returncode:
+            for line in log.read_text().splitlines():
+                event = json.loads(line)
+                if event.get("reason") == "compiler-message" and event["message"]["level"] == "error":
+                    print(event["message"]["rendered"])
+            raise RuntimeError(f"{package}: Cargo check failed with exit {result.returncode}")
+        return dependencies(log, crate, checked_since=started, features=features)
 
 
 def argument_span(source):
