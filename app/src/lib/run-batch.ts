@@ -6,13 +6,13 @@ import { type Api, type ApiError, operationError } from "./api";
 import { t } from "./i18n";
 
 /** What running a batch needs from the API. */
-export type RunApi = Pick<Api, "checkStatement" | "lintSql" | "run">;
+export type RunApi = Pick<Api, "checkStatement" | "lintSql" | "prepareRunApproval" | "run" | "runApproved">;
 
 /** A statement the editor ran and the rows it returned. */
 export type StatementResult = { result: ResultSet; sql: string };
 
 /** A batch waiting for the go-ahead on production: the statement the question is about, and the batch's lint. */
-export type PendingRun = { kind: "run"; sql: string; check: StatementCheck; lint?: Finding[] };
+export type PendingRun = { kind: "run"; sql: string; check: StatementCheck; approval: string; lint?: Finding[] };
 
 /**
  * What became of a batch: its rows, a question to ask before it runs, the error that stopped it, or the stop its owner
@@ -33,8 +33,8 @@ export type Batch = {
   statements: string[];
   limit: number;
   production: boolean;
-  /** The person already said yes to this batch. */
-  confirmed: boolean;
+  /** The backend challenge the person approved for this batch. */
+  approval?: string;
 };
 
 /**
@@ -49,13 +49,15 @@ export function confirmationCheck(checks: StatementCheck[], required: boolean): 
   return { ...base, warning: changes.find((c) => c.warning)?.warning ?? base.warning };
 }
 
-async function confirmation(api: RunApi, batch: Batch, required: boolean): Promise<PendingRun | null> {
+async function confirmation(api: RunApi, batch: Batch): Promise<PendingRun | null> {
+  const approval = await api.prepareRunApproval(batch.connection, batch.statements);
+  if (!approval) return null;
   const checks = await Promise.all(batch.statements.map((s) => api.checkStatement(batch.engine, s)));
-  const check = confirmationCheck(checks, required);
+  const check = confirmationCheck(checks, true);
   if (!check) return null;
   // The lint is context for the question, not a condition for asking it.
   const lint = await api.lintSql(batch.connection, batch.sql).catch(() => []);
-  return { kind: "run", sql: batch.sql, check, lint };
+  return { kind: "run", sql: batch.sql, check, approval, lint };
 }
 
 /**
@@ -73,9 +75,10 @@ export async function runBatch(
   live: () => boolean = () => true,
 ): Promise<BatchOutcome> {
   const { statements } = batch;
+  let token = batch.approval;
   try {
-    if (batch.production && !batch.confirmed) {
-      const pending = await confirmation(api, batch, false);
+    if (batch.production && batch.approval === undefined) {
+      const pending = await confirmation(api, batch);
       if (pending) return { kind: "confirm", pending };
     }
     const results: StatementResult[] = [];
@@ -84,11 +87,17 @@ export async function runBatch(
       const place = { number: String(i + 1), total: String(statements.length) };
       progress(statements.length > 1 ? t("ui.run_batch.running_statement", place) : t("ui.run_batch.running"));
       try {
-        results.push({ result: await api.run(batch.connection, sql, batch.limit, batch.confirmed, true), sql });
+        if (batch.approval === undefined) {
+          results.push({ result: await api.run(batch.connection, sql, batch.limit, true), sql });
+        } else {
+          const [result, next] = await api.runApproved(batch.connection, sql, batch.limit, token ?? "", true);
+          results.push({ result, sql });
+          token = next ?? undefined;
+        }
       } catch (e) {
         const { error, nativeDetail } = operationError(e);
-        if (error.code === "confirmation_required") {
-          const pending = await confirmation(api, batch, true);
+        if (error.code === "confirmation_required" && batch.approval === undefined) {
+          const pending = await confirmation(api, batch);
           if (pending) return { kind: "confirm", pending };
         }
         const message = statements.length > 1 ? t("ui.run_batch.statement_failed", { ...place, message: error.message }) : error.message;

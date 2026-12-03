@@ -2637,6 +2637,7 @@ keys = [
     "engine.execution.actual_population_unverified_hint",
     "engine.execution.analyze_production",
     "engine.execution.analyze_production_hint",
+    "engine.execution.approval_changed",
     "engine.execution.confirm_hint",
     "engine.execution.interrupt_production",
     "engine.execution.interrupt_production_hint",

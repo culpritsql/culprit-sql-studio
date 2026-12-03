@@ -15,6 +15,7 @@ function fakeApi(options: {
   checkFails?: boolean;
 }) {
   const ran: { sql: string; confirmed: boolean }[] = [];
+  const rows = (sql: string) => ({ columns: ["sql"], rows: [[sql]], truncated: false, elapsed_ms: 1, messages: [] });
   const api: RunApi = {
     checkStatement: async (_engine, sql) => {
       if (options.checkFails) throw new Error("the check is unavailable");
@@ -24,21 +25,30 @@ function fakeApi(options: {
       if (options.lintFails) throw new Error("lint failed");
       return [];
     },
-    run: async (_connection, sql, _limit, confirmed) => {
-      if (options.refuse?.includes(sql) && !confirmed) {
+    prepareRunApproval: async (_connection, statements) => statements.some((sql) => {
+      const check = options.checks?.[sql];
+      return options.refuse?.includes(sql) || (check && !check.reads_only && !check.problem);
+    }) ? "approval" : null,
+    run: async (_connection, sql) => {
+      if (options.refuse?.includes(sql)) {
         throw { code: "confirmation_required", message: "This UPDATE changes data", hint: null } satisfies ApiError;
       }
       const failure = options.fail?.[sql];
       if (failure) throw failure;
-      ran.push({ sql, confirmed });
-      return { columns: ["sql"], rows: [[sql]], truncated: false, elapsed_ms: 1, messages: [] };
+      ran.push({ sql, confirmed: false });
+      return rows(sql);
+    },
+    runApproved: async (_connection, sql, _limit, approval) => {
+      expect(approval).toBe(ran.length ? "next" : "approval");
+      ran.push({ sql, confirmed: true });
+      return [rows(sql), "next"];
     },
   };
   return { api, ran };
 }
 
 function batch(statements: string[], overrides: Partial<Batch> = {}): Batch {
-  return { connection: "orders", engine: "postgres", sql: statements.join(";\n"), statements, limit: 1000, production: false, confirmed: false, ...overrides };
+  return { connection: "orders", engine: "postgres", sql: statements.join(";\n"), statements, limit: 1000, production: false, ...overrides };
 }
 
 async function outcome(api: RunApi, b: Batch) {
@@ -72,7 +82,7 @@ test("Reads run without asking, in order, each announced", async () => {
 
 test("A confirmed batch runs without checking again, and carries the consent to every statement", async () => {
   const { api, ran } = fakeApi({ checks: { "UPDATE a": change("UPDATE") }, refuse: ["UPDATE a"] });
-  const { result } = await outcome(api, batch(["UPDATE a", "SELECT 1"], { production: true, confirmed: true }));
+  const { result } = await outcome(api, batch(["UPDATE a", "SELECT 1"], { production: true, approval: "approval" }));
   expect(result.kind).toBe("rows");
   expect(ran).toEqual([{ sql: "UPDATE a", confirmed: true }, { sql: "SELECT 1", confirmed: true }]);
 });
@@ -118,7 +128,7 @@ test("An error stops the batch and says which statement, when there are several"
 });
 
 test("A check that fails is the batch's error, not a silent stop", async () => {
-  const { api, ran } = fakeApi({ checkFails: true });
+  const { api, ran } = fakeApi({ checks: { "UPDATE a": change("UPDATE") }, checkFails: true });
   const { result } = await outcome(api, batch(["UPDATE a"], { production: true }));
   expect(result).toEqual({ kind: "error", error: { code: "internal", message: "the check is unavailable", hint: null } });
   expect(ran).toEqual([]);

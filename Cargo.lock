@@ -941,6 +941,7 @@ dependencies = [
 name = "culprit-app"
 version = "0.6.5"
 dependencies = [
+ "async-trait",
  "block2",
  "culprit-auth",
  "culprit-core",

@@ -28,12 +28,13 @@ impl Events<'_> {
     pub(crate) async fn changes(&self, name: &str, request: &changes::ChangeRequest) -> Result<culprit_core::Changes> {
         request.validate()?;
         let route = self.connections.saved_route(name)?;
-        let report_name = name.to_owned();
+        let directory = self.reports.paths.reports_dir(&route.stored.id);
+        let selected_dir = directory.clone();
         let requested_population = request.workload_population.clone();
         let context = self
             .reports
             .background(move |reports| {
-                let latest = reports.latest_population_report(&report_name, None, requested_population.as_ref())?;
+                let latest = reports.latest_in(&selected_dir, None, requested_population.as_ref())?;
                 let workload = latest.as_ref().and_then(|r| r.snapshot.workload.as_ref());
                 Ok(ComparisonContext {
                     counters: latest.as_ref().and_then(trends::Counters::of),
@@ -44,6 +45,8 @@ impl Events<'_> {
                 })
             })
             .await?;
+        #[cfg(test)]
+        crate::connection::route_change_test::after_snapshot();
         let (info, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
         let options = changes::options(request);
         let now = chrono::Utc::now().timestamp() as f64;
@@ -103,7 +106,8 @@ impl Events<'_> {
             .await;
             let compared = observed.finish(compared).await?;
             if let Some((mut out, live)) = compared {
-                self.add_context(&info, &mut out, request.cloud, live, engine).await?;
+                self.add_context(&info, &directory, &mut out, request.cloud, live, engine).await?;
+                self.connections.require_current_route(&route)?;
                 return Ok(out);
             }
         }
@@ -112,10 +116,11 @@ impl Events<'_> {
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let report_name = name.to_owned();
         let compare_request = request.clone();
+        let history_dir = directory.clone();
         let mut out = self
             .reports
-            .background(move |reports| {
-                let history: Vec<trends::Counters> = reports::counters_history(&reports.reports_dir(&report_name), &at)
+            .background(move |_| {
+                let history: Vec<trends::Counters> = reports::counters_history(&history_dir, &at)
                     .into_iter()
                     .filter(|c| match &latest_counters {
                         Some(latest) => latest.same_series(c),
@@ -140,7 +145,8 @@ impl Events<'_> {
                 Ok(culprit_core::changes::compare_in(&report_name, engine, data, &options))
             })
             .await?;
-        self.add_context(&info, &mut out, request.cloud, Vec::new(), engine).await?;
+        self.add_context(&info, &directory, &mut out, request.cloud, Vec::new(), engine).await?;
+        self.connections.require_current_route(&route)?;
         Ok(out)
     }
 
@@ -148,6 +154,7 @@ impl Events<'_> {
     async fn add_context(
         &self,
         info: &ConnectionInfo,
+        dir: &std::path::Path,
         out: &mut culprit_core::Changes,
         cloud: Option<bool>,
         live: Vec<culprit_core::ChangeEvent>,
@@ -160,7 +167,7 @@ impl Events<'_> {
             return Ok(());
         };
         let mut notes = Vec::new();
-        let mut events = self.events_in(info, start, end, cloud, &mut notes).await;
+        let mut events = self.events_in(info, dir, start, end, cloud, &mut notes).await;
         events.extend(live);
         out.notes.extend(notes);
         culprit_core::events::correlate_in(out, events, engine)
@@ -170,13 +177,13 @@ impl Events<'_> {
     async fn events_in(
         &self,
         info: &ConnectionInfo,
+        dir: &std::path::Path,
         start: f64,
         end: f64,
         cloud: Option<bool>,
         notes: &mut Vec<String>,
     ) -> Vec<culprit_core::ChangeEvent> {
-        let dir = self.reports.reports_dir(&info.name);
-        let saved_dir = dir.clone();
+        let saved_dir = dir.to_owned();
         let mut events = match crate::run_blocking(move || {
             let mut events: Vec<culprit_core::ChangeEvent> =
                 marks::list(&saved_dir).iter().map(marks::Mark::event).collect();
@@ -196,7 +203,7 @@ impl Events<'_> {
             .flatten()
             .map(|engine| cloud::metadata(engine, &info.name, &info.host, info.database.as_deref()));
         if let Some(connection) = cloud_connection.filter(|connection| self.connections.cloud.recognizes(connection)) {
-            match cloud::signals(self.connections.cloud, &dir, &connection, start, end, false).await {
+            match cloud::signals(self.connections.cloud, dir, &connection, start, end, false).await {
                 Ok(signals) => events.extend(signals.events()),
                 Err(e) => notes.push(match e.hint {
                     Some(hint) => t!(
@@ -214,10 +221,13 @@ impl Events<'_> {
     /// What changed around a connection over a period, oldest first: marks, schema, index and settings changes,
     /// restarts, upgrades and, for cloud databases, throttling. Reads saved scans and the cloud CLI; never the database.
     pub(crate) async fn events(&self, name: &str, request: &EventsRequest) -> Result<EventLog> {
-        let info = self.connections.connection(name)?;
+        let route = self.connections.saved_route(name)?;
+        let (info, _) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
         let (start, end) = request.range()?;
         let mut notes = Vec::new();
-        let events = self.events_in(&info, start, end, request.cloud, &mut notes).await;
+        let directory = self.reports.paths.reports_dir(&route.stored.id);
+        let events = self.events_in(&info, &directory, start, end, request.cloud, &mut notes).await;
+        self.connections.require_current_route(&route)?;
         Ok(EventLog { connection: info.name, start: changes::iso(start), end: changes::iso(end), events, notes })
     }
 
@@ -270,6 +280,31 @@ mod tests {
     };
 
     #[tokio::test]
+    async fn timeline_refuses_a_replacement_before_it_publishes_fallback_history() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        workspace
+            .add_connection_in(crate::NewConnection {
+                name: "orders".into(),
+                input: "postgres://reader@fixture.invalid/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let store = crate::store::Store::new(workspace.paths());
+        let mut replacement = store.get("orders").unwrap();
+        replacement.id = crate::store::new_connection_id();
+        replacement.host = "replacement.example.test".into();
+        crate::connection::route_change_test::change_once(move || {
+            store.insert_or_replace("orders", replacement, true).unwrap();
+        });
+        let error = workspace
+            .changes("orders", &changes::ChangeRequest { cloud: Some(false), ..Default::default() })
+            .await
+            .unwrap_err();
+        assert_eq!(error.message, culprit_core::SessionActionTarget::changed().message);
+    }
+
+    #[tokio::test]
     async fn a_foreign_native_job_event_is_refused_before_correlation() {
         let home = tempfile::tempdir().unwrap();
         let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
@@ -320,7 +355,8 @@ mod tests {
             started_without_offset: "2026-01-01T10:01:00".into(),
         });
         let events = workspace.event_service();
-        let error = events.add_context(&info, &mut output, Some(false), vec![foreign], engine).await.unwrap_err();
+        let dir = workspace.connection_reports_dir(&info.name);
+        let error = events.add_context(&info, &dir, &mut output, Some(false), vec![foreign], engine).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("collection.invalid_source"));
         assert!(output.events.is_empty());
@@ -330,7 +366,7 @@ mod tests {
             run_id: "1".into(),
             started_at: times[1].into(),
         });
-        events.add_context(&info, &mut output, Some(false), vec![own.clone()], engine).await.unwrap();
+        events.add_context(&info, &dir, &mut output, Some(false), vec![own.clone()], engine).await.unwrap();
         assert_eq!(output.events, vec![own]);
     }
 }

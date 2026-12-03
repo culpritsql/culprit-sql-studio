@@ -11,16 +11,40 @@ impl Default for PreviewRequests {
         Self(requests::WindowRequests::serialized())
     }
 }
-#[tauri::command]
-pub(crate) async fn run_sql(
-    ws: Ws<'_>,
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EditorStatement {
     name: String,
     sql: String,
     limit: usize,
-    confirmed: bool,
+    approval: Option<String>,
     asked_for: Option<bool>,
-) -> DesktopResult<ResultSet> {
-    run_read_or_statement(&ws, &name, &sql, limit, confirmed, asked_for).await
+}
+
+#[tauri::command]
+pub(crate) async fn prepare_run_approval(ws: Ws<'_>, name: String, statements: Vec<String>) -> Result<Option<String>> {
+    blocking_workspace(ws.inner().clone(), move |ws| ask_about_run(ws, &name, &statements)).await
+}
+
+pub(super) fn ask_about_run(
+    ws: &culprit_workspace::Workspace,
+    name: &str,
+    statements: &[String],
+) -> Result<Option<String>> {
+    ws.prepare_run_approval(name, statements)
+}
+
+#[tauri::command]
+pub(crate) async fn run_sql(ws: Ws<'_>, statement: EditorStatement) -> DesktopResult<(ResultSet, Option<String>)> {
+    run_read_or_statement(
+        &ws,
+        &statement.name,
+        &statement.sql,
+        statement.limit,
+        statement.approval.as_deref(),
+        statement.asked_for,
+    )
+    .await
 }
 
 pub(super) async fn run_read_or_statement(
@@ -28,10 +52,10 @@ pub(super) async fn run_read_or_statement(
     name: &str,
     sql: &str,
     limit: usize,
-    confirmed: bool,
+    approval: Option<&str>,
     asked_for: Option<bool>,
-) -> DesktopResult<ResultSet> {
-    ws.run(name, sql, limit.min(10_000), confirmed).await.map_err(DesktopError::for_call(asked_for))
+) -> DesktopResult<(ResultSet, Option<String>)> {
+    ws.run_editor_statement(name, sql, limit.min(10_000), approval).await.map_err(DesktopError::for_call(asked_for))
 }
 #[tauri::command]
 pub(crate) fn begin_preview(
@@ -104,3 +128,6 @@ impl PreviewRequests {
         self.0.close(window);
     }
 }
+
+#[cfg(test)]
+mod tests;

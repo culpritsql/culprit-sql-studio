@@ -1,0 +1,115 @@
+use super::*;
+use culprit_core::{
+    AuthKind, Engine, Environment, Error, ExplainMode, LiveState, Plan, Provider, ServerInfo, Snapshot, SnapshotOptions,
+};
+use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+struct Writer(Arc<AtomicUsize>);
+
+#[async_trait::async_trait]
+impl Provider for Writer {
+    fn engine(&self) -> Engine {
+        Engine::Postgres
+    }
+    async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(ResultSet { columns: vec![], rows: vec![], truncated: false, elapsed_ms: 0.0, messages: vec![] })
+    }
+    async fn probe(&self) -> Result<ServerInfo> {
+        Err(Error::invalid("Unexpected probe"))
+    }
+    async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+        Err(Error::invalid("Unexpected snapshot"))
+    }
+    async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+        Err(Error::invalid("Unexpected explain"))
+    }
+    async fn live(&self) -> Result<LiveState> {
+        Err(Error::invalid("Unexpected live read"))
+    }
+    async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+        Err(Error::invalid("Unexpected read"))
+    }
+}
+
+struct Home(std::path::PathBuf);
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn production(host: &str) -> NewConnection {
+    NewConnection {
+        name: "orders".into(),
+        input: format!("postgres://reader@{host}/orders").into(),
+        environment: Environment::Production,
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    }
+}
+
+fn ask(workspace: &Workspace, statements: &[String]) -> String {
+    ask_about_run(workspace, "orders", statements).unwrap().unwrap()
+}
+
+async fn approve(workspace: &Workspace, sql: &str, approval: &str) -> DesktopResult<()> {
+    run_read_or_statement(workspace, "orders", sql, 100, Some(approval), None).await.map(|_| ())
+}
+
+#[test]
+fn desktop_rejects_boolean_confirmation_payload() {
+    assert!(
+        serde_json::from_value::<EditorStatement>(serde_json::json!({
+            "name": "orders",
+            "sql": "UPDATE orders SET status = 1",
+            "limit": 100,
+            "confirmed": true,
+        }))
+        .is_err()
+    );
+    let command = include_str!("../editor.rs");
+    assert!(!command.contains("ws.run("));
+    assert!(!command.contains("run_with_immediate_consent"));
+}
+
+#[tokio::test]
+async fn desktop_production_approval_stays_with_the_original_route() {
+    let home = Home(std::env::temp_dir().join(format!("culprit-editor-approval-{}", std::process::id())));
+    let factories = Arc::new(AtomicUsize::new(0));
+    let writes = Arc::new(AtomicUsize::new(0));
+    let workspace = Workspace::open_in(&home.0, Arc::new(culprit_core::builtin_roster())).with_provider(
+        Engine::Postgres,
+        ProviderRegistration::new(
+            Arc::new({
+                let (factories, writes) = (factories.clone(), writes.clone());
+                move |_, _| {
+                    factories.fetch_add(1, Ordering::SeqCst);
+                    Ok(Box::new(Writer(writes.clone())))
+                }
+            }),
+            ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    workspace.add_connection_in(production("original.example.test")).unwrap();
+    let sql = "UPDATE orders SET status = 1";
+    let statements = [sql.to_string()];
+    let unchanged = ask(&workspace, &statements);
+    assert!(approve(&workspace, sql, &unchanged).await.is_ok());
+    assert_eq!(factories.load(Ordering::SeqCst), 1);
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+
+    let pending = ask(&workspace, &statements);
+    workspace.replace_connection_in(production("replacement.example.test")).unwrap();
+    let result = approve(&workspace, sql, &pending).await;
+    assert_eq!(factories.load(Ordering::SeqCst), 1, "replacement factory ran");
+    assert_eq!(writes.load(Ordering::SeqCst), 1, "replacement received a write");
+    let error = result.expect_err("approval for the replaced route was accepted");
+    assert_eq!(tauri::ipc::InvokeError::from(error).0["code"], "permission_denied");
+}

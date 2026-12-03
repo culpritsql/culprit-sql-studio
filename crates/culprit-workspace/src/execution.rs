@@ -17,6 +17,8 @@ use culprit_core::{
 
 mod live_evidence;
 
+pub(crate) mod approval;
+
 pub(crate) struct Execution<'a> {
     pub connections: Connections<'a>,
     pub reports: Reports<'a>,
@@ -221,8 +223,9 @@ impl Execution<'_> {
         if indexes.is_empty() {
             return Err(Error::invalid(t!("engine.execution.no_index")));
         }
-        let hypothetical = self.explain_hypothetical(name, sql, indexes).await?;
-        let baseline = self.explain(name, sql, ExplainMode::Estimated, false).await?;
+        let route = self.connections.saved_route(name)?;
+        let hypothetical = self.explain_hypothetical_on(name, Some(&route), sql, indexes).await?;
+        let baseline = self.explain_on(name, Some(&route), sql, ExplainMode::Estimated, false).await?;
         Ok(culprit_plans::verify_hypothetical_index(baseline, hypothetical))
     }
 
@@ -730,10 +733,21 @@ impl Execution<'_> {
     /// Run a statement. Reads (as Culprit's classifier proves them) run in a read-only transaction and never ask.
     /// Anything else commits; on production only when the person confirmed it, otherwise this returns
     /// `ConfirmationRequired` with what the statement does, for the question to ask.
-    pub(crate) async fn run(&self, name: &str, sql: &str, limit: usize, confirmed: bool) -> Result<ResultSet> {
-        let limit = limit.min(culprit_core::limits::MAX_RESULT_ROWS);
+    pub(crate) async fn run_with_immediate_consent(
+        &self,
+        name: &str,
+        sql: &str,
+        limit: usize,
+        confirmed: bool,
+    ) -> Result<ResultSet> {
         let route = self.connections.saved_route(name)?;
-        let (info, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
+        self.run_on(&route, sql, limit, confirmed).await
+    }
+
+    async fn run_on(&self, route: &SavedRoute, sql: &str, limit: usize, confirmed: bool) -> Result<ResultSet> {
+        let name = &route.name;
+        let limit = limit.min(culprit_core::limits::MAX_RESULT_ROWS);
+        let (info, engine) = self.connections.connection_at_route_in(route, self.reports.roster)?;
         let check = culprit_core::sql::check_for_grammar(sql, engine);
         // Text that isn't exactly one statement never runs, confirmed or not: on SQL Server, statements need no
         // semicolon between them, so `SELECT 1 COMMIT CREATE TABLE …` would otherwise run all three.
@@ -750,16 +764,16 @@ impl Execution<'_> {
             return Err(error);
         }
         if check.reads_only {
-            return self.read_on(name, Some(&route), sql, limit, false).await;
+            return self.read_on(name, Some(route), sql, limit, false).await;
         }
         // An engine Culprit only reads (a SQLite file, opened read-only) never changes: say so before asking anyone to
         // confirm.
         if !engine.spec().abilities().writes {
-            let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
+            let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
             let provider = observed.provider();
             let result = self.connections.forget_rejected_on(
                 name,
-                Some(&route),
+                Some(route),
                 crate::operation::run(provider.execute(sql, limit)).await,
             );
             return observed.finish(result).await;
@@ -777,11 +791,11 @@ impl Execution<'_> {
             return Err(Error::new(ErrorCode::ConfirmationRequired, message)
                 .with_hint(check.warning.unwrap_or_else(|| t!("engine.execution.confirm_hint"))));
         }
-        let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
+        let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = self.connections.forget_rejected_on(
             name,
-            Some(&route),
+            Some(route),
             crate::operation::run(provider.execute(sql, limit)).await,
         );
         observed.finish(result).await
@@ -924,6 +938,45 @@ thread_local! {
 fn present_plan_in(plan: &mut Plan, policy: PlanPolicy, query: Option<&culprit_core::QueryStat>) -> Result<()> {
     plan.view = Some(culprit_plans::view::with_insights_in(plan_input(plan, policy)?, query, plan.insights.as_ref()));
     Ok(())
+}
+
+impl crate::Workspace {
+    /// Capture the saved route and exact ordered statements before the editor asks for consent.
+    pub fn prepare_run_approval(&self, name: &str, statements: &[String]) -> Result<Option<String>> {
+        let execution = self.execution_service();
+        let route = execution.connections.saved_route(name)?;
+        let (info, engine) = execution.connections.connection_at_route_in(&route, execution.reports.roster)?;
+        let needs_approval = info.environment.is_production()
+            && engine.spec().abilities().writes
+            && statements.iter().any(|sql| {
+                let check = culprit_core::sql::check_for_grammar(sql, engine);
+                !check.reads_only && check.problem.is_none()
+            });
+        if !needs_approval {
+            return Ok(None);
+        }
+        execution.connections.require_current_route(&route)?;
+        self.run_approvals.issue(&route, statements).map(Some)
+    }
+
+    /// Run one editor statement after consuming its approval. The next batch step gets a fresh token on success.
+    pub async fn run_editor_statement(
+        &self,
+        name: &str,
+        sql: &str,
+        limit: usize,
+        token: Option<&str>,
+    ) -> Result<(ResultSet, Option<String>)> {
+        let execution = self.execution_service();
+        let Some(token) = token else {
+            let route = execution.connections.saved_route(name)?;
+            return execution.run_on(&route, sql, limit, false).await.map(|result| (result, None));
+        };
+        let route = execution.connections.saved_route(name).map_err(|_| approval::refused())?;
+        let approved = self.run_approvals.consume(&route, token, sql)?;
+        let result = execution.run_on(&route, sql, limit, true).await?;
+        Ok((result, self.run_approvals.next(approved)?))
+    }
 }
 
 #[cfg(test)]

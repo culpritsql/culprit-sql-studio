@@ -688,6 +688,8 @@ export async function demoApi(): Promise<Api> {
       return { sql, result };
     },
     run: async (name, sql) => demoRows(byConnection(name), sql) ?? unsupported(),
+    prepareRunApproval: async () => null,
+    runApproved: async () => unsupported(),
     // The demo can't parse SQL like the desktop app; a leading SELECT/WITH is the only read it recognizes.
     checkStatement: async (_engine, sql) => {
       const verb = (sql.trim().match(/^[(\s]*([A-Za-z]+)/)?.[1] ?? "").toUpperCase();

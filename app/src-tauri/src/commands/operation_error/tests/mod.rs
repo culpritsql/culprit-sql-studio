@@ -57,7 +57,7 @@ async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
         })
         .unwrap();
 
-    let error = run_read_or_statement(&workspace, "shop", "SELECT 1", 10, false, Some(true)).await.err().unwrap();
+    let error = run_read_or_statement(&workspace, "shop", "SELECT 1", 10, None, Some(true)).await.err().unwrap();
     let public = serde_json::to_value(database_failure()).unwrap();
     assert_eq!(check_wire_detail(tauri::ipc::InvokeError::from(error).0), public);
     let Ok(scan) = scan_report(&workspace, "shop", None, None, Some(true)).await else {

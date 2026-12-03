@@ -4370,6 +4370,7 @@
   "engine.execution.actual_population_unverified_hint": "Inspect the captured plan. A measured execution needs verified replica context.",
   "engine.execution.analyze_production": "'{name}' is a production connection; Explain Analyze would execute a statement that changes data",
   "engine.execution.analyze_production_hint": "Use the estimated plan (Explain), or measure it on a non-production copy.",
+  "engine.execution.approval_changed": "This approval no longer applies. Review the current connection and statement before approving again.",
   "engine.execution.confirm.changes": "This {verb} changes data on the production connection '{name}'",
   "engine.execution.confirm.may_change": "This {verb} may change data on the production connection '{name}'",
   "engine.execution.confirm.statement": "This statement changes data on the production connection '{name}'",

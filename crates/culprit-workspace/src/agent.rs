@@ -469,29 +469,50 @@ impl AgentRead<'_> {
             .await
     }
 
-    pub async fn request_approval(
+    fn require_query_grant(&self) -> Result<()> {
+        self.current_grant()
+            .ok()
+            .flatten()
+            .filter(|row| row.agent_access == AgentAccess::Query)
+            .map(|_| ())
+            .ok_or_else(|| crate::store::connection_not_found(&self.admission.route().name))
+    }
+
+    /// Ask about this exact admitted route and issue a one-use reader challenge on consent.
+    pub async fn request_read_approval(
         &self,
         tool: &str,
         sql: &str,
         client: &str,
         timeout: Duration,
-    ) -> Result<ApprovalOutcome> {
-        self.require_visible_grant()?;
-        self.workspace
-            .request_approval_for(&self.admission.route().name, self.environment(), tool, sql, client, timeout)
-            .await
+    ) -> Result<(ApprovalOutcome, Option<String>)> {
+        self.require_query_grant()?;
+        let route = self.admission.route();
+        let outcome = self.workspace.request_approval_on(route, tool, sql, client, timeout).await?;
+        if outcome != ApprovalOutcome::Approved {
+            return Ok((outcome, None));
+        }
+        self.require_query_grant()?;
+        let token = self.workspace.run_approvals.issue(route, &[sql.to_owned()])?;
+        Ok((ApprovalOutcome::Approved, Some(token)))
     }
 
-    /// Execute an approved read only on the originally admitted route.
-    #[doc(hidden)]
-    pub async fn run_read_admitted(
+    /// Use the challenge on the same captured source. The native operation still requires read-only SQL.
+    pub async fn run_approved_read(
         &self,
         sql: &str,
         limit: usize,
+        token: &str,
     ) -> Result<culprit_core::ResultSet, AgentReadFailure> {
         let execution = self.workspace.execution_service();
         self.admission
-            .run_agent_error_route(async |route| execution.read_on(&route.name, Some(route), sql, limit, false).await)
+            .run_agent_error_route(async |route| {
+                self.require_query_grant()?;
+                self.workspace.run_approvals.consume(route, token, sql)?;
+                let result = execution.read_on(&route.name, Some(route), sql, limit, false).await;
+                self.require_query_grant()?;
+                result
+            })
             .await
     }
 
@@ -588,19 +609,21 @@ impl Workspace {
         client: &str,
         timeout: Duration,
     ) -> Result<ApprovalOutcome> {
-        let info = self.connection(connection)?;
-        self.request_approval_for(connection, info.environment, tool, sql, client, timeout).await
+        let route = self.connection_service().saved_route(connection)?;
+        self.request_approval_on(&route, tool, sql, client, timeout).await
     }
 
-    async fn request_approval_for(
+    async fn request_approval_on(
         &self,
-        connection: &str,
-        environment: Environment,
+        route: &crate::connection::SavedRoute,
         tool: &str,
         sql: &str,
         client: &str,
         timeout: Duration,
     ) -> Result<ApprovalOutcome> {
+        let connections = self.connection_service();
+        connections.require_current_route(route)?;
+        let connection = &route.name;
         let queue = self.queue();
         queue.ensure()?;
         queue.sweep();
@@ -614,7 +637,7 @@ impl Workspace {
         let request = ApprovalRequest {
             id: id.clone(),
             connection: connection.to_string(),
-            environment,
+            environment: route.stored.environment,
             tool: tool.to_string(),
             sql: sql.to_string(),
             hash: hash.clone(),
@@ -786,10 +809,12 @@ mod tests {
         assert_eq!(read.current_connection().unwrap().unwrap().name, "original");
         let occupied: Error = read.live().await.unwrap_err();
         assert_eq!(serde_json::to_value(&vacant).unwrap(), serde_json::to_value(occupied).unwrap());
+        let sql = "SELECT 1";
+        let token = ws.run_approvals.issue(read.admission.route(), &[sql.to_owned()]).unwrap();
         for error in [
             read.explain_admitted("SELECT 1", &[]).await.unwrap_err(),
             read.explain_admitted("SELECT 1", &["CREATE INDEX ON shop.orders (id)".into()]).await.unwrap_err(),
-            read.run_read_admitted("SELECT 1", 1).await.unwrap_err(),
+            read.run_approved_read(sql, 1, &token).await.unwrap_err(),
         ] {
             assert_eq!(error.error().code, ErrorCode::NotFound);
             assert_eq!(error.error().message, vacant.message);

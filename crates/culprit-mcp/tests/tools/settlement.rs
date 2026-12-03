@@ -273,11 +273,11 @@ async fn assert_approved_read_requires_current_query(downgrade_during_read: bool
         assert!(tokio::time::timeout(Duration::from_millis(10), entered.notified()).await.is_err());
     }
     assert!(failed, "{body}");
-    assert_eq!(body["error"]["code"], "permission_denied");
-    assert_eq!(
-        body["error"]["hint"],
-        culprit_core::t!("mcp.error.agent_access_hint", access = "stats", name = "replay-demo"),
-    );
+    let hidden = super::call(&server, "run_query", json!({"connection":"replay-hidden","sql":"SELECT 1"})).await;
+    assert!(hidden.0);
+    let mut expected = hidden.1["error"].clone();
+    expected["message"] = json!(culprit_core::t!("mcp.error.no_connection", name = "replay-demo"));
+    assert_eq!(body["error"], expected);
     assert!(body["error"].get("native_detail").is_none());
 }
 

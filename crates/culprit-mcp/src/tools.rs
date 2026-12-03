@@ -1233,20 +1233,26 @@ impl CulpritMcp {
                 .with_hint(culprit_core::t!("mcp.error.read_only_hint"))
                 .into());
         }
-        let outcome = source.request_approval("run_query", statement, client, self.options.approval_timeout).await;
+        let approval =
+            source.request_read_approval("run_query", statement, client, self.options.approval_timeout).await;
         let current = self.publication_connection(&source, name)?;
-        let outcome = outcome?;
+        if current.agent_access != AgentAccess::Query {
+            return Err(hidden_connection(name).into());
+        }
+        let (outcome, token) = approval?;
         if outcome != ApprovalOutcome::Approved {
             return Err(outcome.error(name).into());
         }
-        require_query_grant(name, current.agent_access)?;
-        let result =
-            tokio::time::timeout(RUN_TIMEOUT, source.run_read_admitted(statement, RUN_ROWS)).await.map_err(|_| {
+        let token = token.ok_or_else(|| hidden_connection(name))?;
+        let result = tokio::time::timeout(RUN_TIMEOUT, source.run_approved_read(statement, RUN_ROWS, &token))
+            .await
+            .map_err(|_| {
                 Error::new(ErrorCode::Timeout, culprit_core::t!("mcp.error.timeout"))
                     .with_hint(culprit_core::t!("mcp.error.timeout_hint"))
             });
-        let current = self.publication_connection(&source, name)?;
-        require_query_grant(name, current.agent_access)?;
+        if self.publication_connection(&source, name)?.agent_access != AgentAccess::Query {
+            return Err(hidden_connection(name).into());
+        }
         Ok(view::result_set(&result??))
     }
 }

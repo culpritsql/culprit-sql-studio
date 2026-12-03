@@ -204,7 +204,7 @@ test("claiming an editor tab retires its previous sentence before confirmation a
   await page.evaluate(async ({ apiPath, storePath, message, sentence }) => {
     const { api, desktopRejection } = await import(apiPath) as typeof import("../src/lib/api");
     const { getState, setState } = await import(storePath) as typeof import("../src/lib/store");
-    (await api()).run = async (_name, _sql, _limit, _confirmed, askedFor) => {
+    (await api()).run = async (_name, _sql, _limit, askedFor) => {
       throw desktopRejection({ code: "query_failed", message, hint: null }, askedFor ? sentence : undefined);
     };
     setState({
@@ -222,6 +222,7 @@ test("claiming an editor tab retires its previous sentence before confirmation a
     const { api } = await import(apiPath) as typeof import("../src/lib/api");
     const client = await api();
     const check = client.checkStatement;
+    client.prepareRunApproval = async () => "fixture-approval";
     client.checkStatement = async (engine, sql) => ({ ...await check(engine, sql), reads_only: false, problem: null });
   }, paths.apiPath);
   await run.click();

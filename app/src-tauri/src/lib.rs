@@ -128,6 +128,7 @@ pub fn run_app() -> std::result::Result<(), Box<dyn std::error::Error>> {
             commands::activity::live,
             commands::activity::waits,
             commands::activity::wait_sample,
+            commands::editor::prepare_run_approval,
             commands::editor::run_sql,
             commands::native_events::begin_native_events,
             commands::native_events::cancel_native_events,

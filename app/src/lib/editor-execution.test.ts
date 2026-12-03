@@ -26,17 +26,23 @@ function controlledApi() {
   const checked: string[] = [];
   const running = new Map<string, ReturnType<typeof deferred<ResultSet>>>();
   const planning = new Map<string, ReturnType<typeof deferred<Plan>>>();
+  const start = (sql: string, confirmed: boolean) => {
+    sent.push({ sql, confirmed });
+    const d = deferred<ResultSet>();
+    running.set(sql, d);
+    return d.promise;
+  };
   const api: ExecutionApi = {
     checkStatement: async (_engine, sql) => {
       checked.push(sql);
       return sql.startsWith("UPDATE") ? update : read;
     },
     lintSql: async () => [],
-    run: (_connection, sql, _limit, confirmed) => {
-      sent.push({ sql, confirmed });
-      const d = deferred<ResultSet>();
-      running.set(sql, d);
-      return d.promise;
+    prepareRunApproval: async (_connection, statements) => statements.some((sql) => sql.startsWith("UPDATE")) ? "approval" : null,
+    run: (_connection, sql) => start(sql, false),
+    runApproved: async (_connection, sql, _limit, approval) => {
+      expect(approval).toBe("approval");
+      return [await start(sql, true), null];
     },
     explain: (_connection, sql) => {
       const d = deferred<Plan>();
@@ -62,7 +68,7 @@ function editor(client: () => Promise<ExecutionApi>) {
 }
 
 function batch(statements: string[], production = false): Batch {
-  return { connection: "orders", engine: "postgres", sql: statements.join(";\n"), statements, limit: 1000, production, confirmed: false };
+  return { connection: "orders", engine: "postgres", sql: statements.join(";\n"), statements, limit: 1000, production };
 }
 
 test("A busy tab refuses a second run or a plan; the first one's result is what it shows", async () => {

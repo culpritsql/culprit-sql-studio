@@ -169,7 +169,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
       return toast(t("ui.editor.nothing_to_run"));
     }
     const tab = tabsRef.current.active;
-    const batch = { connection: connection.name, engine: connection.engine, sql, statements, limit: ROW_LIMIT, production, confirmed: false };
+    const batch = { connection: connection.name, engine: connection.engine, sql, statements, limit: ROW_LIMIT, production };
     settle(tab, await execution.run(tab, batch));
   };
 

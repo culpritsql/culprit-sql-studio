@@ -59,7 +59,7 @@ export class EditorExecution {
     if (!owner || !asked) return Promise.resolve("stopped");
     owner.asked = null;
     this.ask(tab, null);
-    return this.execute(tab, owner, { ...asked.batch, confirmed: true });
+    return this.execute(tab, owner, { ...asked.batch, approval: asked.pending.approval });
   }
 
   /** Say no to the change `tab` asked about: nothing runs, and the tab is free again. */

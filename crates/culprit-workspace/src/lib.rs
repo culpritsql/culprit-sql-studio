@@ -146,6 +146,7 @@ pub struct Workspace {
     lint_cache: std::sync::Mutex<Option<(String, String, Arc<culprit_core::Snapshot>)>>,
     ssh: ssh::Manager,
     previews: tokio::sync::Semaphore,
+    run_approvals: execution::approval::Approvals,
     source_gate: Arc<culprit_read::admission::SourceGate>,
     #[cfg(feature = "collector")]
     qualification_bindings: qualification_bindings::QualificationBindings,
@@ -200,6 +201,7 @@ impl Workspace {
             lint_cache: Default::default(),
             ssh: ssh::Manager::default(),
             previews: tokio::sync::Semaphore::new(1),
+            run_approvals: Default::default(),
             source_gate: Default::default(),
             #[cfg(feature = "collector")]
             qualification_bindings: Default::default(),
@@ -952,12 +954,13 @@ impl Workspace {
         self.execution_service().interrupt_session(request).await
     }
 
-    /// `confirmed` is the caller's explicit, per-action consent to execute on production.
+    /// One-call consent for a caller that submits the route, statement and approval together.
+    /// A caller that shows a question first must use the route-bound approval API.
     /// Run a statement. Reads (as Culprit's classifier proves them) run in a read-only transaction and never ask.
     /// Anything else commits; on production only when the person confirmed it, otherwise this returns
     /// `ConfirmationRequired` with what the statement does, for the question to ask.
     pub async fn run(&self, name: &str, sql: &str, limit: usize, confirmed: bool) -> Result<ResultSet> {
-        self.execution_service().run(name, sql, limit, confirmed).await
+        self.execution_service().run_with_immediate_consent(name, sql, limit, confirmed).await
     }
 
     /// Run a statement that must only read (agents, previews, the editor's reads). Refused unless Culprit's classifier

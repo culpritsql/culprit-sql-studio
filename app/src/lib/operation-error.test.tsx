@@ -29,12 +29,14 @@ test("an editor failure displays the native sentence once and retains a plain ta
   const editor = new EditorExecution(async () => ({
     checkStatement: async () => { throw new Error("local read does not need confirmation"); },
     lintSql: async () => [],
+    prepareRunApproval: async () => null,
     run: async () => { throw failure; },
+    runApproved: async () => { throw failure; },
     explain: async () => { throw failure; },
   }), (tab, output, detail) => { kept[tab] = output; visible = detail; }, () => {});
   const sql = "SELECT 1";
   expect(await editor.run("query", {
-    connection: "shop", engine: "postgres", sql, statements: [sql], limit: 10, production: false, confirmed: false,
+    connection: "shop", engine: "postgres", sql, statements: [sql], limit: 10, production: false,
   })).toBe("error");
   const output = kept.query!;
   const html = renderOutput(output, visible);
