@@ -26,6 +26,9 @@ impl PlanReadError {
         use culprit_core::{Error, ErrorCode, message};
         match self {
             Self::Invalid(error) => error,
+            Self::Refused(EngineRefusal::InvalidSource) => {
+                Error::invalid(culprit_core::t!("collection.invalid_source"))
+            }
             Self::Refused(EngineRefusal::UnknownEngine { tag }) => {
                 Error::invalid(message!("engine.connection.unknown_engine")).with_hint(tag.into_string())
             }

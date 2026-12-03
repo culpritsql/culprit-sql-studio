@@ -271,8 +271,7 @@ fn standalone_finding_exports_do_not_retain_private_cached_grant_read_receipts()
     assert!(!serde_json::to_string(&shared).unwrap().to_ascii_lowercase().contains("new-private"));
     assert_eq!(shared.metrics.len(), finding.metrics.len());
 
-    let mut snapshot = snapshot;
-    snapshot.server.engine = Engine::Sqlite;
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/sqlite-demo.json")).unwrap();
     let roster = crate::Roster::new([Engine::Sqlite]).unwrap();
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let error = redact_finding_in(&finding, &checked).unwrap_err();

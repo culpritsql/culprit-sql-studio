@@ -347,14 +347,19 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
 }
 
 /// Redact a checked snapshot and its plans under the same roster.
-/// Report entry points admit nested plans before redaction. A refusal here means the caller skipped that admission.
+/// Check each plan again as it enters the redaction code.
 #[cfg(feature = "telemetry")]
 pub fn redact_snapshot_in(snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Snapshot> {
     redact_snapshot_with(snapshot.wire(), snapshot.engine().spec(), |plan| {
-        let engine = snapshot.roster().require(&plan.engine)?;
-        let view = crate::engines::PlanView::open(plan, engine.plan_policy())?;
-        Ok(redact_plan_in(view))
+        redact_plan_in_roster(plan, snapshot.roster())
     })
+}
+
+#[cfg(feature = "telemetry")]
+fn redact_plan_in_roster(plan: &crate::Plan, roster: &crate::Roster) -> crate::Result<crate::Plan> {
+    let engine = roster.require(&plan.engine)?;
+    let view = crate::engines::PlanView::open(plan, engine.plan_policy())?;
+    Ok(redact_plan_in(view))
 }
 
 #[cfg(feature = "telemetry")]
@@ -863,11 +868,20 @@ pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
 /// and refuse the entire finding if the roster excludes any referenced native evidence.
 #[cfg(feature = "telemetry")]
 pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Finding> {
-    let roster = snapshot.roster();
+    require_finding_evidence_owners(finding, snapshot.wire(), snapshot.roster())?;
+    Ok(redact_finding_for_grammar(finding, snapshot.engine().grammar()))
+}
+
+#[cfg(feature = "telemetry")]
+fn require_finding_evidence_owners(
+    finding: &Finding,
+    snapshot: &Snapshot,
+    roster: &crate::Roster,
+) -> crate::Result<()> {
     if finding.facts.statement_grant.is_some() {
         roster.require(&crate::StatementGrantReference::ENGINE)?;
     }
-    for query in snapshot.wire().queries() {
+    for query in snapshot.queries() {
         if finding.queries.iter().any(|reference| reference.id == query.id)
             || finding.facts.plan_baseline.as_ref().is_some_and(|baseline| baseline.query == query.id)
         {
@@ -878,7 +892,7 @@ pub fn redact_finding_in(finding: &Finding, snapshot: &crate::ResolvedSnapshot<'
             }
         }
     }
-    Ok(redact_finding_for_grammar(finding, snapshot.engine().grammar()))
+    Ok(())
 }
 
 #[cfg(feature = "telemetry")]

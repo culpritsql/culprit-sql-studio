@@ -206,8 +206,7 @@ fn scoped_finding_redaction_refuses_referenced_plans_excluded_by_the_roster() {
         if !include_retained {
             query.plan_history = None;
         }
-        let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-        let error = redact_finding_in(&finding, &checked).unwrap_err();
+        let error = require_finding_evidence_owners(&finding, &snapshot, &roster).unwrap_err();
         assert_eq!(serde_json::to_value(&error).unwrap(), expected);
         let bytes = serde_json::to_string(&error).unwrap();
         for marker in ["finding-sample", CURRENT_PLAN_SAMPLE, RETAINED_PLAN_SAMPLE] {
@@ -219,6 +218,7 @@ fn scoped_finding_redaction_refuses_referenced_plans_excluded_by_the_roster() {
 #[test]
 fn scoped_snapshot_redaction_refuses_excluded_plans() {
     let roster = crate::Roster::new([Engine::Sqlite]).unwrap();
+    let engine = roster.require(&Engine::Sqlite).unwrap();
     let expected = serde_json::to_value(roster.require(&Engine::Mysql).unwrap_err()).unwrap();
     for (include_current, include_retained) in [(true, true), (true, false), (false, true)] {
         let mut snapshot = snapshot_with_foreign_plans();
@@ -229,12 +229,16 @@ fn scoped_snapshot_redaction_refuses_excluded_plans() {
         if !include_retained {
             query.plan_history = None;
         }
-        let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-        let returned = serde_json::to_value(redact_snapshot_in(&checked)).unwrap();
-        assert_eq!(returned.get("Err"), Some(&expected), "the whole snapshot must be refused");
-        let bytes = serde_json::to_string(&returned).unwrap();
-        assert!(!bytes.contains(CURRENT_PLAN_SAMPLE));
-        assert!(!bytes.contains(RETAINED_PLAN_SAMPLE));
+        let resolved = crate::ResolvedSnapshot::resolve(&snapshot, &roster).err().unwrap().into();
+        let opened = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).err().unwrap();
+        let redacted =
+            redact_snapshot_with(&snapshot, engine.spec(), |plan| redact_plan_in_roster(plan, &roster)).unwrap_err();
+        for error in [resolved, opened, redacted] {
+            assert_eq!(serde_json::to_value(&error).unwrap(), expected);
+            let bytes = serde_json::to_string(&error).unwrap();
+            assert!(!bytes.contains(CURRENT_PLAN_SAMPLE));
+            assert!(!bytes.contains(RETAINED_PLAN_SAMPLE));
+        }
     }
 }
 

@@ -7,7 +7,7 @@ use crate::{
     t,
 };
 #[cfg(feature = "telemetry")]
-use crate::{Report, Snapshot};
+use crate::{EngineRefusal, Report, Snapshot, engines::ValueAdmissionError};
 
 /// Transitional analysis input. Admitted entries supply a resolved handle; only legacy entry
 /// methods may construct a saved input. Neither ownership validation nor preparation can
@@ -135,7 +135,9 @@ pub struct ResolvedSnapshot<'a> {
 #[cfg(feature = "telemetry")]
 impl<'a> ResolvedSnapshot<'a> {
     pub fn resolve(wire: &'a Snapshot, roster: &'a Roster) -> ResolveResult<Self> {
-        Ok(Self { wire, engine: roster.resolve(&wire.server.engine)?, roster })
+        let engine = roster.resolve(&wire.server.engine)?;
+        admit_resolved_value(roster, wire)?;
+        Ok(Self { wire, engine, roster })
     }
 
     pub fn open(wire: &'a Snapshot, roster: &'a Roster, engine: ResolvedEngine) -> Result<Self> {
@@ -144,6 +146,7 @@ impl<'a> ResolvedSnapshot<'a> {
         if !std::ptr::eq(admitted.spec(), engine.spec()) {
             return Err(invalid_source());
         }
+        admit_resolved_value(roster, wire)?;
         Ok(Self { wire, engine, roster })
     }
 
@@ -173,7 +176,9 @@ pub struct ResolvedReport<'a> {
 #[cfg(feature = "telemetry")]
 impl<'a> ResolvedReport<'a> {
     pub fn resolve(wire: &'a Report, roster: &'a Roster) -> ResolveResult<Self> {
-        Ok(Self { wire, snapshot: ResolvedSnapshot::resolve(&wire.snapshot, roster)? })
+        let engine = roster.resolve(&wire.snapshot.server.engine)?;
+        admit_resolved_value(roster, wire)?;
+        Ok(Self { wire, snapshot: ResolvedSnapshot { wire: &wire.snapshot, engine, roster } })
     }
 
     pub fn wire(&self) -> &'a Report {
@@ -183,6 +188,15 @@ impl<'a> ResolvedReport<'a> {
     pub fn snapshot(&self) -> &ResolvedSnapshot<'a> {
         &self.snapshot
     }
+}
+
+#[cfg(feature = "telemetry")]
+fn admit_resolved_value(roster: &Roster, wire: &impl serde::Serialize) -> ResolveResult<()> {
+    roster.admit_value(wire).map_err(|error| match error {
+        ValueAdmissionError::Refused(refusal) => refusal,
+        // The snapshot and report serializers do not return InvalidValue today.
+        ValueAdmissionError::InvalidValue => EngineRefusal::InvalidSource,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -382,14 +396,14 @@ fn require_owner(id: EngineId, engine: ResolvedEngine) -> Result<()> {
     Ok(())
 }
 
-fn invalid_source() -> Error {
+pub(super) fn invalid_source() -> Error {
     Error::invalid(t!("collection.invalid_source"))
 }
 
 #[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
-    use crate::{Engine, EngineRefusal};
+    use crate::{BaselinePurpose, BaselineReference, Engine, ReportEvidence, ScanReference};
 
     #[test]
     fn admitted_access_keeps_its_owner_and_profile_after_prepare() {
@@ -405,13 +419,16 @@ mod tests {
     #[test]
     fn report_pair_checks_the_wire_identity_and_uses_its_roster() {
         let report: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+        let full = crate::builtin_roster();
         let pg = Roster::new([Engine::Postgres]).unwrap();
         let sqlite = Roster::new([Engine::Sqlite]).unwrap();
-        let view = ResolvedReport::resolve(&report, &pg).unwrap();
+        let view = ResolvedReport::resolve(&report, &full).unwrap();
         assert_eq!(view.snapshot().server().engine().id(), report.snapshot.server.engine);
         assert!(std::ptr::eq(view.wire(), &report));
-        assert!(std::ptr::eq(view.snapshot().roster(), &pg));
+        assert!(std::ptr::eq(view.snapshot().roster(), &full));
         assert_eq!(view.snapshot().server().name(), report.snapshot.server.name());
+        // The saved locked check also carries the engines that support it.
+        assert_eq!(ResolvedReport::resolve(&report, &pg).err(), pg.resolve(&Engine::Mssql).err());
         assert_eq!(
             ResolvedReport::resolve(&report, &sqlite).err(),
             Some(EngineRefusal::UnknownEngine { tag: "postgres".into() })
@@ -419,5 +436,41 @@ mod tests {
         let other = sqlite.resolve(&Engine::Sqlite).unwrap();
         assert!(ResolvedSnapshot::open(&report.snapshot, &pg, other).is_err());
         assert!(ResolvedServer::open(&report.snapshot.server, other).is_err());
+    }
+
+    #[test]
+    fn report_admission_checks_every_snapshot_and_provenance_baseline() {
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
+        let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+        let roster = Roster::new([Engine::Sqlite]).unwrap();
+        let refusal = roster.resolve(&Engine::Mysql).unwrap_err();
+        report.evidence = Some(ReportEvidence {
+            input: Box::new(report.snapshot.clone()),
+            collected: None,
+            recorded_changes: vec![],
+        });
+        assert!(ResolvedReport::resolve(&report, &roster).is_ok());
+
+        let mut prepared = report.clone();
+        prepared.snapshot.identity = Some(mysql.database_identity());
+        let mut retained = report.clone();
+        *retained.evidence.as_mut().unwrap().input = mysql.clone();
+        let mut collected = report.clone();
+        collected.evidence.as_mut().unwrap().collected = Some(Box::new(mysql.clone()));
+        report.provenance.as_mut().unwrap().baselines.push(BaselineReference {
+            purpose: BaselinePurpose::WorkloadTrend,
+            scan: ScanReference::of(&mysql),
+            measurement: None,
+        });
+
+        for (location, candidate) in [
+            ("prepared snapshot", prepared),
+            ("retained input", retained),
+            ("collected copy", collected),
+            ("provenance baseline", report),
+        ] {
+            assert_eq!(ResolvedReport::resolve(&candidate, &roster).err(), Some(refusal.clone()), "{location}");
+        }
     }
 }

@@ -18,6 +18,7 @@ pub enum EngineRefusal {
     UnknownEngine { tag: Box<str> },
     DriverNotInstalled { id: EngineId },
     ParserNotInstalled { id: EngineId },
+    InvalidSource,
 }
 
 impl EngineRefusal {
@@ -48,6 +49,7 @@ impl From<EngineRefusal> for crate::Error {
                 Self::new(crate::ErrorCode::Unsupported, crate::message!("engine.plans.unrecognized.json"))
                     .with_hint(crate::wire_name(&id))
             }
+            EngineRefusal::InvalidSource => super::inputs::invalid_source(),
         }
     }
 }
