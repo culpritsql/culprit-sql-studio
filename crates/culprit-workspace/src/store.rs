@@ -1,6 +1,7 @@
 //! Saved connections: metadata in `connections.toml`. Secrets live in a `secrets::SecretStore` (the OS keychain).
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -205,15 +206,32 @@ impl Store {
                 validate_name(&conn.id)?;
             }
         }
+        self.require_unique_ids(&parsed)?;
         Ok(parsed)
     }
 
     fn save(&self, file: &ConnectionsFile) -> Result<()> {
+        self.require_unique_ids(file)?;
         if let Some(dir) = self.file.parent() {
             private_fs::create_dir(dir).map_err(|e| io_error(dir, e))?;
         }
         let text = toml::to_string_pretty(file).map_err(|e| Error::internal(e.to_string()))?;
         private_fs::write_atomic(&self.file, text.as_bytes()).map_err(|e| io_error(&self.file, e))
+    }
+
+    fn require_unique_ids(&self, file: &ConnectionsFile) -> Result<()> {
+        let mut ids = BTreeSet::new();
+        for (alias, row) in &file.connections {
+            let id = if row.id.is_empty() { Cow::Owned(safe_file_name(alias)) } else { Cow::Borrowed(row.id.as_str()) };
+            if !ids.insert(id) {
+                return Err(Error::invalid(culprit_core::t!(
+                    "engine.store.file_invalid",
+                    file = self.file.display().to_string(),
+                    why = std::io::Error::from(std::io::ErrorKind::AlreadyExists).to_string(),
+                )));
+            }
+        }
+        Ok(())
     }
 
     pub fn list(&self) -> Result<Vec<(String, StoredConnection)>> {
@@ -390,6 +408,43 @@ mod windows_names {
         ] {
             assert_eq!(windows_safe(name.to_string()), safe, "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use culprit_core::ErrorCode;
+
+    const ROW: &str = "id = 'shared-id'\nengine = 'sqlite'\nenvironment = 'local'\nhost = ''\n";
+
+    #[test]
+    fn loading_duplicate_connection_ids_refuses_the_file_without_rewriting_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store { file: directory.path().join("connections.toml") };
+        let original = format!("[connections.first]\n{ROW}[connections.second]\n{ROW}");
+        fs::write(&store.file, &original).unwrap();
+
+        assert_eq!(store.list().unwrap_err().code, ErrorCode::InvalidInput);
+        assert_eq!(fs::read_to_string(&store.file).unwrap(), original);
+    }
+
+    #[test]
+    fn putting_a_duplicate_connection_id_preserves_the_original_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store { file: directory.path().join("connections.toml") };
+        let original: StoredConnection = toml::from_str(ROW).unwrap();
+        store.put("first", original.clone()).unwrap();
+        let before = fs::read(&store.file).unwrap();
+
+        assert_eq!(store.put("second", original.clone()).unwrap_err().code, ErrorCode::InvalidInput);
+        assert_eq!(fs::read(&store.file).unwrap(), before);
+
+        let updated = StoredConnection { environment: Environment::Production, ..original };
+        store.put("first", updated).unwrap();
+        let rows = store.list().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1.environment, Environment::Production);
     }
 }
 

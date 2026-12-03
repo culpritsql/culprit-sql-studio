@@ -400,16 +400,16 @@ async fn identity_ambiguity_refuses_before_reading_any_source() {
             Options::default(),
             LivePause::Shutdown,
             |ws| {
-                let store = culprit_workspace::store::Store::new(ws.paths());
-                let mut other = store.get("replay-hidden").unwrap();
-                other.id = ws.connection_id(CONNECTION).unwrap();
-                other.agent = Some(AgentAccess::Query);
-                store.put("replay-hidden", other).unwrap();
+                ws.set_agent_access("replay-hidden", AgentAccess::Query).unwrap();
+                let path = ws.paths().connections_file();
+                let text = std::fs::read_to_string(&path).unwrap();
+                let other = format!("id = {:?}", ws.connection_id("replay-hidden").unwrap());
+                let duplicate = format!("id = {:?}", ws.connection_id(CONNECTION).unwrap());
+                assert_eq!(text.matches(&other).count(), 1);
+                // Bypass the checked store API to reproduce a malformed file on disk.
+                std::fs::write(path, text.replacen(&other, &duplicate, 1)).unwrap();
             },
-            |ws| {
-                // If admission lets this read start, only the Query-granted duplicate will survive to publication.
-                ws.remove_connection(CONNECTION).unwrap().report_retirement.unwrap();
-            },
+            |_| {},
         )
         .await;
         assert!(!reached, "{tool} read from a source with two owners for its ID");
