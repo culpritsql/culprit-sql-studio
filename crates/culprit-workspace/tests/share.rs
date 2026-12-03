@@ -17,6 +17,47 @@ fn plan(name: &str) -> Plan {
     plans::parse_plan(&fixture(name)).unwrap_or_else(|e| panic!("{name}: {}", e.message))
 }
 
+#[tokio::test]
+async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
+    use culprit_core::{LocalizedText, PlanHistory, PlanHistoryKind, Roster, Snapshot};
+    use culprit_workspace::{Workspace, reports};
+    use std::sync::Arc;
+
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
+    snapshot.connection = "shop".into();
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    let query_id = query.id.clone();
+    query.plan_history = Some(PlanHistory {
+        source: LocalizedText::raw("Saved plan"),
+        kind: PlanHistoryKind::Cache,
+        note: LocalizedText::raw("Different measurement period"),
+        captured_plan_id: Some("retained".into()),
+        captured_plan: Some(plan("pg-index.json")),
+    });
+    let report = culprit_checks::analyze(snapshot);
+    reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
+    let report_id = &report.snapshot.id;
+    let options = ExportOptions::default();
+    let retained = ws.query_plan_at("shop", &query_id, Some("retained"), Some(report_id)).await.unwrap();
+    let title = format!("Plan retained of query {query_id}");
+    let expected = export_plan(&retained, &title, ExportFormat::Native, &options).unwrap();
+    let actual = ws
+        .export_query_plan_at("shop", report_id, &query_id, Some("retained"), ExportFormat::Native, &options)
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
+
+    let excluded = Workspace::open_in(home.path(), Arc::new(Roster::new([Engine::Mssql]).unwrap()));
+    let refusal = excluded
+        .export_query_plan_at("shop", report_id, &query_id, Some("retained"), ExportFormat::Native, &options)
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.message, "Can't tell which database engine this is");
+    assert_eq!(refusal.hint.as_deref(), Some("postgres"));
+}
+
 fn report(name: &str) -> Report {
     let path = format!("{}/../../fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()

@@ -1,7 +1,7 @@
 //! Pure current-operation projection. Source/Outbox history stays a separate input and display.
 use culprit_core::{
     ObservedProbeAttempt, OriginalProbeResult, ProbeOutcome, ProviderAcquisitionReport, ProviderAcquisitionSummary,
-    ProviderAttempt, ProviderReadDisposition, ServerInfo,
+    ProviderAttempt, ProviderReadDisposition, Roster, ServerInfo,
 };
 
 pub fn explain_provider_acquisition(summary: &ProviderAcquisitionSummary) -> ProviderAcquisitionReport {
@@ -32,6 +32,24 @@ pub fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> ObservedPr
         }
     };
     ObservedProbeAttempt { outcome, acquisition }
+}
+
+/// Admit any server carried in the reply after the operation has finalized.
+pub fn project_probe_attempt_in(
+    attempt: ProviderAttempt<ServerInfo>,
+    roster: &Roster,
+) -> culprit_core::Result<ObservedProbeAttempt> {
+    let reply = project_probe_attempt(attempt);
+    let server = match &reply.outcome {
+        ProbeOutcome::Connected { server }
+        | ProbeOutcome::NativeWorkUnconfirmed { original: OriginalProbeResult::Connected { server }, .. }
+        | ProbeOutcome::FinalizationFailed { original: OriginalProbeResult::Connected { server }, .. } => Some(server),
+        _ => None,
+    };
+    if let Some(server) = server {
+        roster.require(&server.engine)?;
+    }
+    Ok(reply)
 }
 
 pub(crate) fn requested_call(

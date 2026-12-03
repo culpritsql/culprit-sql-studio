@@ -1502,7 +1502,7 @@ pub(crate) fn database_file_input(path: &std::path::Path) -> String {
 }
 
 #[cfg(feature = "collector")]
-pub(crate) use discovery::resolve_cloud_target;
+pub(crate) use discovery::{resolve_cloud_target, resolve_cloud_target_in};
 
 fn with_password_cleanup_warning(error: Error, warning: Option<&str>) -> Error {
     match (error.hint.as_deref(), warning) {

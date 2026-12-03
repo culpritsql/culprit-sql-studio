@@ -118,8 +118,7 @@ impl Workspace {
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<ExportFile> {
-        let plan = self.query_plan(name, query_id, plan_id).await?;
-        query_plan_export(&plan, query_id, plan_id, format, options)
+        self.export_selected_query_plan(name, query_id, plan_id, None, format, options).await
     }
 
     /// Export the plan selected from this exact report, including its native query/plan and workload context.
@@ -132,8 +131,25 @@ impl Workspace {
         format: ExportFormat,
         options: &ExportOptions,
     ) -> Result<ExportFile> {
-        let plan = self.query_plan_at(name, query_id, plan_id, Some(report_id)).await?;
-        query_plan_export(&plan, query_id, plan_id, format, options)
+        self.export_selected_query_plan(name, query_id, plan_id, Some(report_id), format, options).await
+    }
+
+    async fn export_selected_query_plan(
+        &self,
+        name: &str,
+        query_id: &str,
+        plan_id: Option<&str>,
+        report_id: Option<&str>,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<ExportFile> {
+        let (plan, policy) = self.execution_service().query_plan_at_in(name, query_id, plan_id, report_id).await?;
+        let view = PlanView::open(&plan, policy)?;
+        let title = match plan_id {
+            Some(id) => t!("engine.share.plan_of_query_id", plan = id, query = query_id),
+            None => t!("engine.share.plan_of_query", query = query_id),
+        };
+        self.export_plan_in(view, &title, format, options)
     }
 
     /// Re-scan `name` with the same window as its latest scan and compare, finding by finding. `ids` empty checks every
@@ -168,20 +184,6 @@ impl Workspace {
         let ids = ids.to_vec();
         crate::run_blocking(move || Ok(compare_reports(before.as_ref(), after.as_ref(), &ids))).await
     }
-}
-
-fn query_plan_export(
-    plan: &Plan,
-    query_id: &str,
-    plan_id: Option<&str>,
-    format: ExportFormat,
-    options: &ExportOptions,
-) -> Result<ExportFile> {
-    let title = match plan_id {
-        Some(id) => t!("engine.share.plan_of_query_id", plan = id, query = query_id),
-        None => t!("engine.share.plan_of_query", query = query_id),
-    };
-    export_plan(plan, &title, format, options)
 }
 
 fn finding_export(

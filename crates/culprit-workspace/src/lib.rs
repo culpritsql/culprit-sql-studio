@@ -1166,7 +1166,9 @@ pub fn explain_heap_configuration(
 
 pub use local_captures::LocalIncidentHistory;
 mod provider_reads;
-pub use provider_reads::{explain_provider_acquisition, project_probe_attempt, project_scan_attempt};
+pub use provider_reads::{
+    explain_provider_acquisition, project_probe_attempt, project_probe_attempt_in, project_scan_attempt,
+};
 
 #[cfg(feature = "evidence")]
 pub mod evidence;

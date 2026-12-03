@@ -886,3 +886,32 @@ fn assert_unknown_raw_tls(error: Error, option: &str, modes: &str) {
     assert_eq!(error.message, format!("The TLS mode in {option} is not one this engine supports."));
     assert_eq!(error.hint, Some(format!("Use one of: {modes}.")));
 }
+#[test]
+fn scoped_import_preserves_file_preview_and_refuses_a_required_excluded_save() {
+    use culprit_core::Roster;
+    use culprit_workspace::ImportSource;
+
+    let home = tempfile::tempdir().unwrap();
+    let source = home.path().join("settings.json");
+    std::fs::write(
+        &source,
+        r#"{"datasource.connections":[
+            {"providerName":"PGSQL","options":{"server":"orders.example","sslmode":"verify-full"}},
+            {"providerName":"MYSQL","options":{"server":"shop.example","sslMode":"VERIFY_IDENTITY"}}
+        ]}"#,
+    )
+    .unwrap();
+    let full = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let legacy = full.import_file(&source, Some(ImportSource::Ads)).unwrap();
+    let scoped = full.import_file_in(&source, Some(ImportSource::Ads)).unwrap();
+    assert_eq!(legacy.len(), 2);
+    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&scoped).unwrap());
+
+    let excluded = Workspace::open_in(home.path(), Arc::new(Roster::new([Engine::Mysql]).unwrap()));
+    let optional = excluded.import_file_in(&source, Some(ImportSource::Ads)).unwrap();
+    assert_eq!(optional.iter().map(|candidate| candidate.engine).collect::<Vec<_>>(), [Engine::Mysql]);
+    let refused = excluded.import_connections_in(&legacy).unwrap_err();
+    assert_eq!(refused.message, "Can't tell which database engine this is");
+    assert_eq!(refused.hint.as_deref(), Some("postgres"));
+    assert!(full.connections().unwrap().is_empty());
+}

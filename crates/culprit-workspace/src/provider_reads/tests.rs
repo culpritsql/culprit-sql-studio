@@ -141,6 +141,33 @@ async fn unsaved_probe_uses_one_actual_admission_without_inventing_a_saved_name(
     assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
     assert!(project_probe_attempt(attempt).require_connected().is_ok());
 }
+
+#[tokio::test]
+async fn scoped_probe_keeps_the_legacy_server_and_refuses_an_excluded_reply() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = workspace(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork);
+
+    let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+    let result = ws.test_connection(&input(), owner.operation().unwrap()).await;
+    let legacy = project_probe_attempt(owner.finish_call(result));
+
+    let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+    let result = ws.test_connection_in(&input(), owner.operation().unwrap()).await;
+    let scoped = project_probe_attempt_in(owner.finish_call(result), ws.roster()).unwrap();
+    assert_eq!(
+        serde_json::to_vec(scoped.require_connected().unwrap()).unwrap(),
+        serde_json::to_vec(legacy.require_connected().unwrap()).unwrap()
+    );
+    assert_eq!(state.factories.load(Ordering::SeqCst), 2);
+
+    let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+    let result = ws.test_connection_in(&input(), owner.operation().unwrap()).await;
+    let excluded = Roster::new([Engine::Sqlite]).unwrap();
+    let error = project_probe_attempt_in(owner.finish_call(result), &excluded).unwrap_err();
+    assert_eq!(error.message, "Can't tell which database engine this is");
+    assert_eq!(error.hint.as_deref(), Some("postgres"));
+}
 #[tokio::test]
 async fn unverified_factory_is_refused_before_it_can_start_work_and_leaves_a_not_started_result() {
     let home = tempfile::tempdir().unwrap();

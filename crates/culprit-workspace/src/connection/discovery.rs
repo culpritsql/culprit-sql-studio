@@ -16,7 +16,10 @@ pub(crate) fn resolve_cloud_target(d: &DiscoveredDatabase) -> Result<ResolvedClo
     resolve_cloud_target_in(d, d.engine.spec())
 }
 
-fn resolve_cloud_target_in(d: &DiscoveredDatabase, profile: &culprit_core::Profile) -> Result<ResolvedCloudTarget> {
+pub(crate) fn resolve_cloud_target_in(
+    d: &DiscoveredDatabase,
+    profile: &culprit_core::Profile,
+) -> Result<ResolvedCloudTarget> {
     let mut options = std::collections::BTreeMap::new();
     let default_port = profile.default_port();
     let (auth, user) = match d.cloud {

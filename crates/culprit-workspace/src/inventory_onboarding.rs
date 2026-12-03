@@ -9,7 +9,7 @@ use crate::{
 use culprit_collector::fleet::onboarding::{
     OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory,
 };
-use culprit_core::{AuthKind, Error, Result, t, telemetry::OutboxLimits};
+use culprit_core::{AuthKind, Error, Result, Roster, t, telemetry::OutboxLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -101,18 +101,35 @@ pub trait InventoryRenderer: Send + Sync {
 /// Convert a bounded cloud `DiscoveryResult` into `OnboardingCandidate` entries, refusing incomplete pages
 /// or cloud warnings so partial discovery never silently omits databases from static shard assignments.
 pub fn candidates_from_discovery(result: &DiscoveryResult) -> Result<Vec<OnboardingCandidate>> {
+    candidates_from_discovery_with_roster(result, None)
+}
+
+fn candidates_from_discovery_with_roster(
+    result: &DiscoveryResult,
+    roster: Option<&Roster>,
+) -> Result<Vec<OnboardingCandidate>> {
     if result.has_more || !result.warnings.is_empty() {
         return Err(Error::invalid(t!("onboarding.discovery_incomplete")));
     }
     let mut out = Vec::with_capacity(result.items.len());
     for item in &result.items {
-        out.push(candidate_from_discovered(item)?);
+        out.push(candidate_from_discovered_with_roster(item, roster)?);
     }
     Ok(out)
 }
 
 pub fn candidate_from_discovered(d: &DiscoveredDatabase) -> Result<OnboardingCandidate> {
-    let resolved = crate::connection::resolve_cloud_target(d)?;
+    candidate_from_discovered_with_roster(d, None)
+}
+
+fn candidate_from_discovered_with_roster(
+    d: &DiscoveredDatabase,
+    roster: Option<&Roster>,
+) -> Result<OnboardingCandidate> {
+    let resolved = match roster {
+        Some(roster) => crate::connection::resolve_cloud_target_in(d, roster.require(&d.engine)?.spec())?,
+        None => crate::connection::resolve_cloud_target(d)?,
+    };
     Ok(OnboardingCandidate {
         alias: d.alias.clone(),
         engine: d.engine,
@@ -129,6 +146,16 @@ pub fn candidate_from_discovered(d: &DiscoveredDatabase) -> Result<OnboardingCan
 
 pub fn plan_discovered_inventory(result: &DiscoveryResult, options: &OnboardingOptions) -> Result<OnboardingPlan> {
     let candidates = candidates_from_discovery(result)?;
+    plan_inventory(&candidates, options)
+}
+
+/// Plan a complete discovery result using the roster supplied by the inventory command.
+pub fn plan_discovered_inventory_in(
+    result: &DiscoveryResult,
+    options: &OnboardingOptions,
+    roster: &Roster,
+) -> Result<OnboardingPlan> {
+    let candidates = candidates_from_discovery_with_roster(result, Some(roster))?;
     plan_inventory(&candidates, options)
 }
 
@@ -664,6 +691,25 @@ mod tests {
         let mut warned = sample_discovery();
         warned.warnings.push("subscription throttled".into());
         assert!(plan_discovered_inventory(&warned, &OnboardingOptions::default()).is_err());
+    }
+
+    #[test]
+    fn scoped_inventory_keeps_the_legacy_plan_and_refuses_an_excluded_owner() {
+        let discovery = sample_discovery();
+        let options = OnboardingOptions::default();
+        let expected = plan_discovered_inventory(&discovery, &options).unwrap();
+        let actual = plan_discovered_inventory_in(&discovery, &options, &culprit_core::builtin_roster()).unwrap();
+        assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
+
+        let excluded = Roster::new([Engine::Postgres]).unwrap();
+        let error = plan_discovered_inventory_in(&discovery, &options, &excluded).unwrap_err();
+        assert_eq!(error.message, "Can't tell which database engine this is");
+        assert_eq!(error.hint.as_deref(), Some("mssql"));
+
+        let truncated = DiscoveryResult { has_more: true, ..discovery };
+        let expected = plan_discovered_inventory(&truncated, &options).unwrap_err();
+        let actual = plan_discovered_inventory_in(&truncated, &options, &excluded).unwrap_err();
+        assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
     }
 
     #[test]

@@ -533,3 +533,30 @@ fn roster_driver_admission_distinguishes_excluded_and_installed_driver() {
         Some(DriverAdmissionError::Refused(EngineRefusal::DriverNotInstalled { id: Engine::Sqlite }))
     ));
 }
+
+#[test]
+fn scoped_connection_settings_keep_the_same_reply_and_do_not_write_for_an_excluded_owner() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let draft = NewConnection {
+        name: "shop".into(),
+        input: "postgres://reader@database.invalid/orders".into(),
+        ..Default::default()
+    };
+    ws.add_connection_in(draft).unwrap();
+    let settings = ConnectionSettings { environment: Environment::Development, security: None };
+    let legacy = ws.set_connection_settings("shop", &settings).unwrap();
+    let scoped = ws.set_connection_settings_in("shop", &settings).unwrap();
+    assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&scoped).unwrap());
+    assert_eq!(
+        serde_json::to_vec(&ws.connections().unwrap()).unwrap(),
+        serde_json::to_vec(&ws.connections_in().unwrap()).unwrap()
+    );
+
+    let excluded = Workspace::open_in(home.path(), Arc::new(culprit_core::Roster::new([Engine::Sqlite]).unwrap()));
+    let other = ConnectionSettings { environment: Environment::Production, security: None };
+    let error = excluded.set_connection_settings_in("shop", &other).unwrap_err();
+    assert_eq!(error.message, "Can't tell which database engine this is");
+    assert_eq!(error.hint.as_deref(), Some("postgres"));
+    assert_eq!(ws.connection("shop").unwrap().environment, Environment::Development);
+}
