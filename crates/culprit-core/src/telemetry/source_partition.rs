@@ -18,17 +18,24 @@ pub enum SourcePartition {
 
 impl SourcePartition {
     pub fn is_valid_for(&self, target: &CollectionTarget) -> bool {
+        target.is_valid()
+            && self.has_valid_shape()
+            && match self {
+                Self::Target => true,
+                Self::InstanceLocal { member, .. } => {
+                    !matches!(target, CollectionTarget::ConfiguredConnection(_))
+                        && member.as_ref().is_none_or(|member| member.engine == target.engine())
+                }
+            }
+    }
+
+    pub(super) fn has_valid_shape(&self) -> bool {
         match self {
-            Self::Target => target.is_valid(),
+            Self::Target => true,
             Self::InstanceLocal { member, epoch } => {
-                target.is_valid()
-                    && !matches!(target, CollectionTarget::ConfiguredConnection(_))
-                    && member.as_ref().is_none_or(|member| {
-                        member.is_valid()
-                            && member.engine == target.engine()
-                            && matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
-                    })
-                    && epoch.as_deref().is_none_or(valid_key)
+                member.as_ref().is_none_or(|member| {
+                    member.is_valid() && matches!(member.kind, SharedResourceKind::Instance | SharedResourceKind::Node)
+                }) && epoch.as_deref().is_none_or(valid_key)
             }
         }
     }

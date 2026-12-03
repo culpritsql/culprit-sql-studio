@@ -27,6 +27,15 @@ impl ActivityCensusRead {
         Ok(read)
     }
     pub fn frame(&self) -> Result<ActivityFrameEvidence<'_>> {
+        self.frame_with_context_error(|| CollectionStop::InvalidPage.error())
+    }
+
+    /// Check the entire frame shape before binding the rows to their native source.
+    pub fn live_frame(&self) -> Result<ActivityFrameEvidence<'_>> {
+        self.frame_with_context_error(|| crate::EngineRefusal::InvalidSource.into())
+    }
+
+    fn frame_with_context_error(&self, context_error: fn() -> Error) -> Result<ActivityFrameEvidence<'_>> {
         if self.observations.len() > MAX_ACTIVITY_FRAME_OBSERVATIONS {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
@@ -35,7 +44,7 @@ impl ActivityCensusRead {
             .iter()
             .map(|observation| ActivityFrameRow { observation, reference: None })
             .collect::<Vec<_>>();
-        ActivityFrameEvidence::new(&self.source, &rows, self.read_complete)
+        ActivityFrameEvidence::with_context_error(&self.source, &rows, self.read_complete, context_error)
     }
     pub fn is_valid(&self) -> bool {
         self.frame().is_ok()

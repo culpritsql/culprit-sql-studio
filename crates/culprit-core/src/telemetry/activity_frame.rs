@@ -22,9 +22,32 @@ pub struct ActivityFrameEvidence<'a> {
 
 impl<'a> ActivityFrameEvidence<'a> {
     pub fn new(source: &'a CollectionDescription, rows: &[ActivityFrameRow<'a>], read_complete: bool) -> Result<Self> {
-        let (native, context) = validate_header(source, rows.len(), read_complete)?;
+        Self::with_context_error(source, rows, read_complete, invalid)
+    }
+
+    pub(super) fn with_context_error(
+        source: &'a CollectionDescription,
+        rows: &[ActivityFrameRow<'a>],
+        read_complete: bool,
+        context_error: fn() -> Error,
+    ) -> Result<Self> {
+        let native = validate_header(source, rows.len(), read_complete)?;
         let index = ActivityIndex::new(rows.iter().map(|row| row.observation))?;
-        let references = validate_references(source, native, rows)?;
+        let references = validate_reference_shape(native, rows)?;
+
+        let context = NativeReadContext::from_activity(source).map_err(|_| crate::locate_error!(context_error()))?;
+        let scope = source.captured_range().map_err(|_| crate::locate_error!(context_error()))?.scope_id;
+        for row in rows {
+            if !row.observation.native_locks_fit_source(source)
+                || !row.observation.fits_source_scope(source)
+                || row.reference.is_some_and(|reference| reference.source_scope_id != scope)
+            {
+                return Err(crate::locate_error!(context_error()));
+            }
+            if let Some(reference) = row.reference {
+                reference.validate_canonical_record(source, &TelemetryRecord::from(row.observation.clone()))?;
+            }
+        }
         Ok(Self { source, native, context, index, references, read_complete })
     }
 
@@ -88,44 +111,36 @@ fn validate_header(
     source: &CollectionDescription,
     rows: usize,
     read_complete: bool,
-) -> Result<(&ActivitySnapshotDescription, NativeReadContext)> {
+) -> Result<&ActivitySnapshotDescription> {
     let native = source.observation.activity().ok_or_else(|| crate::locate_error!(invalid()))?;
-    let context = NativeReadContext::from_activity(source)?;
-    if rows > MAX_ACTIVITY_FRAME_OBSERVATIONS
+    if !native.is_valid()
+        || !source.target.is_valid()
+        || !source.partition.has_valid_shape()
+        || rows > MAX_ACTIVITY_FRAME_OBSERVATIONS
         || rows > native.observations as usize
         || read_complete && rows != native.observations as usize
     {
         return Err(crate::locate_error!(invalid()));
     }
-    Ok((native, context))
+    Ok(native)
 }
 
-fn validate_references<'a>(
-    source: &CollectionDescription,
+fn validate_reference_shape<'a>(
     native: &ActivitySnapshotDescription,
     rows: &[ActivityFrameRow<'a>],
 ) -> Result<BTreeMap<ActivityKey, &'a DiagnosticEvidenceRef>> {
-    let scope = source.captured_range()?.scope_id;
     let mut capture = None;
     let mut references = BTreeMap::new();
     let mut positions = BTreeSet::new();
     for row in rows {
-        if !row.observation.native_locks_fit_source(source) {
-            return Err(crate::locate_error!(invalid()));
-        }
-        if !row.observation.fits_source_scope(source) {
-            return Err(crate::locate_error!(invalid()));
-        }
         let Some(reference) = row.reference else { continue };
         if !reference.is_valid()
-            || reference.source_scope_id != scope
             || reference.row_ordinal >= native.observations
             || capture.as_ref().is_some_and(|expected| *expected != reference.capture_ref())
             || !positions.insert((&reference.batch_id, reference.row_ordinal))
         {
             return Err(crate::locate_error!(invalid()));
         }
-        reference.validate_canonical_record(source, &TelemetryRecord::from(row.observation.clone()))?;
         capture = Some(reference.capture_ref());
         references.insert(row.observation.key.clone(), reference);
     }

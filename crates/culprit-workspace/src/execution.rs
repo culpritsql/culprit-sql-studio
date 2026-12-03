@@ -748,9 +748,13 @@ impl Execution<'_> {
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
             let mut live = self.connections.forget_rejected_on(name, Some(route), provider.live().await)?;
             {
+                let frame = live.activity_census.as_deref().map(|read| read.live_frame()).transpose()?;
                 if let Some(read) = live.activity_census.as_deref() {
+                    culprit_core::OwnerVisitor::walk(read, &mut |_| true).map_err(|error| match error {
+                        culprit_core::OwnerWalkError::DepthLimit => culprit_core::EngineRefusal::DepthLimit,
+                        _ => culprit_core::EngineRefusal::InvalidSource,
+                    })?;
                     owner.require_owner(read.source.target.engine())?;
-                    self.reports.roster.admit_value(read)?;
                 }
                 if let Some(census) = live.session_census.as_deref() {
                     owner.require_owner(census.context.target.engine())?;
@@ -761,7 +765,9 @@ impl Execution<'_> {
                 if let Some(blocking) = &live.blocking {
                     live_evidence::require_blocking_owner(blocking, owner)?;
                 }
-                let frame = live.activity_census.as_deref().map(|read| read.frame()).transpose()?;
+                if let Some(read) = live.activity_census.as_deref() {
+                    self.reports.roster.admit_value(read)?;
+                }
                 live.session_census =
                     frame.as_ref().map(culprit_checks::session_census::explain_frame).transpose()?.map(Box::new);
                 crate::progress_presentation::qualify_live_in(&mut live.sessions, frame.as_ref(), engine);

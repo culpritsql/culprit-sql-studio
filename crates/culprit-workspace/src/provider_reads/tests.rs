@@ -26,6 +26,7 @@ struct State {
     fail_finalization: std::sync::Mutex<Option<std::path::PathBuf>>,
 }
 struct FixtureProvider {
+    engine: Engine,
     state: Arc<State>,
     context: ProviderReadContext,
 }
@@ -36,7 +37,7 @@ fn failure() -> Error {
 #[async_trait]
 impl Provider for FixtureProvider {
     fn engine(&self) -> Engine {
-        Engine::Postgres
+        self.engine
     }
     fn source_shutdown(&self) -> SourceShutdown {
         if matches!(self.state.mode.load(Ordering::Acquire), 2 | 6) {
@@ -126,9 +127,18 @@ impl Provider for FixtureProvider {
     }
 }
 fn workspace(path: &std::path::Path, state: &Arc<State>, policy: ProviderConstructionPolicy) -> Workspace {
+    workspace_for(path, state, policy, Engine::Postgres)
+}
+
+fn workspace_for(
+    path: &std::path::Path,
+    state: &Arc<State>,
+    policy: ProviderConstructionPolicy,
+    engine: Engine,
+) -> Workspace {
     let state = state.clone();
     Workspace::open_in(path, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+        engine,
         ProviderRegistration::new(
             Arc::new(move |spec, context| {
                 state.probe_hosts.lock().unwrap().push(spec.host.clone());
@@ -137,7 +147,7 @@ fn workspace(path: &std::path::Path, state: &Arc<State>, policy: ProviderConstru
                 }
                 context.complete_reader_coverage();
                 state.factories.fetch_add(1, Ordering::SeqCst);
-                Ok(Box::new(FixtureProvider { state: state.clone(), context }))
+                Ok(Box::new(FixtureProvider { engine, state: state.clone(), context }))
             }),
             policy,
             vec![],
@@ -478,12 +488,11 @@ fn saved_dashboard_fixture(
 }
 
 #[tokio::test]
-async fn dashboard_checks_the_raw_census_before_building_the_frame() {
+async fn dashboard_checks_frame_structure_then_census_ownership() {
     let fixtures: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/session-census.sample.json")).unwrap();
     let mut census: ActivityCensusRead = serde_json::from_value(fixtures["postgres-worker"]["read"].clone()).unwrap();
-    let mssql: ActivityCensusRead = serde_json::from_value(fixtures["mars"]["read"].clone()).unwrap();
-    let foreign = mssql.observations[0].session_context.as_ref().unwrap().native.clone().unwrap();
+    let mut mssql: ActivityCensusRead = serde_json::from_value(fixtures["mars"]["read"].clone()).unwrap();
     let live = LiveState {
         taken_at: "2020-01-01T12:00:01Z".into(),
         activity_census: Some(Box::new(census.clone())),
@@ -507,19 +516,48 @@ async fn dashboard_checks_the_raw_census_before_building_the_frame() {
     assert!(control.error.is_none());
     assert!(control.live.unwrap().session_census.is_some());
 
-    census.observations[0].session_context.as_mut().unwrap().native = Some(foreign);
-    // Both faults are detectable. The frame's distinct error makes the call order observable.
-    census.observations.truncate(1);
-    let frame_error = census.frame().err().unwrap();
-    let expected = culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource);
-    assert_ne!(serde_json::to_vec(&frame_error).unwrap(), serde_json::to_vec(&expected).unwrap());
-    let live = LiveState { activity_census: Some(Box::new(census)), ..live };
-    *state.live.lock().unwrap() = Some(live);
+    let mut foreign_member = census.clone();
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut foreign_member.source.partition else {
+        panic!("instance census");
+    };
+    member.engine = Engine::Mssql;
+    let mut foreign_lock = census.clone();
+    let row = &mut foreign_lock.observations[0];
+    let native = culprit_core::blocking::MssqlBlockingSessionPoint {
+        observed_at: "2020-01-01T12:00:00.5Z".into(),
+        waiter: row.key.clone(),
+        owners: vec![],
+    };
+    row.wait.as_mut().unwrap().resources = Some(vec![culprit_core::LockWait {
+        session: row.key.session.id.clone(),
+        native: Some(Box::new(culprit_core::blocking::NativeLockEvidence::MssqlBlockingSession(Box::new(native)))),
+        ..Default::default()
+    }]);
+    assert!(row.is_valid(), "the lock fits the row, while its source owns a different engine");
+
+    census.observations[0] = mssql.observations[0].clone();
+    mssql.observations.truncate(1);
+    let frame_error = mssql.frame().err().unwrap();
+    let owner_error = Error::from(culprit_core::EngineRefusal::InvalidSource);
+    assert_ne!(serde_json::to_value(&frame_error).unwrap(), serde_json::to_value(&owner_error).unwrap());
     for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
         ws.roster = Arc::new(roster);
-        let reply = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
-        assert!(reply.live.is_none());
-        assert_eq!(serde_json::to_vec(&reply.error.unwrap()).unwrap(), serde_json::to_vec(&expected).unwrap());
+        for (mut census, truncated, expected) in [
+            (mssql.clone(), false, &frame_error),
+            (census.clone(), false, &owner_error),
+            (foreign_member.clone(), false, &owner_error),
+            (foreign_member.clone(), true, &frame_error),
+            (foreign_lock.clone(), false, &owner_error),
+            (foreign_lock.clone(), true, &frame_error),
+        ] {
+            if truncated {
+                census.observations.pop();
+            }
+            *state.live.lock().unwrap() = Some(LiveState { activity_census: Some(Box::new(census)), ..live.clone() });
+            let reply = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
+            assert!(reply.live.is_none());
+            assert_eq!(serde_json::to_value(reply.error.unwrap()).unwrap(), serde_json::to_value(expected).unwrap());
+        }
     }
 }
 
@@ -540,6 +578,51 @@ async fn dashboard_refuses_an_unsaved_report_before_opening_a_provider() {
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
         assert_eq!(state.factories.load(Ordering::SeqCst), 0);
     }
+}
+
+#[tokio::test]
+async fn dashboard_presents_yugabyte_census_with_its_postgres_format() {
+    let fixtures: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/session-census.sample.json")).unwrap();
+    let mut census: ActivityCensusRead = serde_json::from_value(fixtures["postgres-worker"]["read"].clone()).unwrap();
+    let CollectionTarget::Database(target) = &mut census.source.target else { panic!("database census") };
+    target.engine = Engine::Yugabyte;
+    let SourcePartition::InstanceLocal { member: Some(member), .. } = &mut census.source.partition else {
+        panic!("instance census");
+    };
+    member.engine = Engine::Yugabyte;
+
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let mut ws = workspace_for(home.path(), &state, ProviderConstructionPolicy::DeferredNativeWork, Engine::Yugabyte);
+    ws.roster = Arc::new(Roster::new([Engine::Yugabyte]).unwrap());
+    ws.add_connection(NewConnection {
+        name: "pilot".into(),
+        input: "yugabyte://reader@fixture.invalid:5432/db".into(),
+        engine: Some(Engine::Yugabyte),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let report = serde_json::from_str(include_str!("../../../../fixtures/yugabyte-demo.report.json")).unwrap();
+    let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
+    *state.live.lock().unwrap() = Some(LiveState {
+        taken_at: "2020-01-01T12:00:01Z".into(),
+        activity_census: Some(Box::new(census)),
+        session_census: None,
+        sessions: vec![],
+        waits: vec![],
+        notes: vec![],
+        session_actions: vec![],
+        session_actions_note: None,
+        session_action_route: None,
+        blocking: None,
+    });
+    let reply = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
+    assert!(reply.error.is_none(), "{:?}", reply.error);
+    let census = reply.live.unwrap().session_census.unwrap();
+    assert_eq!(census.context.target.database().unwrap().database, "db");
+    assert_eq!(census.observed_sessions, 3);
 }
 
 fn original_failure(original: OriginalProbeResult) -> Option<String> {
