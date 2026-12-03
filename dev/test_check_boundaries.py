@@ -451,6 +451,15 @@ class DependencyBoundaryTests(unittest.TestCase):
     def test_foundation_model_cannot_depend_on_a_workspace_crate(self):
         self.assert_foundation_dependency_rejected("culprit-model", "culprit-plans")
 
+    def test_foundation_model_allows_its_host_derive_without_a_model_dependency(self):
+        graphs = {
+            "culprit-model": ("culprit-engine-owners-derive",),
+            "culprit-mssql": ("culprit-model", "culprit-engine-owners-derive"),
+        }
+        with self.foundation_graphs(graphs), redirect_stdout(StringIO()):
+            BOUNDARIES.verify_foundation_dependencies()
+        self.assert_foundation_dependency_rejected("culprit-engine-owners-derive", "culprit-model")
+
     def test_foundation_protocol_cannot_depend_on_the_kit(self):
         self.assert_foundation_dependency_rejected("culprit-protocol", "culprit-check-kit")
 

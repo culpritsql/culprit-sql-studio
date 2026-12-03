@@ -16,6 +16,7 @@ browser-catalog = []
 
 [dependencies]
 chrono.workspace = true
+culprit-engine-owners-derive = { path = "engine-owners-derive" }
 icu_locale_core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

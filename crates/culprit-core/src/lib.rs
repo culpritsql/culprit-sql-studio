@@ -1,3 +1,7 @@
+extern crate self as culprit_core;
+
+pub use culprit_model::{EngineOwners, OwnerVisitor, OwnerWalkError, OwnerWalkResult};
+
 pub mod actual;
 pub mod changes;
 pub mod cloud;

@@ -66,7 +66,7 @@ PORTABLE_FORBIDDEN = (FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD |
 WASM_MODEL_ROOTS = {"Plan", "PlanDiff", "Deadlock", "Engine", "CompareContext", "ExportFile", "ExportFormat",
                     "ExportOptions", "ExtendedEventsBatch", "ExtendedEventsFormat", "NativeLogLimits", "Error"}
 FOUNDATION_LAYERS = {
-    "culprit-model": set(),
+    "culprit-model": {"culprit-engine-owners-derive"},
     "culprit-protocol": {"culprit-model", "culprit-plans"},
     "culprit-check-kit": {"culprit-model", "culprit-plans", "culprit-protocol"},
     "culprit-mssql": {"culprit-model", "culprit-plans", "culprit-protocol", "culprit-check-kit"},
@@ -175,6 +175,9 @@ def verify(package, features, forbidden, *, target=None, allowed_workspace=None)
     actual = dependencies(package, features) if target is None else dependencies(package, features, target)
     leaked = actual & forbidden
     if allowed_workspace is not None:
+        # The model's host-only derive is also present in its consumers' Cargo trees.
+        if "culprit-model" in allowed_workspace:
+            allowed_workspace = allowed_workspace | FOUNDATION_LAYERS["culprit-model"]
         leaked |= {name for name in actual if name.startswith("culprit-") and name not in allowed_workspace}
     if features is ALL_FEATURES:
         selection = "all features"
@@ -188,6 +191,7 @@ def verify(package, features, forbidden, *, target=None, allowed_workspace=None)
 
 
 def verify_foundation_dependencies():
+    verify("culprit-engine-owners-derive", ALL_FEATURES, set(), target="all", allowed_workspace=set())
     for package, allowed in FOUNDATION_LAYERS.items():
         forbidden = KNOWLEDGE_IO if package == "culprit-mssql" else set()
         verify(package, ALL_FEATURES, forbidden, target="all", allowed_workspace=allowed)

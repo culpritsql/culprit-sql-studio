@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/culprit-*",
+    "crates/culprit-model/engine-owners-derive",
     "crates/providers/culprit-*",
     "crates/engines/*/knowledge",
     "crates/telemetry/culprit-*",
