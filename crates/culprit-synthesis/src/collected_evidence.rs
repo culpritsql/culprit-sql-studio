@@ -196,6 +196,9 @@ fn analyze_original_with_limit(
     let selected = populations::PopulationIndex::new(capture, population)?;
     let definitions = validation::Definitions::new(capture)?;
     let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
+    if roster.is_some() {
+        policy.catalogs.require_target(&capture.source().target)?;
+    }
     let mut results = Vec::new();
     let mut retained = 0usize;
     for population in selected.selected() {

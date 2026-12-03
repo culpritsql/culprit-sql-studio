@@ -201,3 +201,264 @@ async fn scoped_blocking_and_cached_plans_bind_the_original_before_interpretatio
     assert_owner_refusal(blocking_in(&activity, &excluded).unwrap_err(), &excluded, activity.source().target.engine());
     assert_owner_refusal(cached_plans_in(&cached, &excluded).unwrap_err(), &excluded, cached.source().target.engine());
 }
+
+fn snapshot_source(
+    target: CollectionTarget,
+    source: &str,
+    dataset: SnapshotDataset,
+    records: u32,
+) -> CollectionDescription {
+    CollectionDescription {
+        target,
+        partition: SourcePartition::Target,
+        source: source.into(),
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset,
+            observed_from: "2020-01-01T10:00:00Z".into(),
+            observed_until: "2020-01-01T10:00:01Z".into(),
+            records,
+            sources: vec![StateSourceCoverage::observed(source.into(), records, true)],
+        }),
+        continuity: SourceContinuity::Unverified,
+    }
+}
+
+async fn column_catalog(target: CollectionTarget, column: &str, sequence: u64) -> EvidenceCapture {
+    let source = snapshot_source(target, "native-columns", SnapshotDataset::Columns, 1);
+    let definition = NativeCatalogDefinition {
+        identity: NativeIdentity::new("orders-column"),
+        object_type: "column".into(),
+        properties: [
+            ("ordinal".into(), "1".into()),
+            ("schema_name".into(), "public".into()),
+            ("table_name".into(), "orders".into()),
+            ("column_name".into(), column.into()),
+            ("data_type".into(), "integer".into()),
+        ]
+        .into(),
+        definition: None,
+        predicate: None,
+    };
+    let row = TelemetryRecord::ObjectDefinition(
+        ObjectDefinitionRecord::new(source.source.clone(), ObjectDefinitionFact::NativeCatalog(Box::new(definition)))
+            .unwrap(),
+    );
+    capture_selected(source, vec![row], sequence, "2020-01-01T11:00:00Z", &[EvidenceFamily::ObjectDefinitions]).await
+}
+
+async fn foreign_column_catalog() -> EvidenceCapture {
+    use culprit_core::facts::{EngineFact, MssqlFact};
+    let mut target = culprit_core::DatabaseIdentity::server(Engine::Mssql, "orders", "orders.example.test", 1433, None);
+    target.incarnation = Some("orders-owner".into());
+    let source = snapshot_source(target.into(), "native-columns", SnapshotDataset::Columns, 1);
+    let definition = MssqlColumnDefinition {
+        table: MssqlObjectIdentity {
+            database_id: 7,
+            object_id: 25,
+            created_without_offset: "2020-01-01T10:00:00.003".into(),
+        },
+        schema: "dbo".into(),
+        table_name: "orders".into(),
+        column_id: 1,
+        name: "foreign_only".into(),
+        table_modified_without_offset: "2020-01-01T10:00:00.003".into(),
+        user_type_id: 56,
+        system_type_id: 56,
+        type_schema: "sys".into(),
+        type_name: "int".into(),
+        max_length: 4,
+        precision: 10,
+        scale: 0,
+        nullable: false,
+        identity: false,
+        computed: None,
+        default: None,
+        collation: None,
+    };
+    let row = TelemetryRecord::ObjectDefinition(
+        ObjectDefinitionRecord::new(
+            source.source.clone(),
+            ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlColumn(Box::new(definition)))),
+        )
+        .unwrap(),
+    );
+    capture_selected(source, vec![row], 411, "2020-01-01T11:00:00Z", &[EvidenceFamily::ObjectDefinitions]).await
+}
+
+#[tokio::test]
+async fn scoped_query_and_operational_replay_require_the_catalogs_exact_target() {
+    let (source, rows) = window_fixture::case(6, Some("orders-generation"));
+    let target = source.target.clone();
+    let foreign = foreign_column_catalog().await;
+    let same = column_catalog(target.clone(), "observed_column", 412).await;
+    let foreign = foreign.verified_original().unwrap();
+    let same = same.verified_original().unwrap();
+    let foreign = catalogs::CatalogContext::from_catalog_primary(&foreign, &[&foreign]).unwrap();
+    assert_eq!(foreign.projected_datasets(), [SnapshotDataset::Columns]);
+    let same = catalogs::CatalogContext::from_catalog_primary(&same, &[&same]).unwrap();
+    let mut other_target = target.clone();
+    let CollectionTarget::Database(database) = &mut other_target else { panic!("expected database target") };
+    database.incarnation = Some("different-generation".into());
+    let other_target = column_catalog(other_target, "different_generation", 418).await;
+    let other_target = other_target.verified_original().unwrap();
+    let other_target = catalogs::CatalogContext::from_catalog_primary(&other_target, &[&other_target]).unwrap();
+
+    let primary = capture_selected(
+        source,
+        rows,
+        413,
+        "2020-01-01T12:00:00Z",
+        &[
+            EvidenceFamily::QueryDefinitions,
+            EvidenceFamily::PlanDefinitions,
+            EvidenceFamily::QueryRuntime,
+            EvidenceFamily::QueryWaits,
+        ],
+    )
+    .await;
+    let original = primary.verified_original().unwrap();
+    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let pipeline = culprit_checks::Pipeline::builtin();
+    let owner = roster.require(&Engine::Postgres).unwrap();
+    let mut observed = false;
+    analyze_original_for_findings(&original, primary.range_id(), &pipeline, &same, &roster, &mut |report| {
+        assert!(
+            report.snapshot.columns.iter().any(|column| column.table == "orders" && column.name == "observed_column")
+        );
+        observed = true;
+        Ok(())
+    })
+    .unwrap();
+    assert!(observed);
+    let mut foreign_was_projected = false;
+    let refused =
+        analyze_original_for_findings(&original, primary.range_id(), &pipeline, &foreign, &roster, &mut |report| {
+            foreign_was_projected |= report.snapshot.columns.iter().any(|column| column.name == "foreign_only");
+            Ok(())
+        });
+    assert!(
+        matches!(refused, Err(ref error) if error.detail == Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)))
+    );
+    assert!(!foreign_was_projected);
+    let refused = analyze_original_with_catalogs_in(&original, primary.range_id(), &pipeline, &other_target, &roster);
+    assert!(matches!(refused, Err(ref error) if error.detail ==
+        Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity))));
+
+    let (counter_source, counter_rows) = test_support::statement_work_evidence_cases()
+        .into_iter()
+        .find(|(source, _)| source.target.engine() == Engine::Postgres)
+        .unwrap();
+    let counters = capture_selected(
+        counter_source,
+        counter_rows,
+        417,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    let counters = counters.verified_original().unwrap();
+    let output = statement_counters::analyze_statement_counters_in(
+        &counters,
+        &[&counters],
+        &pipeline,
+        &catalogs::CatalogContext::default(),
+        &roster,
+    )
+    .unwrap();
+    assert!(matches!(output, statement_counters::StatementCounterOutcome::CounterOnly { .. }));
+    let Err(error) =
+        statement_counters::analyze_statement_counters_in(&counters, &[&counters], &pipeline, &foreign, &roster)
+    else {
+        panic!("counter-only replay accepted a foreign catalog");
+    };
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+
+    let operation = capture_selected(
+        snapshot_source(target, "native-operation", SnapshotDataset::Operational, 0),
+        vec![],
+        414,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+    )
+    .await;
+    let operation = operation.verified_original().unwrap();
+    let admitted = analyze_operational_original_in(&operation, &same, &pipeline, &roster, owner).unwrap();
+    assert!(admitted.report.snapshot.columns.iter().any(|column| column.name == "observed_column"));
+    let other = culprit_core::builtin_roster().require(&Engine::Sqlite).unwrap();
+    for (catalog, owner) in [(&same, other), (&foreign, owner)] {
+        let Err(error) = analyze_operational_original_in(&operation, catalog, &pipeline, &roster, owner) else {
+            panic!("foreign catalog or handle reached retained operational projection");
+        };
+        assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+    }
+}
+
+#[tokio::test]
+async fn empty_excluded_cached_plan_capture_does_not_return_an_empty_typed_report() {
+    let (mut source, _) = test_support::object_definition_retained_input_evidence();
+    let SourceObservation::Snapshot { snapshot, .. } = &mut source.observation else { panic!() };
+    snapshot.records = 0;
+    snapshot.sources = vec![StateSourceCoverage::observed(source.source.clone(), 0, true)];
+    let empty =
+        capture_selected(source, vec![], 415, "2020-01-01T12:00:00Z", &[EvidenceFamily::ObjectDefinitions]).await;
+    use crate::collected_resources::cached_plans_in;
+    let admitted = cached_plans_in(&empty, &Roster::new([Engine::Mssql]).unwrap()).unwrap();
+    assert!(admitted.report.entries.is_empty());
+    let excluded = Roster::new([Engine::Sqlite]).unwrap();
+    assert_owner_refusal(cached_plans_in(&empty, &excluded).unwrap_err(), &excluded, Engine::Mssql);
+}
+
+#[tokio::test]
+async fn standalone_incident_qualifies_execution_profile_even_without_a_report_or_first_basis() {
+    use crate::checks_synthesis::explanations::{IncidentExplanations, original_observation_in};
+    let fixture = test_support::current_execution_profile_fixture(test_support::ExecutionProfileCase::Observed);
+    let profile = capture_selected_with_budget(
+        fixture.source,
+        vec![fixture.row.record],
+        416,
+        "2020-01-01T12:00:00Z",
+        &[EvidenceFamily::OperationalSamples],
+        EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
+    )
+    .await;
+    let original = profile.verified_original().unwrap();
+    let reference = original.reference(0).unwrap();
+    let answer = CurrentExecutionProfileAnswer::from_originals(
+        &fixture.focus,
+        &fixture.basis_source,
+        &fixture.basis,
+        original.source(),
+        original.original(),
+        &[(&reference, original.records()[0].row())],
+    )
+    .unwrap();
+    let focus = fixture.focus;
+    let mut episode = fixture
+        .episode
+        .enroll_source_read(focus.clone())
+        .unwrap()
+        .transition_source_read(&focus, SourceReadStageState::Collecting)
+        .unwrap()
+        .transition_source_read(
+            &focus,
+            SourceReadStageState::Answered {
+                answer: Box::new(SourceReadAnswer::Mssql(MssqlAnswer::CurrentExecutionProfile(Box::new(answer)))),
+            },
+        )
+        .unwrap();
+    episode.report = None;
+    let originals: [&dyn OriginalProjection; 1] = [&original];
+    let explanations = IncidentExplanations::new(&originals);
+    let roster = Roster::new([Engine::Mssql]).unwrap();
+    assert!(explanations.for_episode_in(&episode, &roster).unwrap().mechanism.is_some());
+    let excluding = Roster::new([Engine::Postgres]).unwrap();
+    let Err(error) = explanations.for_episode_in(&episode, &excluding) else {
+        panic!("excluded execution profile was interpreted");
+    };
+    assert_owner_refusal(error, &excluding, Engine::Mssql);
+
+    let Err(error) = original_observation_in(&original, original.records().len(), &excluding) else {
+        panic!("invalid row position was accepted");
+    };
+    assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+}

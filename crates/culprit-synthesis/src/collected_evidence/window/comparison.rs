@@ -29,7 +29,7 @@ pub(super) fn prepare(
     check()?;
     let before = merge_parts(baseline_parts, &periods.before, engine)?;
     let after = merge_parts(recent_parts, &periods.after, engine)?;
-    comparison.changes = changes(&before, &after, &periods, engine.id(), &mut comparison.gaps)?;
+    comparison.changes = changes(&before, &after, &periods, engine, &mut comparison.gaps)?;
     let mut populations = Vec::new();
     if !parts.is_empty() {
         let prior = PublishedResourceWindow { from: observed.from.clone(), until: periods.before.from.clone() };
@@ -135,7 +135,7 @@ fn changes(
     before: &PreparedPopulation,
     after: &PreparedPopulation,
     periods: &PeriodSelection,
-    engine: Engine,
+    engine: RetainedAccess<'_>,
     gaps: &mut Vec<CollectedComparisonGap>,
 ) -> Result<Option<Changes>> {
     let (Some(baseline_total), Some(recent_total)) = (totals(before)?, totals(after)?) else {
@@ -161,7 +161,12 @@ fn changes(
         queries: query_periods(&before_queries, &after_queries, gaps)?,
         ..Default::default()
     };
-    Ok(Some(culprit_core::changes::compare("", engine, data, &CompareOptions::default())))
+    let options = CompareOptions::default();
+    let changes = match engine.owner() {
+        Some(owner) => culprit_core::changes::compare_in("", owner, data, &options),
+        None => culprit_core::changes::compare("", engine.id(), data, &options),
+    };
+    Ok(Some(changes))
 }
 fn queries(prepared: &PreparedPopulation) -> BTreeMap<&str, &QueryStat> {
     prepared.workload.iter().flat_map(|workload| &workload.queries).map(|query| (query.id.as_str(), query)).collect()

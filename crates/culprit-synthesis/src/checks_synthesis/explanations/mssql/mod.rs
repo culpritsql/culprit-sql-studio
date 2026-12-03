@@ -455,9 +455,18 @@ pub(super) fn dataset_observation(
     original: &dyn OriginalProjection,
     position: usize,
 ) -> Result<Explanation> {
+    match dataset_observer(dataset) {
+        Some(observe) => observe(original, position),
+        None => Ok(Explanation::default()),
+    }
+}
+
+type DatasetObserver = fn(&dyn OriginalProjection, usize) -> Result<Explanation>;
+
+pub(super) fn dataset_observer(dataset: MssqlDataset) -> Option<DatasetObserver> {
     match dataset {
-        MssqlDataset::TaskSpace => task_space_observation(original, position),
-        MssqlDataset::MemoryFailures => memory_failure_observation(original, position),
-        _ => Ok(Explanation::default()),
+        MssqlDataset::TaskSpace => Some(task_space_observation),
+        MssqlDataset::MemoryFailures => Some(memory_failure_observation),
+        _ => None,
     }
 }

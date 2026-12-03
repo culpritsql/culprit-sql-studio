@@ -31,7 +31,7 @@ fn cached_plans_impl(capture: &EvidenceCapture, roster: Option<&Roster>) -> Resu
     }
     let inputs = CapturedState::sources_for(capture, native.dataset, EvidenceFamily::ObjectDefinitions)?;
     let mut keys = BTreeSet::new();
-    let mut entries = Vec::new();
+    let mut selected = Vec::new();
     let mut sources = Vec::new();
     for input in inputs {
         input.database()?;
@@ -42,9 +42,15 @@ fn cached_plans_impl(capture: &EvidenceCapture, roster: Option<&Roster>) -> Resu
             if !keys.insert((&definition.source, &definition.key)) {
                 return Err(locate_error!(invalid()));
             }
-            entries.push(explain_cached_plan_original_impl(capture.source(), native.dataset, definition, roster)?);
+            validate_definition(capture.source(), native.dataset, definition)?;
+            selected.push(definition);
         }
     }
+    let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
+    let mut entries = selected
+        .into_iter()
+        .map(|definition| explain_definition(capture.source(), native.dataset, definition, engine))
+        .collect::<Result<Vec<_>>>()?;
     entries.sort_by(|left, right| {
         (&left.source, &left.definition_key, &left.definition_version).cmp(&(
             &right.source,
@@ -87,10 +93,46 @@ fn explain_cached_plan_original_impl(
     definition: &ObjectDefinitionRecord,
     roster: Option<&Roster>,
 ) -> Result<CachedPlanEntry> {
+    validate_definition(source, dataset, definition)?;
+    let engine = RetainedAccess::resolve(roster, source.target.engine())?;
+    explain_definition(source, dataset, definition, engine)
+}
+
+fn validate_definition(
+    source: &CollectionDescription,
+    dataset: SnapshotDataset,
+    definition: &ObjectDefinitionRecord,
+) -> Result<()> {
+    use culprit_core::facts::{EngineFact, MssqlFact};
     if !definition.fact.native_plan_proofs_match(source) {
         return Err(locate_error!(invalid()));
     }
-    let engine = RetainedAccess::resolve(roster, source.target.engine())?;
+    match (&definition.fact, dataset) {
+        (
+            ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlCachedDefinition(_))),
+            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
+        )
+        | (
+            ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlRetainedPlan(_))),
+            SnapshotDataset::RetainedPlans,
+        ) => require_mssql(source)?,
+        (
+            ObjectDefinitionFact::RetainedPlan(native),
+            SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans,
+        ) if native.definition.id != native.definition.identity.definition_id(source)? => {
+            return Err(locate_error!(invalid()));
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn explain_definition(
+    source: &CollectionDescription,
+    dataset: SnapshotDataset,
+    definition: &ObjectDefinitionRecord,
+    engine: RetainedAccess<'_>,
+) -> Result<CachedPlanEntry> {
     let mut entry = CachedPlanEntry {
         source: definition.source.clone(),
         definition_key: definition.key.clone(),
@@ -106,7 +148,6 @@ fn explain_cached_plan_original_impl(
             )),
             SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions),
         ) => {
-            require_mssql(source)?;
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
             payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
             if payload_available(&native.estimated_plan.payload, CachedPlanPayload::EstimatedPlan, &mut entry) {
@@ -120,7 +161,6 @@ fn explain_cached_plan_original_impl(
             )),
             SnapshotDataset::RetainedPlans,
         ) => {
-            require_mssql(source)?;
             entry.identity = Some(CachedPlanIdentity::Mssql(native.context.identity.clone()));
             payload_available(&native.statement.payload, CachedPlanPayload::Statement, &mut entry);
             if payload_available(&native.batch_plan.payload, CachedPlanPayload::RetainedPlan, &mut entry) {
@@ -132,9 +172,6 @@ fn explain_cached_plan_original_impl(
             ObjectDefinitionFact::RetainedPlan(native),
             SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions) | SnapshotDataset::RetainedPlans,
         ) => {
-            if native.definition.id != native.definition.identity.definition_id(source)? {
-                return Err(locate_error!(invalid()));
-            }
             entry.identity = Some(CachedPlanIdentity::Native(native.definition.identity.clone()));
             if payload_available(&native.definition.plan, CachedPlanPayload::RetainedPlan, &mut entry) {
                 attach_native(&mut entry, native, engine)?;

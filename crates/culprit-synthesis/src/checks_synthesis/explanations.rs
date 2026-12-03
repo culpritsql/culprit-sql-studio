@@ -77,12 +77,12 @@ mod source_answers;
 
 pub struct IncidentExplanations<'a> {
     originals: &'a [&'a dyn OriginalProjection],
-    jobs: job_history::JobHistory<'a>,
+    jobs: std::sync::OnceLock<job_history::JobHistory<'a>>,
 }
 
 impl<'a> IncidentExplanations<'a> {
     pub fn new(originals: &'a [&'a dyn OriginalProjection]) -> Self {
-        Self { originals, jobs: job_history::JobHistory::new(originals) }
+        Self { originals, jobs: std::sync::OnceLock::new() }
     }
 
     pub fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
@@ -90,11 +90,35 @@ impl<'a> IncidentExplanations<'a> {
     }
 
     pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
+        self.validate_selection(episode)?;
+        // Job history and commit context may read beyond the report and the first basis.
+        for original in self.originals {
+            roster.require(&original.source().target.engine())?;
+        }
         self.for_episode_impl(episode, Some(roster))
     }
 
+    fn validate_selection(&self, episode: &DiagnosticEpisode) -> Result<()> {
+        if let Some(report) = &episode.report {
+            resolve(self.originals, report.evidence())?;
+        }
+        resolve(self.originals, &episode.first)?;
+        for answer in source_answers::selected(episode) {
+            if self.originals.iter().any(|original| {
+                original.capture() == &answer.result().capture && original.original() != answer.result()
+            }) {
+                return Err(locate_error!(invalid()));
+            }
+            for reference in answer.references() {
+                resolve(self.originals, reference)?;
+            }
+        }
+        Ok(())
+    }
+
     fn for_episode_impl(&self, episode: &DiagnosticEpisode, roster: Option<&Roster>) -> Result<Explanation> {
-        let mut explanation = from_report(self.originals, episode, &self.jobs, roster)?;
+        let jobs = self.jobs.get_or_init(|| job_history::JobHistory::new(self.originals));
+        let mut explanation = from_report(self.originals, episode, jobs, roster)?;
         source_answers::append(self.originals, episode, roster, &mut explanation)?;
         match roster {
             Some(roster) => {
@@ -119,10 +143,10 @@ fn from_report(
     let Some(report) = &episode.report else { return Ok(Explanation::default()) };
     let reference = report.evidence();
     let Some((original, position)) = resolve(originals, reference)? else { return Ok(Explanation::default()) };
+    let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
     if !report.matches_observation(episode, original.source(), original.records()[position].row()) {
         return Err(locate_error!(invalid()));
     }
-    let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
     match report {
         DiagnosticReport::Blocking { .. } => blocking_impl(original, engine),
         DiagnosticReport::CurrentRequestWork { .. } => current_work(original, position),
@@ -364,11 +388,21 @@ pub fn original_observation_in(
     position: usize,
     roster: &Roster,
 ) -> Result<Explanation> {
-    original_observation_impl(
-        original,
-        position,
-        RetainedAccess::resolve(Some(roster), original.source().target.engine())?,
-    )
+    let source = original.source();
+    let records = original.records();
+    let record = &records.get(position).ok_or_else(|| locate_error!(invalid()))?.row().record;
+    if source.observation.events().is_some() && !matches!(record, TelemetryRecord::Deadlock(_)) {
+        return Err(locate_error!(invalid()));
+    }
+    if source.observation.snapshot().is_some_and(|header| match header.dataset {
+        SnapshotDataset::Cleanup | SnapshotDataset::NativeFailures => true,
+        SnapshotDataset::Mssql(dataset) => mssql::dataset_observer(dataset).is_some(),
+        _ => false,
+    }) && record.operational().and_then(|row| row.body.engine_fact()).is_none()
+    {
+        return Err(locate_error!(invalid()));
+    }
+    original_observation_impl(original, position, RetainedAccess::resolve(Some(roster), source.target.engine())?)
 }
 
 fn original_observation_impl(

@@ -65,6 +65,9 @@ fn analyze_operational_original_impl(
         Some((roster, owner)) => RetainedAccess::bind(roster, owner, source.target.engine())?,
         None => RetainedAccess::Legacy(source.target.engine()),
     };
+    if scoped.is_some() {
+        catalogs.require_target(&source.target)?;
+    }
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
         limit(None, CollectedAnalysisLimit::MissingSchema),

@@ -14,6 +14,7 @@ use mssql::subjects;
 
 #[derive(Default)]
 pub struct CatalogContext {
+    target: Option<CollectionTarget>,
     tables: Vec<TableStat>,
     indexes: Vec<IndexStat>,
     columns: Vec<ColumnInfo>,
@@ -46,7 +47,7 @@ impl CatalogContext {
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
         let selection = selection::heads(primary, originals, engine)?;
-        let mut context = Self::project_selection(selection, engine)?;
+        let mut context = Self::project_selection(&primary.source().target, selection, engine)?;
         if !context.inputs.is_empty() {
             context.issue(culprit_core::DerivedContextIssue::AcquisitionCatalogOnly);
         }
@@ -78,10 +79,11 @@ impl CatalogContext {
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
         let selection = selection::heads_including_primary(primary, originals, engine)?;
-        Self::project_selection(selection, engine)
+        Self::project_selection(&primary.source().target, selection, engine)
     }
 
     fn project_selection(
+        target: &CollectionTarget,
         selection::CatalogSelection { originals: mut heads, mut issues }: selection::CatalogSelection<'_>,
         engine: RetainedAccess<'_>,
     ) -> Result<Self> {
@@ -99,13 +101,20 @@ impl CatalogContext {
             issues.push(culprit_core::DerivedContextIssue::ChangedCatalogSubject);
         }
         heads.sort_by_key(|&(index, original)| (selection::dataset(original) == Some(SnapshotDataset::Indexes), index));
-        let mut context = Self { issues, tables_had_has_pk: true, ..Default::default() };
+        let mut context = Self { target: Some(target.clone()), issues, tables_had_has_pk: true, ..Default::default() };
         for (index, original) in heads {
             context.project(index, original, engine.id())?;
         }
         context.finish_relational_projection();
         Ok(context)
     }
+    pub(super) fn require_target(&self, target: &CollectionTarget) -> Result<()> {
+        if self.target.as_ref().is_some_and(|owner| owner != target) {
+            return Err(DeliveryProblem::Integrity.error());
+        }
+        Ok(())
+    }
+
     pub fn inputs(&self) -> &[u16] {
         &self.inputs
     }
