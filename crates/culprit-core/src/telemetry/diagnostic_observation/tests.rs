@@ -129,24 +129,92 @@ fn observe(
 
 #[test]
 fn client_output_episode_uses_the_producer_source_owner() {
+    use crate::engines::{ValueAdmissionError, lookup_observer::observe as observe_lookups};
+
     for (engine, port, native_wait) in
         [(Engine::Postgres, 5432, "Client: ClientWrite"), (Engine::Mssql, 1433, "ASYNC_NETWORK_IO")]
     {
-        let mut row = actor();
-        let wait = row.wait.as_mut().unwrap();
-        wait.native_type = Some(native_wait.into());
-        wait.identified_resources.clear();
-        let update = observe(&frame_for(1, vec![row], true, engine, port), None);
-        let episode = update
-            .checkpoint
-            .episodes
-            .iter()
-            .find(|episode| matches!(episode.signal, DiagnosticSignal::ClientResultOutput { .. }))
-            .unwrap();
+        let episode = client_output_episode(engine, port, native_wait);
         let roster = crate::Roster::new([engine]).unwrap();
-        assert_eq!(roster.admit_value(episode), Ok(()));
-        assert_eq!(roster.admit_value(&episode.signal), Err(crate::engines::ValueAdmissionError::InvalidValue));
+        assert!(episode.is_valid());
+        assert_eq!(observe_lookups(|| roster.admit_value(&episode)), (Ok(()), 1, 1));
+        assert_eq!(roster.admit_value(&episode.signal), Err(ValueAdmissionError::InvalidValue));
+
+        let excluding = crate::Roster::new([Engine::Sqlite]).unwrap();
+        let refused = ValueAdmissionError::Refused(excluding.resolve(&engine).unwrap_err());
+        assert_eq!(observe_lookups(|| excluding.admit_value(&episode)), (Err(refused), 1, 0));
     }
+}
+
+fn client_output_episode(engine: Engine, port: u16, native_wait: &str) -> DiagnosticEpisode {
+    let mut row = actor();
+    let wait = row.wait.as_mut().unwrap();
+    wait.native_type = Some(native_wait.into());
+    wait.identified_resources.clear();
+    observe(&frame_for(1, vec![row], true, engine, port), None)
+        .checkpoint
+        .episodes
+        .into_iter()
+        .find(|episode| matches!(episode.signal, DiagnosticSignal::ClientResultOutput { .. }))
+        .unwrap()
+}
+
+#[test]
+fn client_output_malformed_revision_never_resolves_or_selects_native_policy() {
+    use crate::engines::{ValueAdmissionError, lookup_observer::observe as observe_lookups};
+
+    let mut episode = client_output_episode(Engine::Postgres, 5432, "Client: ClientWrite");
+    episode.revision = "0".into();
+    assert_eq!(observe_lookups(|| episode.is_valid()), (false, 0, 0));
+    for roster in [crate::builtin_roster(), crate::Roster::new([Engine::Sqlite]).unwrap()] {
+        // A well-formed first foreign claim cannot affect the last child's structural refusal.
+        assert_eq!(
+            observe_lookups(|| roster.admit_value(&(&Engine::Mysql, &episode))),
+            (Err(ValueAdmissionError::InvalidValue), 0, 0)
+        );
+    }
+}
+
+#[test]
+fn client_output_requires_the_activity_population_and_its_receipt_scope() {
+    use crate::engines::{ValueAdmissionError, lookup_observer::observe as observe_lookups};
+
+    let original = client_output_episode(Engine::Mssql, 1433, "ASYNC_NETWORK_IO");
+    let mut cleanup = original.clone();
+    cleanup.scope.population =
+        DiagnosticPopulation::Source { source: DiagnosticSourceKind::Cleanup, range: TelemetryRange::Current };
+    cleanup.id = cleanup.expected_id().unwrap();
+    let mut other_source = original;
+    other_source.scope.source.push_str("-other");
+    other_source.id = other_source.expected_id().unwrap();
+
+    for candidate in [cleanup, other_source] {
+        assert!(candidate.scope.is_valid());
+        assert_eq!(observe_lookups(|| candidate.is_valid()), (false, 0, 0));
+        for roster in [crate::builtin_roster(), crate::Roster::new([Engine::Sqlite]).unwrap()] {
+            assert_eq!(
+                observe_lookups(|| roster.admit_value(&candidate)),
+                (Err(ValueAdmissionError::InvalidValue), 0, 0)
+            );
+        }
+    }
+}
+
+#[test]
+fn client_output_requires_a_producer_even_for_a_well_formed_activity_envelope() {
+    use crate::engines::{ValueAdmissionError, lookup_observer::observe as observe_lookups};
+
+    let mut episode = client_output_episode(Engine::Postgres, 5432, "Client: ClientWrite");
+    episode.scope.target = DatabaseIdentity::file(Engine::Sqlite, "app", "/sample/app.db".into()).into();
+    let scope_id = crate::telemetry::identity::activity_receipt_scope_id(&episode.scope).unwrap();
+    episode.first.source_scope_id = scope_id.clone();
+    episode.latest.source_scope_id = scope_id;
+    episode.id = episode.expected_id().unwrap();
+    assert_eq!(observe_lookups(|| episode.is_valid()), (true, 0, 0));
+    assert_eq!(
+        observe_lookups(|| crate::builtin_roster().admit_value(&episode)),
+        (Err(ValueAdmissionError::InvalidValue), 1, 1)
+    );
 }
 
 #[test]

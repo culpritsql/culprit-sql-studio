@@ -70,10 +70,17 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// Native wait that observes a stalled result transfer. Only a source that declares it can produce that signal.
+    #[cfg(feature = "telemetry")]
+    fn client_result_output_wait_type(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Meaning of an individual source-native wait type, independently of translated category labels.
     #[cfg(feature = "telemetry")]
-    fn native_wait_mechanism(&self, _native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
-        None
+    fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
+        (self.client_result_output_wait_type() == Some(native_type))
+            .then_some(crate::telemetry::WaitMechanism::ClientResultOutput)
     }
 
     /// Broad wait class for an individual source-native wait type when its mechanism does not already imply one.

@@ -29,9 +29,11 @@ impl CollectionDescription {
             return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
         match &self.observation {
-            SourceObservation::Activity { snapshot, header: None, scope: None } => {
-                source_scoped_id(domain, self, &(&snapshot.epoch, snapshot.population, snapshot.scope, identity))
-            }
+            SourceObservation::Activity { snapshot, header: None, scope: None } => source_scoped_id(
+                domain,
+                self,
+                &activity_identity(&snapshot.epoch, snapshot.population, snapshot.scope, identity),
+            ),
             _ => match self.observation.range()? {
                 super::TelemetryRange::Focused { key } => source_scoped_id(domain, self, &(key, identity)),
                 _ => source_scoped_id(domain, self, identity),
@@ -56,6 +58,29 @@ impl CollectionDescription {
         })
     }
 }
+
+/// Plain Activity receipts include the epoch, activity population and measurement scope.
+pub(super) fn activity_receipt_scope_id(scope: &super::DiagnosticScope) -> Option<String> {
+    let super::DiagnosticPopulation::Activity { population } = scope.population else { return None };
+    partition_scoped_id(
+        "outbox-source-v1",
+        &scope.target,
+        &scope.source,
+        &scope.partition,
+        &activity_identity(&scope.native_epoch, population, scope.measurement_scope, &()),
+    )
+    .ok()
+}
+
+fn activity_identity<'a>(
+    epoch: &'a Option<String>,
+    population: super::ActivityPopulation,
+    scope: crate::MeasurementScope,
+    identity: &'a impl Serialize,
+) -> impl Serialize + 'a {
+    (epoch, population, scope, identity)
+}
+
 fn source_scoped_id(domain: &str, source: &CollectionDescription, identity: &impl Serialize) -> Result<String> {
     partition_scoped_id(domain, &source.target, &source.source, &source.partition, identity)
 }

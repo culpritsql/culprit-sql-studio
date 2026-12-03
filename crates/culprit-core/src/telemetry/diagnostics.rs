@@ -501,9 +501,13 @@ impl DiagnosticSignal {
         visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
     ) -> crate::OwnerWalkResult {
         if matches!(self, Self::ClientResultOutput { .. }) {
-            visitor.check_context(|_| true)?;
+            visitor.check_admitted_source(Self::source_produces_client_output)?;
         }
         Ok(())
+    }
+
+    fn source_produces_client_output(id: &crate::EngineId) -> bool {
+        crate::native_spec(*id).client_result_output_wait_type().is_some()
     }
 
     pub fn is_valid(&self) -> bool {
@@ -598,7 +602,7 @@ impl DiagnosticSignal {
 #[serde(deny_unknown_fields)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner)]
+#[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_structure)]
 pub struct DiagnosticEpisode {
     pub id: String,
     pub scope: DiagnosticScope,
@@ -628,15 +632,29 @@ impl DiagnosticEpisode {
         Some(self.scope.target.engine())
     }
 
+    fn validate_admission_structure(
+        &self,
+        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
+    ) -> crate::OwnerWalkResult {
+        visitor.check_integrity(
+            !matches!(self.signal, DiagnosticSignal::ClientResultOutput { .. }) || self.envelope_is_valid(),
+        )
+    }
+
     pub fn is_valid(&self) -> bool {
+        self.envelope_is_valid()
+            && self.source_reads.is_valid()
+            && self.source_reads.iter().all(|stage| stage.matches_episode(self))
+    }
+
+    fn envelope_is_valid(&self) -> bool {
         valid_digest(&self.id)
             && self.investigation_event.as_deref().is_none_or(valid_digest)
             && self.scope.is_valid()
             && self.signal.is_valid()
+            && self.client_output_source_matches()
             && self.task_point_is_consistent()
             && self.original_point_is_consistent()
-            && self.source_reads.is_valid()
-            && self.source_reads.iter().all(|stage| stage.matches_episode(self))
             && [&self.first, &self.latest]
                 .into_iter()
                 .chain(self.peak.iter())
@@ -704,6 +722,18 @@ impl DiagnosticEpisode {
                 _ => false,
             }
     }
+
+    fn client_output_source_matches(&self) -> bool {
+        if !matches!(self.signal, DiagnosticSignal::ClientResultOutput { .. }) {
+            return true;
+        }
+        // The native prerequisite of a later source read is validated when that receipt is reopened.
+        self.report.is_none()
+            && self.source_reads.len() <= super::source_read::MAX_SOURCE_READ_STAGES
+            && super::identity::activity_receipt_scope_id(&self.scope).as_deref()
+                == Some(self.first.source_scope_id.as_str())
+    }
+
     pub fn start(
         scope: DiagnosticScope,
         signal: DiagnosticSignal,

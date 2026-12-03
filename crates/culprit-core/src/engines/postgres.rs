@@ -150,8 +150,8 @@ impl NativeEngineSpec for Postgres {
     }
 
     #[cfg(feature = "telemetry")]
-    fn native_wait_mechanism(&self, native_type: &str) -> Option<crate::telemetry::WaitMechanism> {
-        (native_type == "Client: ClientWrite").then_some(crate::telemetry::WaitMechanism::ClientResultOutput)
+    fn client_result_output_wait_type(&self) -> Option<&'static str> {
+        Some("Client: ClientWrite")
     }
 
     #[cfg(feature = "telemetry")]
