@@ -26,10 +26,10 @@ pub fn is_text_plan(text: &str) -> bool {
 /// A pasted plan: the shell's tree or its rows. The statement isn't in the text, so a table keeps the alias the
 /// statement gave it.
 pub fn parse_text(text: &str) -> Result<Plan> {
-    parse_text_at(text, true)
+    parse_text_at(text, true, None)
 }
 
-pub(crate) fn parse_text_at(text: &str, positioned: bool) -> Result<Plan> {
+pub(crate) fn parse_text_at(text: &str, positioned: bool, policy: Option<culprit_core::PlanPolicy>) -> Result<Plan> {
     let lines: Vec<(usize, &str)> = text
         .lines()
         .enumerate()
@@ -81,7 +81,8 @@ pub(crate) fn parse_text_at(text: &str, positioned: bool) -> Result<Plan> {
     if rows.is_empty() {
         return Err(Error::invalid(t!("provider.sqlite.plan.no_steps")));
     }
-    let mut plan = plan_from_rows("", &rows)?;
+    let grammar = policy.map_or_else(saved_grammar, culprit_core::PlanPolicy::grammar);
+    let mut plan = plan_from_rows_for_grammar("", &rows, grammar)?;
     plan.statement = None;
     Ok(plan)
 }
@@ -103,7 +104,11 @@ fn list_row(line: &str) -> Option<(i64, i64, String)> {
 /// The plan for `EXPLAIN QUERY PLAN` rows (`id`, `parent`, `detail`), under a root that stands for the statement.
 /// Rejects malformed graphs and oversized trees before constructing recursively inspected nodes.
 pub fn plan_from_rows(statement: &str, rows: &[(i64, i64, String)]) -> Result<Plan> {
-    plan_from_rows_for_grammar(statement, rows, Engine::Sqlite.grammar())
+    plan_from_rows_for_grammar(statement, rows, saved_grammar())
+}
+
+fn saved_grammar() -> &'static culprit_core::dialect::GrammarProfile {
+    Engine::Sqlite.grammar()
 }
 
 pub fn plan_from_rows_for_grammar(

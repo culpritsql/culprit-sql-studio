@@ -13,7 +13,14 @@ pub(super) fn index_sql(
     kind: Option<&str>,
 ) -> Option<String> {
     let profile = engine.spec();
-    index_sql_for(profile.dialect(), profile.table_dialect(kind), engine == Engine::Mssql, table, keys, include)
+    index_sql_for(
+        profile.dialect(),
+        profile.table_dialect(kind),
+        profile.preserves_generated_index_name_case(),
+        table,
+        keys,
+        include,
+    )
 }
 
 fn index_sql_in(
@@ -23,20 +30,11 @@ fn index_sql_in(
     include: &[String],
     kind: Option<&str>,
 ) -> Option<String> {
-    match input {
-        PlanInput::Saved(plan) => index_sql(plan.engine, table, keys, include, kind),
-        PlanInput::Resolved(view) => {
-            let policy = view.policy();
-            index_sql_for(
-                policy.dialect(),
-                policy.table_dialect(kind),
-                policy.preserves_generated_index_name_case(),
-                table,
-                keys,
-                include,
-            )
-        }
-    }
+    let (dialect, table_dialect, preserve_name_case) = input.fact(
+        |profile| (profile.dialect(), profile.table_dialect(kind), profile.preserves_generated_index_name_case()),
+        |policy| (policy.dialect(), policy.table_dialect(kind), policy.preserves_generated_index_name_case()),
+    );
+    index_sql_for(dialect, table_dialect, preserve_name_case, table, keys, include)
 }
 
 fn index_sql_for(
@@ -309,10 +307,10 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         // these columns (or for a seek, covers all of them), or none.
         let leaf = table_leaf(&table);
         let has = table_indexes(n).and_then(|list| {
-            let requires_sharding = match cx.input {
-                PlanInput::Saved(plan) => plan.engine == Engine::Yugabyte,
-                PlanInput::Resolved(view) => view.policy().requires_docdb_sharding_for_index_catalog(),
-            };
+            let requires_sharding = cx.input.fact(
+                Profile::requires_docdb_sharding_for_index_catalog,
+                PlanPolicy::requires_docdb_sharding_for_index_catalog,
+            );
             if requires_sharding && list.iter().any(|i| i.hash_columns.is_none()) {
                 return None;
             }

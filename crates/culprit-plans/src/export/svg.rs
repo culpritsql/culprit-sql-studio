@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use culprit_core::{NodeKind, Plan, PlanNode, format, t};
+use culprit_core::{NodeKind, Plan, PlanNode, engines::PlanView, format, t};
 
 use super::{rows_out, table};
 
@@ -124,6 +124,11 @@ fn path_to(node: &PlanNode, id: u32, out: &mut Vec<u32>) -> bool {
 /// `id` keeps marker ids unique when a page holds several diagrams.
 pub fn diagram(plan: &Plan, marks: &HashMap<u32, Mark>, focus: Option<u32>, label: &str, id: &str) -> String {
     diagram_for(plan, marks, focus, label, id, None)
+}
+
+/// Draw the plan's cost shares using its admitted owner's policy.
+pub fn diagram_in(view: PlanView<'_>, marks: &HashMap<u32, Mark>, focus: Option<u32>, label: &str, id: &str) -> String {
+    diagram_for(view.wire(), marks, focus, label, id, Some(view.policy()))
 }
 
 pub(super) fn diagram_for(

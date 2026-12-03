@@ -244,7 +244,16 @@ pub struct StaleIndexStatistics {
 
 /// The index keys a plan warns have no statistics, if every column it names is one (see [`StaleIndexStatistics`]).
 pub fn stale_index_statistics(plan: &Plan) -> Option<StaleIndexStatistics> {
-    let cx = Cx::new(plan);
+    stale_index_statistics_for(PlanInput::Saved(plan))
+}
+
+/// Read missing index-statistics evidence through the plan's admitted view.
+pub fn stale_index_statistics_in(view: PlanView<'_>) -> Option<StaleIndexStatistics> {
+    stale_index_statistics_for(PlanInput::Resolved(view))
+}
+
+fn stale_index_statistics_for(input: PlanInput<'_>) -> Option<StaleIndexStatistics> {
+    let cx = Cx::from_input(input);
     let n = cx.nodes.iter().copied().find(|n| warns_of_no_statistics(n))?;
     keys_without_statistics(&cx, n)
 }

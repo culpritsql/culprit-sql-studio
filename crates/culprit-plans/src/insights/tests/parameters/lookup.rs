@@ -53,6 +53,25 @@ fn counterpart_scan(lookup: &Plan) -> Plan {
     actual(lookup.engine, scan, 400.0)
 }
 
+fn lookup_read_comparison(a: &Plan, b: &Plan) -> Option<LookupReadComparison> {
+    let saved = crate::insights::lookup_read_comparison(PlanInput::Saved(a), PlanInput::Saved(b));
+    let roster = culprit_core::builtin_roster();
+    let [a, b] = [a, b].map(|plan| PlanInput::Resolved(PlanView::resolve(plan, &roster).unwrap()));
+    let scoped = crate::insights::lookup_read_comparison(a, b);
+    let observed = |comparison: &LookupReadComparison| {
+        (
+            comparison.reused_node,
+            comparison.scan_node,
+            comparison.executions,
+            comparison.lookup_reads,
+            comparison.scan_reads,
+            comparison.compiled_runtime_equal,
+        )
+    };
+    assert_eq!(saved.as_ref().map(observed), scoped.as_ref().map(observed));
+    saved
+}
+
 #[test]
 fn equal_bound_integers_qualify_only_measured_lookup_work_and_keep_ordinary_single_plan_advice() {
     for comparison in [Comparison::SameRepresentation, Comparison::DifferentRepresentation] {
@@ -61,14 +80,14 @@ fn equal_bound_integers_qualify_only_measured_lookup_work_and_keep_ordinary_sing
         parameter.comparison = comparison;
         parameter.integer_values_equal = Some(true);
         assert_ordinary(&plan, "equal compiled/runtime integers");
-        let observed = crate::insights::lookup_read_comparison(&plan, &counterpart_scan(&plan))
+        let observed = lookup_read_comparison(&plan, &counterpart_scan(&plan))
             .expect("equal values do not erase original measured operator work");
         assert_eq!((observed.reused_node, observed.scan_node), (2, 3));
         assert_eq!((observed.executions, observed.lookup_reads, observed.scan_reads), (10_000.0, 30_000.0, 2_000.0));
         assert!(observed.compiled_runtime_equal);
     }
     let unequal = lookup_plan();
-    let observed = crate::insights::lookup_read_comparison(&unequal, &counterpart_scan(&unequal)).unwrap();
+    let observed = lookup_read_comparison(&unequal, &counterpart_scan(&unequal)).unwrap();
     assert!(!observed.compiled_runtime_equal);
     assert_eq!(lookup_insight(&unequal).verify, t!("insight.parameter_lookup.verify"));
 }
@@ -111,7 +130,7 @@ fn equal_inputs_cannot_replace_unknown_binding_healthy_estimates_or_native_work_
             "immaterial-reads" => scan.root.runtime.as_mut().unwrap().logical_reads = Some(29_000.0),
             _ => unreachable!(),
         }
-        assert!(crate::insights::lookup_read_comparison(&plan, &scan).is_none(), "{case}");
+        assert!(lookup_read_comparison(&plan, &scan).is_none(), "{case}");
         assert_ordinary(&plan, case);
     }
 }

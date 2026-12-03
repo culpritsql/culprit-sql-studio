@@ -7,11 +7,10 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::plan_diff::PlanDiff;
+use crate::{insights::PlanInput, plan_diff::PlanDiff};
 use culprit_core::format;
 use culprit_core::model::{Engine, StatisticsInfo};
 use culprit_core::plan::{NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
-use culprit_core::redact::redact_sql;
 use culprit_core::{PlanPolicy, engines::PlanView, t};
 mod scalar_reuse;
 
@@ -78,7 +77,8 @@ pub(crate) fn compare_native_pair_for(
             crate::plan_diff::plan_diff_in(&a, name_a, &b, name_b, context)
         }
     };
-    if let Some(scenario) = scalar_reuse::scenario(&pair, name_a, name_b) {
+    let inputs = PlanInput::pair(pair.a, pair.b, policies);
+    if let Some(scenario) = scalar_reuse::scenario(&pair, inputs, name_a, name_b) {
         diff.scenarios.push(scenario);
     }
     diff
@@ -161,7 +161,7 @@ pub(crate) fn scenarios(
 
     if let (Some(sa), Some(sb)) = (a.statement.as_deref(), b.statement.as_deref())
         && a.engine == b.engine
-        && statement_shapes_differ(sa, sb, a.engine, policies)
+        && statement_shapes_differ(sa, sb, PlanInput::pair(a, b, policies))
     {
         out.push(Scenario {
             kind: ScenarioKind::Statement,
@@ -522,14 +522,9 @@ fn stale(ctx: &CompareContext, node: &PlanNode) -> Option<String> {
 
 /// The statement with literals replaced and whitespace and case folded, so the same query with other values compares
 /// equal.
-fn statement_shapes_differ(a: &str, b: &str, engine: Engine, policies: Option<[PlanPolicy; 2]>) -> bool {
-    let [a, b] = match policies {
-        Some([pa, pb]) => [
-            culprit_core::redact::redact_sql_for_grammar(a, pa.grammar()),
-            culprit_core::redact::redact_sql_for_grammar(b, pb.grammar()),
-        ],
-        None => [redact_sql(a, engine), redact_sql(b, engine)],
-    };
+fn statement_shapes_differ(a: &str, b: &str, [pa, pb]: [PlanInput<'_>; 2]) -> bool {
+    let a = culprit_core::redact::redact_sql_for_grammar(a, pa.grammar());
+    let b = culprit_core::redact::redact_sql_for_grammar(b, pb.grammar());
     let shape = |sql: &str| sql.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     shape(&a) != shape(&b)
 }

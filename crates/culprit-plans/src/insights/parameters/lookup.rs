@@ -15,17 +15,20 @@ pub struct LookupReadComparison {
 }
 
 /// Compare independent operator counters without adding inclusive plan reads or inferring equal elapsed cost.
-pub fn lookup_read_comparison(reused: &Plan, counterpart: &Plan) -> Option<LookupReadComparison> {
-    if counterpart.kind != PlanKind::Actual {
+pub(crate) fn lookup_read_comparison(
+    reused: PlanInput<'_>,
+    counterpart: PlanInput<'_>,
+) -> Option<LookupReadComparison> {
+    if counterpart.wire().kind != PlanKind::Actual {
         return None;
     }
-    let reused_context = Cx::new(reused);
+    let reused_context = Cx::from_input(reused);
     let mut lookups = reused_context.nodes.iter().filter_map(|node| LookupWork::from_plan(&reused_context, node));
     let lookup = lookups.next()?;
     if lookups.next().is_some() {
         return None;
     }
-    let counterpart_context = Cx::new(counterpart);
+    let counterpart_context = Cx::from_input(counterpart);
     let mut accesses = counterpart_context
         .nodes
         .iter()

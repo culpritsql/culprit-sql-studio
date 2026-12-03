@@ -969,7 +969,7 @@ pub(super) fn column_wrapping(
 
 #[cfg(test)]
 pub(super) fn wrapped_column(text: &str, engine: culprit_core::Engine) -> Option<(String, String)> {
-    column_wrapping(text, super::saved_date_cast_index_use(engine)).unwrap()
+    column_wrapping(text, engine.spec().plan.date_cast_index_use).unwrap()
 }
 
 /// Where a LIKE with a leading wildcard starts in a condition.

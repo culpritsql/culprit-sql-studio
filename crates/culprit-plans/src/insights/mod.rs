@@ -14,7 +14,7 @@ use culprit_core::model::Engine;
 use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_core::{
-    catalog_key,
+    PlanPolicy, Profile, catalog_key,
     engines::{CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCoverageWording, PlanView},
     t,
 };
@@ -57,15 +57,16 @@ pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence,
 use index::*;
 use memory::*;
 use parallelism::*;
-pub use parameters::{
-    LookupReadComparison, RetainedParameterMechanism, lookup_read_comparison, retained_parameter_mechanism,
-};
+pub(crate) use parameters::{LookupReadComparison, lookup_read_comparison};
+pub use parameters::{RetainedParameterMechanism, retained_parameter_mechanism, retained_parameter_mechanism_in};
 use predicates::*;
 pub use predicates::{MismatchAdvice, converts_column, current_conversions, mismatch_fix};
 use query::*;
 use server::*;
 use statistics::*;
-pub use statistics::{StaleIndexStatistics, stale_index_statistics, stale_index_statistics_detail};
+pub use statistics::{
+    StaleIndexStatistics, stale_index_statistics, stale_index_statistics_detail, stale_index_statistics_in,
+};
 
 pub use culprit_core::plan::{
     InsightArea, MATERIAL_MS, PlanInsight, PlanInsights, condition_count, does_real_work, estimated_work_threshold,
@@ -173,6 +174,18 @@ pub enum PlanInput<'a> {
 }
 
 impl<'a> PlanInput<'a> {
+    pub(crate) fn pair(a: &'a Plan, b: &'a Plan, policies: Option<[PlanPolicy; 2]>) -> [Self; 2] {
+        let [policy_a, policy_b] = policies.map_or([None; 2], |policies| policies.map(Some));
+        [Self::for_policy(a, policy_a), Self::for_policy(b, policy_b)]
+    }
+
+    pub(crate) fn for_policy(plan: &'a Plan, policy: Option<PlanPolicy>) -> Self {
+        match policy {
+            Some(policy) => Self::Resolved(PlanView::open(plan, policy).expect("plan has its admitted policy")),
+            None => Self::Saved(plan),
+        }
+    }
+
     pub fn wire(self) -> &'a Plan {
         match self {
             Self::Saved(plan) => plan,
@@ -187,11 +200,28 @@ impl<'a> PlanInput<'a> {
         }
     }
 
-    pub(super) fn dialect(self) -> &'static dyn culprit_core::dialect::Dialect {
+    // Keep the remaining saved callers' lookup at the compatibility seam. The admitted arm only projects its policy.
+    fn fact<T>(self, saved: impl FnOnce(&'static Profile) -> T, admitted: impl FnOnce(PlanPolicy) -> T) -> T {
         match self {
-            Self::Saved(plan) => plan.engine.dialect(),
-            Self::Resolved(view) => view.policy().dialect(),
+            Self::Saved(plan) => saved(plan.engine.spec()),
+            Self::Resolved(view) => admitted(view.policy()),
         }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        self.fact(Profile::label, PlanPolicy::label)
+    }
+
+    pub(crate) fn label_for_saved_flavor(self) -> &'static str {
+        let flavor = self.wire().facts().flavor.as_deref();
+        self.fact(
+            |profile| profile.plan.label_for_saved_flavor(flavor, profile.label()),
+            |policy| policy.label_for_saved_flavor(flavor),
+        )
+    }
+
+    pub(super) fn dialect(self) -> &'static dyn culprit_core::dialect::Dialect {
+        self.fact(Profile::dialect, PlanPolicy::dialect)
     }
 
     pub(super) fn qualified(self, table: &str) -> String {
@@ -199,17 +229,15 @@ impl<'a> PlanInput<'a> {
     }
 
     pub fn estimated_work_threshold(self) -> Option<f64> {
-        match self {
-            Self::Saved(plan) => estimated_work_threshold(plan),
-            Self::Resolved(view) => view.policy().plan_work_threshold(view.wire().cost_input()),
-        }
+        let plan = self.wire();
+        self.fact(
+            |profile| profile.plan_work_threshold(plan.cost_input()),
+            |policy| policy.plan_work_threshold(plan.cost_input()),
+        )
     }
 
     pub fn grammar(self) -> &'static culprit_core::dialect::GrammarProfile {
-        match self {
-            Self::Saved(plan) => plan.engine.grammar(),
-            Self::Resolved(view) => view.policy().grammar(),
-        }
+        self.fact(Profile::grammar, PlanPolicy::grammar)
     }
 
     pub fn does_real_work(self) -> bool {
@@ -217,12 +245,9 @@ impl<'a> PlanInput<'a> {
     }
 
     pub fn uncosted_steps(self) -> Vec<&'a PlanNode> {
-        match self {
-            Self::Saved(plan) => plan.uncosted_steps(),
-            Self::Resolved(view) => {
-                view.wire().uncosted_steps_for(|| view.policy().has_uncosted_plan_sort_and_temp_steps())
-            }
-        }
+        self.wire().uncosted_steps_for(|| {
+            self.fact(Profile::has_uncosted_plan_sort_and_temp_steps, PlanPolicy::has_uncosted_plan_sort_and_temp_steps)
+        })
     }
 
     pub fn states_shares(self) -> bool {
@@ -235,68 +260,47 @@ impl<'a> PlanInput<'a> {
     }
 
     pub fn is_system_object(self, object: &str) -> bool {
-        match self {
-            Self::Saved(plan) => is_engine_system_object(plan.engine, object),
-            Self::Resolved(view) => in_system_databases(object, || view.policy().system_databases()),
-        }
+        in_system_databases(object, || self.fact(Profile::system_databases, PlanPolicy::system_databases))
     }
 
     fn nested_loop_inference(self) -> bool {
-        match self {
-            Self::Saved(plan) => plan.engine.nested_loop_conditions_support_cross_join_inference(),
-            Self::Resolved(view) => view.policy().nested_loop_conditions_support_cross_join_inference(),
-        }
+        self.fact(
+            Profile::nested_loop_conditions_support_cross_join_inference,
+            PlanPolicy::nested_loop_conditions_support_cross_join_inference,
+        )
     }
 
     fn infer_unqualified_catalog_objects(self) -> bool {
-        match self {
-            Self::Saved(plan) => plan.engine == Engine::Mssql,
-            Self::Resolved(view) => view.policy().infer_unqualified_catalog_objects(),
-        }
+        self.fact(
+            |profile| profile.plan.infer_unqualified_catalog_objects,
+            PlanPolicy::infer_unqualified_catalog_objects,
+        )
     }
 
     fn date_cast_index_use(self) -> DateCastIndexUse {
-        match self {
-            Self::Saved(plan) => saved_date_cast_index_use(plan.engine),
-            Self::Resolved(view) => view.policy().date_cast_index_use(),
-        }
+        self.fact(|profile| profile.plan.date_cast_index_use, PlanPolicy::date_cast_index_use)
     }
 
     fn coverage_wording(self) -> PlanCoverageWording {
-        match self {
-            Self::Saved(plan) => plan.engine.spec().plan.coverage_wording,
-            Self::Resolved(view) => view.policy().coverage_wording(),
-        }
+        self.fact(|profile| profile.plan.coverage_wording, PlanPolicy::coverage_wording)
     }
 
     fn parallel_worker_rows(self) -> Option<ParallelWorkerRows> {
-        match self {
-            Self::Saved(plan) => {
-                let includes_leader = plan.engine.spec().parallel_thread_rows_include_leader()?;
-                let unit = if plan.engine == Engine::Postgres {
-                    ParallelWorkerUnit::Processes
-                } else {
-                    ParallelWorkerUnit::Threads
-                };
-                Some(ParallelWorkerRows { includes_leader, unit })
-            }
-            Self::Resolved(view) => view.policy().parallel_worker_rows(),
-        }
+        self.fact(|profile| profile.plan.parallel_worker_rows, PlanPolicy::parallel_worker_rows)
     }
 }
 
-fn saved_date_cast_index_use(engine: Engine) -> DateCastIndexUse {
-    if engine == Engine::Mssql { DateCastIndexUse::MaySeek } else { DateCastIndexUse::TreatAsWrapped }
+pub(crate) fn annotate_resolved(view: PlanView<'_>) -> PlanInsights {
+    annotation_for(PlanInput::Resolved(view))
 }
 
-pub(crate) fn annotate_resolved(view: PlanView<'_>) -> PlanInsights {
-    let input = PlanInput::Resolved(view);
+fn annotation_for(input: PlanInput<'_>) -> PlanInsights {
     PlanInsights { scan_context: Some(false), items: insights_in(input), note: coverage_note_in(input) }
 }
 
 /// Compute and attach insights (and the coverage note) to a plan.
 pub fn annotate(plan: &mut Plan) {
-    plan.insights = Some(PlanInsights { scan_context: Some(false), items: insights(plan), note: coverage_note(plan) });
+    plan.insights = Some(annotation_for(PlanInput::Saved(plan)));
 }
 
 /// Whether a plan builds or changes the schema rather than answering a query: a CREATE, ALTER or DROP (an index build
@@ -525,6 +529,7 @@ struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
+    #[cfg(test)]
     fn new(plan: &'a Plan) -> Cx<'a> {
         Self::from_input(PlanInput::Saved(plan))
     }

@@ -5,10 +5,14 @@ use culprit_core::{
 
 /// Render the recorded type-schema context attached to an admitted plan.
 pub fn explain_in(view: culprit_core::engines::PlanView<'_>) -> Option<PlanCurrentTypeSchemaView> {
-    (view.id() == Engine::Mssql).then(|| explain(view.wire())).flatten()
+    (view.id() == Engine::Mssql).then(|| explain_fact(view.wire())).flatten()
 }
 
 pub fn explain(plan: &Plan) -> Option<PlanCurrentTypeSchemaView> {
+    explain_fact(plan)
+}
+
+fn explain_fact(plan: &Plan) -> Option<PlanCurrentTypeSchemaView> {
     let schema = plan.facts().current_type_schema.as_deref().filter(|schema| schema.is_valid())?;
     let summary = match schema.status {
         MssqlCurrentTypeSchemaStatus::Available => t!(

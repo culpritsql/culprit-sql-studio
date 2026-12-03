@@ -5,7 +5,7 @@ use culprit_core::plan_facts::{PlanParameter, PlanParameterComparison};
 
 mod lookup;
 pub(super) use lookup::LookupWork;
-pub use lookup::{LookupReadComparison, lookup_read_comparison};
+pub(crate) use lookup::{LookupReadComparison, lookup_read_comparison};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RetainedParameterMechanism {
@@ -17,11 +17,21 @@ pub enum RetainedParameterMechanism {
 /// Qualified operator-work mismatch on an actual plan whose recorded runtime parameters differ from compilation.
 /// Healthy variants, formatting-only differences for equal integers, and unused parameters return `None`.
 pub fn retained_parameter_mechanism(plan: &Plan) -> Option<RetainedParameterMechanism> {
+    retained_parameter_mechanism_for(PlanInput::Saved(plan))
+}
+
+/// Interpret retained parameter evidence under the plan's admitted policy.
+pub fn retained_parameter_mechanism_in(view: PlanView<'_>) -> Option<RetainedParameterMechanism> {
+    retained_parameter_mechanism_for(PlanInput::Resolved(view))
+}
+
+fn retained_parameter_mechanism_for(input: PlanInput<'_>) -> Option<RetainedParameterMechanism> {
+    let plan = input.wire();
     if plan.kind != PlanKind::Actual {
         return None;
     }
     let context = plan.facts().parameter_context.as_ref().filter(|context| context.is_valid())?;
-    let cx = Cx::new(plan);
+    let cx = Cx::from_input(input);
     if !cx.node_ids_unique || !has_runtime_evidence(&cx) {
         return None;
     }

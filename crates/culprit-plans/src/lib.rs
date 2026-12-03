@@ -66,23 +66,32 @@ pub fn compare_plans_in(
 /// Redact a plan for sharing, re-running plan insights over the redacted operator tree while preserving any
 /// scan-context restrictions from the source plan.
 pub fn redact_plan(plan: &Plan) -> Plan {
-    redact_plan_for(plan, None)
+    redact_plan_for(plan, culprit_core::redact::redact_plan(plan), crate::insights::annotate, |sql| {
+        culprit_core::redact::redact_sql(sql, plan.engine)
+    })
 }
 
 pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
-    redact_plan_for(view.wire(), Some(view))
+    let policy = view.policy();
+    redact_plan_for(
+        view.wire(),
+        culprit_core::redact::redact_plan_in(view),
+        |redacted| {
+            let view = PlanView::open(redacted, policy).expect("redaction preserves plan identity");
+            redacted.insights = Some(crate::insights::annotate_resolved(view));
+        },
+        |sql| culprit_core::redact::redact_sql_for_grammar(sql, policy.grammar()),
+    )
 }
 
-fn redact_plan_for(plan: &Plan, view: Option<PlanView<'_>>) -> Plan {
-    let mut redacted =
-        view.map_or_else(|| culprit_core::redact::redact_plan(plan), culprit_core::redact::redact_plan_in);
+fn redact_plan_for(
+    plan: &Plan,
+    mut redacted: Plan,
+    annotate: impl FnOnce(&mut Plan),
+    redact_fix: impl Fn(&str) -> String,
+) -> Plan {
     if plan.insights.is_some() {
-        if let Some(view) = view {
-            let redacted_view = PlanView::open(&redacted, view.policy()).expect("redaction preserves plan identity");
-            redacted.insights = Some(crate::insights::annotate_resolved(redacted_view));
-        } else {
-            crate::insights::annotate(&mut redacted);
-        }
+        annotate(&mut redacted);
         if let (Some(source), Some(target)) = (&plan.insights, &mut redacted.insights) {
             target.scan_context = source.scan_context;
             let mut contextual = source.scan_context.unwrap_or(true);
@@ -92,10 +101,7 @@ fn redact_plan_for(plan: &Plan, view: Option<PlanView<'_>>) -> Plan {
                 {
                     i.scan_context = before.scan_context;
                     i.severity = i.severity.min(before.severity);
-                    i.fix_sql = before.fix_sql.as_deref().map(|sql| match view {
-                        Some(view) => culprit_core::redact::redact_sql_for_grammar(sql, view.policy().grammar()),
-                        None => culprit_core::redact::redact_sql(sql, plan.engine),
-                    });
+                    i.fix_sql = before.fix_sql.as_deref().map(&redact_fix);
                     if before.scan_context.unwrap_or(true) {
                         contextual = true;
                         if i.area == culprit_core::InsightArea::Index {
@@ -303,8 +309,10 @@ fn read_plan_with(
         PlanFormat::PostgresText => postgres_text(block),
         PlanFormat::MysqlJson => mysql_json(document, positioned, admitted),
         PlanFormat::MysqlTree => mysql_tree(text),
-        PlanFormat::SqliteText if is_sqlite_text(without_bom) => sqlite::parse_text_at(without_bom, original_input),
-        PlanFormat::SqliteText => sqlite::parse_text_at(text, false),
+        PlanFormat::SqliteText if is_sqlite_text(without_bom) => {
+            sqlite::parse_text_at(without_bom, original_input, admitted)
+        }
+        PlanFormat::SqliteText => sqlite::parse_text_at(text, false, admitted),
         PlanFormat::Culprit => culprit_json(document, positioned),
     }
     .map_err(unreadable)?;

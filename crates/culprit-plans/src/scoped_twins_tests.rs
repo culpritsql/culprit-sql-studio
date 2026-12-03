@@ -110,6 +110,43 @@ fn compare_presentation(view: PlanView<'_>, query: &QueryStat) {
     let mut raw = plan.clone();
     view::present_progress_plan(&mut raw);
     same_bytes(Some(view::present_progress_plan_in(view)), raw.view, "progress", engine);
+    let marks = Default::default();
+    assert_eq!(
+        export::svg::diagram_in(view, &marks, Some(plan.root.id), "Plan", "plan"),
+        export::svg::diagram(plan, &marks, Some(plan.root.id), "Plan", "plan"),
+        "diagram: {engine}"
+    );
+    same_bytes(crate::redact_plan_in(view), crate::redact_plan(plan), "redacted plan", engine);
+    assert_eq!(insights::retained_parameter_mechanism_in(view), insights::retained_parameter_mechanism(plan));
+    let statistics = |s: insights::StaleIndexStatistics| (s.table, s.columns, s.indexes, s.table_rows);
+    same_bytes(
+        insights::stale_index_statistics_in(view).map(statistics),
+        insights::stale_index_statistics(plan).map(statistics),
+        "index statistics",
+        engine,
+    );
+}
+
+#[test]
+fn admitted_comparisons_preserve_saved_words_for_same_and_mixed_owners() {
+    let roster = builtin_roster();
+    let demos = demos();
+    let first = |snapshot: &Snapshot| snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
+    let other = first(&demos[1]);
+    let context = crate::CompareContext::default();
+    for snapshot in &demos {
+        let plan = first(snapshot);
+        for counterpart in [&plan, &other] {
+            let a = PlanView::resolve(&plan, &roster).unwrap();
+            let b = PlanView::resolve(counterpart, &roster).unwrap();
+            same_bytes(
+                crate::compare_plans_in(a, "A", b, "B", &context),
+                crate::compare_plans(&plan, "A", counterpart, "B", &context),
+                "comparison",
+                plan.engine,
+            );
+        }
+    }
 }
 
 #[test]

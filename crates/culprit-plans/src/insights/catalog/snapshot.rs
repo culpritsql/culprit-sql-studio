@@ -58,8 +58,8 @@ pub fn mark_snapshot(snapshot: &mut Snapshot) {
         for query in &mut workload.queries {
             let Some(plan) = query.plan.as_mut() else { continue };
             let stopped = query_stopped(end, query.last_seen.as_deref());
-            mark_query(plan, &query.text);
             let owner = plan.engine;
+            mark_query_for(plan, &query.text, owner);
             catalog.apply(plan, stopped, owner, |object| is_engine_system_object(owner, object));
         }
     }

@@ -2,7 +2,12 @@
 use super::*;
 use crate::insights::{LookupReadComparison, lookup_read_comparison};
 
-pub(super) fn scenario(pair: &NativeRuntimeInputPair<'_>, name_a: &str, name_b: &str) -> Option<Scenario> {
+pub(super) fn scenario(
+    pair: &NativeRuntimeInputPair<'_>,
+    [a, b]: [PlanInput<'_>; 2],
+    name_a: &str,
+    name_b: &str,
+) -> Option<Scenario> {
     if pair.relation != NativeRuntimeInputRelation::Same
         || pair.a.engine != Engine::Mssql
         || pair.b.engine != pair.a.engine
@@ -12,9 +17,9 @@ pub(super) fn scenario(pair: &NativeRuntimeInputPair<'_>, name_a: &str, name_b: 
     {
         return None;
     }
-    let (comparison, reused_name, scan_name, reversed) = match lookup_read_comparison(pair.a, pair.b) {
+    let (comparison, reused_name, scan_name, reversed) = match lookup_read_comparison(a, b) {
         Some(comparison) => (comparison, name_a, name_b, false),
-        None => (lookup_read_comparison(pair.b, pair.a)?, name_b, name_a, true),
+        None => (lookup_read_comparison(b, a)?, name_b, name_a, true),
     };
     let LookupReadComparison { reused_node, scan_node, executions, lookup_reads, scan_reads, compiled_runtime_equal } =
         comparison;

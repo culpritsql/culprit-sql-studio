@@ -4,6 +4,7 @@ pub mod markdown;
 pub(crate) mod shares;
 pub mod svg;
 use crate::PlanDiff;
+use crate::insights::PlanInput;
 use crate::redact_plan;
 pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
 use culprit_core::redact::{redact_native, redact_sql};
@@ -85,14 +86,7 @@ pub fn plan_engine_label(plan: &Plan) -> &'static str {
 }
 
 fn plan_engine_label_for(plan: &Plan, policy: Option<PlanPolicy>) -> &'static str {
-    let flavor = plan.facts().flavor.as_deref();
-    match policy {
-        Some(policy) => policy.label_for_saved_flavor(flavor),
-        None => {
-            let profile = plan.engine.spec();
-            profile.plan.label_for_saved_flavor(flavor, profile.label())
-        }
-    }
+    PlanInput::for_policy(plan, policy).label_for_saved_flavor()
 }
 
 pub fn kind_label(kind: PlanKind) -> String {
@@ -129,10 +123,7 @@ fn shares_note_for(plan: &Plan, policy: Option<PlanPolicy>) -> Option<String> {
 }
 
 fn share_for(plan: &Plan, node: &PlanNode, policy: Option<PlanPolicy>) -> Option<f64> {
-    match policy {
-        Some(policy) => crate::insights::PlanInput::Resolved(plan_with_policy(plan, policy)).step_share(node),
-        None => plan.step_share(node),
-    }
+    PlanInput::for_policy(plan, policy).step_share(node)
 }
 
 fn clip_inline(text: &str, max: usize) -> String {

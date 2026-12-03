@@ -732,7 +732,7 @@ fn headlines(
     let mut out = Vec::new();
     if !diff.comparable {
         let [label_a, label_b] =
-            policies.map_or_else(|| [a.engine.label(), b.engine.label()], |p| p.map(PlanPolicy::label));
+            crate::insights::PlanInput::pair(a, b, policies).map(crate::insights::PlanInput::label);
         out.push(t!("core.plan_diff.headline.engines", a = label_a, b = label_b));
     }
     // Every other sentence opens with plan B's name.
