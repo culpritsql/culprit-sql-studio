@@ -351,3 +351,73 @@ fn diff_abi_does_not_lend_unowned_statistics_to_either_plan() {
         assert!(scenarios.iter().any(|scenario| scenario["kind"] == "estimates"));
     });
 }
+
+#[test]
+fn browser_import_keeps_the_56_operator_limit() {
+    let full = culprit_core::builtin_roster();
+    let excluding = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+    let base = plan();
+    let mut deep = base.clone();
+    for _ in 0..culprit_core::MAX_PLAN_DEPTH {
+        let child = std::mem::replace(&mut deep.root, base.root.clone());
+        deep.root.children.push(child);
+    }
+    let saved = serde_json::to_string(&deep).unwrap();
+    let mut at_limit = base.clone();
+    at_limit.root = deep.root.children[0].clone();
+    let at_limit = serde_json::to_string(&at_limit).unwrap();
+    let native = (0..culprit_core::MAX_PLAN_DEPTH).fold(r#"{"Node Type":"Result"}"#.to_owned(), |node, _| {
+        format!(r#"{{"Node Type":"Result","Plans":[{node}]}}"#)
+    });
+    let native = format!(r#"{{"Plan":{native}}}"#);
+    for roster in [&full, &excluding] {
+        let plans = PlanRoster::new(roster, BUILTIN_PLAN_FORMATS);
+        for hint in ["null", r#""postgres""#] {
+            for text in [&native, &saved] {
+                let error = parse_with_roster(text, hint, &plans, |step, _| panic!("entered {step:?}"))
+                    .unwrap_err()
+                    .into_error();
+                assert!(error.message.contains(&culprit_core::plan::too_deep().message));
+                assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+                assert!(error.hint.is_none());
+            }
+        }
+    }
+    let admitted: Plan = serde_json::from_value(response(parse_plan(&at_limit, "null"))["Ok"].clone()).unwrap();
+    assert_eq!(admitted.depth(), culprit_core::MAX_PLAN_DEPTH);
+}
+
+#[test]
+fn browser_compare_and_export_accept_live_plan_depth() {
+    let excluding = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+    let kind = culprit_core::PlanKind::Estimated;
+    let format = r#""markdown""#;
+    let clock = "2026-11-22T12:30:00Z";
+    for depth in culprit_core::MAX_PLAN_DEPTH..=culprit_core::MAX_PLAN_DEPTH + 1 {
+        let pg = (1..depth).fold(r#"{"Node Type":"Result","Total Cost":1}"#.to_owned(), |node, _| {
+            format!(r#"{{"Node Type":"Result","Total Cost":1,"Plans":[{node}]}}"#)
+        });
+        let mysql = (2..depth)
+            .fold(r#"{"table":{"table_name":"orders","access_type":"ALL"}}"#.to_owned(), |node, _| {
+                format!(r#"{{"grouping_operation":{node}}}"#)
+            });
+        // These are the direct native decoders used by providers, outside standalone import.
+        for plan in [
+            culprit_plans::postgres::parse(&format!(r#"{{"Plan":{pg}}}"#), kind, None).unwrap(),
+            culprit_plans::mysql::parse(&format!(r#"{{"query_block":{mysql}}}"#), kind, None, None).unwrap(),
+        ] {
+            assert_eq!(plan.depth(), depth);
+            let wire = serde_json::to_string(&plan).unwrap();
+            assert!(response(diff_plans(&wire, "A", &wire, "B", "{}"))["Ok"].is_object());
+            assert!(response(export_plan(&wire, "Plan", format, "{}", clock))["Ok"].is_object());
+            let expected: Error =
+                culprit_core::EngineRefusal::UnknownEngine { tag: culprit_core::wire_name(&plan.engine).into() }.into();
+            for error in [
+                diff_with_roster(&wire, "A", &wire, "B", "{}", &excluding).unwrap_err(),
+                export_with_roster(&wire, "Plan", format, "{}", clock, &excluding).unwrap_err(),
+            ] {
+                assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
+            }
+        }
+    }
+}

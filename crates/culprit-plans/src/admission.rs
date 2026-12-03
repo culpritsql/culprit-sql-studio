@@ -119,10 +119,21 @@ impl<'a> PlanRoster<'a> {
 
     /// Open two complete plans against this roster.
     pub fn open_pair<'p>(&self, a: &'p Plan, b: &'p Plan) -> ResolveResult<[PlanView<'p>; 2]> {
-        Ok([self.open(a)?, self.open(b)?])
+        Self::require_depth(a)?;
+        Self::require_depth(b)?;
+        Ok([self.open_checked(a)?, self.open_checked(b)?])
     }
 
     pub fn open<'p>(&self, wire: &'p Plan) -> ResolveResult<PlanView<'p>> {
+        Self::require_depth(wire)?;
+        self.open_checked(wire)
+    }
+
+    fn require_depth(wire: &Plan) -> ResolveResult<()> {
+        crate::ingress_shape::require_portable_tree_depth(&wire.root, |node| &node.children)
+    }
+
+    fn open_checked<'p>(&self, wire: &'p Plan) -> ResolveResult<PlanView<'p>> {
         let view = PlanView::resolve(wire, self.roster)?;
         crate::view::require_showplan_fact_owner(view.id(), wire.facts().current_type_schema.is_some())?;
         self.roster.admit_value(wire).map_err(EngineRefusal::from)?;

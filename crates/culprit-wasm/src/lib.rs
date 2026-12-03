@@ -33,26 +33,26 @@ pub fn diff_plans(
     name_b: &str,
     context_json: &str,
 ) -> std::result::Result<String, String> {
-    let compare = || {
-        let roster = culprit_core::builtin_roster();
-        let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
-        let a = decode_browser_plan(a_json, &plans)?;
-        let b = decode_browser_plan(b_json, &plans)?;
-        // This legacy transport field carries no source association. Validate its shape without borrowing
-        // its statistics for either plan.
-        let _: CompareContext = decode(context_json)?;
-        let view_a = plans.open(&a)?;
-        let view_b = plans.open(&b)?;
-        culprit_plans::compare_plans_in(
-            view_a,
-            name_a,
-            view_b,
-            name_b,
-            culprit_plans::CompareCatalogs::default(),
-            &roster,
-        )
-    };
-    encode(compare())
+    encode(diff_with_roster(a_json, name_a, b_json, name_b, context_json, &culprit_core::builtin_roster()))
+}
+
+fn diff_with_roster(
+    a_json: &str,
+    name_a: &str,
+    b_json: &str,
+    name_b: &str,
+    context_json: &str,
+    roster: &culprit_core::Roster,
+) -> Result<culprit_plans::PlanDiff> {
+    let plans = PlanRoster::new(roster, BUILTIN_PLAN_FORMATS);
+    let a = decode_browser_plan(a_json, &plans)?;
+    let b = decode_browser_plan(b_json, &plans)?;
+    // This legacy transport field carries no source association. Validate its shape without borrowing
+    // its statistics for either plan.
+    let _: CompareContext = decode(context_json)?;
+    let view_a = plans.open(&a)?;
+    let view_b = plans.open(&b)?;
+    culprit_plans::compare_plans_in(view_a, name_a, view_b, name_b, culprit_plans::CompareCatalogs::default(), roster)
 }
 
 #[wasm_bindgen(js_name = parseDeadlockJson)]
@@ -90,16 +90,30 @@ pub fn export_plan(
     options_json: &str,
     exported_at: &str,
 ) -> std::result::Result<String, String> {
-    let export = || {
-        let roster = culprit_core::builtin_roster();
-        let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
-        let plan = decode_browser_plan(plan_json, &plans)?;
-        let format = decode(format_json)?;
-        let options = decode(options_json)?;
-        let view = plans.open(&plan)?;
-        culprit_plans::export::export_plan_in(view, title, format, &options, exported_at)
-    };
-    encode(export())
+    encode(export_with_roster(
+        plan_json,
+        title,
+        format_json,
+        options_json,
+        exported_at,
+        &culprit_core::builtin_roster(),
+    ))
+}
+
+fn export_with_roster(
+    plan_json: &str,
+    title: &str,
+    format_json: &str,
+    options_json: &str,
+    exported_at: &str,
+    roster: &culprit_core::Roster,
+) -> Result<culprit_core::export::ExportFile> {
+    let plans = PlanRoster::new(roster, BUILTIN_PLAN_FORMATS);
+    let plan = decode_browser_plan(plan_json, &plans)?;
+    let format = decode(format_json)?;
+    let options = decode(options_json)?;
+    let view = plans.open(&plan)?;
+    culprit_plans::export::export_plan_in(view, title, format, &options, exported_at)
 }
 
 fn decode_browser_plan(input: &str, plans: &PlanRoster<'_>) -> Result<Plan> {

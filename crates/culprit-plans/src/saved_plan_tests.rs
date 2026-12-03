@@ -85,3 +85,45 @@ fn saved_plan_field_errors_keep_their_source_positions() {
         );
     }
 }
+
+#[test]
+fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
+    use crate::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
+    use culprit_core::{Engine, EngineRefusal, Roster};
+
+    let postgres = culprit_core::builtin_roster();
+    let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+    let make_native = |depth| {
+        let leaf = r#"{"Node Type":"Result","Total Cost":1}"#.to_owned();
+        let root =
+            (1..depth).fold(leaf, |node, _| format!(r#"{{"Node Type":"Result","Total Cost":1,"Plans":[{node}]}}"#));
+        format!(r#"[{{"Plan":{root}}}]"#)
+    };
+    let native = make_native(MAX_PLAN_DEPTH + 1);
+    assert!(serde_json::from_str::<serde_json::Value>(&native).is_ok(), "below JSON's preceding container limit");
+    let plan = unary_plan(MAX_PLAN_DEPTH + 1);
+    let saved = serde_json::to_string(&plan).unwrap();
+    let too_deep = unary_plan(usize::from(culprit_core::MAX_OWNER_DEPTH) + 1);
+    let expected = culprit_core::plan::too_deep();
+    for (roster, codecs) in [(&postgres, BUILTIN_PLAN_FORMATS), (&sqlite, BUILTIN_PLAN_FORMATS), (&postgres, &[][..])] {
+        let plans = PlanRoster::new(roster, codecs);
+        for input in [&native, &saved] {
+            let error = plans.parse(input, None, |step, _| panic!("entered {step:?}")).unwrap_err();
+            let PlanReadError::Invalid(error) = error else { panic!("unexpected {error:?}") };
+            assert_eq!(error.code, expected.code);
+            assert!(error.message.contains(&expected.message), "{error}");
+            assert!(error.hint.is_none());
+        }
+        assert_eq!(plans.open(&plan).err(), roster.resolve(&plan.engine).err());
+        assert_eq!(plans.open(&too_deep).err(), Some(EngineRefusal::DepthLimit));
+        assert_eq!(plans.open_pair(&plan, &too_deep).err(), Some(EngineRefusal::DepthLimit));
+        assert_eq!(plans.open_pair(&too_deep, &plan).err(), Some(EngineRefusal::DepthLimit));
+    }
+    let shallow = make_native(MAX_PLAN_DEPTH);
+    assert_eq!(
+        PlanRoster::new(&postgres, BUILTIN_PLAN_FORMATS).parse(&shallow, None, |_, _| {}).unwrap().depth(),
+        MAX_PLAN_DEPTH
+    );
+    let excluded = PlanRoster::new(&sqlite, BUILTIN_PLAN_FORMATS).parse(&shallow, None, |_, _| {}).unwrap_err();
+    assert!(matches!(excluded, PlanReadError::Refused(EngineRefusal::UnknownEngine { .. })));
+}

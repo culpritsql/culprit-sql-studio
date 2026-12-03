@@ -1,5 +1,6 @@
 extern crate self as culprit_core;
 
+pub use culprit_model::engine_owners::MAX_OWNER_DEPTH;
 pub use culprit_model::{EngineOwners, OwnerVisitor, OwnerWalkError, OwnerWalkResult};
 
 pub mod actual;
