@@ -143,7 +143,7 @@ fn finding_section(
     let report = export.report;
     let s = &report.snapshot;
     let options = export.options;
-    let finding = &*export.finding(finding);
+    let finding = &*export.finding(finding)?;
     let _ = writeln!(out, "{level} {}\n", text(&finding.title));
     let impact = if finding.impact.label.is_empty() { String::new() } else { format!("**{}**", finding.impact.label) };
     let _ = writeln!(out, "{}\n", finding_line(report, finding, impact));
@@ -277,8 +277,9 @@ fn report_document(export: ReportExport<'_>) -> culprit_core::Result<String> {
         let (finding, impact) = (t!("engine.export.column.finding"), t!("engine.export.column.impact"));
         let _ = writeln!(out, "| | {finding} | {impact} |\n|---|---|---|");
         for f in &report.findings {
-            let finding = export.finding(f);
-            let _ = writeln!(out, "| {} | {} | {} |", severity_dot(f), cell(&finding.title), cell(&f.impact.label));
+            let finding = export.finding(f)?;
+            let _ =
+                writeln!(out, "| {} | {} | {} |", severity_dot(f), cell(&finding.title), cell(&finding.impact.label));
         }
         let _ = writeln!(out);
         for f in report.findings.iter().take(5) {

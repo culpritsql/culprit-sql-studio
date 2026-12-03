@@ -65,11 +65,14 @@ impl<'a> ReportExport<'a> {
         Ok(Self { report, shared, snapshot, options })
     }
 
-    fn finding<'f>(&self, finding: &'f Finding) -> Cow<'f, Finding> {
-        match &self.shared {
-            Some(shared) => Cow::Owned(shareable(self.report, shared, finding)),
-            None => Cow::Borrowed(finding),
-        }
+    fn finding<'f>(&self, finding: &'f Finding) -> Result<Cow<'f, Finding>> {
+        let Some(shared) = &self.shared else { return Ok(Cow::Borrowed(finding)) };
+        let Some(snapshot) = self.snapshot else {
+            return Ok(Cow::Owned(shareable(self.report, shared, finding)));
+        };
+        let rechecked = shared.findings.iter().find(|f| f.id == finding.id);
+        let redacted = culprit_core::redact::redact_finding_in(rechecked.unwrap_or(finding), &snapshot)?;
+        Ok(Cow::Owned(keep_rechecked_fix(redacted, rechecked)))
     }
 
     fn plan_view<'p>(&self, plan: &'p Plan) -> Result<Option<PlanView<'p>>> {

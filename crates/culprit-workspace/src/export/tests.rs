@@ -332,3 +332,86 @@ fn scoped_mixed_owner_finding_export_labels_measured_reads_with_the_workload_uni
         }
     });
 }
+
+#[test]
+fn scoped_report_exports_mask_literals_in_a_referenced_foreign_plan_grammar() {
+    culprit_core::i18n::scope("en", || {
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let mut finding = report.findings[0].clone();
+        finding.id = "external-check:orders".into();
+        finding.check = "external-check".into();
+        let sql = "SELECT $body$foreign-finding-marker$body$, 'snapshot-finding-marker'";
+        finding.summary = format!("Observed `{sql}`");
+        finding.fix =
+            Some(culprit_core::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
+        let plan = culprit_plans::parse_plan(
+            r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100}}]"#,
+        )
+        .unwrap();
+        let workload = report.snapshot.workload.as_mut().unwrap();
+        let row = &mut workload.queries[0];
+        row.plan = Some(plan);
+        row.plan_history = None;
+        finding.queries = vec![culprit_core::QueryRef { id: row.id.clone(), plan_node: None, note: None }];
+        report.findings = vec![finding.clone()];
+
+        let roster = culprit_core::builtin_roster();
+        let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+        let options = ExportOptions { redact: true, ..Default::default() };
+        for text in [
+            finding_html_in(&admitted, &finding, &options).unwrap(),
+            finding_markdown_in(&admitted, &finding, &options).unwrap(),
+            report_html_in(&admitted, &options).unwrap(),
+            report_markdown_in(&admitted, &options).unwrap(),
+        ] {
+            assert!(!text.contains("foreign-finding-marker"), "{text}");
+            assert!(!text.contains("snapshot-finding-marker"), "{text}");
+        }
+    });
+}
+
+#[test]
+fn scoped_markdown_summary_uses_the_masked_impact_of_a_finding_outside_the_detail_limit() {
+    culprit_core::i18n::scope("en", || {
+        let mut report: Report =
+            serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
+        let mut finding = report.findings[0].clone();
+        finding.id = "external-check:orders".into();
+        finding.check = "external-check".into();
+        finding.title = "An externally supplied finding".into();
+        finding.impact.label = "Rows for 'impact-sample'".into();
+        finding.metrics = vec![culprit_core::Metric::new("Rows from 'metric-sample'", 42.0, culprit_core::Unit::Rows)];
+        let row = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
+        row.plan = Some(
+            culprit_plans::parse_plan(
+                r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100}}]"#,
+            )
+            .unwrap(),
+        );
+        row.plan_history = None;
+        // A missing reference still needs the safe label even when another reference resolves.
+        finding.queries = vec![
+            culprit_core::QueryRef { id: row.id.clone(), plan_node: None, note: None },
+            culprit_core::QueryRef { id: "missing-order-query".into(), plan_node: None, note: None },
+        ];
+        report.findings.truncate(5);
+        assert_eq!(report.findings.len(), 5);
+        report.findings.push(finding.clone());
+
+        let roster = culprit_core::builtin_roster();
+        let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+        let redacted = ExportOptions { redact: true, ..Default::default() };
+        let summary = report_markdown_in(&admitted, &redacted).unwrap();
+        let summary_row = summary.lines().find(|line| line.starts_with('|') && line.contains(&finding.title)).unwrap();
+        assert!(summary_row.contains("Rows for "), "{summary_row}");
+        assert!(!summary_row.contains("impact-sample"), "{summary_row}");
+
+        let detail = finding_markdown_in(&admitted, &finding, &redacted).unwrap();
+        assert!(detail.contains(&finding.title) && detail.contains("Rows from "));
+        assert!(!detail.contains("impact-sample") && !detail.contains("metric-sample"));
+        let raw = ExportOptions { redact: false, ..Default::default() };
+        assert!(report_markdown_in(&admitted, &raw).unwrap().contains("impact-sample"));
+        assert!(finding_markdown_in(&admitted, &finding, &raw).unwrap().contains("metric-sample"));
+    });
+}

@@ -29,7 +29,7 @@ fn finding_body(
     let report = export.report;
     let s = &report.snapshot;
     let options = export.options;
-    let finding = &*export.finding(finding);
+    let finding = &*export.finding(finding)?;
     let _ = write!(out, r#"<section class="finding"><{level}>{}</{level}>"#, escape(&finding.title));
     let _ = write!(
         out,
@@ -188,7 +188,7 @@ pub fn finding_html_in(
 
 fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
     let mut body = String::new();
-    let title = export.finding(finding);
+    let title = export.finding(finding)?;
     finding_body(&mut body, &export, finding, "h1", 0)?;
     let chip = t!("engine.export.page.finding_chip", id = &finding.id);
     Ok(page(&title.title, &[export.label().to_string(), chip], &body, export.options, &exported_at()))
@@ -223,7 +223,7 @@ fn report_page(
         let export = ReportExport::new(report, snapshot, options)?;
         body.push_str(r#"<ul class="scen" style="margin-top:18px">"#);
         for f in &report.findings {
-            let finding = export.finding(f);
+            let finding = export.finding(f)?;
             let _ = write!(
                 body,
                 r#"<li><span class="tag">{}</span><div><div class="t"><span class="sev {}"></span>{}</div></div></li>"#,
