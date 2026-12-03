@@ -145,6 +145,14 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
 };
 
 pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
+    catalog_numbers: crate::engines::PlanCatalogNumbers {
+        logical_table_row_estimates: false,
+        parallel_settings: Some(crate::engines::ParallelCatalogSettings {
+            cost_threshold: "cost threshold for parallelism",
+            server_max_degree: "max degree of parallelism",
+            database_max_degree: "MAXDOP",
+        }),
+    },
     plan_work_threshold,
     infer_unqualified_catalog_objects: true,
     date_cast_index_use: DateCastIndexUse::MaySeek,

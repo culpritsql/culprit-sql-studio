@@ -1,34 +1,36 @@
 //! Project the workload and catalog facts read by the native snapshot into plan inputs.
 
-use culprit_core::{ColumnInfo, IndexStat, QueryStat, ResolvedSnapshot, Snapshot, engines::PlanView, format};
+use culprit_core::{
+    ColumnInfo, IndexStat, QueryStat, ResolvedSnapshot, Snapshot,
+    engines::{ParallelCatalogSettings, PlanCatalogNumbers, PlanView},
+    format,
+};
 
 use crate::insights::PlanInput;
 
 use super::*;
 
 struct SnapshotCatalog<'a> {
+    owner: Engine,
     columns: Vec<CatalogColumn<'a>>,
     tables: Vec<CatalogTable>,
     partitions: HashMap<String, Option<String>>,
     kinds: HashMap<String, Option<String>>,
     rows: Option<HashMap<String, Option<f64>>>,
-    parallel: Vec<(&'static str, String)>,
+    parallel: Option<Vec<(&'static str, String)>>,
 }
 
 impl<'a> SnapshotCatalog<'a> {
-    fn new(snapshot: &Snapshot, catalog_columns: &'a [ColumnInfo], include_logical_rows: bool) -> Self {
+    fn new(snapshot: &Snapshot, catalog_columns: &'a [ColumnInfo], numbers: PlanCatalogNumbers) -> Self {
         Self {
+            owner: snapshot.server.engine,
             columns: columns(catalog_columns),
             tables: scanned_table_indexes(snapshot),
             partitions: partition_parents(&snapshot.tables),
             kinds: table_kinds(&snapshot.tables),
-            rows: include_logical_rows.then(|| logical_rows(&snapshot.tables)),
-            parallel: parallel_settings(snapshot),
+            rows: numbers.logical_table_row_estimates.then(|| logical_rows(&snapshot.tables)),
+            parallel: numbers.parallel_settings.map(|settings| parallel_settings(snapshot, settings)),
         }
-    }
-
-    fn for_workload(snapshot: &Snapshot, catalog_columns: &'a [ColumnInfo], owner: Engine) -> Self {
-        Self::new(snapshot, catalog_columns, owner == Engine::Yugabyte)
     }
 
     fn apply(&self, plan: &mut Plan, stopped: bool, owner: Engine, is_system_object: impl Fn(&str) -> bool + Copy) {
@@ -39,8 +41,8 @@ impl<'a> SnapshotCatalog<'a> {
                 tables: &self.tables,
                 partition_parents: &self.partitions,
                 table_kinds: &self.kinds,
-                logical_rows: self.rows.as_ref().filter(|_| owner == Engine::Yugabyte),
-                parallel_settings: (owner == Engine::Mssql).then_some(self.parallel.as_slice()),
+                logical_rows: self.rows.as_ref().filter(|_| owner == self.owner),
+                parallel_settings: self.parallel.as_deref().filter(|_| owner == self.owner),
                 stopped,
             },
             owner,
@@ -52,7 +54,7 @@ impl<'a> SnapshotCatalog<'a> {
 /// Update each workload plan using the snapshot's own catalog and clock.
 pub fn mark_snapshot(snapshot: &mut Snapshot) {
     // Borrow catalog fields separately from the workload we are about to modify.
-    let catalog = SnapshotCatalog::for_workload(snapshot, &snapshot.columns, snapshot.server.engine);
+    let catalog = SnapshotCatalog::new(snapshot, &snapshot.columns, snapshot.server.engine.spec().plan.catalog_numbers);
     if let Some(workload) = snapshot.workload.as_mut() {
         let end = workload.window_end.as_deref().and_then(format::epoch_seconds);
         for query in &mut workload.queries {
@@ -68,7 +70,9 @@ pub fn mark_snapshot(snapshot: &mut Snapshot) {
 /// Mark an independently opened plan. Its own SQL is known, but its last execution time is not.
 pub fn mark_plan(plan: &mut Plan, snapshot: &Snapshot) {
     let owner = plan.engine;
-    mark_plan_for(plan, snapshot, owner, |object| is_engine_system_object(owner, object));
+    mark_plan_for(plan, snapshot, snapshot.server.engine.spec().plan.catalog_numbers, owner, |object| {
+        is_engine_system_object(owner, object)
+    });
 }
 
 /// Mark a fetched or independently opened plan against the admitted snapshot's catalog.
@@ -78,20 +82,23 @@ pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> culpr
     let view = PlanView::open(view.wire(), owner.plan_policy())?;
     let input = PlanInput::Resolved(view);
     let mut plan = view.wire().clone();
-    mark_plan_for(&mut plan, snapshot.wire(), view.id(), |object| input.is_system_object(object));
+    mark_plan_for(&mut plan, snapshot.wire(), snapshot.engine().plan_policy().catalog_numbers(), view.id(), |object| {
+        input.is_system_object(object)
+    });
     Ok(plan)
 }
 
-fn mark_plan_for(plan: &mut Plan, snapshot: &Snapshot, owner: Engine, is_system_object: impl Fn(&str) -> bool + Copy) {
+fn mark_plan_for(
+    plan: &mut Plan,
+    snapshot: &Snapshot,
+    numbers: PlanCatalogNumbers,
+    owner: Engine,
+    is_system_object: impl Fn(&str) -> bool + Copy,
+) {
     if let Some(statement) = plan.statement.clone() {
         mark_query_for(plan, &statement, owner);
     }
-    SnapshotCatalog::new(snapshot, &snapshot.columns, owner == Engine::Yugabyte).apply(
-        plan,
-        false,
-        owner,
-        is_system_object,
-    );
+    SnapshotCatalog::new(snapshot, &snapshot.columns, numbers).apply(plan, false, owner, is_system_object);
     let indexes = indexes(&snapshot.indexes);
     apply_possible_keys_for(plan, &indexes, owner);
     apply_index_methods(&mut plan.root, &indexes);
@@ -104,7 +111,11 @@ pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> Vec<Option<Plan>> {
     if rows.iter().all(Option::is_none) {
         return vec![None; rows.len()];
     }
-    let catalog = SnapshotCatalog::for_workload(snapshot.wire(), &snapshot.wire().columns, snapshot.engine().id());
+    let catalog = SnapshotCatalog::new(
+        snapshot.wire(),
+        &snapshot.wire().columns,
+        snapshot.engine().plan_policy().catalog_numbers(),
+    );
     let end = snapshot
         .wire()
         .workload
@@ -204,8 +215,7 @@ fn indexes(indexes: &[IndexStat]) -> Vec<CatalogIndex<'_>> {
         .collect()
 }
 
-// YSQL's reltuples is a logical optimizer estimate, independent of heap pages. Bind only unambiguous catalog objects;
-// never infer DocDB rows from pg_class.relpages or charge index/table storage entries as distinct SQL rows.
+// Use only unambiguous logical optimizer estimates. A physical page count or a storage entry is not a SQL row.
 fn logical_rows(tables: &[culprit_core::TableStat]) -> HashMap<String, Option<f64>> {
     let mut rows = HashMap::new();
     for table in tables {
@@ -260,7 +270,7 @@ fn table_kinds(tables: &[culprit_core::TableStat]) -> HashMap<String, Option<Str
     kinds
 }
 
-fn parallel_settings(snapshot: &Snapshot) -> Vec<(&'static str, String)> {
+fn parallel_settings(snapshot: &Snapshot, names: ParallelCatalogSettings) -> Vec<(&'static str, String)> {
     let setting = |name: &str, scope: &str| {
         snapshot
             .settings
@@ -270,9 +280,9 @@ fn parallel_settings(snapshot: &Snapshot) -> Vec<(&'static str, String)> {
             .filter(|v| v.parse::<f64>().is_ok())
     };
     [
-        (COST_THRESHOLD, setting("cost threshold for parallelism", "server")),
-        (SERVER_MAXDOP, setting("max degree of parallelism", "server")),
-        (DATABASE_MAXDOP, setting("MAXDOP", "database")),
+        (COST_THRESHOLD, setting(names.cost_threshold, "server")),
+        (SERVER_MAXDOP, setting(names.server_max_degree, "server")),
+        (DATABASE_MAXDOP, setting(names.database_max_degree, "database")),
     ]
     .into_iter()
     .filter_map(|(key, value)| Some((key, value?)))

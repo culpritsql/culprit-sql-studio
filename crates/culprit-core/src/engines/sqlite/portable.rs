@@ -144,6 +144,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
 };
 
 pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
+    catalog_numbers: crate::engines::PlanCatalogNumbers { logical_table_row_estimates: false, parallel_settings: None },
     plan_work_threshold: |_| None,
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,

@@ -1235,8 +1235,8 @@ PROFILE_SURFACE_TYPES = {
     "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CoverageInput", "DateCastIndexUse",
     "Dialect", "EngineAbilities",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
-    "MeasurementScope", "Message", "OnlineIndexDdlKind", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail",
-    "PlanCoverageWording", "PlanFlavorLabel", "QueryFamilyGrouping", "Refusal",
+    "MeasurementScope", "Message", "OnlineIndexDdlKind", "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail",
+    "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "QueryFamilyGrouping", "Refusal",
     "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionIdFormat", "SettingChange",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
     "WaitSampling",
@@ -2154,6 +2154,12 @@ def architecture_ceilings(root, rust=None):
     scopes = {path.parent.relative_to(crates).as_posix(): 0 for path in (crates / "authentication").glob("*/Cargo.toml")}
     for scope, ceiling in sorted((scopes | ENGINE_REFERENCE_CEILINGS).items()):
         yield "Engine:: reference", scope, ceiling, list(engine_reference_sites(root, crates / scope, rust))
+    projector = crates / "culprit-plans/src/insights/catalog/snapshot.rs"
+    if projector.is_file():
+        body = rust.read(projector).code
+        sites = [location(projector.relative_to(root), body, match.start(), match[0])
+                 for match in ENGINE_NAME.finditer(without_doc_attributes(body))]
+        yield "engine name", projector.relative_to(root).as_posix(), 0, sites
     for package in FOUNDATION_LAYERS:
         scope, owner = (MSSQL_KNOWLEDGE_SCOPE, "mssql") if package == "culprit-mssql" else (package, None)
         is_model = package == "culprit-model"

@@ -529,3 +529,62 @@ fn scoped_plan_measurements_and_insights_reject_unrelated_operands() {
     foreign.impact = 0.9;
     assert!(insights::stated_share_in(view, &foreign).is_none());
 }
+
+#[test]
+fn catalog_number_interpretation_is_declared_for_every_owner() {
+    let roster = builtin_roster();
+    for id in Engine::ALL {
+        let facts = roster.require(&id).unwrap().plan_policy().catalog_numbers();
+        assert_eq!(facts.logical_table_row_estimates, id == Engine::Yugabyte, "{id}");
+        assert_eq!(
+            facts.parallel_settings.map(|names| (
+                names.cost_threshold,
+                names.server_max_degree,
+                names.database_max_degree
+            )),
+            (id == Engine::Mssql).then_some(("cost threshold for parallelism", "max degree of parallelism", "MAXDOP")),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn detached_catalog_stamps_numeric_facts_only_from_their_owner() {
+    let roster = builtin_roster();
+    let mut postgres: Snapshot = serde_json::from_str(POSTGRES).unwrap();
+    let yugabyte: Snapshot = serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
+    let mut plan = scan_plan(Engine::Yugabyte, "public.orders", 1.0);
+    plan.root.table_rows = Some(42.0);
+    let view = PlanView::resolve(&plan, &roster).unwrap();
+    for (snapshot, expected) in [(&postgres, 42.0), (&yugabyte, 20_000.0)] {
+        let admitted = ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let scoped = insights::mark_plan_in(view, admitted).unwrap();
+        assert_eq!(scoped.root.table_rows, Some(expected), "{}", snapshot.server.engine);
+        let mut saved = plan.clone();
+        insights::mark_plan(&mut saved, snapshot);
+        assert_eq!(saved.root.table_rows, Some(expected), "saved {}", snapshot.server.engine);
+    }
+
+    let sql_server: Snapshot = serde_json::from_str(MSSQL).unwrap();
+    let setting = sql_server
+        .settings
+        .iter()
+        .find(|setting| {
+            setting.name.eq_ignore_ascii_case("cost threshold for parallelism") && setting.scope == "server"
+        })
+        .expect("SQL Server demo's parallelism threshold")
+        .clone();
+    let threshold = setting.value.parse::<f64>().unwrap();
+    postgres.settings.push(setting);
+    let mut plan = scan_plan(Engine::Mssql, "public.orders", 1.0);
+    plan.facts_mut().cost_threshold_for_parallelism = Some(999.0);
+    let view = PlanView::resolve(&plan, &roster).unwrap();
+    for (snapshot, expected) in [(&postgres, 999.0), (&sql_server, threshold)] {
+        let admitted = ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let scoped = insights::mark_plan_in(view, admitted).unwrap();
+        assert_eq!(scoped.facts().cost_threshold_for_parallelism, Some(expected), "{}", snapshot.server.engine);
+        let mut saved = plan.clone();
+        insights::mark_plan(&mut saved, snapshot);
+        assert_eq!(saved.facts().cost_threshold_for_parallelism, Some(expected), "saved {}", snapshot.server.engine);
+    }
+}

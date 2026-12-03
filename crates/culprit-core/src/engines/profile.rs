@@ -52,6 +52,7 @@ pub struct ConnectionProfile {
 }
 
 pub struct PlanProfile {
+    pub catalog_numbers: PlanCatalogNumbers,
     pub plan_work_threshold: fn(PlanCostInput<'_>) -> Option<f64>,
     pub infer_unqualified_catalog_objects: bool,
     pub date_cast_index_use: DateCastIndexUse,
@@ -81,6 +82,21 @@ pub struct PlanProfile {
     pub redact_function_to_two_parts: bool,
     pub redact_parameter_type_schema: bool,
     pub redact_xml_plan: bool,
+}
+
+/// How this engine's own catalog numbers qualify its plans.
+#[derive(Clone, Copy)]
+pub struct PlanCatalogNumbers {
+    pub logical_table_row_estimates: bool,
+    pub parallel_settings: Option<ParallelCatalogSettings>,
+}
+
+/// The owner's setting names. The cost threshold and server degree are server settings.
+#[derive(Clone, Copy)]
+pub struct ParallelCatalogSettings {
+    pub cost_threshold: &'static str,
+    pub server_max_degree: &'static str,
+    pub database_max_degree: &'static str,
 }
 
 /// Whether a prefix cast to `date` blocks index use in the shared plan rules.

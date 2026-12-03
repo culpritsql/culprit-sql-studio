@@ -1403,6 +1403,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
                     BOUNDARIES.verify_ceilings(self.root)
                 path.unlink()
 
+    def test_plan_catalog_projector_cannot_name_an_engine(self):
+        name = "crates/culprit-plans/src/insights/catalog/snapshot.rs"
+        projector = self.write(name, 'fn catalog_owner() { owner.id(); }\n'
+                               '#[cfg(test)] mod tests { fn fixture() { Engine::Mssql; } }\n')
+        BOUNDARIES.verify_ceilings(self.root)
+        projector.write_text(projector.read_text() + 'fn branch() { let _ = Engine::Yugabyte; }')
+        with self.assertRaisesRegex(RuntimeError, r"snapshot.rs: 1 engine name .*ratchet ceiling 0"):
+            BOUNDARIES.verify_ceilings(self.root)
+
     def test_foundation_model_allows_engine_names_only_at_declared_paths(self):
         prefix = "crates/culprit-model/"
         self.write(prefix + "src/lib.rs", "mod engine; mod engines; mod plan;")

@@ -343,6 +343,10 @@ impl PlanPolicy {
         self.plan.redact_xml_plan
     }
 
+    pub fn catalog_numbers(self) -> super::PlanCatalogNumbers {
+        self.plan.catalog_numbers
+    }
+
     pub fn plan_work_threshold(self, input: PlanCostInput<'_>) -> Option<f64> {
         self.plan.plan_work_threshold(input)
     }
