@@ -293,6 +293,33 @@ impl Queue {
     }
 }
 
+/// Saved fields needed to list a connection or decide an agent grant.
+pub struct AgentConnectionMetadata {
+    pub name: String,
+    pub agent_access: AgentAccess,
+    pub environment: Environment,
+    pub engine: Engine,
+    pub database: Option<String>,
+    id: String,
+}
+
+impl AgentConnectionMetadata {
+    fn new(name: String, row: crate::store::StoredConnection) -> Self {
+        Self {
+            name,
+            agent_access: row.agent.unwrap_or_default(),
+            environment: row.environment,
+            engine: row.engine,
+            database: row.database,
+            id: row.id,
+        }
+    }
+
+    pub fn latest_scan(&self, workspace: &Workspace) -> Option<crate::ReportSummary> {
+        crate::reports::latest_summary(&workspace.paths.reports_dir(&self.id), None)
+    }
+}
+
 /// The saved source shared by an agent read and its publication check, even if its alias is reassigned.
 pub struct AgentRead<'a> {
     workspace: &'a Workspace,
@@ -311,6 +338,14 @@ impl AgentRead<'_> {
     /// The current owner metadata and grant come from the same store snapshot, even after a rename.
     pub fn current_connection(&self) -> Result<Option<crate::ConnectionInfo>> {
         self.workspace.connection_service().connection_by_id(&self.admission.route().stored.id)
+    }
+
+    /// Recheck the grant by durable identity so a reused alias cannot publish another connection's data.
+    pub fn current_grant(&self) -> Result<Option<AgentConnectionMetadata>> {
+        let id = &self.admission.route().stored.id;
+        let mut owners = self.workspace.store.list()?.into_iter().filter(|(_, row)| row.id == *id);
+        let Some((name, row)) = owners.next() else { return Ok(None) };
+        Ok(owners.next().is_none().then(|| AgentConnectionMetadata::new(name, row)))
     }
 
     pub fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Option<Report>> {
@@ -337,6 +372,11 @@ impl AgentRead<'_> {
             Some(id) => reports.select_from_report_at(&directory, &route.name, id, select).map(Some),
             None => reports.select_from_latest(&directory, window_minutes, select),
         }
+    }
+
+    /// Sample progress on the exact row that supplied the agent grant.
+    pub async fn query_progress(&self, session: &str) -> Result<culprit_core::QueryProgress> {
+        self.workspace.execution_service().query_progress_on(self.admission.route().clone(), session, true).await
     }
 
     /// Compile on the same saved connection that supplied the admitted agent access.
@@ -400,6 +440,16 @@ impl Workspace {
         let route = self.connection_service().agent_route(alias)?;
         let query_granted = route.stored.agent == Some(AgentAccess::Query);
         Ok(AgentRead { workspace: self, admission: culprit_core::error::bind_agent_error_route(route, query_granted) })
+    }
+
+    /// Read saved agent metadata without selecting a profile or opening a provider.
+    pub fn agent_connection_metadata(&self, name: &str) -> Result<AgentConnectionMetadata> {
+        Ok(AgentConnectionMetadata::new(name.to_owned(), self.store.get(name)?))
+    }
+
+    /// List saved agent metadata without selecting profiles.
+    pub fn agent_connections(&self) -> Result<Vec<AgentConnectionMetadata>> {
+        Ok(self.store.list()?.into_iter().map(|(name, row)| AgentConnectionMetadata::new(name, row)).collect())
     }
 
     fn queue(&self) -> Queue {

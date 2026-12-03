@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use culprit_core::{Category, Error, ErrorCode, Report, Result, Severity, SnapshotOptions, sql};
 use culprit_workspace::{
-    AgentAccess, ApprovalOutcome, ConnectionInfo,
+    AgentAccess, ApprovalOutcome,
     agent::{AgentRead, AgentReadFailure},
 };
 use rmcp::handler::server::common::schema_for_type;
@@ -832,11 +832,10 @@ impl CulpritMcp {
             "query_progress" => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<ProgressArgs, _>(Ok)?;
                 let admitted = receipt.admit()?;
-                let info = self.allowed(&a.connection)?;
-                let engine = self.roster().require(&info.engine)?;
+                let source = self.start_agent_read(&a.connection)?;
+                let engine = self.roster().require(&source.engine())?;
                 admitted.session_in(engine.spec(), &a.session)?;
-                let progress = self.ws.query_progress(&a.connection, &a.session, true).await?;
-                Ok(self.progress_reply(info.engine, &progress)?)
+                Ok(self.probe_progress(&source, &a.session).await?)
             }),
             "what_changed" => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: WhatChangedArgs| {
@@ -1084,6 +1083,11 @@ impl CulpritMcp {
         }
     }
 
+    async fn probe_progress(&self, source: &AgentRead<'_>, session: &str) -> Result<Value> {
+        let progress = source.query_progress(session).await?;
+        self.progress_reply(source.engine(), &progress)
+    }
+
     fn progress_reply(&self, expected: culprit_core::Engine, progress: &culprit_core::QueryProgress) -> Result<Value> {
         culprit_workspace::admit_progress_reply(self.roster(), expected, progress)?;
         let plan = progress.plan.as_ref().map(|plan| self.ws.plan_view(plan)).transpose()?;
@@ -1093,9 +1097,9 @@ impl CulpritMcp {
     fn list_connections(&self) -> Result<Value> {
         let connections: Vec<Value> = self
             .ws
-            .connections()?
+            .agent_connections()?
             .into_iter()
-            .filter(|c| self.visible(c))
+            .filter(|c| self.grant_visible(&c.name, c.agent_access))
             .map(|c| {
                 self.roster().require(&c.engine)?;
                 Ok(json!({
@@ -1104,7 +1108,7 @@ impl CulpritMcp {
                     "environment": c.environment,
                     "database": c.database,
                     "agent_access": c.agent_access,
-                    "latest_scan": c.last_report.map(|r| json!({
+                    "latest_scan": c.latest_scan(&self.ws).map(|r| json!({
                         "taken_at": r.taken_at,
                         "product": r.product,
                         "opportunities": r.opportunities,
@@ -1117,18 +1121,19 @@ impl CulpritMcp {
         Ok(json!({ "connections": connections }))
     }
 
-    fn visible(&self, c: &ConnectionInfo) -> bool {
-        self.grant_visible(&c.name, c.agent_access)
-    }
-
     fn grant_visible(&self, name: &str, access: AgentAccess) -> bool {
         access != AgentAccess::Off
             && (self.options.connections.is_empty() || self.options.connections.iter().any(|n| n == name))
     }
 
     /// The connection, when agents may see it. Hidden connections answer like unknown names.
-    fn allowed(&self, name: &str) -> Result<ConnectionInfo> {
-        self.ws.connection(name).ok().filter(|c| self.visible(c)).ok_or_else(|| hidden_connection(name))
+    fn allowed(&self, name: &str) -> Result<()> {
+        self.ws
+            .agent_access(name)
+            .ok()
+            .filter(|access| self.grant_visible(name, *access))
+            .map(|_| ())
+            .ok_or_else(|| hidden_connection(name))
     }
 
     fn start_agent_read<'a>(&'a self, name: &'a str) -> Result<AgentRead<'a>> {
@@ -1139,12 +1144,16 @@ impl CulpritMcp {
             .ok_or_else(|| hidden_connection(name))
     }
 
-    fn publication_connection(&self, source: &AgentRead<'_>, requested_name: &str) -> Result<ConnectionInfo> {
+    fn publication_connection(
+        &self,
+        source: &AgentRead<'_>,
+        requested_name: &str,
+    ) -> Result<culprit_workspace::agent::AgentConnectionMetadata> {
         source
-            .current_connection()
+            .current_grant()
             .ok()
             .flatten()
-            .filter(|c| self.visible(c))
+            .filter(|c| self.grant_visible(&c.name, c.agent_access))
             .ok_or_else(|| hidden_connection(requested_name))
     }
 
@@ -1173,7 +1182,7 @@ impl CulpritMcp {
 
     fn refresh_report_environment(&self, name: &str, report: &mut Report) {
         // The environment is the connection's now, not when it was scanned: it decides what agents may do.
-        if let Ok(info) = self.ws.connection(name) {
+        if let Ok(info) = self.ws.agent_connection_metadata(name) {
             report.snapshot.environment = info.environment;
         }
     }

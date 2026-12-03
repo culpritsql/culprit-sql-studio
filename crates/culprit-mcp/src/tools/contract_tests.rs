@@ -490,6 +490,73 @@ fn embedding_hosts_can_trace_the_unvalidated_peer_request() {
     assert!(format!("{request:?}").contains(PRIVATE));
 }
 
+#[tokio::test]
+async fn progress_never_reopens_a_replacement_after_grant_selection() {
+    use culprit_core::{AuthKind, Engine, Environment, Roster};
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace, store::Store};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let host = Host::new();
+    let alias = "shop";
+    host.server
+        .ws
+        .add_connection(NewConnection {
+            name: alias.into(),
+            input: "postgres://reader@original.invalid/shop".into(),
+            environment: Environment::Development,
+            ..Default::default()
+        })
+        .unwrap();
+    let store = Store::new(host.server.ws.paths());
+    let original = store.get(alias).unwrap();
+    let mut replacement = original.clone();
+    replacement.id = "replacement".into();
+    replacement.engine = Engine::Mssql;
+    replacement.host = "replacement.invalid".into();
+    replacement.auth = AuthKind::None;
+    replacement.agent = Some(AgentAccess::Off);
+
+    let mut outcomes = Vec::new();
+    for roster in [Roster::new([Engine::Postgres]).unwrap(), culprit_core::builtin_roster()] {
+        store.put(alias, original.clone()).unwrap();
+        let opens = Arc::new(AtomicUsize::new(0));
+        let counted = opens.clone();
+        let ws = Workspace::open_in(host.server.ws.paths().config.clone(), Arc::new(roster)).with_provider(
+            Engine::Mssql,
+            ProviderRegistration::new(
+                Arc::new(move |_, _| {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    Err(Error::internal("replacement provider selected"))
+                }),
+                ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
+        let server = CulpritMcp::new(Arc::new(ws), crate::Options::default());
+        let grant = server.start_agent_read(alias).unwrap();
+        store.put(alias, replacement.clone()).unwrap();
+
+        let error = server.probe_progress(&grant, "42").await.unwrap_err();
+        outcomes.push((error.code, error.hint, opens.load(Ordering::SeqCst)));
+        let tool = server
+            .handle(
+                "contract",
+                "query_progress",
+                json!({"connection":alias,"session":"42"}).as_object().unwrap().clone(),
+            )
+            .await;
+        assert_eq!(body(&tool)["error"], json!(hidden_connection(alias)));
+        assert_eq!(opens.load(Ordering::SeqCst), outcomes.last().unwrap().2);
+    }
+    let missing = (culprit_core::ErrorCode::NotFound, Some(culprit_core::t!("engine.store.not_found_hint")), 0);
+    assert_eq!(outcomes, [missing.clone(), missing]);
+    host.assert_source_free();
+}
+
 #[test]
 fn progress_without_a_plan_rejects_an_excluded_typed_context_before_projection() {
     use culprit_core::{Engine, QueryProgress, Roster, SessionProgressContext, telemetry};
