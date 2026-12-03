@@ -886,8 +886,7 @@ impl CulpritMcp {
                     Ok((a.connection, request))
                 })?;
                 let source = self.start_agent_read(&connections, &connection)?;
-                // By name until `changes` takes a captured route.
-                let result = self.ws.changes(&connection, &request).await;
+                let result = source.changes(&request).await;
                 Ok(view::changes(&self.authorized_result(&source, &connection, result)?))
             }),
             "events" => tool_task(move || async move {
@@ -902,8 +901,7 @@ impl CulpritMcp {
                     Ok((a.connection, request))
                 })?;
                 let source = self.start_agent_read(&connections, &connection)?;
-                // By name until `events` takes a captured route.
-                let result = self.ws.events(&connection, &request).await;
+                let result = source.events(&request).await;
                 Ok(view::events(&self.authorized_result(&source, &connection, result)?))
             }),
             "cloud_metrics" => tool_task(move || async move {
@@ -918,8 +916,7 @@ impl CulpritMcp {
                     Ok((a.connection, request))
                 })?;
                 let source = self.start_agent_read(&connections, &connection)?;
-                // By name until `cloud` takes a captured route.
-                let result = self.ws.cloud(&connection, &request).await;
+                let result = source.cloud_metrics(&request).await;
                 Ok(view::cloud(&self.authorized_result(&source, &connection, result)?))
             }),
             "explain" => tool_task(move || async move {

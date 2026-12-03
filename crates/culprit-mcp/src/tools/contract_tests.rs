@@ -303,6 +303,41 @@ async fn saved_plan_tools_do_not_fetch_from_a_replacement_after_selection() {
 }
 
 #[tokio::test]
+async fn timeline_tools_do_not_open_a_replacement_or_resolve_its_cloud_target() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[derive(Default)]
+    struct CloudCalls(AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl culprit_cloud::MetricsProvider for CloudCalls {
+        fn name(&self) -> &str {
+            "route-probe"
+        }
+        fn recognizes(&self, _: &culprit_cloud::CloudConnection) -> bool {
+            true
+        }
+        async fn resolve(&self, _: &culprit_cloud::CloudConnection) -> Result<Value> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Err(Error::internal("fixture attempted a cloud lookup"))
+        }
+        async fn read(&self, _: &Value, _: f64, _: f64) -> Result<culprit_core::CloudSignals> {
+            unreachable!("resolution must succeed before a cloud read")
+        }
+    }
+
+    for tool in ["what_changed", "events", "cloud_metrics"] {
+        let cloud = Arc::new(CloudCalls::default());
+        let host = Host::new_with_metrics(Some(cloud.clone()));
+        assert_replacement_is_never_opened(&host, tool, json!({"connection":"shop"}), |_| {}).await;
+        assert_eq!(cloud.0.load(Ordering::SeqCst), 0, "{tool}");
+    }
+}
+
+#[tokio::test]
 async fn malformed_arguments_precede_connection_lookup_and_authorization() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();

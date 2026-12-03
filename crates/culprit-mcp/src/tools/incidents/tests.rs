@@ -43,6 +43,10 @@ pub(in crate::tools) struct Host {
 }
 impl Host {
     pub(in crate::tools) fn new() -> Self {
+        Self::new_with_metrics(None)
+    }
+
+    pub(in crate::tools) fn new_with_metrics(metrics: Option<Arc<dyn culprit_cloud::MetricsProvider>>) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
             "culprit-mcp-resource-{}-{}",
@@ -52,7 +56,7 @@ impl Host {
         let native = Arc::new(AtomicUsize::new(0));
         let called = native.clone();
         let secrets = Arc::new(Secrets(AtomicUsize::new(0)));
-        let ws = Workspace::open_in(&directory, std::sync::Arc::new(culprit_core::builtin_roster()))
+        let mut ws = Workspace::open_in(&directory, std::sync::Arc::new(culprit_core::builtin_roster()))
             .with_secrets(secrets.clone())
             .with_provider(
                 Engine::Mssql,
@@ -66,6 +70,9 @@ impl Host {
                 )
                 .unwrap(),
             );
+        if let Some(metrics) = metrics {
+            ws = ws.with_cloud_metrics_provider(metrics);
+        }
         assert!(ws.connections().unwrap().is_empty());
         Self {
             server: CulpritMcp::new(
