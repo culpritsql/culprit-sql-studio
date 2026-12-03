@@ -4,10 +4,18 @@ use culprit_evidence::analytical::test_support::grant_output_evidence;
 use culprit_workspace::LocalCaptureAnalysisKind;
 use serde_json::Value;
 
+// The varying response metadata is RFC 3339 timestamps and byte counts.
+const PRIVATE_CUSTOMER_LITERAL: &str = "__private_grant_customer_qxzjwv__";
+
 #[tokio::test]
 async fn original_grants_reach_real_mcp_with_one_shared_request_decision_and_independent_raw_wait_context() {
+    let statement = DefinitionPayload::sql(
+        &format!("SELECT payload FROM dbo.orders WHERE customer_id='{PRIVATE_CUSTOMER_LITERAL}'"),
+        Engine::Mssql,
+    );
     for case in GrantOutputCase::ALL {
-        let (source, records) = grant_output_evidence(case);
+        let (source, mut records) = grant_output_evidence(case);
+        set_available_grant_statements(&mut records, &statement);
         let native = source.observation.snapshot().unwrap().clone();
         let mut fixture = LocalCaptureFixture::snapshot(source, records.clone()).await;
         let manifest_before = std::fs::read(fixture.capture_directory.join("manifest.json")).unwrap();
@@ -76,10 +84,30 @@ async fn original_grants_reach_real_mcp_with_one_shared_request_decision_and_ind
         let references = original_entry_references(&fixture, &manifest_before, &records);
         let content = content_after_reference_verification(&value, &references)
             .expect("every MCP entry must retain its exact original manifest/scope/observation/native-key reference");
-        assert!(!content.contains("9264"), "{case:?}");
+        assert!(!content.contains(PRIVATE_CUSTOMER_LITERAL), "{case:?} disclosed the customer literal: {content}");
         assert!(!value.to_string().contains("manifest_sha256"));
         assert_eq!(std::fs::read(fixture.capture_directory.join("manifest.json")).unwrap(), manifest_before);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+}
+
+// Keep the shared evidence corpus used by the recorded demo intact.
+fn set_available_grant_statements(records: &mut [TelemetryRecord], statement: &DefinitionPayload) {
+    for record in records {
+        let TelemetryRecord::Operational(culprit_core::Observation {
+            body:
+                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+                    culprit_core::facts::MssqlFact::ExecutionGrant(grant),
+                )),
+            ..
+        }) = record
+        else {
+            panic!("the original fixture contains only native execution grants");
+        };
+        let request = grant.request.as_mut().expect("the original grant carries its request");
+        if request.statement.is_available() {
+            request.statement = statement.clone();
+        }
     }
 }
 

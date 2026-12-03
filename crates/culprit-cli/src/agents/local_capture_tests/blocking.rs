@@ -158,6 +158,8 @@ async fn genuine_two_capture_blocking_analysis_retains_exact_original_binding_an
 
 #[tokio::test]
 async fn blocking_presentation_limits_graph_details_without_truncating_original_counts_or_borrowing_sql() {
+    // The full response also contains wall-clock timestamps and hexadecimal capture references.
+    const PRIVATE_OWNER_LITERAL: &str = "__private_blocking_owner_kvqzmt__";
     let (mut source, mut rows) = blocking_evidence(BlockingCase::Matched);
     let owner = rows.pop().unwrap();
     let TelemetryRecord::Activity(template) = owner else { panic!() };
@@ -175,7 +177,7 @@ async fn blocking_presentation_limits_graph_details_without_truncating_original_
         owner.statement_identity = Some(NativeIdentity::new(format!("native-statement-{id}")));
         owner.statement = DefinitionPayload::sql(
             &format!(
-                "SELECT {}, 'private-literal-canary' FROM orders WHERE tenant_id=9264",
+                "SELECT '{PRIVATE_OWNER_LITERAL}', {}, 'private-literal-canary' FROM orders",
                 (0..100).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(",")
             ),
             Engine::Postgres,
@@ -216,7 +218,7 @@ async fn blocking_presentation_limits_graph_details_without_truncating_original_
         assert_eq!(chain["nodes_omitted"], 0);
     }
     assert!(!value.to_string().contains("private-literal-canary"));
-    assert!(!value.to_string().contains("9264"));
+    assert!(!value.to_string().contains(PRIVATE_OWNER_LITERAL), "{value}");
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
