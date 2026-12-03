@@ -407,6 +407,51 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
 }
 
 #[tokio::test]
+async fn blocking_command_keeps_the_focused_postgres_backend_context() {
+    let (source, rows) = test_support::blocking_evidence_with_backend_context();
+    let fixture = ReadOnlyFixture::capture(source, rows).await;
+    let full = service(&fixture, culprit_core::builtin_roster());
+    let original = full
+        .read(
+            &EvidenceRequest {
+                range_id: fixture.manifest.range_id.clone(),
+                families: vec![EvidenceFamily::ActivityObservations],
+                budget: EvidenceReadBudget::default(),
+            },
+            &CollectionCancellation::default(),
+        )
+        .await
+        .unwrap();
+    let saved = culprit_workspace::collected_resources::blocking(&original).unwrap();
+    assert_eq!(saved.report.observed_rows, 2);
+    assert_eq!(saved.report.relationships.len(), 1);
+    assert!(saved.report.blocking.is_some());
+    let expected = serde_json::to_value(&saved).unwrap();
+    for service in [full, service(&fixture, Roster::new([Engine::Postgres]).unwrap())] {
+        let mut output = Vec::new();
+        assert_eq!(analyze(&fixture, &service, "blocking", Format::Json, &mut output).await.unwrap(), 0);
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&output).unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn malformed_focus_refuses_before_excluded_owner_on_retained_blocking() {
+    let (source, mut rows) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
+    let TelemetryRecord::Activity(waiter) = &mut rows[0] else { panic!() };
+    // Both rows remain exportable, but the complete frame retains a blocker disconnected from the focus.
+    waiter.wait.as_mut().unwrap().owners.clear();
+    let fixture = ReadOnlyFixture::capture(source, rows).await;
+    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+        let scoped = service(&fixture, roster);
+        let mut output = Vec::new();
+        let error = analyze(&fixture, &scoped, "blocking", Format::Json, &mut output).await.unwrap_err();
+        let expected = CollectionStop::InvalidPage.error();
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
+        assert!(output.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn compilation_checks_conflicting_original_sql_before_admission_and_baseline() {
     use culprit_core::facts::{EngineFact, MssqlFact};
     let fixture = test_support::compilation_definition_evidence_cases().remove(0);

@@ -93,14 +93,32 @@ impl<'a> IncidentExplanations<'a> {
         self.validate_selection(episode)?;
         // Job history and commit context may read beyond the report and the first basis.
         for original in self.originals {
-            roster.require(&original.source().target.engine())?;
+            culprit_evidence::original_projection::admit_records_in(
+                original.source(),
+                original.records().iter().map(|row| row.row()),
+                roster,
+            )?;
         }
         self.for_episode_impl(episode, Some(roster))
     }
 
     fn validate_selection(&self, episode: &DiagnosticEpisode) -> Result<()> {
         if let Some(report) = &episode.report {
-            resolve(self.originals, report.evidence())?;
+            for reference in report.references() {
+                resolve(self.originals, reference)?;
+            }
+            if matches!(report, DiagnosticReport::Blocking { .. })
+                && let Some((original, position)) = resolve(self.originals, report.evidence())?
+            {
+                if !report.matches_observation(episode, original.source(), original.records()[position].row()) {
+                    return Err(locate_error!(invalid()));
+                }
+                culprit_checks::focused_blocking::validate(
+                    original.source(),
+                    &blocking_rows(original),
+                    original.is_read_complete(),
+                )?;
+            }
         }
         resolve(self.originals, &episode.first)?;
         for (focus, answer) in source_answers::selected(episode) {
@@ -220,19 +238,23 @@ pub fn blocking(original: &dyn OriginalProjection) -> Result<Explanation> {
     blocking_impl(original, RetainedAccess::Legacy(original.source().target.engine()))
 }
 
-fn blocking_impl(original: &dyn OriginalProjection, engine: RetainedAccess<'_>) -> Result<Explanation> {
-    let rows = original
+fn blocking_rows(original: &dyn OriginalProjection) -> Vec<ActivityFrameRow<'_>> {
+    original
         .records()
         .iter()
         .filter_map(|row| match &row.row().record {
             TelemetryRecord::Activity(point) => Some(ActivityFrameRow { observation: point, reference: None }),
             _ => None,
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn blocking_impl(original: &dyn OriginalProjection, engine: RetainedAccess<'_>) -> Result<Explanation> {
+    let rows = blocking_rows(original);
     let source = original.source();
     let complete = original.is_read_complete();
-    let report = match engine.owner() {
-        Some(owner) => culprit_checks::focused_blocking::explain_in(source, &rows, complete, owner)?,
+    let report = match engine.roster() {
+        Some(roster) => culprit_checks::focused_blocking::explain_in_roster(source, &rows, complete, roster)?,
         None => culprit_checks::focused_blocking::explain(source, &rows, complete)?,
     };
     let actors = super::causal_actors::blocking(original, &report)?;

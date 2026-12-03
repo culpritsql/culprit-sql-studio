@@ -35,6 +35,14 @@ pub(super) fn project(
     for capture in captures {
         check_cancelled()?;
         let source = capture.source();
+        let blocking = if capture.families().contains(&EvidenceFamily::ActivityObservations)
+            && source.observation.activity_blocking_result().is_some()
+        {
+            Some(*culprit_synthesis::collected_resources::blocking_in(capture, roster)?.report)
+        } else {
+            None
+        };
+        super::super::admit_capture(capture, roster)?;
         let owner = roster.require(&source.target.engine())?;
         let native_clock = WindowNativeClock::from_original(source);
 
@@ -125,14 +133,6 @@ pub(super) fn project(
                     max_transaction_age_ms = Some(max_transaction_age_ms.map_or(ms, |prev| prev.max(ms)));
                 }
             }
-
-            let blocking = if source.observation.activity_blocking_result().is_some() {
-                culprit_synthesis::collected_resources::blocking_in(capture, roster)
-                    .ok()
-                    .map(|analysis| *analysis.report)
-            } else {
-                None
-            };
 
             telemetry.activity.push(WindowActivityPoint {
                 original: super::reference(capture)?,

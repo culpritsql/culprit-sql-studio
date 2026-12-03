@@ -19,12 +19,7 @@ fn blocking_with(capture: &EvidenceCapture, roster: Option<&Roster>) -> Result<C
     let source = capture.source();
     let complete = capture.is_read_complete();
     let report = match roster {
-        Some(roster) => culprit_checks::focused_blocking::explain_in(
-            source,
-            &rows,
-            complete,
-            roster.require(&source.target.engine())?,
-        )?,
+        Some(roster) => culprit_checks::focused_blocking::explain_in_roster(source, &rows, complete, roster)?,
         None => culprit_checks::focused_blocking::explain(source, &rows, complete)?,
     };
     Ok(CollectedBlockingAnalysis { context: crate::collected_context::from_capture(capture), report: Box::new(report) })

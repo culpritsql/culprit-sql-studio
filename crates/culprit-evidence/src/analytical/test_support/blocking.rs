@@ -40,6 +40,27 @@ pub fn blocking_evidence_cases() -> Vec<(CollectionDescription, Vec<TelemetryRec
     .collect()
 }
 
+pub fn blocking_evidence_with_backend_context() -> (CollectionDescription, Vec<TelemetryRecord>) {
+    let (source, mut rows) = blocking_evidence(BlockingCase::Matched);
+    for row in &mut rows {
+        let TelemetryRecord::Activity(observation) = row else { unreachable!() };
+        observation.session_context = Some(Box::new(ActivitySessionContext {
+            lifecycle: PostgresSessionContext::lifecycle(observation.idle),
+            login_age_ms: None,
+            last_request_end_age_ms: None,
+            client_library: None,
+            client_process_id: None,
+            native: Some(Box::new(SessionNativeContext::Postgres(PostgresSessionContext {
+                database_oid: Some("42".into()),
+                database_name: observation.database.clone(),
+                backend_type: Some("client backend".into()),
+            }))),
+        }));
+        assert!(observation.is_valid());
+    }
+    (source, rows)
+}
+
 pub fn blocking_evidence(case: BlockingCase) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_core::builtin_roster();
     let mut waiter = participant("42", "SELECT id FROM orders WHERE tenant_id=9264");

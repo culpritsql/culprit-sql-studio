@@ -329,6 +329,119 @@ async fn published_only_window_admits_the_authenticated_analysis_owner() {
 }
 
 #[tokio::test]
+async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_counts() {
+    for foreign in [false, true] {
+        let (source, mut rows) = culprit_evidence::analytical::test_support::blocking_evidence_with_backend_context();
+        if foreign {
+            let [TelemetryRecord::Activity(waiter), TelemetryRecord::Activity(blocker)] = rows.as_mut_slice() else {
+                panic!()
+            };
+            blocker.key.session.generation = "419".into();
+            let request = blocker.key.request.as_mut().unwrap();
+            request.id = "1".into();
+            request.generation = "1".into();
+            waiter.wait.as_mut().unwrap().owners = vec![ActivityWaitOwner::Session {
+                id: blocker.key.session.id.clone(),
+                generation: Some(blocker.key.session.generation.clone()),
+            }];
+            blocker.session_context = Some(Box::new(ActivitySessionContext {
+                lifecycle: SessionLifecycle::Running,
+                login_age_ms: None,
+                last_request_end_age_ms: None,
+                client_library: None,
+                client_process_id: None,
+                native: Some(Box::new(SessionNativeContext::Mysql(MysqlSessionContext {
+                    default_database: Some("orders".into()),
+                    request_schema: Some("orders".into()),
+                    thread_type: None,
+                    thread_name: None,
+                }))),
+            }));
+        }
+        let frame = rows
+            .iter()
+            .map(|row| match row {
+                TelemetryRecord::Activity(observation) => ActivityFrameRow { observation, reference: None },
+                _ => panic!("expected activity"),
+            })
+            .collect::<Vec<_>>();
+        if foreign {
+            let full = builtin_roster();
+            let narrow = Roster::new([Engine::Postgres]).unwrap();
+            for roster in [&full, &narrow] {
+                let error =
+                    culprit_checks::focused_blocking::explain_in_roster(&source, &frame, true, roster).unwrap_err();
+                assert_eq!(error.code, CollectionStop::InvalidPage.error().code);
+                assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
+            }
+        } else {
+            let roster = Roster::new([Engine::Sqlite]).unwrap();
+            let error =
+                culprit_checks::focused_blocking::explain_in_roster(&source, &frame, true, &roster).unwrap_err();
+            assert_eq!(
+                serde_json::to_value(error).unwrap(),
+                serde_json::to_value(roster.require(&Engine::Postgres).unwrap_err()).unwrap()
+            );
+        }
+        let (mut service, manifest) = service_for(ReadOnlyFixture::capture(source, rows).await).await;
+        let token = CollectionCancellation::default();
+        let budget = EvidenceReadBudget::default();
+        let resources = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
+        let request = WarehouseWindowQuery {
+            resource: resources.resources[0].selector.clone(),
+            window: PublishedResourceWindow {
+                from: "2020-01-01T00:00:00Z".into(),
+                until: "2020-01-02T00:00:00Z".into(),
+            },
+            as_of: "2020-01-02T00:00:00Z".into(),
+            view: WarehouseWindowView::CompatibleWorkload,
+            page_rows: DEFAULT_WAREHOUSE_WINDOW_PAGE_ROWS,
+            after: None,
+        };
+        let expected_blocking = if foreign {
+            None
+        } else {
+            let capture = service
+                .read(
+                    &EvidenceRequest {
+                        range_id: manifest.range_id,
+                        families: vec![EvidenceFamily::ActivityObservations],
+                        budget,
+                    },
+                    &token,
+                )
+                .await
+                .unwrap();
+            let saved = culprit_synthesis::collected_resources::blocking(&capture).unwrap();
+            assert_eq!(saved.report.relationships.len(), 1);
+            Some(serde_json::to_vec(saved.report.as_ref()).unwrap())
+        };
+        let full = service.window(&request, budget, &token).await;
+        service.roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+        let result = service.window(&request, budget, &token).await;
+        if foreign {
+            let narrow_error = result.unwrap_err();
+            assert_eq!(narrow_error.detail, CollectionStop::InvalidPage.error().detail);
+            assert_eq!(serde_json::to_value(narrow_error).unwrap(), serde_json::to_value(full.unwrap_err()).unwrap());
+        } else {
+            let full = full.unwrap();
+            let narrow = result.unwrap();
+            assert_eq!(serde_json::to_vec(&narrow).unwrap(), serde_json::to_vec(&full).unwrap());
+            for report in [full, narrow] {
+                let activity = report.telemetry.unwrap().activity;
+                let [activity] = activity.as_slice() else { panic!("expected one activity capture") };
+                assert_eq!(activity.active_sessions, 2);
+                assert_eq!(activity.blocked_sessions, 1);
+                assert_eq!(
+                    serde_json::to_vec(activity.blocking.as_ref().unwrap()).unwrap(),
+                    *expected_blocking.as_ref().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn publication_ancestry_is_admitted_before_native_clock_placement() {
     use culprit_evidence::analytical::test_support::{self, BlockingCase};
     let (parent, records) = test_support::blocking_evidence(BlockingCase::Matched);

@@ -43,9 +43,61 @@ pub fn explain_in_roster(
         source,
         rows,
         read_complete,
-        |id| roster.require(&id).map(Some),
+        |id| {
+            roster.admit_value(source)?;
+            for row in rows {
+                roster.admit_value(&FocusedActivityOwner { engine: id, observation: row.observation })?;
+            }
+            roster.require(&id).map(Some)
+        },
         ActivityEvidence::blocking_observations,
     )
+}
+
+/// Verify exact focused membership before an enclosing reader admits the selected originals.
+pub fn validate(source: &CollectionDescription, rows: &[ActivityFrameRow<'_>], read_complete: bool) -> Result<()> {
+    let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
+    focused_membership(source, &frame).map(|_| ())
+}
+
+fn focused_membership<'a>(
+    source: &'a CollectionDescription,
+    frame: &ActivityFrameEvidence<'_>,
+) -> Result<(&'a ActivitySnapshotDescription, &'a ActivityBlockingFocusResult)> {
+    validate_activity_owners(source.target.engine(), frame)?;
+    if let Some((snapshot, result)) = source.observation.focused_blocking_result()
+        && result.accepts_frame(frame)
+    {
+        Ok((snapshot, result))
+    } else if let Some((snapshot, _, result)) = source.observation.metadata_lock_context()
+        && result.accepts_frame(frame)
+    {
+        Ok((snapshot, &result.request))
+    } else {
+        Err(locate_error!(CollectionStop::InvalidPage.error()))
+    }
+}
+
+#[derive(culprit_core::EngineOwners)]
+#[engine_owners(api = culprit_core, owner = Self::engine)]
+struct FocusedActivityOwner<'a> {
+    engine: EngineId,
+    observation: &'a ActivityObservation,
+}
+
+impl FocusedActivityOwner<'_> {
+    fn engine(&self) -> Option<EngineId> {
+        Some(self.engine)
+    }
+}
+
+fn validate_activity_owners(engine: EngineId, frame: &ActivityFrameEvidence<'_>) -> Result<()> {
+    for row in frame.rows() {
+        let bound = FocusedActivityOwner { engine, observation: row.observation };
+        culprit_core::OwnerVisitor::walk(&bound, &mut |id| *id == engine)
+            .map_err(|_| locate_error!(CollectionStop::InvalidPage.error()))?;
+    }
+    Ok(())
 }
 
 fn explain_with(
@@ -56,17 +108,7 @@ fn explain_with(
     relationships_from: impl FnOnce(&[ActivityObservation]) -> Result<Vec<BlockingObservation>>,
 ) -> Result<BlockingReport> {
     let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
-    let (snapshot, result) = if let Some((snapshot, result)) = source.observation.focused_blocking_result()
-        && result.accepts_frame(&frame)
-    {
-        (snapshot, result)
-    } else if let Some((snapshot, _, result)) = source.observation.metadata_lock_context()
-        && result.accepts_frame(&frame)
-    {
-        (snapshot, &result.request)
-    } else {
-        return Err(locate_error!(CollectionStop::InvalidPage.error()));
-    };
+    let (snapshot, result) = focused_membership(source, &frame)?;
     let owner = resolve_owner(source.target.engine())?;
     let observations = rows.iter().map(|row| row.observation.clone()).collect::<Vec<_>>();
     let relationships = relationships_from(&observations)?;

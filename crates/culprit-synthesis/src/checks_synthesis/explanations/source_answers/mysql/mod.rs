@@ -14,9 +14,10 @@ fn note_missing(explanation: &mut Explanation) {
 pub(super) fn append(
     originals: &[&dyn OriginalProjection],
     value: &MysqlAnswer,
+    roster: Option<&Roster>,
     followup: &mut Explanation,
 ) -> Result<()> {
     match value {
-        MysqlAnswer::MetadataLockContext(answer) => metadata_locks::append(originals, answer, followup),
+        MysqlAnswer::MetadataLockContext(answer) => metadata_locks::append(originals, answer, roster, followup),
     }
 }

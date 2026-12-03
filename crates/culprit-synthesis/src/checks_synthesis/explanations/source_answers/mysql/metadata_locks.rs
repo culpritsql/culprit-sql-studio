@@ -4,6 +4,7 @@ use culprit_core::locate_error;
 pub fn append(
     originals: &[&dyn OriginalProjection],
     answer: &MetadataLockContextAnswer,
+    roster: Option<&Roster>,
     explanation: &mut Explanation,
 ) -> Result<()> {
     if !answer.is_valid() {
@@ -29,7 +30,15 @@ pub fn append(
             _ => Err(locate_error!(invalid())),
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = culprit_checks::focused_blocking::explain(original.source(), &rows, original.is_read_complete())?;
+    let report = match roster {
+        Some(roster) => culprit_checks::focused_blocking::explain_in_roster(
+            original.source(),
+            &rows,
+            original.is_read_complete(),
+            roster,
+        )?,
+        None => culprit_checks::focused_blocking::explain(original.source(), &rows, original.is_read_complete())?,
+    };
     if report.metadata_queue.evidence != answer.evidence {
         return Err(locate_error!(invalid()));
     }

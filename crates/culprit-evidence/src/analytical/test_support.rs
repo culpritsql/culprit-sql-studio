@@ -79,7 +79,10 @@ pub use mysql_metadata_context::{
     metadata_lock_context_evidence, metadata_lock_context_result, metadata_lock_original,
 };
 mod blocking;
-pub use blocking::{BlockingCase, assert_blocking_capture, blocking_evidence, blocking_evidence_cases};
+pub use blocking::{
+    BlockingCase, assert_blocking_capture, blocking_evidence, blocking_evidence_cases,
+    blocking_evidence_with_backend_context,
+};
 pub use compilation_intervals::compilation_interval_evidence;
 mod diagnostics;
 mod query_compilation_followup;
