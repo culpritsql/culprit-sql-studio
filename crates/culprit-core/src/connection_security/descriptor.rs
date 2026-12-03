@@ -12,6 +12,10 @@ pub struct ConnectionSecurityMode {
     pub description: String,
     pub allows_plaintext: bool,
     pub verifies_identity: bool,
+    // Native review metadata. The published engine facts keep their existing shape.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(crate) verifies_chain: bool,
     pub certificate_options: bool,
     pub uses_ca: bool,
     pub allows_trust_certificate: bool,
@@ -27,6 +31,7 @@ impl ConnectionSecurityMode {
             description: description.into(),
             allows_plaintext: false,
             verifies_identity: false,
+            verifies_chain: false,
             certificate_options: true,
             uses_ca: false,
             allows_trust_certificate: false,
@@ -60,6 +65,23 @@ impl ConnectionSecurityMode {
         self.allows_trust_certificate = true;
         self
     }
+
+    fn offers_tls(&self) -> bool {
+        !self.allows_plaintext || self.certificate_options
+    }
+
+    fn verifies_chain_or_identity(&self) -> bool {
+        self.verifies_chain || self.verifies_identity
+    }
+
+    /// Compare chain and identity verification, required encryption and TLS availability.
+    pub(super) fn is_weaker_than(&self, default: &Self, trust_override: bool) -> bool {
+        trust_override
+            || (default.verifies_identity && !self.verifies_identity)
+            || (default.verifies_chain_or_identity() && !self.verifies_chain_or_identity())
+            || (!default.allows_plaintext && self.allows_plaintext)
+            || (default.offers_tls() && !self.offers_tls())
+    }
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
@@ -84,5 +106,34 @@ impl ConnectionSecuritySpec {
             normalized(&mode.value) == normalized(value)
                 || mode.aliases.iter().any(|alias| normalized(alias) == normalized(value))
         })
+    }
+
+    /// Match complete declared mode names and aliases when importing settings.
+    pub fn import_mode(&self, value: &str) -> Option<&ConnectionSecurityMode> {
+        let value = value.trim();
+        self.modes.iter().find(|mode| {
+            mode.value.eq_ignore_ascii_case(value) || mode.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(value))
+        })
+    }
+
+    /// The reserved root-store value supported by the CA-dependent wire policy.
+    pub fn has_system_ca_selector(&self) -> bool {
+        self.modes.iter().any(|mode| mode.ca_verifies_certificate)
+    }
+
+    /// Keep a declared CA-dependent verification level even when the CA itself is omitted.
+    pub fn mode_with_imported_ca<'a>(
+        &'a self,
+        mode: &'a ConnectionSecurityMode,
+        ca_declared: bool,
+    ) -> &'a ConnectionSecurityMode {
+        if ca_declared && mode.ca_verifies_certificate {
+            return self
+                .modes
+                .iter()
+                .find(|mode| mode.verifies_chain && !mode.verifies_identity)
+                .expect("a CA-dependent descriptor can verify the certificate chain");
+        }
+        mode
     }
 }

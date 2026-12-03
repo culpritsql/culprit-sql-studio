@@ -608,6 +608,8 @@ mod tests {
                     region: None,
                     auth: AuthKind::Entra,
                     saved_as: None,
+                    review: None,
+                    candidate_id: None,
                 },
                 DiscoveredDatabase {
                     alias: "payments-prod".into(),
@@ -625,6 +627,8 @@ mod tests {
                     region: None,
                     auth: AuthKind::Entra,
                     saved_as: None,
+                    review: None,
+                    candidate_id: None,
                 },
                 DiscoveredDatabase {
                     alias: "users-flex".into(),
@@ -642,6 +646,8 @@ mod tests {
                     region: None,
                     auth: AuthKind::Password,
                     saved_as: None,
+                    review: None,
+                    candidate_id: None,
                 },
             ],
             has_more: false,
@@ -735,6 +741,8 @@ mod tests {
                 region: Some("us-east-1".into()),
                 auth: AuthKind::AwsIam,
                 saved_as: None,
+                review: None,
+                candidate_id: None,
             }],
             has_more: false,
             warnings: Vec::new(),
@@ -814,6 +822,8 @@ mod tests {
             region: Some("us-east-1".into()),
             auth: AuthKind::AwsIam,
             saved_as: None,
+            review: None,
+            candidate_id: None,
         };
         let pg = candidate_from_discovered(&base).unwrap();
         assert_eq!((pg.port, pg.auth), (Some(5432), AuthKind::AwsIam));

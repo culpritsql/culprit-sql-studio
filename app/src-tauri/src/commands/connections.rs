@@ -6,7 +6,7 @@ use culprit_core::Result;
 use culprit_core::Secret;
 use culprit_workspace::SshConfig;
 use culprit_workspace::{
-    ConnectionInfo, ConnectionSettings, ImportCandidate, ImportSource, NewConnection, ParsedConnection,
+    ConnectionInfo, ConnectionSettings, ImportCandidate, ImportRequest, ImportSource, NewConnection, ParsedConnection,
 };
 use tauri::State;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -136,11 +136,11 @@ pub(crate) async fn set_password(ws: Ws<'_>, name: String, password: Secret) -> 
 }
 #[tauri::command]
 pub(crate) async fn import_candidates(ws: Ws<'_>, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
-    blocking_workspace(ws.inner().clone(), move |ws| ws.import_candidates(source)).await
+    blocking_workspace(ws.inner().clone(), move |ws| ws.preview_import_candidates(source)).await
 }
 #[tauri::command]
-pub(crate) async fn import_connections(ws: Ws<'_>, items: Vec<ImportCandidate>) -> Result<Vec<ConnectionInfo>> {
-    blocking_workspace(ws.inner().clone(), move |ws| ws.import_connections(&items)).await
+pub(crate) async fn import_connections(ws: Ws<'_>, items: Vec<ImportRequest>) -> Result<Vec<ConnectionInfo>> {
+    blocking_workspace(ws.inner().clone(), move |ws| ws.import_reviewed_connections(&items)).await
 }
 #[tauri::command]
 pub(crate) async fn set_query_log(ws: Ws<'_>, name: String, path: Option<String>) -> Result<ConnectionInfo> {

@@ -2,7 +2,7 @@
 use super::workspace::{Ws, blocking_workspace};
 use crate::requests;
 use culprit_core::Result;
-use culprit_workspace::{ConnectionInfo, DiscoveredDatabase};
+use culprit_workspace::{ConnectionInfo, ImportSelection};
 use tauri::State;
 
 #[derive(Default)]
@@ -31,7 +31,7 @@ pub(crate) async fn discover_azure(
     terms: Vec<String>,
     request_id: String,
 ) -> Result<culprit_workspace::DiscoveryResult> {
-    requests.0.run(window.label(), &request_id, ws.discover_azure(&terms)).await
+    ws.preview_discoveries(requests.0.run(window.label(), &request_id, ws.discover_azure(&terms)).await?)
 }
 #[tauri::command]
 pub(crate) async fn discover_aws(
@@ -42,11 +42,11 @@ pub(crate) async fn discover_aws(
     regions: Vec<String>,
     request_id: String,
 ) -> Result<culprit_workspace::DiscoveryResult> {
-    requests.0.run(window.label(), &request_id, ws.discover_aws(&regions, &terms)).await
+    ws.preview_discoveries(requests.0.run(window.label(), &request_id, ws.discover_aws(&regions, &terms)).await?)
 }
 #[tauri::command]
-pub(crate) async fn add_discovered(ws: Ws<'_>, items: Vec<DiscoveredDatabase>) -> Result<Vec<ConnectionInfo>> {
-    blocking_workspace(ws.inner().clone(), move |ws| items.iter().map(|d| ws.add_discovered(d)).collect()).await
+pub(crate) async fn add_discovered(ws: Ws<'_>, items: Vec<ImportSelection>) -> Result<Vec<ConnectionInfo>> {
+    blocking_workspace(ws.inner().clone(), move |ws| ws.add_reviewed_discoveries(&items)).await
 }
 impl DiscoveryRequests {
     pub(crate) fn close(&self, window: &str) {

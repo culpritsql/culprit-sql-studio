@@ -20,6 +20,7 @@ pub use crate::activity::page_targets::native_tests::worker_starvation_native::{
     StarvationBurstStart, WORKER_LOCK_WAITER_APP, WORKER_PARALLEL_APP, WorkerStarvationFixture,
     run_worker_starvation_case, save_worker_starvation_receipt,
 };
+pub use crate::conn::{configured_ca_extends_system_roots, parsed_tls_mode};
 
 /// Run the actual statement adapter against a fake TDS peer on loopback in a debug/test build.
 pub fn loopback_statement_provider(port: u16) -> crate::MssqlProvider {

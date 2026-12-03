@@ -15,6 +15,8 @@ export function desktopDiscovery(invoke: Invoke): DiscoveryApi {
   return {
     discoverAzure: (terms, signal) => discover("discover_azure", { terms }, signal),
     discoverAws: (terms, regions, signal) => discover("discover_aws", { terms, regions }, signal),
-    addDiscovered: (items) => invoke("add_discovered", { items }),
+    addDiscovered: (items) => invoke("add_discovered", {
+      items: items.map(({ candidate_id, alias, environment }) => ({ candidate_id, alias, environment })),
+    }),
   };
 }

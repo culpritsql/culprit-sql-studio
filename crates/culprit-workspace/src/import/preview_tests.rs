@@ -1,0 +1,926 @@
+use super::*;
+use crate::{Workspace, store::Store};
+use culprit_core::{ErrorCode, connection_security::ReviewedTlsMode};
+use serde_json::json;
+
+fn preview_dbeaver(ws: &Workspace, connections: Value) -> Vec<ImportCandidate> {
+    preview_file(ws, ImportSource::Dbeaver, "data-sources.json", &json!({"connections": connections}).to_string())
+}
+
+fn preview_file(ws: &Workspace, source: ImportSource, name: &str, text: &str) -> Vec<ImportCandidate> {
+    let input = tempfile::tempdir().unwrap();
+    let file = input.path().join(name);
+    std::fs::write(&file, text).unwrap();
+    let candidates = read_prepared_file(source, &file).unwrap();
+    ws.pending_imports.publish(candidates).unwrap()
+}
+
+fn selection(candidate: &ImportCandidate, alias: &str) -> ImportRequest {
+    ImportRequest::Selection(ImportSelection {
+        candidate_id: candidate.candidate_id.clone().unwrap(),
+        alias: alias.into(),
+        environment: Environment::Staging,
+    })
+}
+
+fn import_and_read(ws: &Workspace, candidate: &ImportCandidate, alias: &str) -> store::StoredConnection {
+    ws.import_reviewed_connections(&[selection(candidate, alias)]).unwrap();
+    let stored = Store::new(ws.paths()).get(alias).unwrap();
+    let review = candidate.review.as_ref().unwrap();
+    let imported_mode = matches!(review.tls_mode, ReviewedTlsMode::Explicit { .. });
+    assert_eq!(
+        review,
+        &ConnectionReview::from_preview(stored.engine, &stored.spec(), imported_mode, review.source_tls_not_imported),
+        "{alias}"
+    );
+    #[cfg(all(feature = "connection-tls-tests", debug_assertions))]
+    if let ReviewedTlsMode::Explicit { id, .. } | ReviewedTlsMode::Default { id, .. } = &review.tls_mode {
+        assert_eq!(crate::connection::native_tls_mode(&stored.spec()), id, "{alias}");
+    }
+    stored
+}
+
+#[test]
+fn preview_and_save_keep_entra_logins_for_postgres_and_mysql() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let candidates = preview_dbeaver(
+        &ws,
+        json!({
+            "pg": {"provider": "postgresql", "name": "Postgres",
+                "configuration": {"host": "orders.postgres.database.azure.com", "database": "orders",
+                    "user": "owner_role", "auth-model": "entra", "password": "discard-this-password"}},
+            "mysql": {"provider": "mysql", "name": "MySQL",
+                "configuration": {"host": "orders.mysql.database.azure.com", "database": "orders",
+                    "user": "owner_role", "auth-model": "entra", "password": "discard-this-password"}}
+        }),
+    );
+    assert_eq!(candidates.len(), 2);
+    for candidate in &candidates {
+        let review = candidate.review.as_ref().unwrap();
+        assert_eq!(review.auth, AuthKind::Entra);
+        assert_eq!(review.user.as_deref(), Some("owner_role"));
+        assert!(!serde_json::to_string(review).unwrap().contains("discard-this-password"));
+        let stored = import_and_read(&ws, candidate, &candidate.alias);
+        assert_eq!(stored.auth, AuthKind::Entra);
+        assert_eq!(stored.user.as_deref(), Some("owner_role"));
+    }
+}
+
+#[test]
+fn next_line_before_mysql_disabled_uses_the_recognized_mode() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let candidates = preview_dbeaver(
+        &ws,
+        json!({
+            "mysql": {"provider": "mysql", "name": "Events",
+                "configuration": {"host": "events.example", "user": "reader",
+                    "properties": {"ssl-mode": "\u{0085}DISABLED"}}}
+        }),
+    );
+    let candidate = &candidates[0];
+    let review = candidate.review.as_ref().unwrap();
+    assert_eq!(
+        review.tls_mode,
+        ReviewedTlsMode::Explicit { id: "DISABLED".into(), label_key: "ui.connection_security.mode.disabled".into() }
+    );
+    assert!(review.weaker_than_default);
+    let stored = import_and_read(&ws, candidate, "events");
+    assert_eq!(stored.options["ssl-mode"], "DISABLED");
+    assert_eq!(culprit_core::connection_security(&stored.spec()).unwrap().effective_mode, "DISABLED");
+}
+
+#[test]
+fn ipv6_looking_host_uses_the_remote_default_for_both_policies() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let candidates = preview_dbeaver(
+        &ws,
+        json!({
+            "default": {"provider": "postgresql", "name": "Default",
+                "configuration": {"host": "::1]#legacy", "database": "orders", "user": "reader"}},
+            "prefer": {"provider": "postgresql", "name": "Prefer",
+                "configuration": {"host": "::1]#legacy", "database": "events", "user": "reader",
+                    "properties": {"sslmode": "prefer"}}}
+        }),
+    );
+    assert_eq!(candidates.len(), 2);
+    for candidate in &candidates {
+        let review = candidate.review.as_ref().unwrap();
+        assert_eq!(review.host, "::1]#legacy");
+        if candidate.alias == "default" {
+            assert_eq!(
+                review.tls_mode,
+                ReviewedTlsMode::Default {
+                    id: "verify-full".into(),
+                    label_key: "ui.connection_security.mode.verify_identity".into(),
+                    local: false,
+                }
+            );
+            assert!(!review.weaker_than_default);
+        } else {
+            assert_eq!(candidate.alias, "prefer");
+            assert_eq!(
+                review.tls_mode,
+                ReviewedTlsMode::Explicit {
+                    id: "prefer".into(),
+                    label_key: "ui.connection_security.mode.preferred".into(),
+                }
+            );
+            assert!(review.weaker_than_default);
+        }
+        let stored = import_and_read(&ws, candidate, &candidate.alias);
+        assert_eq!(stored.host, "::1]#legacy");
+        assert_eq!(culprit_core::connection_security(&stored.spec()).unwrap().default_mode, "verify-full");
+    }
+}
+
+#[test]
+fn unknown_mode_imports_the_default_without_copying_raw_inputs() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let candidates = preview_dbeaver(
+        &ws,
+        json!({
+            "mysql": {"provider": "mysql", "name": "Events",
+                "configuration": {"host": "events.example", "user": "reader",
+                    "properties": {"ssl-mode": "unrecognized-text", "ssl-ca": "/tmp/source-ca.pem",
+                        "password": "discard-this-password"}}}
+        }),
+    );
+    let candidate = &candidates[0];
+    let review = candidate.review.as_ref().unwrap();
+    assert_default(review, "VERIFY_IDENTITY", true);
+    assert!(!candidate.options.contains_key("ssl-mode"));
+    let json = serde_json::to_string(candidate).unwrap();
+    for blocked in ["unrecognized-text", "source-ca.pem", "discard-this-password"] {
+        assert!(!json.contains(blocked), "{json}");
+    }
+    let stored = import_and_read(&ws, candidate, "events");
+    assert!(stored.options.is_empty());
+}
+
+#[test]
+fn desktop_selection_rejects_tampered_echoes_and_stale_identifiers() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let fixture = json!({
+        "mssql": {"provider": "sqlserver", "name": "Orders",
+            "configuration": {"host": "orders.example", "user": "reader", "port": "1433",
+                "properties": {"encrypt": "true", "trustServerCertificate": "true",
+                    "hostNameInCertificate": "cert.example", "applicationIntent": "ReadOnly"}}}
+    });
+    let candidates = preview_dbeaver(&ws, fixture.clone());
+    let original = &candidates[0];
+    let review = original.review.as_ref().unwrap();
+    assert_eq!(review.trust_server_certificate, Some(true));
+    assert_eq!(review.certificate_hostname.as_deref(), Some("cert.example"));
+    assert_eq!(review.application_intent.as_deref(), Some("ReadOnly"));
+    assert!(review.weaker_than_default);
+
+    let mut tampered = original.clone();
+    tampered.options.insert("encrypt".into(), "false".into());
+    let invalid = ws.import_reviewed_connections(&[ImportRequest::Echo(Box::new(tampered))]).unwrap_err();
+    assert_eq!(invalid.code, ErrorCode::InvalidInput);
+    assert!(ws.connections().unwrap().is_empty());
+    assert!(
+        serde_json::from_value::<ImportRequest>(json!({
+            "candidate_id": original.candidate_id, "alias": "orders", "environment": "staging", "options": {}
+        }))
+        .is_err()
+    );
+
+    let candidates = preview_dbeaver(&ws, fixture);
+    let stale = ws.import_reviewed_connections(&[selection(original, "orders")]).unwrap_err();
+    assert_eq!(stale.message, invalid.message);
+    assert!(ws.connections().unwrap().is_empty());
+
+    let mut echo = serde_json::to_value(&candidates[0]).unwrap();
+    echo["alias"] = json!("reviewed-orders");
+    echo["environment"] = json!("staging");
+    ws.import_reviewed_connections(&[serde_json::from_value(echo).unwrap()]).unwrap();
+    let stored = Store::new(ws.paths()).get("reviewed-orders").unwrap();
+    assert_eq!(stored.environment, Environment::Staging);
+    assert_eq!(stored.options, candidates[0].options);
+}
+
+fn assert_default(review: &ConnectionReview, expected: &str, omitted: bool) {
+    assert!(matches!(&review.tls_mode, ReviewedTlsMode::Default { id, .. } if id == expected), "{review:?}");
+    assert_eq!(review.source_tls_not_imported, omitted, "{review:?}");
+}
+
+fn assert_explicit(ws: &Workspace, row: &ImportCandidate, key: &str, mode: &str) -> store::StoredConnection {
+    let review = row.review.as_ref().unwrap();
+    assert!(matches!(&review.tls_mode, ReviewedTlsMode::Explicit { id, .. } if id == mode), "{review:?}");
+    let stored = import_and_read(ws, row, &row.alias);
+    assert_eq!(stored.options.get(key).map(String::as_str), Some(mode));
+    stored
+}
+
+#[test]
+fn import_preview_is_bounded_expires_and_cannot_replay_or_mix_selections() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let fixture = json!({"pg": {"provider": "postgresql", "name": "Orders", "configuration": {"host": "localhost"}}});
+    let rows = preview_dbeaver(&ws, fixture.clone());
+    let row = &rows[0];
+    assert!(ws.import_reviewed_connections(&[selection(row, "one"), selection(row, "two")]).is_err());
+    let mut invalid = row.clone();
+    invalid.candidate_id = Some("unissued".into());
+    assert!(ws.import_reviewed_connections(&[selection(row, "one"), selection(&invalid, "two")]).is_err());
+    assert!(ws.connections().unwrap().is_empty());
+    assert_eq!(row.review.as_ref().unwrap().default_port, Some(5432));
+    assert_eq!(row.review.as_ref().unwrap().port, None);
+    assert!(import_and_read(&ws, row, "one").port.is_none());
+    assert!(ws.import_reviewed_connections(&[selection(row, "replay")]).is_err());
+
+    let rows = preview_dbeaver(&ws, fixture.clone());
+    ws.pending_imports.expire();
+    assert!(ws.import_reviewed_connections(&[selection(&rows[0], "expired")]).is_err());
+    let rows = preview_dbeaver(&ws, fixture);
+    let (stored, _) = prepare(&rows[0]).unwrap();
+    let prepared = PreparedImport { row: rows[0].clone(), stored };
+    let oversize = vec![prepared.clone(); 513];
+    assert!(ws.pending_imports.publish(oversize).is_err());
+    assert!(ws.import_reviewed_connections(&[selection(&rows[0], "old")]).is_err());
+
+    let mut huge = prepared;
+    huge.stored.host = "x".repeat(2 * 1024 * 1024);
+    assert!(ws.pending_imports.publish(vec![huge]).is_err());
+    assert_eq!(ws.connections().unwrap().len(), 1);
+}
+
+#[cfg(all(feature = "connection-tls-tests", debug_assertions))]
+#[test]
+fn every_imported_mode_reaches_the_native_parser_as_reviewed() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    for (profile, scheme, driver, key, modes) in [
+        (
+            "pg",
+            "jdbc:postgresql",
+            "postgresql",
+            "sslmode",
+            &["disable", "prefer", "require", "verify-ca", "verify-full"][..],
+        ),
+        (
+            "yb",
+            "jdbc:yugabytedb",
+            "yugabytedb",
+            "sslmode",
+            &["disable", "prefer", "require", "verify-ca", "verify-full"],
+        ),
+        (
+            "mysql",
+            "jdbc:mysql",
+            "mysql.8",
+            "sslMode",
+            &["DISABLED", "PREFERRED", "REQUIRED", "VERIFY_CA", "VERIFY_IDENTITY"],
+        ),
+        ("sql", "jdbc:sqlserver", "sqlserver.ms", "encrypt", &["false", "true", "strict"]),
+        ("ch", "clickhouse", "", "sslmode", &["disable", "verify-full"]),
+    ] {
+        for (index, &mode) in modes.iter().enumerate() {
+            let alias = format!("{profile}-{index}");
+            let port_suffix = if profile == "sql" {
+                format!(";database=orders;user=reader;{key}={mode}")
+            } else {
+                format!("/orders?user=reader&amp;{key}={mode}")
+            };
+            let rows = preview_file(
+                &ws,
+                ImportSource::Datagrip,
+                "dataSources.xml",
+                &format!(
+                    r#"<data-source name="{alias}"><driver-ref>{driver}</driver-ref>
+                    <jdbc-url>{scheme}://orders.example{port_suffix}</jdbc-url></data-source>"#,
+                ),
+            );
+            let row = &rows[0];
+            assert_eq!(row.engine.spec().connection_security().unwrap().modes.len(), modes.len());
+            assert_explicit(&ws, row, if profile == "mysql" { "ssl-mode" } else { key }, mode);
+            let stored = ws.store.get(&alias).unwrap();
+            assert_eq!(crate::connection::native_tls_mode(&stored.spec()), mode);
+        }
+    }
+}
+
+#[test]
+fn ads_vscode_dbeaver_and_datagrip_carry_declared_named_modes() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    for (provider, mode_key, mode, stored_key, stored_mode) in [
+        ("MSSQL", "encrypt", "Mandatory", "encrypt", "true"),
+        ("PGSQL", "sslmode", "VERIFY-CA", "sslmode", "verify-ca"),
+        ("YSQL", "sslmode", "VERIFY-FULL", "sslmode", "verify-full"),
+        ("MYSQL", "sslMode", "VERIFY_CA", "ssl-mode", "VERIFY_CA"),
+    ] {
+        let name = format!("ads-{provider}");
+        let fixture = json!({"datasource.connections": [{"providerName":provider, "options":{
+            "connectionName": name, "host":"orders.example", "user":"reader", mode_key: mode
+        }}]});
+        let rows = preview_file(&ws, ImportSource::Ads, "settings.json", &fixture.to_string());
+        assert_explicit(&ws, &rows[0], stored_key, stored_mode);
+    }
+
+    let fixture = json!({"mssql.connections":[{"profileName":"vsc", "server":"orders.example", "user":"reader",
+        "encrypt":"Strict", "trustServerCertificate":true, "hostNameInCertificate":" cert.example ",
+        "trustServerCertificateCA":"/etc/test/ca.pem"}]});
+    let rows = preview_file(&ws, ImportSource::Vscode, "settings.json", &fixture.to_string());
+    let row = &rows[0];
+    let review = row.review.as_ref().unwrap();
+    assert!(review.source_tls_not_imported);
+    assert_eq!(review.trust_server_certificate, None);
+    assert_eq!(review.certificate_hostname.as_deref(), Some("cert.example"));
+    assert_eq!(review.ca_certificate, None);
+    assert!(!review.weaker_than_default);
+    let stored = assert_explicit(&ws, row, "encrypt", "strict");
+    assert!(!stored.options.contains_key("trustServerCertificate"));
+    assert_eq!(stored.options["hostNameInCertificate"], "cert.example");
+    assert!(!stored.options.contains_key("trustServerCertificateCA"));
+
+    let rows = preview_dbeaver(
+        &ws,
+        json!({
+            "pg":{"provider":"postgresql","name":"pg","configuration":{"host":"orders.example","database":"pg",
+                "handlers":{"transport":{"enabled":true,"properties":{"sslMode":"VERIFY-FULL"}}}}},
+            "yb":{"provider":"yugabytedb","name":"yb","configuration":{"host":"orders.example","database":"yb",
+                "properties":{"sslmode":"verify-ca"}}},
+            "sql":{"provider":"sqlserver","name":"sql","configuration":{"host":"orders.example","database":"sql",
+                "properties":{"encrypt":true,"trustServerCertificate":true}}}
+        }),
+    );
+    for row in &rows {
+        match row.alias.as_str() {
+            "pg" => {
+                assert_explicit(&ws, row, "sslmode", "verify-full");
+            }
+            "yb" => {
+                assert_explicit(&ws, row, "sslmode", "verify-ca");
+            }
+            "sql" => {
+                let review = row.review.as_ref().unwrap();
+                assert_eq!(review.trust_server_certificate, Some(true));
+                assert!(review.weaker_than_default);
+                assert_eq!(assert_explicit(&ws, row, "encrypt", "true").options["trustServerCertificate"], "true");
+            }
+            other => panic!("unexpected source {other}"),
+        }
+    }
+
+    let rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"
+        <project><data-source name="xml-pg"><driver-ref>postgresql</driver-ref>
+          <jdbc-url>jdbc:postgresql://orders.example/pg</jdbc-url>
+          <driver-properties><property name="sslmode" value="VERIFY-FULL"/></driver-properties>
+        </data-source><data-source name="xml-sql"><driver-ref>sqlserver</driver-ref>
+          <jdbc-url>jdbc:sqlserver://orders.example;database=sql;encrypt=Optional</jdbc-url>
+        </data-source></project>"#,
+    );
+    assert_explicit(&ws, &rows[0], "sslmode", "verify-full");
+    assert_explicit(&ws, &rows[1], "encrypt", "false");
+}
+
+#[test]
+fn mysql_family_named_vocabularies_are_canonical_without_driver_identification() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    for (index, (mysql, maria)) in
+        [("DISABLED", "disable"), ("REQUIRED", "trust"), ("VERIFY_CA", "verify-ca"), ("VERIFY_IDENTITY", "verify-full")]
+            .into_iter()
+            .enumerate()
+    {
+        let rows = preview_dbeaver(
+            &ws,
+            json!({
+                "profile": {"provider":"mysql", "driver":"mysql8", "name":format!("mysql-{index}"),
+                    "configuration":{"host":"orders.example","properties":{"sslMode":maria}}}
+            }),
+        );
+        let review = rows[0].review.as_ref().unwrap();
+        assert!(!review.source_tls_not_imported);
+        assert_eq!(review.weaker_than_default, mysql != "VERIFY_IDENTITY");
+        assert_explicit(&ws, &rows[0], "ssl-mode", mysql);
+
+        let rows = preview_file(
+            &ws,
+            ImportSource::Datagrip,
+            "dataSources.xml",
+            &format!(
+                r#"
+            <data-source name="maria-{index}"><driver-ref>mariadb</driver-ref>
+                <jdbc-url>jdbc:mariadb://orders.example/events?sslMode={mysql}</jdbc-url>
+            </data-source>"#
+            ),
+        );
+        assert_explicit(&ws, &rows[0], "ssl-mode", mysql);
+    }
+}
+
+#[test]
+fn conflicting_or_unrecognized_declared_tls_gets_the_default_and_undeclared_keys_are_ignored() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    for (name, value, omitted) in [
+        ("bool", "sslMode=true", true),
+        ("digits", "sslMode=1", true),
+        ("allow", "sslMode=allow", true),
+        ("legacy", "useSSL=true", false),
+        ("duplicate", "sslMode=DISABLED&amp;ssl_mode=VERIFY_CA", true),
+        ("absent", "", false),
+    ] {
+        let rows = preview_file(
+            &ws,
+            ImportSource::Datagrip,
+            "dataSources.xml",
+            &format!(
+                r#"
+            <data-source name="{name}"><driver-ref>mariadb</driver-ref>
+                <jdbc-url>jdbc:mariadb://orders.example/events?{value}</jdbc-url>
+            </data-source>"#
+            ),
+        );
+        assert_default(rows[0].review.as_ref().unwrap(), "VERIFY_IDENTITY", omitted);
+        assert!(import_and_read(&ws, &rows[0], name).options.is_empty());
+    }
+    let rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"
+        <project>
+          <data-source name="jtds"><driver-ref>sqlserver.jb</driver-ref>
+            <jdbc-url>jdbc:jtds:sqlserver://orders.example/orders;ssl=require</jdbc-url>
+          </data-source>
+          <data-source name="conflict"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://orders.example/orders?sslmode=verify-full</jdbc-url>
+            <driver-properties><property name="sslmode" value="disable"/>
+              <property name="sslrootcert" value="/etc/test/must-not-carry.pem"/></driver-properties>
+          </data-source>
+          <data-source name="agree"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://orders.example;database=items;encrypt=Mandatory</jdbc-url>
+            <driver-properties><property name="encrypt" value="true"/></driver-properties>
+          </data-source>
+        </project>"#,
+    );
+    assert_default(rows[0].review.as_ref().unwrap(), "true", false);
+    assert!(import_and_read(&ws, &rows[0], "jtds").options.is_empty());
+    assert_default(rows[1].review.as_ref().unwrap(), "verify-full", true);
+    assert!(import_and_read(&ws, &rows[1], "conflict").options.is_empty());
+    assert!(!rows[2].review.as_ref().unwrap().source_tls_not_imported);
+    assert_explicit(&ws, &rows[2], "encrypt", "true");
+
+    let rows = preview_dbeaver(
+        &ws,
+        json!({
+            "mysql":{"provider":"mysql","name":"dbeaver-conflict","configuration":{
+                "configurationType":"URL","url":"jdbc:mysql://orders.example/events?sslMode=DISABLED",
+                "properties":{"ssl-mode":"VERIFY_IDENTITY"}
+            }},
+            "hidden":{"provider":"mysql","name":"dbeaver-undeclared","configuration":{
+                "host":"orders.example","database":"items","properties":{"serverSslCert":"never-copied", "useSSL":true},
+                "handlers":{"ssl":{"enabled":true,"properties":{"ssl.sslMode":"VERIFY_IDENTITY"}}}
+            }},
+            "pg":{"provider":"postgresql","name":"pg-shorthand","configuration":{
+                "configurationType":"URL","url":"jdbc:postgresql://orders.example/items?ssl=true"
+            }}
+        }),
+    );
+    for row in &rows {
+        let omitted = row.alias == "dbeaver-conflict";
+        assert_default(
+            row.review.as_ref().unwrap(),
+            if row.engine == Engine::Mysql { "VERIFY_IDENTITY" } else { "verify-full" },
+            omitted,
+        );
+        assert!(import_and_read(&ws, row, &row.alias).options.is_empty());
+        assert!(!serde_json::to_string(row).unwrap().contains("never-copied"));
+    }
+
+    let rows = preview_dbeaver(
+        &ws,
+        json!({
+            "one":{"provider":"postgresql","name":"duplicate-target-one","configuration":{
+                "host":"orders.example","database":"orders","properties":{"sslmode":"verify-full"}
+            }},
+            "two":{"provider":"postgresql","name":"duplicate-target-two","configuration":{
+                "host":"orders.example","database":"orders","properties":{"sslmode":"prefer"}
+            }}
+        }),
+    );
+    assert_eq!(rows.len(), 1);
+    assert_default(rows[0].review.as_ref().unwrap(), "verify-full", true);
+    assert!(import_and_read(&ws, &rows[0], "deduped-conflict").options.is_empty());
+}
+
+#[test]
+fn certificate_options_ride_a_carried_mode_and_conflicts_drop_only_the_option() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    for (name, mode, ca_options, expected_ca, omitted) in [
+        ("carried", "VERIFY_IDENTITY", json!({"SSL_CA":"/etc/test/custom.pem"}), Some("/etc/test/custom.pem"), false),
+        ("conflict", "VERIFY_IDENTITY", json!({"ssl_ca":"/etc/test/one.pem","ssl-ca":"/etc/test/two.pem"}), None, true),
+        ("inline", "VERIFY_IDENTITY", json!({"ssl-ca":"-----BEGIN CERTIFICATE-----\nnever-copy-this"}), None, true),
+        ("marker", "VERIFY_IDENTITY", json!({"ssl-ca":"rds"}), None, true),
+        ("disabled", "DISABLED", json!({"ssl-ca":"/etc/test/disabled.pem"}), None, true),
+    ] {
+        let mut properties = ca_options;
+        properties["sslMode"] = json!(mode);
+        let rows = preview_dbeaver(
+            &ws,
+            json!({"profile":{"provider":"mysql","name":name,
+            "configuration":{"host":"orders.example","properties":properties}}}),
+        );
+        let review = rows[0].review.as_ref().unwrap();
+        assert_eq!(review.source_tls_not_imported, omitted);
+        assert_eq!(review.ca_certificate.as_deref(), expected_ca);
+        assert!(!review.bundled_rds_ca);
+        assert!(!serde_json::to_string(&rows[0]).unwrap().contains("never-copy-this"));
+        let stored = assert_explicit(&ws, &rows[0], "ssl-mode", mode);
+        assert_eq!(stored.options.get("ssl-ca").map(String::as_str), expected_ca);
+    }
+
+    let rows = preview_dbeaver(
+        &ws,
+        json!({
+            "only-override":{"provider":"sqlserver","name":"only-override","configuration":{
+                "host":"orders.example","properties":{"trustServerCertificate":true,"hostNameInCertificate":"cert.example"}
+            }}
+        }),
+    );
+    let review = rows[0].review.as_ref().unwrap();
+    assert_default(review, "true", true);
+    assert_eq!(review.trust_server_certificate, None);
+    assert_eq!(review.certificate_hostname, None);
+    assert!(import_and_read(&ws, &rows[0], "only-override").options.is_empty());
+}
+
+#[test]
+fn token_routes_store_and_review_the_connector_policy() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let rows = preview_dbeaver(
+        &ws,
+        json!({
+            "pg":{"provider":"postgresql","name":"pg-token","configuration":{"host":"orders.postgres.database.azure.com",
+                "user":"reader","auth-model":"entra","properties":{"sslmode":"prefer","sslrootcert":"/etc/test/ca.pem"}}},
+            "mysql":{"provider":"mysql","name":"mysql-token","configuration":{"host":"orders.mysql.database.azure.com",
+                "user":"reader","auth-model":"entra","properties":{"sslMode":"REQUIRED"}}},
+            "sql":{"provider":"sqlserver","name":"sql-token","configuration":{"host":"orders.database.windows.net",
+                "auth-model":"entra","properties":{"encrypt":false,"trustServerCertificate":true}}},
+            "strict":{"provider":"sqlserver","name":"strict-token","configuration":{"host":"orders.database.windows.net",
+                "database":"other","auth-model":"entra","properties":{"encrypt":"strict","trustServerCertificate":true}}},
+        }),
+    );
+    assert_eq!(rows.len(), 4);
+    for row in &rows {
+        let review = row.review.as_ref().unwrap();
+        assert_eq!(review.auth, AuthKind::Entra);
+        assert!(review.source_tls_not_imported);
+        assert!(!review.weaker_than_default);
+        assert_eq!(review.trust_server_certificate, None);
+        let (key, mode) = match row.alias.as_str() {
+            "pg-token" => ("sslmode", "verify-full"),
+            "mysql-token" => ("ssl-mode", "VERIFY_IDENTITY"),
+            "sql-token" => ("encrypt", "true"),
+            "strict-token" => ("encrypt", "strict"),
+            other => panic!("unexpected source {other}"),
+        };
+        let stored = if row.alias == "strict-token" {
+            assert_explicit(&ws, row, key, mode)
+        } else {
+            assert_default(review, mode, true);
+            import_and_read(&ws, row, &row.alias)
+        };
+        assert_eq!(stored.options, BTreeMap::from([(key.into(), mode.into())]));
+        assert_eq!(stored.auth, AuthKind::Entra);
+    }
+}
+
+#[test]
+fn competing_alias_rejects_the_whole_batch_without_retiring_ids() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let rows = preview_dbeaver(
+        &ws,
+        json!({
+            "first":{"provider":"postgresql","name":"first","configuration":{"host":"first.example"}},
+            "second":{"provider":"postgresql","name":"second","configuration":{"host":"second.example"}}
+        }),
+    );
+    let store = Store::new(ws.paths());
+    let (mut competing, _) = prepare(&rows[1]).unwrap();
+    competing.host = "competing.example".into();
+    crate::connection::batch_save_test::compete_once(move || store.put("second", competing).unwrap());
+    let error =
+        ws.import_reviewed_connections(&[selection(&rows[0], "first"), selection(&rows[1], "second")]).unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert!(error.message.contains("second"));
+    assert!(ws.store.get_optional("first").unwrap().is_none());
+    assert_eq!(ws.store.get("second").unwrap().host, "competing.example");
+
+    let committed =
+        ws.import_reviewed_connections(&[selection(&rows[0], "first"), selection(&rows[1], "other")]).unwrap();
+    assert_eq!(committed.len(), 2);
+    assert!(committed.iter().all(|row| row.save_warning.is_none()));
+    assert_eq!(ws.store.get("first").unwrap().host, "first.example");
+    assert_eq!(ws.store.get("other").unwrap().host, "second.example");
+    for row in &rows {
+        assert!(ws.import_reviewed_connections(&[selection(row, "replay")]).is_err());
+    }
+}
+
+#[test]
+fn ca_dependent_modes_preserve_the_effective_certificate_policy() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    for (provider, default_mode) in [("postgresql", "verify-full"), ("yugabytedb", "verify-full")] {
+        for (name, ca_options, expected_mode, expected_ca, omitted) in [
+            ("bare", json!({}), "require", None, false),
+            ("custom", json!({"sslrootcert":"/etc/test/ca.pem"}), "verify-ca", Some("/etc/test/ca.pem"), false),
+            ("inline", json!({"sslrootcert":"-----BEGIN CERTIFICATE-----\nnever-copy-this"}), "verify-ca", None, true),
+            ("system", json!({"sslrootcert":"system"}), "verify-ca", None, true),
+        ] {
+            let alias = format!("{provider}-{name}");
+            let mut props = ca_options;
+            props["sslmode"] = json!("require");
+            let rows = preview_dbeaver(
+                &ws,
+                json!({"one":{"provider":provider,"name":alias,
+                "configuration":{"host":"orders.example","properties":props}}}),
+            );
+            let review = rows[0].review.as_ref().unwrap();
+            assert_eq!(review.weaker_than_default, expected_mode != default_mode);
+            assert_eq!(review.ca_certificate.as_deref(), expected_ca);
+            assert_eq!(review.source_tls_not_imported, omitted);
+            let stored = assert_explicit(&ws, &rows[0], "sslmode", expected_mode);
+            assert_eq!(stored.options.get("sslrootcert").map(String::as_str), expected_ca);
+        }
+    }
+
+    let rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"
+        <data-source name="ca-conflict"><driver-ref>postgresql</driver-ref>
+          <jdbc-url>jdbc:postgresql://orders.example/pg?sslmode=require&amp;sslrootcert=/etc/test/one.pem</jdbc-url>
+          <driver-properties><property name="sslrootcert" value="/etc/test/two.pem"/></driver-properties>
+        </data-source>"#,
+    );
+    let review = rows[0].review.as_ref().unwrap();
+    assert!(review.source_tls_not_imported);
+    assert!(review.weaker_than_default);
+    assert_eq!(review.ca_certificate, None);
+    assert_eq!(
+        assert_explicit(&ws, &rows[0], "sslmode", "verify-ca").options,
+        BTreeMap::from([("sslmode".into(), "verify-ca".into())])
+    );
+}
+
+#[test]
+fn declared_ca_cannot_be_combined_with_a_trust_bypass() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let rows = preview_dbeaver(
+        &ws,
+        json!({
+            "sql":{"provider":"sqlserver","name":"sql","configuration":{"host":"orders.example","database":"sql",
+                "properties":{"encrypt":true,"trustServerCertificate":true,"trustServerCertificateCA":"/etc/test/ca.pem"}}}
+        }),
+    );
+    let review = rows[0].review.as_ref().unwrap();
+    assert!(review.source_tls_not_imported);
+    assert!(!review.weaker_than_default);
+    assert_eq!(review.trust_server_certificate, None);
+    assert_eq!(review.ca_certificate, None);
+    let stored = assert_explicit(&ws, &rows[0], "encrypt", "true");
+    assert!(!stored.options.contains_key("trustServerCertificateCA"));
+    assert!(!stored.options.contains_key("trustServerCertificate"));
+}
+
+#[test]
+fn raw_json_duplicate_tls_keys_are_compared_across_all_profile_layers() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    for (source, name, template) in [
+        (
+            ImportSource::Ads,
+            "settings.json",
+            r#"{"datasource.connections":[{"providerName":"PGSQL",
+            "options":{"host":"localhost","connectionName":"ads-conflict","sslmode":"verify-full","sslmode":"prefer"},
+            "options":{"host":"localhost","connectionName":"ads-conflict","sslmode":"verify-full"}},
+            {"providerName":"PGSQL","options":{"host":"localhost","dbname":"second","connectionName":"ads-agree",
+            "sslmode":"verify-full","sslmode":"VERIFY-FULL"}}]}"#,
+        ),
+        (
+            ImportSource::Vscode,
+            "settings.json",
+            r#"{"mssql.connections":[{"server":"localhost",
+            "profileName":"vsc-conflict","encrypt":"true","encrypt":"Optional"}],
+            "mssql.connections":[{"server":"localhost","profileName":"vsc-agree","database":"second",
+            "encrypt":"Mandatory","encrypt":true}]}"#,
+        ),
+        (
+            ImportSource::Dbeaver,
+            "data-sources.json",
+            r#"{"connections":{
+            "one":{"provider":"postgresql","name":"db-conflict","configuration":{"host":"localhost",
+                "properties":{"sslmode":"verify-full","sslmode":"prefer"}},
+                "configuration":{"host":"localhost","properties":{"sslmode":"verify-full"}}},
+            "two":{"provider":"postgresql","name":"db-agree","configuration":{"host":"localhost","database":"second",
+                "properties":{"sslmode":"verify-full","sslmode":"VERIFY-FULL"},
+                "properties":{"sslmode":"verify-full"}}}}}"#,
+        ),
+    ] {
+        let rows = preview_file(&ws, source, name, template);
+        assert_eq!(rows.len(), 2);
+        for row in &rows {
+            let mode = if source == ImportSource::Vscode { "true" } else { "verify-full" };
+            let key = if source == ImportSource::Vscode { "encrypt" } else { "sslmode" };
+            let review = row.review.as_ref().unwrap();
+            if row.alias.ends_with("-conflict") {
+                assert_default(review, if source == ImportSource::Vscode { "true" } else { "prefer" }, true);
+                assert!(import_and_read(&ws, row, &row.alias).options.is_empty());
+            } else {
+                assert!(!review.source_tls_not_imported);
+                assert_explicit(&ws, row, key, mode);
+            }
+        }
+    }
+
+    // Exercise conflicting declarations in separately repeated maps, not only repeated leaves.
+    let rows = preview_file(
+        &ws,
+        ImportSource::Dbeaver,
+        "data-sources.json",
+        r#"{"connections":{"one":{
+        "provider":"postgresql","name":"db-split","configuration":{"host":"localhost",
+        "properties":{"sslmode":"verify-full"},"properties":{"sslmode":"prefer"}}}}}"#,
+    );
+    assert_default(rows[0].review.as_ref().unwrap(), "prefer", true);
+    assert!(import_and_read(&ws, &rows[0], "db-split").options.is_empty());
+}
+
+#[test]
+fn sql_server_source_tools_cannot_import_ca_files_or_trust_stores() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    for (source, file, text) in [
+        (
+            ImportSource::Ads,
+            "settings.json",
+            r#"{"datasource.connections":[{"providerName":"MSSQL","options":{
+            "server":"orders.example","connectionName":"ads-ca","encrypt":"Strict","serverCertificate":"/certs/ads.pem"}}]}"#,
+        ),
+        (
+            ImportSource::Vscode,
+            "settings.json",
+            r#"{"mssql.connections":[{"server":"orders.example",
+            "profileName":"vsc-ca","encrypt":"Strict","serverCertificate":"/certs/vscode.pem"}]}"#,
+        ),
+        (
+            ImportSource::Dbeaver,
+            "data-sources.json",
+            r#"{"connections":{"one":{"provider":"sqlserver","name":"db-ca",
+            "configuration":{"host":"orders.example","properties":{"encrypt":"strict","trustStore":"/certs/db.jks"}}}}}"#,
+        ),
+        (
+            ImportSource::Datagrip,
+            "dataSources.xml",
+            r#"<data-source name="dg-ca"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://orders.example;encrypt=strict;serverCertificate=/certs/dg.pem</jdbc-url>
+            <driver-properties><property name="trustStore" value="/certs/dg.jks"/></driver-properties></data-source>"#,
+        ),
+    ] {
+        let rows = preview_file(&ws, source, file, text);
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        let review = row.review.as_ref().unwrap();
+        assert_eq!(review.ca_certificate, None);
+        assert!(!review.ca_extends_default_roots);
+        assert!(!review.bundled_rds_ca);
+        assert!(!serde_json::to_string(row).unwrap().contains("/certs/"));
+        let stored = assert_explicit(&ws, row, "encrypt", "strict");
+        assert_eq!(stored.options.len(), 1);
+    }
+}
+
+#[test]
+fn the_review_distinguishes_a_missing_source_mode_from_an_omitted_policy() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let rows = preview_file(
+        &ws,
+        ImportSource::Datagrip,
+        "dataSources.xml",
+        r#"<project>
+        <data-source name="loopback"><driver-ref>postgresql</driver-ref>
+            <jdbc-url>jdbc:postgresql://localhost/orders?ssl=true</jdbc-url></data-source>
+        <data-source name="false-only"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://orders.example;trustServerCertificate=false</jdbc-url></data-source>
+        <data-source name="false-mandatory"><driver-ref>sqlserver</driver-ref>
+            <jdbc-url>jdbc:sqlserver://orders.example;database=second;encrypt=true;trustServerCertificate=false</jdbc-url>
+        </data-source></project>"#,
+    );
+    let loopback = rows[0].review.as_ref().unwrap();
+    assert_eq!(
+        loopback.tls_mode,
+        ReviewedTlsMode::Default {
+            id: "prefer".into(),
+            label_key: "ui.connection_security.mode.preferred".into(),
+            local: true,
+        }
+    );
+    assert!(!loopback.source_tls_not_imported);
+    assert!(import_and_read(&ws, &rows[0], "loopback").options.is_empty());
+    assert_default(rows[1].review.as_ref().unwrap(), "true", false);
+    assert!(import_and_read(&ws, &rows[1], "false-only").options.is_empty());
+    assert!(!rows[2].review.as_ref().unwrap().source_tls_not_imported);
+    assert_eq!(assert_explicit(&ws, &rows[2], "encrypt", "true").options.len(), 1);
+}
+
+#[cfg(all(feature = "connection-tls-tests", debug_assertions))]
+#[test]
+fn mode_ca_applicability_matches_the_saved_row_and_connector() {
+    use crate::connection::native_tls_uses_configured_ca;
+
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ca = concat!(env!("CARGO_MANIFEST_DIR"), "/../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
+    let pg_modes = &[
+        ("disable", "disable", false),
+        ("prefer", "prefer", false),
+        ("require", "verify-ca", true),
+        ("verify-ca", "verify-ca", true),
+        ("verify-full", "verify-full", true),
+    ];
+    for (index, (scheme, driver, key, ca_key, modes)) in [
+        ("jdbc:postgresql", "postgresql", "sslmode", "sslrootcert", pg_modes.as_slice()),
+        ("jdbc:yugabytedb", "yugabytedb", "sslmode", "sslrootcert", pg_modes.as_slice()),
+        (
+            "jdbc:mysql",
+            "mysql",
+            "ssl-mode",
+            "ssl-ca",
+            &[
+                ("DISABLED", "DISABLED", false),
+                ("PREFERRED", "PREFERRED", false),
+                ("REQUIRED", "REQUIRED", false),
+                ("VERIFY_CA", "VERIFY_CA", true),
+                ("VERIFY_IDENTITY", "VERIFY_IDENTITY", true),
+            ],
+        ),
+        (
+            "jdbc:sqlserver",
+            "sqlserver",
+            "encrypt",
+            "trustServerCertificateCA",
+            &[("false", "false", false), ("true", "true", false), ("strict", "strict", false)],
+        ),
+        (
+            "clickhouse",
+            "",
+            "sslmode",
+            "sslrootcert",
+            &[("disable", "disable", false), ("verify-full", "verify-full", true)],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (mode_index, &(source_mode, effective, carried)) in modes.iter().enumerate() {
+            let alias = format!("ca-{index}-{mode_index}");
+            let target = if scheme == "jdbc:sqlserver" {
+                "orders.example;database=orders;user=reader"
+            } else {
+                "reader@orders.example/orders"
+            };
+            let rows = preview_file(
+                &ws,
+                ImportSource::Datagrip,
+                "dataSources.xml",
+                &format!(
+                    r#"
+                <data-source name="{alias}"><driver-ref>{driver}</driver-ref>
+                  <jdbc-url>{scheme}://{target}</jdbc-url>
+                  <driver-properties><property name="{key}" value="{source_mode}"/>
+                    <property name="{ca_key}" value="{ca}"/></driver-properties>
+                </data-source>"#
+                ),
+            );
+            let review = rows[0].review.as_ref().unwrap();
+            assert_eq!(review.ca_certificate.as_deref(), carried.then_some(ca), "{driver} {source_mode}");
+            assert_eq!(review.source_tls_not_imported, !carried, "{driver} {source_mode}");
+            assert!(!review.ca_extends_default_roots);
+            let stored = assert_explicit(&ws, &rows[0], key, effective);
+            assert_eq!(stored.options.get(ca_key).map(String::as_str), carried.then_some(ca));
+            assert_eq!(native_tls_uses_configured_ca(&stored.spec()), carried, "{driver} {source_mode}");
+        }
+    }
+    assert!(Engine::Sqlite.spec().connection_security().is_none());
+}

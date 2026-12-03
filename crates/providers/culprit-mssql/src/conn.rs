@@ -153,8 +153,19 @@ fn encryption_policy(spec: &ConnectionSpec) -> Result<(EncryptionLevel, bool)> {
     Ok((level, trust_any_certificate))
 }
 
-#[cfg(test)]
-fn configured_ca_extends_system_roots(spec: &ConnectionSpec) -> Result<bool> {
+/// Report the native encryption setting without opening a native connection.
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
+    Ok(match configure_tls(&mut Config::new(), spec)? {
+        EncryptionLevel::Off => "false",
+        EncryptionLevel::Required => "true",
+        EncryptionLevel::Strict => "strict",
+        _ => unreachable!("configure_tls selects only supported TDS modes"),
+    })
+}
+
+#[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
+pub fn configured_ca_extends_system_roots(spec: &ConnectionSpec) -> Result<bool> {
     let mut config = Config::new();
     configure_tls(&mut config, spec)?;
     // Tiberius exposes TrustConfig through its curated Debug representation.

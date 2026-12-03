@@ -35,6 +35,17 @@ pub struct ConnectionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub security: Option<ConnectionSecurityInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub save_warning: Option<ConnectionSaveWarning>,
+}
+
+/// A save committed successfully but could not finish a post-commit action.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ConnectionSaveWarning {
+    LegacyReportsNotMoved,
 }
 
 /// A period on a connection's timeline. Everything is optional: by default the last 7 days.

@@ -25,6 +25,7 @@ pub use collection::inspect_source_overhead;
 #[cfg(any(feature = "store-adx", feature = "store-clickhouse"))]
 pub mod collector_service;
 mod connection;
+mod connection_preview;
 pub mod connstr;
 pub mod credentials;
 pub mod deadlocks;
@@ -96,7 +97,7 @@ pub use culprit_checks::{agent_brief, index_advice, query_runtime_fragments, que
 pub use culprit_core::SshConfig;
 pub use culprit_plans::view::plan_type_schema;
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
-pub use import::{ImportCandidate, ImportSource};
+pub use import::{ImportCandidate, ImportRequest, ImportSelection, ImportSource};
 pub use marks::Mark;
 pub use operation::run_blocking;
 mod request_operation;
@@ -114,7 +115,8 @@ use secrets::SecretStore;
 pub use share::{export_diff, export_plan};
 use store::{Paths, Store};
 pub use types::{
-    ConnectionInfo, ConnectionSettings, EventLog, EventsRequest, NewConnection, ParsedConnection, database_file_input,
+    ConnectionInfo, ConnectionSaveWarning, ConnectionSettings, EventLog, EventsRequest, NewConnection,
+    ParsedConnection, database_file_input,
 };
 
 /// Builds a provider for a connection; lets an embedding app supply its own engine implementation.
@@ -128,6 +130,8 @@ pub struct Workspace {
     paths: Paths,
     store: Store,
     saved: saved::SavedQueries,
+    pending_imports: import::PendingImports,
+    pending_discoveries: connection_preview::PendingPreview<store::StoredConnection>,
     secrets: Arc<dyn SecretStore>,
     authentication: credentials::AuthenticationRegistry,
     cloud: culprit_cloud::CloudServices,
@@ -180,6 +184,8 @@ impl Workspace {
             paths,
             store,
             saved,
+            pending_imports: Default::default(),
+            pending_discoveries: Default::default(),
             secrets,
             authentication: credentials::authentication(),
             cloud: cloud::services(),
@@ -502,6 +508,17 @@ impl Workspace {
         self.connection_service().discover_aws(regions, terms).await
     }
 
+    /// Issue desktop selections for this cloud search, replacing the previous discovery preview.
+    pub fn preview_discoveries(&self, mut result: DiscoveryResult) -> Result<DiscoveryResult> {
+        self.connection_service().publish_discoveries(&self.pending_discoveries, &mut result.items)?;
+        Ok(result)
+    }
+
+    /// Save selected rows from the currently published cloud search.
+    pub fn add_reviewed_discoveries(&self, items: &[ImportSelection]) -> Result<Vec<ConnectionInfo>> {
+        self.connection_service().add_reviewed_discoveries(&self.pending_discoveries, items)
+    }
+
     /// Save a discovered database. Azure SQL: Entra ID. Azure flexible servers: Entra ID when the server allows it, otherwise
     /// the admin login with its password set later. AWS: IAM when the instance allows it, otherwise password auth with the
     /// password set later (`set_password`). Nothing secret is stored here.
@@ -523,6 +540,16 @@ impl Workspace {
     /// Save imported connections. All are checked before any is written; password connections ask for their password later.
     pub fn import_connections(&self, items: &[ImportCandidate]) -> Result<Vec<ConnectionInfo>> {
         self.connection_service().import_connections(items)
+    }
+
+    /// Issue selection identifiers for the desktop's current import preview.
+    pub fn preview_import_candidates(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
+        self.pending_imports.publish(self.connection_service().prepared_import_candidates(source)?)
+    }
+
+    /// Save only data issued in the desktop preview, with the user's alias and environment choices.
+    pub fn import_reviewed_connections(&self, requests: &[ImportRequest]) -> Result<Vec<ConnectionInfo>> {
+        self.pending_imports.save(requests, |rows, retire| self.connection_service().save_reviewed_rows(rows, retire))
     }
 
     /// Open a provider for a saved connection, resolving the password from the keychain or a fresh Entra token.

@@ -121,8 +121,39 @@ impl Tls {
     }
 }
 
+fn configured_tls(spec: &ConnectionSpec) -> Result<Tls> {
+    let mode = ["sslmode", "ssl-mode", "ssl_mode"].iter().find_map(|k| spec.option(k));
+    // Like the mysql client, a local server gets TLS when it offers it; anything else must present a certificate that
+    // verifies, unless the connection string asks for less (ssl-mode=REQUIRED encrypts without verifying).
+    let security = Engine::Mysql.spec().connection_security().expect("MySQL has network security settings");
+    let default = Tls::parse(&culprit_core::describe_connection_security(&security, spec).default_mode)?;
+    let requested = mode.map(Tls::parse).transpose()?.unwrap_or(default);
+    // Tokens travel in the cleartext authentication plugin, over fully verified TLS.
+    Ok(if matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam) { Tls::VerifyIdentity } else { requested })
+}
+
+/// Report the native parser's policy without connecting to a server.
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
+    Ok(match configured_tls(spec)? {
+        Tls::Disabled => "DISABLED",
+        Tls::Preferred => "PREFERRED",
+        Tls::Required => "REQUIRED",
+        Tls::VerifyCa => "VERIFY_CA",
+        Tls::VerifyIdentity => "VERIFY_IDENTITY",
+    })
+}
+
 /// Which database a session starts in. Collectors start in none, so their own statements are never attributed to the
 /// application's schema in performance_schema; EXPLAIN of captured statements needs the application's schema.
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
+    let connector = Connector::new(spec)?;
+    Ok(connector
+        .ssl_opts(connector.tls)
+        .is_some_and(|options| options.disable_built_in_roots() && !options.root_certs().is_empty()))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     Server,
@@ -158,12 +189,7 @@ impl Connector {
             Error::invalid(t!("provider.mysql.connect.user_required"))
                 .with_hint(t!("provider.mysql.connect.user_required_hint"))
         })?;
-        let mode = ["sslmode", "ssl-mode", "ssl_mode"].iter().find_map(|k| spec.option(k));
-        // Like the mysql client, a local server gets TLS when it offers it; anything else must present a certificate that
-        // verifies, unless the connection string asks for less (ssl-mode=REQUIRED encrypts without verifying).
-        let security = Engine::Mysql.spec().connection_security().expect("MySQL has network security settings");
-        let default = Tls::parse(&culprit_core::describe_connection_security(&security, spec).default_mode)?;
-        let mut tls = mode.map(Tls::parse).transpose()?.unwrap_or(default);
+        let tls = configured_tls(spec)?;
         let mut base = OptsBuilder::default()
             .ip_or_hostname(host.clone())
             .tcp_port(port)
@@ -188,8 +214,6 @@ impl Connector {
                     Error::new(ErrorCode::AuthFailed, t!("provider.mysql.connect.no_entra_token"))
                         .with_hint(t!("provider.mysql.connect.no_entra_token_hint"))
                 })?;
-                // The token travels as a cleartext password, so it only ever goes over fully verified TLS.
-                tls = Tls::VerifyIdentity;
                 base = base.pass(Some(token.expose_secret().to_owned())).enable_cleartext_plugin(true);
             }
             AuthKind::AwsIam => {
@@ -200,8 +224,6 @@ impl Connector {
                     Error::new(ErrorCode::AuthFailed, t!("provider.mysql.connect.no_iam_token"))
                         .with_hint(t!("provider.mysql.connect.no_iam_token_hint"))
                 })?;
-                // RDS IAM tokens go through the cleartext plugin; like Entra tokens, only over verified TLS.
-                tls = Tls::VerifyIdentity;
                 base = base.pass(Some(token.expose_secret().to_owned())).enable_cleartext_plugin(true);
             }
         }

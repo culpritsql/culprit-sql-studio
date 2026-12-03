@@ -233,6 +233,32 @@ fn decode(value: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Import inspects the source's properties before normal connection parsing drops unknown keys.
+pub(crate) fn source_properties(input: &str) -> Result<Vec<(String, String)>> {
+    let input = input.trim();
+    let lower = input.to_ascii_lowercase();
+    let properties = if lower.starts_with("jdbc:sqlserver:") || lower.starts_with("jdbc:jtds:sqlserver:") {
+        let input = input.split_once(';').map_or("", |(_, properties)| properties);
+        properties::parse(input, properties::Grammar::Ado)
+    } else if let Some((_, address)) = input.split_once("://") {
+        let query = address.split_once('?').map_or("", |(_, query)| query);
+        return Ok(url_properties(query, "").collect());
+    } else if input.contains('=') {
+        properties::parse(input, properties::Grammar::Libpq)
+            .or_else(|_| properties::parse(input, properties::Grammar::Ado))
+    } else {
+        return Ok(Vec::new());
+    };
+    Ok(properties?.into_iter().map(|(key, value)| (key.to_owned(), value)).collect())
+}
+
+fn url_properties<'a>(query: &'a str, bare_value: &'static str) -> impl Iterator<Item = (String, String)> + 'a {
+    query.split('&').filter(|pair| !pair.is_empty()).map(move |pair| {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, bare_value));
+        (decode(key), decode(value))
+    })
+}
+
 fn parse_url(engine: Engine, rest: &str) -> Result<ConnectionSpec> {
     let (main, query) = rest.split_once('?').unwrap_or((rest, ""));
     let (authority, path) = main.split_once('/').unwrap_or((main, ""));
@@ -263,9 +289,8 @@ fn parse_url(engine: Engine, rest: &str) -> Result<ConnectionSpec> {
     if !database.is_empty() {
         spec.database = Some(database);
     }
-    for pair in query.split('&').filter(|p| !p.is_empty()) {
-        let (k, v) = pair.split_once('=').unwrap_or((pair, "true"));
-        absorb_option(&mut spec, &decode(k), &decode(v));
+    for (key, value) in url_properties(query, "true") {
+        absorb_option(&mut spec, &key, &value);
     }
     finish(spec)
 }

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use culprit_core::{AuthKind, Engine, Environment, Error, ErrorCode, Result, t};
+use culprit_core::{AuthKind, Engine, Environment, Error, ErrorCode, Result, connection_security::ConnectionReview, t};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -57,6 +57,14 @@ pub struct DiscoveredDatabase {
     pub auth: AuthKind,
     /// The saved connection that already points at this database, if any.
     pub saved_as: Option<String>,
+    /// The Workspace's review of what it will save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub review: Option<ConnectionReview>,
+    /// Opaque selection identifier issued for the desktop's current discovery preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub candidate_id: Option<String>,
 }
 
 /// A bounded discovery result. More matching resources may exist when collection stopped early.
@@ -185,6 +193,8 @@ fn flexible_database(server: &FlexibleServer, engine: Engine, database: String, 
         region: None,
         auth: if entra { AuthKind::Entra } else { AuthKind::Password },
         saved_as: None,
+        review: None,
+        candidate_id: None,
     }
 }
 
@@ -344,6 +354,8 @@ fn rds_rows(
             region: Some(region.to_string()),
             auth: if iam && engine != Engine::Mssql { AuthKind::AwsIam } else { AuthKind::Password },
             saved_as: None,
+            review: None,
+            candidate_id: None,
         }
     };
     for i in instances.get("DBInstances").and_then(|x| x.as_array()).into_iter().flatten() {
@@ -411,6 +423,8 @@ mod tests {
             region: None,
             auth: AuthKind::Entra,
             saved_as: None,
+            review: None,
+            candidate_id: None,
         }
     }
 

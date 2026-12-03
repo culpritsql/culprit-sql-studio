@@ -328,6 +328,30 @@ fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&s
     Ok((ssl_mode, verification, root_cert))
 }
 
+/// Report the wire connector's actual policy without opening a native connection.
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
+    let (mode, verification, _) = tls_policy(spec)?;
+    Ok(match (mode, verification) {
+        (SslMode::Disable, _) => "disable",
+        (SslMode::Prefer, _) => "prefer",
+        (SslMode::Require, Verification::None) => "require",
+        (SslMode::Require, Verification::Chain) => "verify-ca",
+        (SslMode::Require, Verification::Full) => "verify-full",
+        _ => unreachable!("tls_policy selects only supported wire modes"),
+    })
+}
+
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
+    let (_, verification, path) = tls_policy(spec)?;
+    if verification == Verification::None || path.is_none() {
+        return Ok(false);
+    }
+    roots(path)?;
+    Ok(true)
+}
+
 fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect)> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let (ssl_mode, verification, root_cert) = tls_policy(spec)?;

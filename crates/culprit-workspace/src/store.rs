@@ -263,6 +263,32 @@ impl Store {
         Ok(previous)
     }
 
+    pub(crate) fn insert_batch(
+        &self,
+        mut rows: Vec<(String, StoredConnection)>,
+    ) -> Result<Vec<(String, StoredConnection)>> {
+        if rows.is_empty() {
+            return Ok(rows);
+        }
+        let _lock = private_fs::lock(&self.file).map_err(|e| io_error(&self.file, e))?;
+        let mut file = self.load()?;
+        for (name, connection) in &mut rows {
+            validate_name(name)?;
+            if file.connections.contains_key(name) {
+                return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = name.as_str()))
+                    .with_hint(culprit_core::t!("engine.connection.name_taken_hint")));
+            }
+            if connection.id.is_empty() {
+                connection.id = new_connection_id();
+            } else {
+                validate_name(&connection.id)?;
+            }
+            file.connections.insert(name.clone(), connection.clone());
+        }
+        self.save(&file)?;
+        Ok(rows)
+    }
+
     pub fn update(&self, name: &str, edit: impl FnOnce(&mut StoredConnection)) -> Result<()> {
         self.try_update(name, |stored| {
             edit(stored);

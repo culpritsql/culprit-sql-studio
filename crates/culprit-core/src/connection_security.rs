@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod descriptor;
+mod review;
 pub(crate) mod route;
 pub use descriptor::{ConnectionSecurityMode, ConnectionSecuritySpec};
+pub use review::{ConnectionReview, ReviewedTlsMode};
 pub use route::{apply_connection_security, connection_security};
 
 #[cfg(test)]

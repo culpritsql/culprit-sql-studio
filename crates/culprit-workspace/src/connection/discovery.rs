@@ -1,5 +1,8 @@
 //! Convert discovered Azure and RDS resources into locally saved connection profiles and static collector targets.
 use super::*;
+use culprit_core::connection_security::ConnectionReview;
+
+use crate::{ImportSelection, connection_preview::PendingPreview};
 
 pub(crate) struct ResolvedCloudTarget {
     pub auth: AuthKind,
@@ -14,22 +17,8 @@ pub(crate) fn resolve_cloud_target(d: &DiscoveredDatabase) -> Result<ResolvedClo
     let default_port = d.engine.spec().default_port();
     let (auth, user) = match d.cloud {
         discover::Cloud::Azure => match d.engine {
-            Engine::Mssql => {
-                options.insert("encrypt".into(), "true".into());
-                (AuthKind::Entra, None)
-            }
-            Engine::Postgres => {
-                options.insert("sslmode".into(), "verify-full".into());
-                let auth = if d.auth == AuthKind::Entra && entra_host_allowed(d.engine, &d.host) {
-                    AuthKind::Entra
-                } else {
-                    AuthKind::Password
-                };
-                let user = if auth == AuthKind::Entra { None } else { d.user.clone() };
-                (auth, user)
-            }
-            Engine::Mysql => {
-                options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
+            Engine::Mssql => (AuthKind::Entra, None),
+            Engine::Postgres | Engine::Mysql => {
                 let auth = if d.auth == AuthKind::Entra && entra_host_allowed(d.engine, &d.host) {
                     AuthKind::Entra
                 } else {
@@ -51,18 +40,7 @@ pub(crate) fn resolve_cloud_target(d: &DiscoveredDatabase) -> Result<ResolvedClo
                 && culprit_core::aws_iam_host_allowed(&d.host);
             let auth = if iam_allowed { AuthKind::AwsIam } else { AuthKind::Password };
             match d.engine {
-                Engine::Postgres => {
-                    options.insert("sslmode".into(), "verify-full".into());
-                    options.insert("sslrootcert".into(), aws::RDS_CA.into());
-                }
-                Engine::Mysql => {
-                    options.insert("ssl-mode".into(), "VERIFY_IDENTITY".into());
-                    options.insert("ssl-ca".into(), aws::RDS_CA.into());
-                }
-                Engine::Mssql => {
-                    options.insert("encrypt".into(), "true".into());
-                    options.insert("trustServerCertificateCA".into(), aws::RDS_CA.into());
-                }
+                Engine::Postgres | Engine::Mysql | Engine::Mssql => {}
                 Engine::Yugabyte => return Err(Error::invalid(t!("engine.connection.yugabyte_not_rds"))),
                 Engine::Clickhouse => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
                 Engine::Sqlite => return Err(Error::invalid(t!("engine.connstr.sqlite_path"))),
@@ -70,7 +48,38 @@ pub(crate) fn resolve_cloud_target(d: &DiscoveredDatabase) -> Result<ResolvedClo
             (auth, d.user.clone())
         }
     };
+    let security = d.engine.spec().connection_security().expect("supported discovery engines declare TLS");
+    options.insert(security.mode_option, security.default_mode);
+    if d.cloud == discover::Cloud::Aws {
+        options.insert(security.ca_option, aws::RDS_CA.into());
+    }
     Ok(ResolvedCloudTarget { auth, port: d.port.or(default_port), user, options })
+}
+
+fn prepare_discovered(d: &DiscoveredDatabase) -> Result<(StoredConnection, ConnectionReview)> {
+    let resolved = resolve_cloud_target(d)?;
+    let stored = StoredConnection {
+        id: String::new(),
+        engine: d.engine,
+        environment: d.environment,
+        host: d.host.clone(),
+        port: resolved.port,
+        database: Some(d.database.clone()).filter(|db| !db.is_empty()),
+        user: resolved.user,
+        auth: resolved.auth,
+        password_env: None,
+        password_saved: (resolved.auth == AuthKind::Password).then_some(false),
+        options: resolved.options,
+        ssh: None,
+        agent: None,
+        query_log: None,
+        no_query_log: false,
+    };
+    let mut review = ConnectionReview::from_preview(stored.engine, &stored.spec(), false, false);
+    if d.port.is_none() {
+        review.default_port = stored.port;
+    }
+    Ok((stored, review))
 }
 
 impl Connections<'_> {
@@ -104,6 +113,7 @@ impl Connections<'_> {
     fn mark_saved(&self, found: &mut [DiscoveredDatabase]) -> Result<()> {
         let saved = self.store.list()?;
         for d in found {
+            d.review = prepare_discovered(d).ok().map(|(_, review)| review);
             d.saved_as = saved
                 .iter()
                 .find(|(_, c)| {
@@ -115,31 +125,244 @@ impl Connections<'_> {
         Ok(())
     }
 
+    pub(crate) fn publish_discoveries(
+        &self,
+        preview: &PendingPreview<StoredConnection>,
+        rows: &mut [DiscoveredDatabase],
+    ) -> Result<()> {
+        preview.publish(rows, preview_changed, |row, id| {
+            row.candidate_id = None;
+            let Ok((stored, review)) = prepare_discovered(row) else { return Ok(None) };
+            row.review = Some(review);
+            row.candidate_id = Some(id);
+            Ok(Some(stored))
+        })
+    }
+
+    pub(crate) fn add_reviewed_discoveries(
+        &self,
+        preview: &PendingPreview<StoredConnection>,
+        choices: &[ImportSelection],
+    ) -> Result<Vec<ConnectionInfo>> {
+        let ids = choices.iter().map(|choice| choice.candidate_id.as_str()).collect::<Vec<_>>();
+        preview.select(&ids, preview_changed, |rows, retire| {
+            self.save_reviewed_rows(
+                rows.into_iter()
+                    .zip(choices)
+                    .map(|(mut row, choice)| {
+                        row.environment = choice.environment;
+                        (choice.alias.clone(), row)
+                    })
+                    .collect(),
+                retire,
+            )
+        })
+    }
+
     /// Save a discovered database. Azure SQL: Entra ID. Azure flexible servers: Entra ID when the server allows it, otherwise
     /// the admin login with its password set later. AWS: IAM when the instance allows it, otherwise password auth with the
     /// password set later (`set_password`). Nothing secret is stored here.
     pub(crate) fn add_discovered(&self, d: &DiscoveredDatabase) -> Result<ConnectionInfo> {
-        let resolved = resolve_cloud_target(d)?;
-        store::validate_name(&d.alias)?;
-        let stored = StoredConnection {
-            id: store::new_connection_id(),
-            engine: d.engine,
-            environment: d.environment,
-            host: d.host.clone(),
-            port: resolved.port,
-            database: Some(d.database.clone()).filter(|db| !db.is_empty()),
-            user: resolved.user,
-            auth: resolved.auth,
-            password_env: None,
-            password_saved: (resolved.auth == AuthKind::Password).then_some(false),
-            options: resolved.options,
-            ssh: None,
-            agent: None,
-            query_log: None,
-            no_query_log: false,
-        };
-        self.store.insert_or_replace(&d.alias, stored, false)?;
-        self.retire_legacy_alias_reports(&d.alias)?;
-        self.connection(&d.alias)
+        let (stored, _) = prepare_discovered(d)?;
+        let mut saved = self.save_reviewed_rows(vec![(d.alias.clone(), stored)], &mut || {})?;
+        Ok(saved.pop().expect("the batch saved one row"))
+    }
+}
+
+fn preview_changed() -> Error {
+    Error::invalid(t!("engine.discovery.preview_changed"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Workspace;
+    use culprit_core::connection_security::ReviewedTlsMode;
+
+    #[test]
+    fn discovered_routes_show_the_same_tls_policy_that_is_saved() {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        for cloud in [discover::Cloud::Azure, discover::Cloud::Aws] {
+            for (engine, mode_key, mode, ca_key, label_key) in [
+                (Engine::Mssql, "encrypt", "true", "trustServerCertificateCA", "ui.connection_security.mode.required"),
+                (
+                    Engine::Postgres,
+                    "sslmode",
+                    "verify-full",
+                    "sslrootcert",
+                    "ui.connection_security.mode.verify_identity",
+                ),
+                (Engine::Mysql, "ssl-mode", "VERIFY_IDENTITY", "ssl-ca", "ui.connection_security.mode.verify_identity"),
+            ] {
+                let alias = format!("{cloud:?}-{engine:?}");
+                let (host, auth) = match cloud {
+                    discover::Cloud::Aws => ("orders.abc123.us-east-1.rds.amazonaws.com".into(), AuthKind::AwsIam),
+                    discover::Cloud::Azure => {
+                        let suffix = match engine {
+                            Engine::Mssql => "database.windows.net",
+                            Engine::Postgres => "postgres.database.azure.com",
+                            Engine::Mysql => "mysql.database.azure.com",
+                            _ => unreachable!(),
+                        };
+                        (format!("orders.{suffix}"), AuthKind::Entra)
+                    }
+                };
+                let mut candidate = DiscoveredDatabase {
+                    alias: alias.clone(),
+                    cloud,
+                    engine,
+                    environment: Environment::Development,
+                    server: "orders".into(),
+                    host,
+                    database: "orders".into(),
+                    location: String::new(),
+                    subscription: String::new(),
+                    resource_group: String::new(),
+                    port: None,
+                    user: Some("reader".into()),
+                    region: (cloud == discover::Cloud::Aws).then(|| "us-west-2".into()),
+                    auth,
+                    saved_as: None,
+                    review: None,
+                    candidate_id: None,
+                };
+                ws.connection_service().mark_saved(std::slice::from_mut(&mut candidate)).unwrap();
+                let review = candidate.review.as_ref().unwrap();
+                assert_eq!(
+                    review.tls_mode,
+                    ReviewedTlsMode::Default { id: mode.into(), label_key: label_key.into(), local: false }
+                );
+                assert!(!review.source_tls_not_imported);
+                assert!(!review.weaker_than_default);
+                assert_eq!(review.bundled_rds_ca, cloud == discover::Cloud::Aws);
+                assert_eq!(review.ca_extends_default_roots, cloud == discover::Cloud::Aws && engine == Engine::Mssql);
+                assert_eq!(review.aws_region.as_deref(), (cloud == discover::Cloud::Aws).then_some("us-west-2"));
+                assert_eq!(review.default_port, engine.spec().default_port());
+                let mut request = candidate.clone();
+                request.review.as_mut().unwrap().tls_mode = ReviewedTlsMode::NotApplicable;
+                ws.add_discovered(&request).unwrap();
+                let stored = Store::new(ws.paths()).get(&alias).unwrap();
+                let mut saved_review = ConnectionReview::from_preview(stored.engine, &stored.spec(), false, false);
+                saved_review.default_port = stored.port;
+                assert_eq!(review, &saved_review);
+                assert_eq!(stored.options[mode_key], mode);
+                #[cfg(all(feature = "connection-tls-tests", debug_assertions))]
+                {
+                    assert_eq!(crate::connection::native_tls_mode(&stored.spec()), mode);
+                    #[cfg(feature = "auth-aws")]
+                    if cloud == discover::Cloud::Aws {
+                        let mut spec = stored.spec();
+                        ws.connection_service().materialize_certificates(&mut spec).unwrap();
+                        let path = std::path::Path::new(spec.option(ca_key).unwrap());
+                        assert_eq!(path.file_name().unwrap(), "rds-global-bundle.pem");
+                        assert_eq!(std::fs::read(path).unwrap(), culprit_auth_aws::rds_ca_bundle());
+                        spec.token = Some("offline-fixture-token".into());
+                        assert!(crate::connection::native_tls_uses_configured_ca(&spec));
+                    }
+                }
+                assert_eq!(
+                    stored.options.get(ca_key).map(String::as_str),
+                    (cloud == discover::Cloud::Aws).then_some("rds")
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    use crate::Workspace;
+    use serde_json::json;
+
+    fn rds_candidate() -> DiscoveredDatabase {
+        serde_json::from_value(json!({
+            "alias":"orders", "cloud":"aws", "engine":"postgres", "environment":"development",
+            "server":"orders", "host":"orders.abc123.us-east-1.rds.amazonaws.com", "database":"orders",
+            "location":"region", "subscription":"account", "resource_group":"group",
+            "user":"reader", "region":"us-west-2", "auth":"aws-iam", "saved_as":null
+        }))
+        .unwrap()
+    }
+
+    fn rds_preview(ws: &Workspace) -> DiscoveredDatabase {
+        ws.preview_discoveries(DiscoveryResult { items: vec![rds_candidate()], ..Default::default() })
+            .unwrap()
+            .items
+            .pop()
+            .unwrap()
+    }
+
+    fn select(row: &DiscoveredDatabase, alias: &str) -> ImportSelection {
+        ImportSelection {
+            candidate_id: row.candidate_id.clone().unwrap(),
+            alias: alias.into(),
+            environment: Environment::Staging,
+        }
+    }
+
+    #[test]
+    fn desktop_discovery_refuses_raw_routes_unknown_expired_and_consumed_ids() {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let original = rds_preview(&ws);
+        let id = original.candidate_id.as_ref().unwrap();
+        for (field, value) in [("cloud", json!("azure")), ("host", json!("changed.example")), ("port", json!(9876))] {
+            let mut raw = serde_json::to_value(&original).unwrap();
+            raw[field] = value.clone();
+            assert!(serde_json::from_value::<ImportSelection>(raw).is_err());
+            let mut forged = json!({"candidate_id":id, "alias":"orders", "environment":"staging"});
+            forged[field] = value;
+            assert!(serde_json::from_value::<ImportSelection>(forged).is_err());
+        }
+        let forged = ImportSelection { candidate_id: "unissued".into(), ..select(&original, "forged") };
+        assert!(ws.add_reviewed_discoveries(&[select(&original, "legitimate"), forged]).is_err());
+        assert!(ws.connections().unwrap().is_empty());
+
+        let current = rds_preview(&ws);
+        assert!(ws.add_reviewed_discoveries(&[select(&original, "stale")]).is_err());
+        ws.pending_discoveries.expire();
+        assert!(ws.add_reviewed_discoveries(&[select(&current, "expired")]).is_err());
+        assert!(ws.connections().unwrap().is_empty());
+
+        let current = rds_preview(&ws);
+        ws.add_reviewed_discoveries(&[select(&current, "confirmed")]).unwrap();
+        let stored = ws.store.get("confirmed").unwrap();
+        assert_eq!((stored.host, stored.port, stored.auth), (current.host.clone(), Some(5432), AuthKind::AwsIam));
+        assert_eq!(stored.options["sslrootcert"], "rds");
+        assert_eq!(stored.options["sslmode"], "verify-full");
+        assert_eq!(stored.options["region"], "us-west-2");
+        assert_eq!(stored.environment, Environment::Staging);
+        assert!(ws.add_reviewed_discoveries(&[select(&current, "replay")]).is_err());
+        assert_eq!(ws.connections().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn report_cleanup_failure_returns_a_committed_batch_and_retires_all_ids() {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let legacy = ws.paths().reports_dir("first");
+        std::fs::create_dir_all(&legacy).unwrap();
+        let removed = ws.paths().removed_reports_dir();
+        std::fs::create_dir_all(removed.parent().unwrap()).unwrap();
+        std::fs::write(&removed, "blocks the move").unwrap();
+
+        let mut second = rds_candidate();
+        second.database = "items".into();
+        let rows = ws
+            .preview_discoveries(DiscoveryResult { items: vec![rds_candidate(), second], ..Default::default() })
+            .unwrap()
+            .items;
+        let saved = ws.add_reviewed_discoveries(&[select(&rows[0], "first"), select(&rows[1], "second")]).unwrap();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].save_warning, Some(crate::ConnectionSaveWarning::LegacyReportsNotMoved));
+        assert_eq!(saved[1].save_warning, None);
+        assert_eq!(ws.store.get("first").unwrap().database.as_deref(), Some("orders"));
+        assert_eq!(ws.store.get("second").unwrap().database.as_deref(), Some("items"));
+        assert!(legacy.is_dir());
+        for row in &rows {
+            assert!(ws.add_reviewed_discoveries(&[select(row, "replay")]).is_err());
+        }
     }
 }

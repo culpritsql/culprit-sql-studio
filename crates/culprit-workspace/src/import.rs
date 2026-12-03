@@ -5,21 +5,30 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use culprit_core::{AuthKind, ConnectionSpec, Engine, Environment, Error, Result, entra_host_allowed};
+use culprit_core::{
+    AuthKind, ConnectionSpec, Engine, Environment, Error, Result, connection_security::ConnectionReview,
+    entra_host_allowed,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
 use crate::{connstr, discover, store};
 
+mod json;
+mod pending;
+mod tls;
+use json::Json;
+pub(crate) use pending::PendingImports;
+pub use pending::{ImportRequest, ImportSelection};
+use tls::SourceTls;
+#[cfg(test)]
+mod preview_tests;
+
 /// Settings files bigger than this are not connection lists.
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 /// How deep to look for DataGrip/DBeaver project folders.
 const MAX_DEPTH: usize = 4;
-/// Option keys an imported connection may carry: TLS behaviour only, never credentials or local file paths.
-const CARRIED_OPTIONS: &[&str] =
-    &["encrypt", "trustServerCertificate", "hostNameInCertificate", "applicationIntent", "sslmode", "ssl-mode"];
-
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
@@ -46,6 +55,7 @@ impl ImportSource {
 
 /// A connection found in another tool, ready to save under `alias`.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
 #[ts(export)]
 pub struct ImportCandidate {
     pub alias: String,
@@ -59,7 +69,7 @@ pub struct ImportCandidate {
     pub host: String,
     pub port: Option<u16>,
     pub database: Option<String>,
-    /// The login name (not a secret). Empty for Entra ID sign-in, which uses the signed-in account.
+    /// The login name (not a secret).
     pub user: Option<String>,
     pub auth: AuthKind,
     /// TLS settings carried over (`encrypt`, `trustServerCertificate`, `sslmode`, `ssl-mode`, …).
@@ -71,6 +81,13 @@ pub struct ImportCandidate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub notice: Option<ImportNotice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub review: Option<ConnectionReview>,
+    /// Opaque selection identifier issued for the desktop's current preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub candidate_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,19 +155,32 @@ pub fn default_files(source: ImportSource) -> Vec<PathBuf> {
 
 /// Read every connection the given tools (all when `None`) keep on this machine.
 pub fn scan(source: Option<ImportSource>) -> Vec<ImportCandidate> {
+    scan_prepared(source).into_iter().map(PreparedImport::into_candidate).collect()
+}
+
+pub(crate) fn scan_prepared(source: Option<ImportSource>) -> Vec<PreparedImport> {
     let sources: Vec<ImportSource> = source.map(|s| vec![s]).unwrap_or(ImportSource::ALL.to_vec());
     let files: Vec<(ImportSource, PathBuf)> =
         sources.into_iter().flat_map(|s| default_files(s).into_iter().map(move |f| (s, f))).collect();
-    let mut out: Vec<ImportCandidate> = files.iter().flat_map(|(s, f)| read_file(*s, f).unwrap_or_default()).collect();
+    let mut out: Vec<SourceCandidate> =
+        files.iter().flat_map(|(s, f)| read_candidates(*s, f).unwrap_or_default()).collect();
     dedupe(&mut out);
-    out
+    out.into_iter().filter_map(|row| row.finish().ok()).collect()
 }
 
 /// Read one tool's file. `source` picks the format; `None` guesses it from the file name and contents.
 pub fn read_file(source: ImportSource, path: &Path) -> Result<Vec<ImportCandidate>> {
+    Ok(read_prepared_file(source, path)?.into_iter().map(PreparedImport::into_candidate).collect())
+}
+
+pub(crate) fn read_prepared_file(source: ImportSource, path: &Path) -> Result<Vec<PreparedImport>> {
+    read_candidates(source, path)?.into_iter().map(SourceCandidate::finish).collect()
+}
+
+fn read_candidates(source: ImportSource, path: &Path) -> Result<Vec<SourceCandidate>> {
     let text = read_limited(path)?;
     let file = path.display().to_string();
-    let mut out = match source {
+    let mut rows = match source {
         ImportSource::Ads | ImportSource::Vscode => parse_vscode_settings(source, &text, &file)?,
         ImportSource::Dbeaver => parse_dbeaver(&text, &file)?,
         ImportSource::Datagrip => {
@@ -159,8 +189,8 @@ pub fn read_file(source: ImportSource, path: &Path) -> Result<Vec<ImportCandidat
             parse_datagrip(&text, &file, &users)?
         }
     };
-    dedupe(&mut out);
-    Ok(out)
+    dedupe(&mut rows);
+    Ok(rows)
 }
 
 /// Guess which tool wrote `path` (for `--file`) from its name and contents.
@@ -224,26 +254,39 @@ fn find_files(root: &Path, depth: usize, keep: fn(&str) -> bool) -> Vec<PathBuf>
 
 // ───────── Azure Data Studio and VS Code (mssql extension) ─────────
 
-fn parse_vscode_settings(source: ImportSource, text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
-    let settings: Value = serde_json::from_str(&strip_jsonc(text)).map_err(|e| invalid_json(file, &e))?;
+fn parse_vscode_settings(source: ImportSource, text: &str, file: &str) -> Result<Vec<SourceCandidate>> {
+    let settings: Json = serde_json::from_str(&strip_jsonc(text)).map_err(|e| invalid_json(file, &e))?;
     let mut out = Vec::new();
     // Azure Data Studio: provider + options. VS Code mssql: flat profiles.
-    for entry in settings.get("datasource.connections").and_then(Value::as_array).into_iter().flatten() {
+    for entry in settings.members("datasource.connections").flat_map(Json::items) {
         let provider = str_at(entry, "providerName").unwrap_or("MSSQL");
-        let options = entry.get("options").unwrap_or(entry);
-        if let Some(c) = ads_profile(source, file, provider, options) {
+        let mut options = entry.members("options");
+        let selected = options.next_back().unwrap_or(entry);
+        let tls = json_profile_tls(selected, options);
+        if let Some(c) = ads_profile(source, file, provider, selected, tls) {
             out.push(c);
         }
     }
-    for profile in settings.get("mssql.connections").and_then(Value::as_array).into_iter().flatten() {
-        if let Some(c) = ads_profile(source, file, "MSSQL", profile) {
+    for profile in settings.members("mssql.connections").flat_map(Json::items) {
+        if let Some(c) = ads_profile(source, file, "MSSQL", profile, json_profile_tls(profile, std::iter::empty())) {
             out.push(c);
         }
     }
     Ok(out)
 }
 
-fn ads_profile(source: ImportSource, file: &str, provider: &str, o: &Value) -> Option<ImportCandidate> {
+fn json_profile_tls<'a>(selected: &'a Json, other: impl Iterator<Item = &'a Json>) -> SourceTls {
+    let mut tls = SourceTls::default();
+    for options in other.chain(std::iter::once(selected)) {
+        tls.json(options);
+        for url in options.members("connectionString").filter_map(Json::as_str) {
+            tls.combine(SourceTls::from_url(Some(url)));
+        }
+    }
+    tls
+}
+
+fn ads_profile(source: ImportSource, file: &str, provider: &str, o: &Json, tls: SourceTls) -> Option<SourceCandidate> {
     let engine = match provider.to_ascii_uppercase().as_str() {
         "MSSQL" => Engine::Mssql,
         "PGSQL" | "POSTGRES" | "POSTGRESQL" => Engine::Postgres,
@@ -282,31 +325,7 @@ fn ads_profile(source: ImportSource, file: &str, provider: &str, o: &Value) -> O
     } else {
         AuthKind::Password
     };
-    match o.get("encrypt") {
-        Some(Value::Bool(b)) => set(&mut spec, "encrypt", if *b { "true" } else { "false" }),
-        Some(Value::String(s)) => {
-            let v = match s.to_ascii_lowercase().as_str() {
-                "mandatory" | "true" | "yes" => "true",
-                "strict" => "strict",
-                "optional" | "false" | "no" => "false",
-                _ => "",
-            };
-            if !v.is_empty() {
-                set(&mut spec, "encrypt", v);
-            }
-        }
-        _ => {}
-    }
-    if o.get("trustServerCertificate").and_then(Value::as_bool) == Some(true) {
-        set(&mut spec, "trustServerCertificate", "true");
-    }
-    if let Some(h) = str_at(o, "hostNameInCertificate") {
-        set(&mut spec, "hostNameInCertificate", h);
-    }
-    if let Some(mode) = first_str(o, &["sslmode", "sslMode"]) {
-        set(&mut spec, if engine == Engine::Mysql { "ssl-mode" } else { "sslmode" }, mode);
-    }
-    candidate(source, file, origin, spec, None, note)
+    candidate(source, file, origin, spec, None, note, tls)
 }
 
 /// `tcp:host,1433`, `host,1433` or `host\instance` (named instances need their port).
@@ -385,12 +404,20 @@ fn yugabyte_driver(driver: &str) -> bool {
     driver.split(|c: char| !c.is_ascii_alphanumeric()).any(|part| part == "ysql" || part.starts_with("yugabyte"))
 }
 
-fn parse_dbeaver(text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
-    let doc: Value = serde_json::from_str(text).map_err(|e| invalid_json(file, &e))?;
+fn jtds_url(url: &str) -> bool {
+    const PREFIX: &str = "jdbc:jtds:sqlserver://";
+    url.get(..PREFIX.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(PREFIX))
+}
+
+fn parse_dbeaver(text: &str, file: &str) -> Result<Vec<SourceCandidate>> {
+    let doc: Json = serde_json::from_str(text).map_err(|e| invalid_json(file, &e))?;
     let mut out = Vec::new();
-    for c in doc.get("connections").and_then(Value::as_object).into_iter().flat_map(|m| m.values()) {
-        let provider = format!("{} {}", str_at(c, "provider").unwrap_or(""), str_at(c, "driver").unwrap_or(""))
-            .to_ascii_lowercase();
+    let mut profiles: Vec<_> = doc.members("connections").flat_map(Json::fields).collect();
+    profiles.sort_by_key(|(id, _)| id);
+    for (_, c) in profiles {
+        let provider_id = str_at(c, "provider");
+        let driver_id = str_at(c, "driver");
+        let provider = format!("{} {}", provider_id.unwrap_or(""), driver_id.unwrap_or("")).to_ascii_lowercase();
         let engine = if yugabyte_driver(&provider) {
             Engine::Yugabyte
         } else if provider.contains("postgres") {
@@ -404,8 +431,13 @@ fn parse_dbeaver(text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
         };
         let Some(cfg) = c.get("configuration") else { continue };
         let manual = str_at(cfg, "configurationType").is_none_or(|t| !t.eq_ignore_ascii_case("url"));
-        let mut spec = match (manual, str_at(cfg, "url")) {
-            (false, Some(url)) => match connstr::parse(url) {
+        let url = str_at(cfg, "url").filter(|_| !manual);
+        let mut spec = match url {
+            Some(url) if jtds_url(url) => match datagrip_url(url) {
+                Some(spec) => spec,
+                None => continue,
+            },
+            Some(url) => match connstr::parse(url) {
                 Ok(spec) => spec,
                 Err(_) => continue,
             },
@@ -433,24 +465,15 @@ fn parse_dbeaver(text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
         } else {
             AuthKind::Password
         };
-        for (key, value) in cfg.get("properties").and_then(Value::as_object).into_iter().flatten() {
-            if let (Some(name), Some(v)) =
-                (CARRIED_OPTIONS.iter().find(|k| k.eq_ignore_ascii_case(key)), value.as_str())
-            {
-                set(&mut spec, name, v);
+        let tls = dbeaver_tls(c, !manual);
+        if let Some(properties) = cfg.get("properties") {
+            for (key, value) in properties.fields() {
+                if key.eq_ignore_ascii_case("applicationIntent")
+                    && let Some(intent) = value.as_str()
+                {
+                    set(&mut spec, "applicationIntent", intent);
+                }
             }
-        }
-        let ssl = cfg
-            .get("handlers")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-            .filter(|(name, h)| name.contains("ssl") && h.get("enabled").and_then(Value::as_bool) == Some(true))
-            .find_map(|(_, h)| {
-                h.get("properties").and_then(|p| str_at(p, "sslMode").or_else(|| str_at(p, "ssl.mode")))
-            });
-        if let Some(mode) = ssl {
-            set(&mut spec, if engine == Engine::Mysql { "ssl-mode" } else { "sslmode" }, mode);
         }
         let environment = match str_at(cfg, "type").map(str::to_ascii_lowercase).as_deref() {
             Some("prod") => Some(Environment::Production),
@@ -458,16 +481,41 @@ fn parse_dbeaver(text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
             Some("dev") => Some(Environment::Development),
             _ => None,
         };
-        if let Some(found) = candidate(ImportSource::Dbeaver, file, str_at(c, "name"), spec, environment, None) {
+        if let Some(found) = candidate(ImportSource::Dbeaver, file, str_at(c, "name"), spec, environment, None, tls) {
             out.push(found);
         }
     }
     Ok(out)
 }
 
+fn dbeaver_tls(profile: &Json, selected_url_active: bool) -> SourceTls {
+    let mut tls = SourceTls::default();
+    for cfg in profile.members("configuration") {
+        tls.json(cfg);
+        let url_active =
+            str_at(cfg, "configurationType").map_or(selected_url_active, |kind| kind.eq_ignore_ascii_case("url"));
+        if url_active {
+            for url in cfg.members("url").filter_map(Json::as_str) {
+                tls.combine(SourceTls::from_url(Some(url)));
+            }
+        }
+        for properties in cfg.members("properties") {
+            tls.json(properties);
+        }
+        for (_, handler) in cfg.members("handlers").flat_map(Json::fields) {
+            if handler.get("enabled").and_then(Json::as_bool) == Some(true) {
+                for properties in handler.members("properties") {
+                    tls.json(properties);
+                }
+            }
+        }
+    }
+    tls
+}
+
 // ───────── DataGrip ─────────
 
-fn parse_datagrip(text: &str, file: &str, users: &BTreeMap<String, String>) -> Result<Vec<ImportCandidate>> {
+fn parse_datagrip(text: &str, file: &str, users: &BTreeMap<String, String>) -> Result<Vec<SourceCandidate>> {
     culprit_plans::xml::read(text, |doc| {
         let doc = doc.map_err(|e| {
             Error::invalid(culprit_core::message!("engine.import.invalid_xml", file = file, why = e.message()))
@@ -480,7 +528,7 @@ fn datagrip_sources(
     doc: &roxmltree::Document,
     file: &str,
     users: &BTreeMap<String, String>,
-) -> Result<Vec<ImportCandidate>> {
+) -> Result<Vec<SourceCandidate>> {
     let mut out = Vec::new();
     for ds in doc.descendants().filter(|n| n.has_tag_name("data-source")) {
         let child = |tag: &str| ds.children().find(|n| n.has_tag_name(tag)).and_then(|n| n.text()).map(str::trim);
@@ -507,7 +555,17 @@ fn datagrip_sources(
         let auth = child("auth-provider").unwrap_or("").to_ascii_lowercase();
         spec.auth = if auth.contains("azure") || auth.contains("entra") { AuthKind::Entra } else { AuthKind::Password };
         spec.engine = Some(engine);
-        if let Some(found) = candidate(ImportSource::Datagrip, file, ds.attribute("name"), spec, None, None) {
+        let mut tls = SourceTls::from_url(Some(url));
+        for property in ds
+            .children()
+            .filter(|node| node.has_tag_name("driver-properties"))
+            .flat_map(|node| node.children().filter(|node| node.has_tag_name("property")))
+        {
+            if let Some(key) = property.attribute("name") {
+                tls.record(key, property.attribute("value").or_else(|| property.text()));
+            }
+        }
+        if let Some(found) = candidate(ImportSource::Datagrip, file, ds.attribute("name"), spec, None, None, tls) {
             out.push(found);
         }
     }
@@ -555,16 +613,16 @@ fn datagrip_url(url: &str) -> Option<ConnectionSpec> {
 
 // ───────── shared ─────────
 
-fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+fn str_at<'a>(v: &'a Json, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Json::as_str).map(str::trim).filter(|s| !s.is_empty())
 }
 
-fn first_str<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a str> {
+fn first_str<'a>(v: &'a Json, keys: &[&str]) -> Option<&'a str> {
     keys.iter().find_map(|k| str_at(v, k))
 }
 
-fn port_of(v: &Value) -> Option<u16> {
-    match v {
+fn port_of(v: &Json) -> Option<u16> {
+    match v.scalar()? {
         Value::Number(n) => n.as_u64().and_then(|p| u16::try_from(p).ok()),
         Value::String(s) => s.trim().parse().ok(),
         _ => None,
@@ -579,6 +637,33 @@ fn is_local(host: &str) -> bool {
     matches!(host.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]" | "." | "(local)")
 }
 
+struct SourceCandidate {
+    row: ImportCandidate,
+    tls: SourceTls,
+}
+
+/// The reviewed route and its display projection from the same preparation.
+#[derive(Clone)]
+pub(crate) struct PreparedImport {
+    pub(crate) row: ImportCandidate,
+    stored: store::StoredConnection,
+}
+
+impl PreparedImport {
+    pub(crate) fn into_candidate(self) -> ImportCandidate {
+        self.row
+    }
+}
+
+impl SourceCandidate {
+    fn finish(mut self) -> Result<PreparedImport> {
+        let (stored, review) = prepare_with_tls(&self.row, &self.tls)?;
+        self.row.options = stored.options.clone();
+        self.row.review = Some(review);
+        Ok(PreparedImport { row: self.row, stored })
+    }
+}
+
 /// Turn a parsed spec into a candidate: keep only TLS options, refuse Entra outside Azure, infer the environment and alias.
 fn candidate(
     source: ImportSource,
@@ -587,7 +672,8 @@ fn candidate(
     spec: ConnectionSpec,
     environment: Option<Environment>,
     mut note: Option<ImportNotice>,
-) -> Option<ImportCandidate> {
+    tls: SourceTls,
+) -> Option<SourceCandidate> {
     let engine = spec.engine?;
     let host = spec.host.trim().to_string();
     if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
@@ -598,13 +684,7 @@ fn candidate(
         auth = AuthKind::Password;
         note = Some(ImportNotice::EntraFromAnotherHost);
     }
-    let options: BTreeMap<String, String> = spec
-        .options
-        .iter()
-        .filter_map(|(k, v)| {
-            CARRIED_OPTIONS.iter().find(|c| c.eq_ignore_ascii_case(k)).map(|c| (c.to_string(), v.clone()))
-        })
-        .collect();
+    let options = tls::application_intent(&spec.options);
     let origin = origin
         .map(str::to_string)
         .unwrap_or_else(|| format!("{host}{}", spec.database.as_deref().map(|d| format!("/{d}")).unwrap_or_default()));
@@ -616,7 +696,7 @@ fn candidate(
         }
     });
     let user = if auth == AuthKind::Entra && engine == Engine::Mssql { None } else { spec.user.clone() };
-    Some(ImportCandidate {
+    let row = ImportCandidate {
         alias: alias_from(&origin),
         source,
         origin,
@@ -632,7 +712,10 @@ fn candidate(
         note: note.map(ImportNotice::message),
         notice: note,
         saved_as: None,
-    })
+        review: None,
+        candidate_id: None,
+    };
+    Some(SourceCandidate { row, tls })
 }
 
 /// `Shop (staging)` becomes `shop-staging`.
@@ -652,30 +735,31 @@ pub fn alias_from(text: &str) -> String {
 
 /// The same database listed twice (two tools, a project and a global list) shows once. Listings merge: the most cautious
 /// environment wins (marked production anywhere stays production) and a missing user or TLS setting is filled in.
-fn dedupe(list: &mut Vec<ImportCandidate>) {
+fn dedupe(list: &mut Vec<SourceCandidate>) {
     let caution = |e: Environment| match e {
         Environment::Production => 3,
         Environment::Staging => 2,
         Environment::Development => 1,
         Environment::Local => 0,
     };
-    let mut kept: Vec<ImportCandidate> = Vec::with_capacity(list.len());
-    for c in list.drain(..) {
+    let mut kept: Vec<SourceCandidate> = Vec::with_capacity(list.len());
+    for SourceCandidate { row: c, tls } in list.drain(..) {
         let key = target_key(c.engine, &c.host, c.port, c.database.as_deref(), None);
         let twin = kept.iter_mut().find(|k| {
-            target_key(k.engine, &k.host, k.port, k.database.as_deref(), None) == key
-                && (k.user.is_none() || c.user.is_none() || k.user == c.user)
+            target_key(k.row.engine, &k.row.host, k.row.port, k.row.database.as_deref(), None) == key
+                && (k.row.user.is_none() || c.user.is_none() || k.row.user == c.user)
         });
         match twin {
-            None => kept.push(c),
+            None => kept.push(SourceCandidate { row: c, tls }),
             Some(k) => {
-                if caution(c.environment) > caution(k.environment) {
-                    k.environment = c.environment;
+                if caution(c.environment) > caution(k.row.environment) {
+                    k.row.environment = c.environment;
                 }
-                k.user = k.user.take().or(c.user);
-                k.note = k.note.take().or(c.note);
+                k.row.user = k.row.user.take().or(c.user);
+                k.row.note = k.row.note.take().or(c.note);
+                k.tls.combine(tls);
                 for (key, value) in c.options {
-                    k.options.entry(key).or_insert(value);
+                    k.row.options.entry(key).or_insert(value);
                 }
             }
         }
@@ -694,10 +778,13 @@ fn target_key(engine: Engine, host: &str, port: Option<u16>, db: Option<&str>, u
 }
 
 /// Mark candidates that match a saved connection and give the rest aliases that are unique and not taken.
-pub(crate) fn reconcile(list: &mut [ImportCandidate], saved: &[(String, store::StoredConnection)]) {
+pub(crate) fn reconcile<'a>(
+    list: impl IntoIterator<Item = &'a mut ImportCandidate>,
+    saved: &[(String, store::StoredConnection)],
+) {
     let key = |e: Engine, h: &str, p: Option<u16>, d: Option<&str>| target_key(e, h, p, d, None);
     let mut taken: std::collections::HashSet<String> = saved.iter().map(|(n, _)| n.clone()).collect();
-    for c in list.iter_mut() {
+    for c in list {
         let this = key(c.engine, &c.host, c.port, c.database.as_deref());
         c.saved_as = saved
             .iter()
@@ -721,8 +808,21 @@ fn invalid_json(file: &str, e: &serde_json::Error) -> Error {
     Error::invalid(culprit_core::t!("engine.import.invalid_json", file = file, why = e.to_string()))
 }
 
-/// The stored form of a candidate. Everything comes from the caller (the UI can edit aliases), so it is validated again.
-pub(crate) fn to_stored(c: &ImportCandidate) -> Result<store::StoredConnection> {
+/// Validate the candidate and keep the exact row that a preview or a save would use.
+pub(crate) fn prepare(c: &ImportCandidate) -> Result<(store::StoredConnection, ConnectionReview)> {
+    prepare_with_tls(c, &SourceTls::from(&c.options))
+}
+
+fn prepare_with_tls(c: &ImportCandidate, tls: &SourceTls) -> Result<(store::StoredConnection, ConnectionReview)> {
+    let mut stored = to_stored(c)?;
+    let mut spec = stored.spec();
+    let policy = tls.apply(&mut spec);
+    stored.options = spec.options.clone();
+    let review = ConnectionReview::from_preview(stored.engine, &spec, policy.imported_mode, policy.omitted);
+    Ok((stored, review))
+}
+
+fn to_stored(c: &ImportCandidate) -> Result<store::StoredConnection> {
     store::validate_name(&c.alias)?;
     let host = c.host.trim();
     if host.is_empty() || host.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
@@ -735,15 +835,8 @@ pub(crate) fn to_stored(c: &ImportCandidate) -> Result<store::StoredConnection> 
         AuthKind::AwsIam => AuthKind::Password,
         other => other,
     };
-    let options = c
-        .options
-        .iter()
-        .filter_map(|(k, v)| {
-            CARRIED_OPTIONS.iter().find(|o| o.eq_ignore_ascii_case(k)).map(|o| (o.to_string(), v.clone()))
-        })
-        .collect();
     Ok(store::StoredConnection {
-        id: store::new_connection_id(),
+        id: String::new(),
         engine: c.engine,
         environment: c.environment,
         host: host.to_string(),
@@ -753,7 +846,7 @@ pub(crate) fn to_stored(c: &ImportCandidate) -> Result<store::StoredConnection> 
         auth,
         password_env: None,
         password_saved: (auth == AuthKind::Password).then_some(false),
-        options,
+        options: tls::application_intent(&c.options),
         ssh: None,
         agent: None,
         query_log: None,
@@ -764,6 +857,23 @@ pub(crate) fn to_stored(c: &ImportCandidate) -> Result<store::StoredConnection> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn finish(mut rows: Vec<SourceCandidate>) -> Result<Vec<ImportCandidate>> {
+        dedupe(&mut rows);
+        rows.into_iter().map(|row| row.finish().map(PreparedImport::into_candidate)).collect()
+    }
+
+    fn parse_vscode_settings(source: ImportSource, text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
+        finish(super::parse_vscode_settings(source, text, file)?)
+    }
+
+    fn parse_dbeaver(text: &str, file: &str) -> Result<Vec<ImportCandidate>> {
+        finish(super::parse_dbeaver(text, file)?)
+    }
+
+    fn parse_datagrip(text: &str, file: &str, users: &BTreeMap<String, String>) -> Result<Vec<ImportCandidate>> {
+        finish(super::parse_datagrip(text, file, users)?)
+    }
 
     const ADS: &str = r#"{
         // Azure Data Studio keeps comments and trailing commas
@@ -868,8 +978,7 @@ mod tests {
 
     #[test]
     fn dbeaver_data_sources() {
-        let mut list = parse_dbeaver(DBEAVER, "data-sources.json").unwrap();
-        dedupe(&mut list);
+        let list = parse_dbeaver(DBEAVER, "data-sources.json").unwrap();
         let names: Vec<&str> = list.iter().map(|c| c.alias.as_str()).collect();
         assert_eq!(names.len(), 3, "{names:?}");
         let shop = list.iter().find(|c| c.engine == Engine::Postgres).unwrap();
@@ -951,6 +1060,58 @@ mod tests {
     }
 
     #[test]
+    fn source_fixtures_pin_stored_login_options_and_mode() {
+        type StoredPolicy<'a> = (&'a str, Option<&'a str>, &'a [(&'a str, &'a str)], &'a str);
+        fn pin(candidates: Vec<ImportCandidate>, expected: &[StoredPolicy<'_>]) {
+            assert_eq!(candidates.len(), expected.len());
+            for &(alias, login, options, effective_mode) in expected {
+                let row = candidates
+                    .iter()
+                    .find(|row| row.alias == alias)
+                    .unwrap_or_else(|| panic!("missing {alias} in {candidates:?}"));
+                let (stored, _) = prepare(row).unwrap();
+                assert_eq!(stored.user.as_deref(), login, "{alias}");
+                assert_eq!(
+                    stored.options.iter().map(|(key, value)| (key.as_str(), value.as_str())).collect::<Vec<_>>(),
+                    options,
+                    "{alias}"
+                );
+                let security = culprit_core::connection_security(&stored.spec()).unwrap();
+                assert_eq!(security.effective_mode, effective_mode, "{alias}");
+            }
+        }
+
+        for source in [ImportSource::Ads, ImportSource::Vscode] {
+            pin(
+                parse_vscode_settings(source, ADS, "settings.json").unwrap(),
+                &[
+                    ("shop-staging", None, &[("encrypt", "true")], "true"),
+                    ("orders-local", Some("app"), &[("sslmode", "disable")], "disable"),
+                    ("10.0.0.5-reports", None, &[], "true"),
+                    ("shop-prod", None, &[("encrypt", "true")], "true"),
+                    ("ci-box", Some("ci"), &[("encrypt", "false"), ("trustServerCertificate", "true")], "false"),
+                ],
+            );
+        }
+        pin(
+            parse_dbeaver(DBEAVER, "data-sources.json").unwrap(),
+            &[
+                ("dup", None, &[("sslmode", "verify-full")], "verify-full"),
+                ("events", Some("events_ro"), &[], "VERIFY_IDENTITY"),
+                ("billing-azure", None, &[("encrypt", "true")], "true"),
+            ],
+        );
+        pin(
+            parse_datagrip(DATAGRIP, "dataSources.xml", &datagrip_users(DATAGRIP_LOCAL)).unwrap(),
+            &[
+                ("shop-localhost", Some("postgres"), &[], "prefer"),
+                ("reports", None, &[], "true"),
+                ("catalog", None, &[("encrypt", "true"), ("trustServerCertificate", "true")], "true"),
+            ],
+        );
+    }
+
+    #[test]
     fn dtds_are_refused() {
         let xxe = r#"<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]>
             <project><component><data-source name="&e;"><jdbc-url>jdbc:postgresql://h/db</jdbc-url></data-source></component></project>"#;
@@ -982,7 +1143,7 @@ mod tests {
         let mut ci = list[4].clone();
         ci.options.insert("password".into(), "x".into());
         ci.options.insert("sslrootcert".into(), "/tmp/x".into());
-        let stored = to_stored(&ci).unwrap();
+        let (stored, _) = prepare(&ci).unwrap();
         assert!(!stored.options.contains_key("password") && !stored.options.contains_key("sslrootcert"));
         assert_eq!((stored.auth, stored.password_saved), (AuthKind::Password, Some(false)));
         ci.alias = "bad name".into();

@@ -281,6 +281,8 @@ async fn azure_sql(transport: &impl AzureTransport, search: &mut Search<'_>) -> 
                 region: None,
                 auth: AuthKind::Entra,
                 saved_as: None,
+                review: None,
+                candidate_id: None,
             }]) {
                 return Ok(());
             }

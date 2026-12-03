@@ -84,8 +84,6 @@
         {
           "value": "false",
           "aliases": [
-            "no",
-            "0",
             "optional"
           ],
           "label": "ui.connection_security.mode.optional",
@@ -100,9 +98,6 @@
         {
           "value": "true",
           "aliases": [
-            "yes",
-            "1",
-            "required",
             "mandatory"
           ],
           "label": "ui.connection_security.mode.required",
@@ -249,9 +244,7 @@
       "modes": [
         {
           "value": "disable",
-          "aliases": [
-            "disabled"
-          ],
+          "aliases": [],
           "label": "ui.connection_security.mode.disabled",
           "description": "ui.connection_security.description.disabled",
           "allows_plaintext": true,
@@ -263,9 +256,7 @@
         },
         {
           "value": "prefer",
-          "aliases": [
-            "allow"
-          ],
+          "aliases": [],
           "label": "ui.connection_security.mode.preferred",
           "description": "ui.connection_security.description.preferred",
           "allows_plaintext": true,
@@ -432,9 +423,7 @@
       "modes": [
         {
           "value": "disable",
-          "aliases": [
-            "disabled"
-          ],
+          "aliases": [],
           "label": "ui.connection_security.mode.disabled",
           "description": "ui.connection_security.description.disabled",
           "allows_plaintext": true,
@@ -446,9 +435,7 @@
         },
         {
           "value": "prefer",
-          "aliases": [
-            "allow"
-          ],
+          "aliases": [],
           "label": "ui.connection_security.mode.preferred",
           "description": "ui.connection_security.description.preferred",
           "allows_plaintext": true,
@@ -618,9 +605,7 @@
         {
           "value": "DISABLED",
           "aliases": [
-            "disable",
-            "false",
-            "off"
+            "disable"
           ],
           "label": "ui.connection_security.mode.disabled",
           "description": "ui.connection_security.description.disabled",
@@ -633,10 +618,7 @@
         },
         {
           "value": "PREFERRED",
-          "aliases": [
-            "prefer",
-            "allow"
-          ],
+          "aliases": [],
           "label": "ui.connection_security.mode.preferred",
           "description": "ui.connection_security.description.preferred",
           "allows_plaintext": true,
@@ -649,9 +631,7 @@
         {
           "value": "REQUIRED",
           "aliases": [
-            "require",
-            "true",
-            "on"
+            "trust"
           ],
           "label": "ui.connection_security.mode.required",
           "description": "ui.connection_security.description.required",
@@ -664,7 +644,9 @@
         },
         {
           "value": "VERIFY_CA",
-          "aliases": [],
+          "aliases": [
+            "verify-ca"
+          ],
           "label": "ui.connection_security.mode.verify_ca",
           "description": "ui.connection_security.description.verify_ca",
           "allows_plaintext": false,

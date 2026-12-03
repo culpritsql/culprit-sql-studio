@@ -1,6 +1,8 @@
 //! Read-only ClickHouse HTTP source. Warehouse delivery belongs to the engine's selected store.
 mod catalog;
 mod client;
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub use client::{parsed_tls_mode, parsed_tls_uses_configured_ca};
 mod collect;
 mod execution;
 mod health;

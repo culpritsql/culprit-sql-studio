@@ -4,6 +4,8 @@ use culprit_core::TelemetryProvider;
 mod actor;
 mod metadata_context;
 use crate::connect::Connector;
+#[cfg(debug_assertions)]
+pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca};
 use actor::Actor;
 use culprit_core::{ConnectionSpec, Engine, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;

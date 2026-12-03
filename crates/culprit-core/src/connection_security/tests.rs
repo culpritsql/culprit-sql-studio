@@ -32,6 +32,40 @@ fn every_provider_describes_its_security_and_defaults() {
 }
 
 #[test]
+fn import_weaker_policy_compares_every_descriptor_mode_pair() {
+    for engine in Engine::ALL {
+        let expected: &[(&str, u8)] = match engine {
+            Engine::Mssql => &[("false", 1), ("true", 4), ("strict", 4)],
+            Engine::Postgres | Engine::Yugabyte => {
+                &[("disable", 0), ("prefer", 1), ("require", 2), ("verify-ca", 3), ("verify-full", 4)]
+            }
+            Engine::Mysql => {
+                &[("DISABLED", 0), ("PREFERRED", 1), ("REQUIRED", 2), ("VERIFY_CA", 3), ("VERIFY_IDENTITY", 4)]
+            }
+            Engine::Clickhouse => &[("disable", 0), ("verify-full", 4)],
+            Engine::Sqlite => &[],
+        };
+        let Some(security) = engine.spec().connection_security() else {
+            assert!(expected.is_empty(), "{engine:?}");
+            continue;
+        };
+        assert_eq!(security.modes.len(), expected.len(), "{engine:?}");
+        for &(mode, level) in expected {
+            for &(default, default_level) in expected {
+                let selected = security.mode(mode).unwrap();
+                let baseline = security.mode(default).unwrap();
+                assert_eq!(
+                    selected.is_weaker_than(baseline, false),
+                    level < default_level,
+                    "{engine:?}: {mode} compared with {default}"
+                );
+                assert!(selected.is_weaker_than(baseline, true), "{engine:?}: {mode} with a trust override");
+            }
+        }
+    }
+}
+
+#[test]
 fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
     let cases = [
         (Engine::Mssql, "encrypt", "true", "trustServerCertificateCA"),
@@ -269,6 +303,42 @@ fn structured_ca_settings_are_refused_only_in_modes_that_ignore_the_file() {
                 assert_eq!(error.message, crate::t!("core.connection_security.unsupported_certificate_options"));
                 assert!(spec.options.is_empty());
             }
+        }
+    }
+}
+
+#[test]
+fn profile_declares_chain_verification_for_every_tls_mode() {
+    let profiles: [(Engine, &[(&str, bool)]); 6] = [
+        (Engine::Mssql, &[("false", false), ("true", false), ("strict", false)]),
+        (
+            Engine::Postgres,
+            &[("disable", false), ("prefer", false), ("require", false), ("verify-ca", true), ("verify-full", false)],
+        ),
+        (
+            Engine::Yugabyte,
+            &[("disable", false), ("prefer", false), ("require", false), ("verify-ca", true), ("verify-full", false)],
+        ),
+        (
+            Engine::Mysql,
+            &[
+                ("DISABLED", false),
+                ("PREFERRED", false),
+                ("REQUIRED", false),
+                ("VERIFY_CA", true),
+                ("VERIFY_IDENTITY", false),
+            ],
+        ),
+        (Engine::Sqlite, &[]),
+        (Engine::Clickhouse, &[("verify-full", false), ("disable", false)]),
+    ];
+    assert_eq!(profiles.map(|(engine, _)| engine), Engine::ALL);
+    for (engine, expected) in profiles {
+        let security = engine.spec().connection_security();
+        assert_eq!(security.is_none(), expected.is_empty(), "{engine:?}");
+        if let Some(security) = security {
+            let actual: Vec<_> = security.modes.iter().map(|mode| (mode.value.as_str(), mode.verifies_chain)).collect();
+            assert_eq!(actual, expected, "{engine:?}");
         }
     }
 }

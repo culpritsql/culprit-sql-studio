@@ -244,6 +244,7 @@ impl Connections<'_> {
 
     fn info(&self, name: &str, stored: &StoredConnection) -> ConnectionInfo {
         ConnectionInfo {
+            save_warning: None,
             security: culprit_core::connection_security(&stored.spec()),
             name: name.to_string(),
             engine: stored.engine,
@@ -558,8 +559,15 @@ impl Connections<'_> {
     /// Connections other tools on this machine keep (all tools when `source` is `None`), marked with the saved connection that
     /// already points at the same database. Reads metadata only; never passwords.
     pub(crate) fn import_candidates(&self, source: Option<ImportSource>) -> Result<Vec<ImportCandidate>> {
-        let mut found = import::scan(source);
-        import::reconcile(&mut found, &self.store.list()?);
+        Ok(self.prepared_import_candidates(source)?.into_iter().map(import::PreparedImport::into_candidate).collect())
+    }
+
+    pub(crate) fn prepared_import_candidates(
+        &self,
+        source: Option<ImportSource>,
+    ) -> Result<Vec<import::PreparedImport>> {
+        let mut found = import::scan_prepared(source);
+        import::reconcile(found.iter_mut().map(|candidate| &mut candidate.row), &self.store.list()?);
         Ok(found)
     }
 
@@ -573,28 +581,42 @@ impl Connections<'_> {
             Some(s) => s,
             None => import::guess_source(path)?,
         };
-        let mut found = import::read_file(source, path)?;
-        import::reconcile(&mut found, &self.store.list()?);
-        Ok(found)
+        let mut found = import::read_prepared_file(source, path)?;
+        import::reconcile(found.iter_mut().map(|candidate| &mut candidate.row), &self.store.list()?);
+        Ok(found.into_iter().map(import::PreparedImport::into_candidate).collect())
     }
 
     /// Save imported connections. All are checked before any is written; password connections ask for their password later.
     pub(crate) fn import_connections(&self, items: &[ImportCandidate]) -> Result<Vec<ConnectionInfo>> {
-        let existing: std::collections::HashSet<String> = self.store.list()?.into_iter().map(|(n, _)| n).collect();
-        let mut seen = std::collections::HashSet::new();
-        let mut stored = Vec::with_capacity(items.len());
-        for c in items {
-            if existing.contains(&c.alias) || !seen.insert(c.alias.clone()) {
-                return Err(Error::invalid(t!("engine.connection.name_taken", name = &c.alias))
-                    .with_hint(t!("engine.connection.name_taken_hint")));
-            }
-            stored.push((c.alias.clone(), import::to_stored(c)?));
-        }
-        for (name, connection) in stored {
-            self.store.insert_or_replace(&name, connection, false)?;
-            self.retire_legacy_alias_reports(&name)?;
-        }
-        items.iter().map(|c| self.connection(&c.alias)).collect()
+        let rows = items
+            .iter()
+            .map(|candidate| {
+                let (stored, _) = import::prepare(candidate)?;
+                Ok((candidate.alias.clone(), stored))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.save_reviewed_rows(rows, &mut || {})
+    }
+
+    pub(crate) fn save_reviewed_rows(
+        &self,
+        rows: Vec<(String, StoredConnection)>,
+        retire: &mut dyn FnMut(),
+    ) -> Result<Vec<ConnectionInfo>> {
+        #[cfg(test)]
+        batch_save_test::before_commit();
+        let committed = self.store.insert_batch(rows)?;
+        retire();
+        Ok(committed
+            .into_iter()
+            .map(|(name, stored)| {
+                let mut info = self.info(&name, &stored);
+                if self.retire_legacy_alias_reports(&name).is_err() {
+                    info.save_warning = Some(crate::types::ConnectionSaveWarning::LegacyReportsNotMoved);
+                }
+                info
+            })
+            .collect())
     }
 
     /// Replace the `rds` placeholder in certificate-authority options with the bundled RDS authorities on disk.
@@ -1138,6 +1160,49 @@ fn file_connection_name(path: &str) -> String {
     }
 }
 
+#[cfg(all(test, feature = "connection-tls-tests", debug_assertions))]
+pub(crate) fn native_tls_mode(spec: &ConnectionSpec) -> &'static str {
+    match spec.engine.unwrap() {
+        Engine::Mssql => culprit_mssql_provider::native_test_support::parsed_tls_mode(spec),
+        Engine::Postgres | Engine::Yugabyte => culprit_postgres_provider::native_test_support::parsed_tls_mode(spec),
+        Engine::Mysql => culprit_mysql_provider::native_test_support::parsed_tls_mode(spec),
+        Engine::Clickhouse => culprit_clickhouse_provider::parsed_tls_mode(spec),
+        Engine::Sqlite => unreachable!("a file connection has no TLS mode"),
+    }
+    .unwrap()
+}
+
+#[cfg(all(test, feature = "connection-tls-tests", debug_assertions))]
+pub(crate) fn native_tls_uses_configured_ca(spec: &ConnectionSpec) -> bool {
+    match spec.engine.unwrap() {
+        Engine::Mssql => culprit_mssql_provider::native_test_support::configured_ca_extends_system_roots(spec),
+        Engine::Postgres | Engine::Yugabyte => {
+            culprit_postgres_provider::native_test_support::parsed_tls_uses_configured_ca(spec)
+        }
+        Engine::Mysql => culprit_mysql_provider::native_test_support::parsed_tls_uses_configured_ca(spec),
+        Engine::Clickhouse => culprit_clickhouse_provider::parsed_tls_uses_configured_ca(spec),
+        Engine::Sqlite => unreachable!("a file connection has no verifier"),
+    }
+    .unwrap()
+}
+
+#[cfg(test)]
+pub(crate) mod batch_save_test {
+    thread_local! {
+        static BEFORE_COMMIT: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(crate) fn compete_once(save: impl FnOnce() + 'static) {
+        assert!(BEFORE_COMMIT.replace(Some(Box::new(save))).is_none());
+    }
+
+    pub(super) fn before_commit() {
+        if let Some(save) = BEFORE_COMMIT.take() {
+            save();
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod route_change_test {
     thread_local! {
@@ -1320,6 +1385,8 @@ mod tests {
             region: Some("eu-central-1".into()),
             auth,
             saved_as: None,
+            review: None,
+            candidate_id: None,
         }
     }
 

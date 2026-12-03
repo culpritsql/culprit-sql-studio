@@ -6,7 +6,7 @@ use crate::{
     is_local_host, t,
 };
 
-fn option(spec: &ConnectionSpec, names: &[&str]) -> Option<String> {
+pub(super) fn option(spec: &ConnectionSpec, names: &[&str]) -> Option<String> {
     names
         .iter()
         .find_map(|name| {
@@ -15,17 +15,23 @@ fn option(spec: &ConnectionSpec, names: &[&str]) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
+fn requires_verified_tls(spec: &ConnectionSpec) -> bool {
+    matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam)
+}
+
+pub(super) fn route_default<'a>(security: &'a ConnectionSecuritySpec, spec: &ConnectionSpec) -> (&'a str, bool) {
+    let local = !requires_verified_tls(spec) && is_local_host(&spec.host);
+    let mode = if local { &security.local_default_mode } else { &security.default_mode };
+    (mode, local)
+}
+
 /// Describe the options and defaults for a route using the supplied TLS descriptor.
 pub fn describe_connection_security(
     security: &ConnectionSecuritySpec,
     spec: &ConnectionSpec,
 ) -> ConnectionSecurityInfo {
-    let requires_verified_tls = matches!(spec.auth, AuthKind::Entra | AuthKind::AwsIam);
-    let default_mode = if !requires_verified_tls && is_local_host(&spec.host) {
-        &security.local_default_mode
-    } else {
-        &security.default_mode
-    };
+    let requires_verified_tls = requires_verified_tls(spec);
+    let (default_mode, _) = route_default(security, spec);
     let mode = option(spec, &security.mode_aliases.iter().map(String::as_str).collect::<Vec<_>>())
         .map(|value| security.mode(&value).map_or(value.clone(), |mode| mode.value.clone()));
     let trust_server_certificate =
@@ -44,7 +50,7 @@ pub fn describe_connection_security(
             trust_server_certificate,
             certificate_hostname: security.hostname_option.as_deref().and_then(|key| option(spec, &[key])),
         },
-        default_mode: default_mode.clone(),
+        default_mode: default_mode.into(),
         effective_mode,
         requires_verified_tls,
     }

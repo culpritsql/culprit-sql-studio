@@ -223,6 +223,19 @@ struct Rows<T> {
     data: Vec<T>,
 }
 
+/// Report whether the native client would use HTTP or HTTPS without making a request.
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
+    let client = Client::new(spec, ProviderReadContext::unobserved())?;
+    Ok(if client.endpoint.url.starts_with("https://") { "verify-full" } else { "disable" })
+}
+
+#[cfg(all(feature = "native-test-support", debug_assertions))]
+pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
+    let client = Client::new(spec, ProviderReadContext::unobserved())?;
+    Ok(matches!(client.endpoint.agent.config().tls_config().root_certs(), ureq::tls::RootCerts::Specific(_)))
+}
+
 #[cfg(test)]
 #[test]
 fn configured_ca_replaces_bundled_roots_in_clickhouse_tls_options() {

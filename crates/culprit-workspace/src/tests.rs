@@ -374,6 +374,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
 
     let candidate = ImportCandidate {
         notice: None,
+        candidate_id: None,
         alias: "shop".into(),
         source: ImportSource::Ads,
         origin: "shop".into(),
@@ -388,6 +389,7 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         options: Default::default(),
         note: None,
         saved_as: None,
+        review: None,
     };
     let e = ws.import_connections(&[candidate]).unwrap_err();
     assert_eq!(
@@ -411,6 +413,8 @@ async fn what_cannot_be_done_with_a_connection_says_why_in_english() {
         region: None,
         auth: AuthKind::Password,
         saved_as: None,
+        review: None,
+        candidate_id: None,
     };
     assert_eq!(said(ws.add_discovered(&discovered(Cloud::Aws))).0, "YugabyteDB is not an Amazon RDS engine");
     assert_eq!(
