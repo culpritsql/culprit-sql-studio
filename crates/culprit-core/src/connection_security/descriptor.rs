@@ -108,6 +108,11 @@ impl ConnectionSecuritySpec {
         })
     }
 
+    /// Whether this value selects the built-in roots instead of a CA file.
+    pub fn is_system_ca(&self, value: &str) -> bool {
+        value == "system" && self.has_system_ca_selector()
+    }
+
     /// Match complete declared mode names and aliases when importing settings.
     pub fn import_mode(&self, value: &str) -> Option<&ConnectionSecurityMode> {
         let value = value.trim();

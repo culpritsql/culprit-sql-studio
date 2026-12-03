@@ -311,7 +311,9 @@ fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&s
     } else {
         spec.option("sslmode").unwrap_or(&default).to_ascii_lowercase()
     };
-    let root_cert = spec.option("sslrootcert").filter(|p| !p.is_empty() && *p != "system");
+    let ca = spec.option("sslrootcert").filter(|path| !path.is_empty());
+    let system_ca = ca.is_some_and(|ca| security.is_system_ca(ca));
+    let root_cert = ca.filter(|_| !system_ca);
     let (ssl_mode, verification) = match mode.as_str() {
         "disable" => (SslMode::Disable, Verification::None),
         "allow" | "prefer" => (SslMode::Prefer, Verification::None),
@@ -325,6 +327,9 @@ fn tls_policy(spec: &ConnectionSpec) -> Result<(SslMode, Verification, Option<&s
                 .with_hint(t!("provider.postgres.connect.unknown_sslmode_hint")));
         }
     };
+    if system_ca && verification != Verification::Full {
+        return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
+    }
     Ok((ssl_mode, verification, root_cert))
 }
 
@@ -693,6 +698,16 @@ mod tests {
             spec.options.insert("sslmode".into(), mode.into());
         }
         spec
+    }
+
+    #[test]
+    fn raw_system_ca_requires_full_verification() {
+        for mode in ["require", "verify-ca", "prefer", "allow", "disable"] {
+            let mut input = spec(Some(mode));
+            input.options.insert("sslrootcert".into(), "system".into());
+            let error = tls_policy(&input).expect_err("the system selector requires identity verification");
+            assert_eq!(error.code, ErrorCode::InvalidInput, "{mode}");
+        }
     }
 
     #[test]

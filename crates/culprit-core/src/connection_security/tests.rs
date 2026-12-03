@@ -85,14 +85,14 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
             ("sslrootcert".into(), "old.pem".into()),
             ("region".into(), "eu-west-1".into()),
         ]);
-        let supports_trust_and_hostname = engine == Engine::Mssql;
+        let supports_hostname = engine == Engine::Mssql;
         apply_connection_security(
             &mut connection,
             &ConnectionSecurity {
                 mode: Some(mode.to_ascii_lowercase()),
                 ca_certificate: Some(" reviewed-ca.pem ".into()),
-                trust_server_certificate: supports_trust_and_hostname,
-                certificate_hostname: supports_trust_and_hostname.then(|| " db.example.com ".into()),
+                trust_server_certificate: false,
+                certificate_hostname: supports_hostname.then(|| " db.example.com ".into()),
             },
         )
         .unwrap();
@@ -101,11 +101,25 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
             (ca_key.into(), "reviewed-ca.pem".into()),
             ("region".into(), "eu-west-1".into()),
         ]);
-        if supports_trust_and_hostname {
-            expected.insert("trustServerCertificate".into(), "true".into());
+        if supports_hostname {
             expected.insert("hostNameInCertificate".into(), "db.example.com".into());
         }
         assert_eq!(connection.options, expected, "{engine:?}");
+        if supports_hostname {
+            apply_connection_security(
+                &mut connection,
+                &ConnectionSecurity {
+                    mode: Some(mode.into()),
+                    trust_server_certificate: true,
+                    certificate_hostname: Some("db.example.com".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            expected.remove(ca_key);
+            expected.insert("trustServerCertificate".into(), "true".into());
+            assert_eq!(connection.options, expected, "{engine:?}");
+        }
     }
 }
 
@@ -232,8 +246,8 @@ fn strict_sql_server_cannot_skip_certificate_verification() {
         &ConnectionSecurity {
             mode: Some("true".into()),
             trust_server_certificate: true,
-            ca_certificate: Some("company.pem".into()),
             certificate_hostname: Some("db.internal".into()),
+            ..Default::default()
         },
     )
     .unwrap();

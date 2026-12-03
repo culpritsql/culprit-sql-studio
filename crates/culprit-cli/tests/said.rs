@@ -429,3 +429,45 @@ fn waits_file_json_keeps_both_sessions_and_existing_native_source_gaps_without_f
     assert!(body.get("connection_outcomes").is_none());
     assert!(!body.to_string().contains("native_rows"));
 }
+
+#[test]
+fn raw_add_refuses_a_ca_the_native_mode_ignores() {
+    let h = home("tls-ca-applicability");
+    for url in [
+        "postgres://reader@db.example/orders?sslmode=prefer&sslrootcert=/test/ca.pem",
+        "postgres://reader@db.example/orders?sslmode=allow&sslrootcert=/test/ca.pem",
+        "mysql://reader@db.example/orders?ssl-mode=REQUIRED&ssl-ca=/test/ca.pem",
+        "mysql://reader@db.example/orders?ssl-mode=on&ssl-ca=/test/ca.pem",
+        "clickhouse://reader@db.example/orders?sslmode=disable&sslrootcert=/test/ca.pem",
+    ] {
+        let added = execute(&h.0, &["conn", "add", "ignored-ca", "--no-test", "--url", url], None);
+        assert!(!added.status.success(), "CLI saved an unused CA for {url}");
+        assert!(
+            String::from_utf8_lossy(&added.stderr).contains("These certificate settings are not supported"),
+            "{}",
+            String::from_utf8_lossy(&added.stderr),
+        );
+    }
+    let valid = execute(
+        &h.0,
+        &[
+            "conn",
+            "add",
+            "verified",
+            "--no-test",
+            "--url",
+            "postgres://reader@db.example/orders?sslmode=require&sslrootcert=/test/ca.pem",
+        ],
+        None,
+    );
+    assert!(valid.status.success(), "{}", String::from_utf8_lossy(&valid.stderr));
+    let legacy = execute(
+        &h.0,
+        &["conn", "add", "legacy", "--no-test", "--url", "mysql://reader@db.example/orders?ssl-mode=on"],
+        None,
+    );
+    assert!(legacy.status.success(), "{}", String::from_utf8_lossy(&legacy.stderr));
+    let stored = std::fs::read_to_string(h.0.join("connections.toml")).unwrap();
+    assert!(stored.contains("sslmode = \"on\""));
+    assert!(!stored.contains("ignored-ca"));
+}

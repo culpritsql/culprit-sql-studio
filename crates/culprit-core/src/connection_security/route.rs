@@ -2,8 +2,8 @@
 
 use super::normalized;
 use crate::{
-    AuthKind, ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecuritySpec, ConnectionSpec, Error, Result,
-    is_local_host, t,
+    AuthKind, ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecurityMode, ConnectionSecuritySpec,
+    ConnectionSpec, Error, Result, is_local_host, t,
 };
 
 pub(super) fn option(spec: &ConnectionSpec, names: &[&str]) -> Option<String> {
@@ -56,6 +56,31 @@ pub fn describe_connection_security(
     }
 }
 
+fn ca_is_compatible(
+    security: &ConnectionSecuritySpec,
+    mode: Option<&ConnectionSecurityMode>,
+    ca: &str,
+    trust_override: bool,
+) -> bool {
+    // When every mode uses a CA, a native-only mode spelling cannot change its applicability.
+    let uses_ca = mode.map_or_else(|| security.modes.iter().all(|mode| mode.uses_ca), |mode| mode.uses_ca);
+    uses_ca
+        && (!trust_override || ca.trim().is_empty())
+        && (!security.is_system_ca(ca) || mode.is_some_and(|mode| mode.verifies_identity))
+}
+
+/// Check whether the CLI's parsed route can use its CA, without rewriting the native options.
+pub fn validate_connection_ca(spec: &ConnectionSpec) -> Result<()> {
+    let Some(security) = spec.engine.and_then(|engine| engine.spec().connection_security()) else { return Ok(()) };
+    let info = describe_connection_security(&security, spec);
+    if let Some(ca) = info.settings.ca_certificate.as_deref()
+        && !ca_is_compatible(&security, security.mode(&info.effective_mode), ca, info.settings.trust_server_certificate)
+    {
+        return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
+    }
+    Ok(())
+}
+
 fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings: &ConnectionSecurity) -> Result<()> {
     let info = describe_connection_security(security, spec);
     let value = settings.mode.as_deref().unwrap_or(&info.default_mode);
@@ -68,7 +93,10 @@ fn apply(security: &ConnectionSecuritySpec, spec: &mut ConnectionSpec, settings:
     if (settings.trust_server_certificate
         && (!mode.allows_trust_certificate || security.trust_certificate_option.is_none()))
         || (settings.certificate_hostname.is_some() && security.hostname_option.is_none())
-        || (settings.ca_certificate.is_some() && !mode.uses_ca)
+        || settings
+            .ca_certificate
+            .as_deref()
+            .is_some_and(|ca| !ca_is_compatible(security, Some(mode), ca.trim(), settings.trust_server_certificate))
         || (!mode.certificate_options && supplied_certificate_options)
     {
         return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));

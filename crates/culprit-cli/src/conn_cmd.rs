@@ -279,7 +279,16 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 return Err(Error::invalid(culprit_core::t!("engine.connection.name_taken", name = &args.name))
                     .with_hint(culprit_core::t!("engine.connection.replace_hint")));
             }
-            culprit_workspace::connstr::parse_as(args.url_text(), engine)?;
+            let auth = args.auth.map(|a| match a {
+                AuthArg::Password => AuthKind::Password,
+                AuthArg::Entra => AuthKind::Entra,
+                AuthArg::AwsIam => AuthKind::AwsIam,
+                AuthArg::None => AuthKind::None,
+            });
+            let mut parsed = culprit_workspace::connstr::parse_as(args.url_text(), engine)?;
+            parsed.auth = auth.unwrap_or(parsed.auth);
+            culprit_core::connection_security::validate_connection_ca(&parsed)?;
+            drop(parsed);
             let password = if args.password_stdin {
                 let mut buf = String::new();
                 std::io::stdin().read_to_string(&mut buf).map_err(|e| Error::invalid(e.to_string()))?;
@@ -303,12 +312,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 user: args.user,
                 password,
                 password_env: args.password_env,
-                auth: args.auth.map(|a| match a {
-                    AuthArg::Password => AuthKind::Password,
-                    AuthArg::Entra => AuthKind::Entra,
-                    AuthArg::AwsIam => AuthKind::AwsIam,
-                    AuthArg::None => AuthKind::None,
-                }),
+                auth,
             };
             let attempt = if args.no_test {
                 None

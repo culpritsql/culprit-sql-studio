@@ -123,11 +123,14 @@ fn auth_method(spec: &ConnectionSpec) -> Result<AuthMethod> {
 
 fn configure_tls(config: &mut Config, spec: &ConnectionSpec) -> Result<EncryptionLevel> {
     let (level, trust_any_certificate) = encryption_policy(spec)?;
+    let ca = spec.option("trustServerCertificateCA").filter(|path| !path.is_empty());
+    if trust_any_certificate && ca.is_some() {
+        return Err(Error::invalid(t!("core.connection_security.unsupported_certificate_options")));
+    }
     config.encryption(level);
     if trust_any_certificate {
         config.trust_cert();
-    }
-    if let Some(path) = spec.option("trustServerCertificateCA").filter(|p| !p.is_empty()) {
+    } else if let Some(path) = ca {
         config.trust_cert_ca(path);
     }
     if let Some(name) = spec.option("hostNameInCertificate") {
@@ -633,6 +636,16 @@ mod tests {
             input.options.insert("trustServerCertificateCA".into(), path.into());
             assert!(configured_ca_extends_system_roots(&input).unwrap(), "{mode}");
         }
+    }
+
+    #[test]
+    fn conflicting_raw_certificate_options_are_an_invalid_input() {
+        let mut input = spec();
+        input.options.insert("trustServerCertificate".into(), "true".into());
+        input.options.insert("trustServerCertificateCA".into(), "private-ca.pem".into());
+        let error = build_config(&input).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"));
     }
 
     #[test]

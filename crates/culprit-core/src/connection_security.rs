@@ -8,7 +8,7 @@ mod review;
 pub(crate) mod route;
 pub use descriptor::{ConnectionSecurityMode, ConnectionSecuritySpec};
 pub use review::{ConnectionReview, ReviewedTlsMode};
-pub use route::{apply_connection_security, connection_security};
+pub use route::{apply_connection_security, connection_security, validate_connection_ca};
 
 #[cfg(test)]
 use crate::{AuthKind, ConnectionSpec};

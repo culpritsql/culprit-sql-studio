@@ -432,3 +432,66 @@ fn rejected_security_changes_leave_all_saved_metadata_untouched() {
     drop(ws);
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[tokio::test]
+async fn postgres_family_system_ca_refuses_weak_settings_and_raw_routes() {
+    for scheme in ["postgres", "yugabyte"] {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+        let input = format!("{scheme}://reader@db.example/orders");
+        let raw = format!("{input}?sslmode=require&sslrootcert=system");
+        let legacy = || NewConnection { name: "legacy".into(), input: raw.as_str().into(), ..Default::default() };
+        ws.add_connection(legacy()).unwrap();
+        let before = std::fs::read(ws.paths().connections_file()).unwrap();
+
+        let security = ConnectionSecurity {
+            mode: Some("require".into()),
+            ca_certificate: Some("system".into()),
+            ..Default::default()
+        };
+        let settings = ConnectionSettings { environment: Environment::Staging, security: Some(security) };
+        let error = ws.set_connection_settings("legacy", &settings).unwrap_err();
+        assert_unsupported_certificates(error);
+
+        let error = ws.provider_for(&legacy()).await.err().expect("raw input must fail at the connector");
+        assert_unsupported_certificates(error);
+        let error = ws.provider("legacy").await.err().expect("the stored row must fail at the connector");
+        assert_unsupported_certificates(error);
+        assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
+    }
+}
+
+#[tokio::test]
+async fn sql_server_ca_and_trust_override_are_refused_in_settings_and_at_open() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let legacy = || {
+        NewConnection {
+        name: "legacy".into(),
+        input: "Server=db.example;Database=orders;User ID=reader;Encrypt=true;TrustServerCertificate=true;TrustServerCertificateCA=/test/ca.pem".into(),
+        ..Default::default()
+    }
+    };
+    ws.add_connection(legacy()).unwrap();
+    let before = std::fs::read(ws.paths().connections_file()).unwrap();
+    let settings = ConnectionSettings {
+        environment: Environment::Staging,
+        security: Some(ConnectionSecurity {
+            mode: Some("true".into()),
+            ca_certificate: Some("/test/ca.pem".into()),
+            trust_server_certificate: true,
+            ..Default::default()
+        }),
+    };
+    assert_unsupported_certificates(ws.set_connection_settings("legacy", &settings).unwrap_err());
+    let error = ws.provider_for(&legacy()).await.err().expect("raw input must fail at the connector");
+    assert_unsupported_certificates(error);
+    let error = ws.provider("legacy").await.err().expect("the stored row must fail at the connector");
+    assert_unsupported_certificates(error);
+    assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
+}
+
+fn assert_unsupported_certificates(error: Error) {
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert_eq!(error.message, culprit_core::t!("core.connection_security.unsupported_certificate_options"));
+}
