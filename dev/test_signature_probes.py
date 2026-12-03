@@ -66,6 +66,7 @@ PLAN_ENTRIES = {
     "export/mod.rs": {"export_plan_in": "", "export_diff_in": "", "format_plan_tree_in": ""},
     "export/svg.rs": {"diagram_in": ""},
     "insights/catalog/snapshot.rs": {"mark_plan_in": "insights::mark_plan_in",
+                                    "mark_report_plan_in": "insights::mark_report_plan_in",
                                     "mark_snapshot_in": "insights::mark_snapshot_in",
                                     "mark_snapshot_keys_in": "insights::mark_snapshot_keys_in"},
     "insights/catalog.rs": {"mark_query_in": None},
@@ -80,9 +81,50 @@ PLAN_ENTRIES = {
 }
 
 
+# Transitional entries are pinned to their actual saved input, even if their documentation changes.
+# Promoting one to a checked API requires removing it here and probing the checked operands.
+SAVED_PLAN_OPERANDS = {
+    "with_prepared_insights": [(0, "PlanInput")],
+    "mark_query_in": [(0, "Plan")],
+    "conversion_evidence_in": [(0, "PlanInput")],
+    "coverage_note_in": [(0, "PlanInput")],
+    "insights_in": [(0, "PlanInput")],
+    "whole_read_matters_in": [(0, "PlanInput")],
+    "runs_cheaply_in": [(0, "PlanInput")],
+    "has_insight_in": [(0, "PlanInput")],
+    "working_step_in": [(0, "PlanInput")],
+    "plan_diff_in": [(0, "Plan"), (2, "Plan")],
+    "PlanRunContext::from_query": [(0, "Plan")],
+    "PlanRoster::open": [(1, "Plan")],
+    "PlanRoster::open_pair": [(1, "Plan"), (2, "Plan")],
+    "NativeRuntimeInputPair::from_native": [(0, "Plan"), (1, "Plan")],
+}
+
+PLAN_CONSTRUCTORS = {
+    ("insights/runs.rs", "WorkloadPlan::open"): "insights::WorkloadPlan::open",
+    ("insights/runs.rs", "PlanRunContext::from_query"): None,
+    ("plan_compare.rs", "CompareCatalog::from_snapshot"): "CompareCatalog::from_snapshot",
+    ("admission.rs", "PlanRoster::open"): None,
+    ("admission.rs", "PlanRoster::open_pair"): None,
+    ("plan_compare.rs", "NativeRuntimeInputPair::from_native"): None,
+}
+
+# Other methods receive proof via self, take text, or assemble already bound catalog evidence.
+REVIEWED_PLAN_METHODS = {
+    ("insights/mod.rs", "AdmittedInsights", "insights"),
+    ("insights/mod.rs", "AdmittedInsights", "stated_share"),
+    ("admission.rs", "PlanRoster", "parse"),
+    ("admission.rs", "PlanRoster", "parse_retained"),
+    ("admission.rs", "PlanRoster", "decode_portable"),
+    ("plan_compare.rs", "CompareCatalogs", "new"),
+}
+
+
 # Single-plan entries default to a PlanView in argument zero. Pin the other
 # positions explicitly so a two-operand entry cannot silently lose one check.
 PLAN_OPERANDS = {
+    "WorkloadPlan::open": [(0, "PlanView"), (1, "ResolvedSnapshot")],
+    "CompareCatalog::from_snapshot": [(0, "PlanView"), (1, "ResolvedSnapshot")],
     "compare_plans_in": [(0, "PlanView"), (2, "PlanView")],
     "export_diff_in": [(0, "PlanView"), (1, "PlanView")],
     "plan_diff_for_views": [(0, "PlanView"), (2, "PlanView")],
@@ -92,6 +134,7 @@ PLAN_OPERANDS = {
     "with_insights_in": [(0, "PlanView"), (1, "WorkloadPlan")],
     "workload_finding_no_share_reason_in": [(0, "WorkloadPlan")],
     "mark_plan_in": [(0, "PlanView"), (1, "ResolvedSnapshot")],
+    "mark_report_plan_in": [(0, "PlanView"), (1, "ResolvedSnapshot")],
     "mark_snapshot_in": [(0, "ResolvedSnapshot")],
     "mark_snapshot_keys_in": [(0, "ResolvedSnapshot")],
 }
@@ -109,6 +152,49 @@ def scoped_signatures():
             ):
                 yield path.relative_to(source).as_posix(), name, signature, text[:match.start()]
 
+
+
+def associated_signatures():
+    source = ROOT / "crates/culprit-plans/src"
+    checked = r"\b(?:PlanView|AdmittedPlanView|PlanInput|Plan|ResolvedSnapshot|Snapshot|WorkloadPlan)\b"
+    for path in source.rglob("*.rs"):
+        text = path.read_text()
+        relative = path.relative_to(source).as_posix()
+        for impl in re.finditer(r"^impl(?:<[^>]+>)?\s+(\w+)(?:<[^>]+>)?\s*\{(.*?)^\}", text, re.M | re.S):
+            owner, body = impl.groups()
+            for match in re.finditer(r"^    pub fn (\w+)(?:<[^>]+>)?\((.*?)\)\s*(?:->.*?\{|\{)", body, re.M | re.S):
+                name, signature = match.groups()
+                qualified = f"{owner}::{name}"
+                if (relative, qualified) in PLAN_CONSTRUCTORS or (
+                    re.search(checked, signature) and (relative, owner, name) not in REVIEWED_PLAN_METHODS
+                ):
+                    yield relative, qualified, signature
+
+
+def plan_operand_types(signature, kinds):
+    operands = []
+    for index, argument in enumerate(arguments(signature)):
+        _, separator, operand_type = argument.partition(":")
+        if separator:
+            for kind in kinds:
+                if re.search(rf"\b{kind}\b", operand_type):
+                    operands.append((index, kind))
+    return operands
+
+
+def old_export_signature_probe():
+    source = """
+        use culprit_core::{Roster, engines::PlanView, export::{ExportFormat, ExportOptions}};
+        use culprit_plans::{CompareCatalogs, PlanDiff, export::export_diff_in};
+        pub fn exercise(a: PlanView<'_>, b: PlanView<'_>, catalogs: CompareCatalogs<'_>,
+                        diff: &PlanDiff, options: &ExportOptions, roster: &Roster) {
+            let _ = export_diff_in((a, "A"), (b, "B"), EVIDENCE, ExportFormat::Html, options, "sample", roster);
+        }
+    """
+    return source.replace("EVIDENCE", "catalogs"), Probe(
+        "export_diff_in rejects a caller-supplied difference in its former slot",
+        source.replace("EVIDENCE", "/*arg*/diff/*end*/"), expected="CompareCatalogs<'_>", found="&PlanDiff",
+    )
 
 def arguments(signature):
     depth, start = 0, 0
@@ -147,12 +233,8 @@ def plan_probes(path, name, signature, target):
             continue
         bound.append((len(operands), operand, wrong))
         operands.append(operand.format(value))
-    actual = [
-        (index, kind)
-        for index, argument in enumerate(arguments(signature))
-        for kind in ("PlanView", "ResolvedSnapshot", "WorkloadPlan")
-        if kind in argument.split(":", 1)[1]
-    ]
+    actual = plan_operand_types(signature, ("PlanView", "AdmittedPlanView", "ResolvedSnapshot", "WorkloadPlan"))
+    actual = [(index, "PlanView" if kind == "AdmittedPlanView" else kind) for index, kind in actual]
     expected = PLAN_OPERANDS.get(name, [(0, "PlanView")])
     if actual != expected:
         raise AssertionError(f"{path}:{name} needs checked operands {expected}, found {actual}")
@@ -401,23 +483,49 @@ class SignatureProbeTests(unittest.TestCase):
                 dependencies(log, "culprit_core", inputs=inputs)
 
 
-    def test_plans_external_signatures(self):
-        actual = {(path, name): (args, leading) for path, name, args, leading in scoped_signatures()}
+    def test_plans_signature_inventory(self):
+        actual = {(path, name): args for path, name, args, _ in scoped_signatures()}
+        actual.update({(path, name): args for path, name, args in associated_signatures()})
         expected = {(path, name): target for path, entries in PLAN_ENTRIES.items() for name, target in entries.items()}
+        expected.update(PLAN_CONSTRUCTORS)
         self.assertEqual(set(actual), set(expected))
+        self.assertEqual({name for (_, name), target in expected.items() if target is None}, set(SAVED_PLAN_OPERANDS))
+        for (path, name), target in expected.items():
+            signature = actual[path, name]
+            if target is None:
+                self.assertEqual(plan_operand_types(signature, ("Plan", "PlanInput", "Snapshot")),
+                                 SAVED_PLAN_OPERANDS[name], f"{path}:{name}")
+            else:
+                self.assertTrue(list(plan_probes(path, name, signature, target)))
+
+    def test_workload_constructor_checks_each_bound_operand(self):
+        signature = next(signature for _, name, signature in associated_signatures() if name == "WorkloadPlan::open")
+        target = PLAN_CONSTRUCTORS["insights/runs.rs", "WorkloadPlan::open"]
+        probes = list(plan_probes("insights/runs.rs", "WorkloadPlan::open", signature, target))
+        self.assertEqual([probe.name for _, probe in probes],
+                         [f"{target} argument 1", f"{target} argument 2"])
+        changed = signature.replace("ResolvedSnapshot<'a>", "&Snapshot")
+        with self.assertRaisesRegex(AssertionError, "needs checked operands"):
+            list(plan_probes("insights/runs.rs", "WorkloadPlan::open", changed, target))
+
+    def test_plans_external_signatures(self):
+        actual = {(path, name): args for path, name, args, _ in scoped_signatures()}
+        actual.update({(path, name): args for path, name, args in associated_signatures()})
+        expected = {(path, name): target for path, entries in PLAN_ENTRIES.items() for name, target in entries.items()}
+        expected.update(PLAN_CONSTRUCTORS)
+        probes = [
+            pair
+            for (path, name), target in expected.items() if target is not None
+            for pair in plan_probes(path, name, actual[path, name], target)
+        ]
         with current_check_dependencies(
             "crates/culprit-plans/Cargo.toml", "culprit_plans", {"default", "locales", "telemetry"},
             additional=(("culprit_core", "crates/culprit-core/Cargo.toml"),),
         ) as build:
-            for (path, name), target in expected.items():
-                signature, leading = actual[path, name]
-                if target is None:
-                    self.assertIn("Transitional", leading.split("\n\n")[-1], f"{path}:{name}")
-                    continue
-                for positive, negative in plan_probes(path, name, signature, target):
-                    with self.subTest(probe=negative.name):
-                        check_success(negative.name, positive, build)
-                        check(negative, build)
+            for positive, negative in [*probes, old_export_signature_probe()]:
+                with self.subTest(probe=negative.name):
+                    check_success(negative.name, positive, build)
+                    check(negative, build)
 
 
 if __name__ == "__main__":
