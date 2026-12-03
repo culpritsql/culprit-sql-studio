@@ -6,8 +6,10 @@
 use crate::dialect::{HashLineComment, LineCommentEnd, LineCommentKind};
 use crate::model::Engine;
 use crate::sql::{
-    DoubleQuote, block_comment_end, dollar_quoted_end, dollar_tag,
-    scanner::{RawSpan, ScanOptions, scan_spans, skip_quoted_closed_bytes, skip_quoted_smart_bytes},
+    DoubleQuote, block_comment_end,
+    scanner::{
+        RawSpan, ScanOptions, archive_dollar_quote_end, scan_spans, skip_quoted_closed_bytes, skip_quoted_smart_bytes,
+    },
 };
 
 /// Query hints whose number tunes the plan (`OPTION (MAXDOP 1)`, `FAST 10`), not data: what a plan's reading of the
@@ -93,6 +95,18 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             i += 1;
             continue;
         }
+        let opaque_len = if !ch.is_ascii() {
+            grammar.unicode_quote(&text[i..]).map(|(_, len, _)| len)
+        } else if in_code_span {
+            grammar.parenthesized_parameter_end(&bytes[i..])
+        } else {
+            None
+        };
+        if let Some(len) = opaque_len {
+            out.push('…');
+            i += len;
+            continue;
+        }
         if in_code_span
             && let Some((kind, end)) = grammar.line_comment(&text[i..], grammar.span_dash_comment)
             && (kind == LineCommentKind::Slash || grammar.line_comment_end == LineCommentEnd::Lf)
@@ -160,14 +174,13 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             }
         }
         if ch == '$'
-            && engine.grammar().dollar_quoted_strings
-            && let Some(tag) = dollar_tag(bytes, i)
+            && let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..])
         {
             out.push_str("'?'");
-            match dollar_quoted_end(bytes, i, tag) {
-                Ok(end) => i = end,
-                Err(_) => return out,
+            if !closed {
+                return out;
             }
+            i += len;
             continue;
         }
         if !word(prev) && is_guid(&text[i..]) {

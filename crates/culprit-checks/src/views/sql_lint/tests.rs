@@ -1129,6 +1129,26 @@ fn alter_examples_reject_a_partial_unicode_delimited_target() {
 }
 
 #[test]
+fn native_quote_forms_do_not_truncate_diagnostic_spans() {
+    for (engine, sql) in [
+        (Engine::Clickhouse, "SELECT 1 AS “a//b”, 2; SELECT 3"),
+        (Engine::Clickhouse, "SELECT $1$a# b$1$, 2; SELECT 3"),
+        (Engine::Sqlite, "SELECT $arg(--note), 2; SELECT 3"),
+        (Engine::Postgres, "SELECT E'a' -- note\n'b\\' -- sample', 2; SELECT 3"),
+    ] {
+        let spans = super::lex::split_statement_spans(sql, engine.grammar());
+        let (first, second) = sql.split_once(';').unwrap();
+        assert_eq!(
+            spans.iter().map(|s| &sql[s.start..s.end]).collect::<Vec<_>>(),
+            [format!("{first};"), second.trim().into()]
+        );
+    }
+    let routine = "CREATE FUNCTION sample() RETURNS INT LANGUAGE javascript AS $$return 1;$$";
+    let sql = format!("{routine}; SELECT 3");
+    assert_eq!(super::lex::split_statements(&sql, Engine::Mysql.grammar()), [routine, "SELECT 3"],);
+}
+
+#[test]
 fn slash_comments_keep_quotes_out_of_diagnostic_spans() {
     use super::lex::split_statements;
 

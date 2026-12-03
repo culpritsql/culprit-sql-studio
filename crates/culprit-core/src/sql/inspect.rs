@@ -358,6 +358,7 @@ fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, 
     let word = |i: usize| match tokens.get(i) {
         Some(Token::Word(w)) => Some((*w, false)),
         Some(Token::Quoted(w, _)) => Some((*w, true)),
+        Some(Token::OpaqueIdentifier(raw)) => Some((*raw, true)),
         _ => None,
     };
     let keyword = |i: usize, list: &[&str]| matches!(tokens.get(i), Some(Token::Word(w)) if list.iter().any(|k| w.eq_ignore_ascii_case(k)));

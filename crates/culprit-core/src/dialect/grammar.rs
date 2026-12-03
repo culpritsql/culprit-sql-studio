@@ -37,8 +37,15 @@ pub struct GrammarProfile {
     pub predicate_case: PredicateCase,
     pub bare_predicate_keywords: &'static [&'static str],
     pub reserved_identifiers: &'static [&'static str],
-    pub dollar_quoted_strings: bool,
+    pub dollar_quote: DollarQuote,
+    /// Asymmetric quotes in ClickHouse 25.8.12.129's `src/Parsers/Lexer.cpp:55–76,437–453`.
+    pub unicode_quotes: Option<UnicodeQuotes>,
+    /// Prefixes that permit a parenthesized bind name suffix. See SQLite's `src/tokenize.c`, `CC_VARALPHA`.
+    pub parenthesized_parameter_prefixes: &'static [u8],
     pub e_prefixed_string_escapes: bool,
+    /// Accepted horizontal whitespace when a newline and another quote continue an escape string.
+    /// Empty disables continuation. See PostgreSQL 18 and YSQL `src/backend/parser/scan.l`, `quotecontinue` and `xqs`.
+    pub escape_string_continuation_space: &'static [u8],
     /// MySQL 8.4.8 `strings/sql_chars.cc:96,109–110` and MariaDB 11.4.10 `mysys/charset.c:91,109–110`
     /// start a comment at any hash. ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:356–366` requires space or `!`.
     pub hash_line_comment: HashLineComment,
@@ -110,6 +117,111 @@ pub enum DashCommentRule {
     AsciiSpaceOrControlOrEof,
     UnicodeWhitespaceOrEof,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DollarQuote {
+    Disabled,
+    /// PostgreSQL identifier tags, with a matching closer required once the tag opens.
+    IdentifierTag,
+    /// ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:458–489`: ASCII word bytes, including an initial digit.
+    /// Culprit still declines an opener with no closer, keeping the previous conservative admission.
+    AsciiWordTag,
+}
+
+pub struct UnicodeQuotes {
+    pub string: (char, char),
+    pub identifier: (char, char),
+}
+
+impl GrammarProfile {
+    pub(crate) fn starts_unicode_quote(&self, tail: &str) -> bool {
+        self.unicode_quotes.as_ref().is_some_and(|q| tail.starts_with([q.string.0, q.identifier.0]))
+    }
+
+    /// Relative byte range for an asymmetric quote, including both delimiters when closed.
+    pub fn unicode_quote(&self, tail: &str) -> Option<(DoubleQuote, usize, bool)> {
+        let quotes = self.unicode_quotes.as_ref()?;
+        let (kind, (open, close)) = if tail.starts_with(quotes.string.0) {
+            (DoubleQuote::String, quotes.string)
+        } else if tail.starts_with(quotes.identifier.0) {
+            (DoubleQuote::Identifier, quotes.identifier)
+        } else {
+            return None;
+        };
+        // The first closing character ends the token. Neither doubling nor a backslash extends it.
+        Some(match tail[open.len_utf8()..].find(close) {
+            Some(offset) => (kind, open.len_utf8() + offset + close.len_utf8(), true),
+            None => (kind, tail.len(), false),
+        })
+    }
+
+    pub(crate) fn dollar_quote_tag<'a>(&self, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        if !bytes.starts_with(b"$") {
+            return None;
+        }
+        match self.dollar_quote {
+            DollarQuote::Disabled => None,
+            DollarQuote::IdentifierTag => crate::sql::dollar_tag(bytes, 0),
+            DollarQuote::AsciiWordTag => {
+                let tag_end = bytes.iter().skip(1).take_while(|b| b.is_ascii_alphanumeric() || **b == b'_').count() + 1;
+                (bytes.get(tag_end) == Some(&b'$')).then(|| &bytes[..=tag_end])
+            }
+        }
+    }
+
+    /// Relative byte offset of the next quote in a continued escape string.
+    pub fn escape_string_continuation(&self, tail: &str) -> Option<usize> {
+        if self.escape_string_continuation_space.is_empty() {
+            return None;
+        }
+        let mut i = 0;
+        let mut newline = false;
+        while let Some(&b) = tail.as_bytes().get(i) {
+            match b {
+                b'\r' | b'\n' => {
+                    newline = true;
+                    i += 1;
+                }
+                b if self.escape_string_continuation_space.contains(&b) => i += 1,
+                b'-' if let Some((LineCommentKind::Dash, len)) =
+                    self.line_comment(&tail[i..], self.read_dash_comment) =>
+                {
+                    i += len;
+                }
+                b'\'' if newline => return Some(i),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// An extended parameter's parenthesized suffix is part of the name, including comment-like bytes.
+    /// Ordinary parameters keep their existing tokenization.
+    pub fn parenthesized_parameter_end(&self, bytes: &[u8]) -> Option<usize> {
+        if self.parenthesized_parameter_prefixes.is_empty()
+            || !bytes.first().is_some_and(|b| self.parenthesized_parameter_prefixes.contains(b))
+        {
+            return None;
+        }
+        let mut i = 1;
+        let mut has_name = false;
+        while let Some(&b) = bytes.get(i) {
+            if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | 0x80..=0xff) {
+                i += 1;
+                has_name = true;
+            } else if bytes[i..].starts_with(b"::") {
+                i += 2;
+            } else {
+                break;
+            }
+        }
+        if !has_name || bytes.get(i) != Some(&b'(') {
+            return None;
+        }
+        let end = bytes[i + 1..].iter().position(|b| b.is_ascii_whitespace() || matches!(b, b')' | 0 | 0x0b))? + i + 1;
+        (bytes[end] == b')').then_some(end + 1)
+    }
+}
+
 pub enum SettingTextLiteral {
     DoubledQuote,
     EscapedBackslash,
@@ -156,6 +268,8 @@ pub enum SqlToken<'a> {
     /// A quoted identifier's raw text between its delimiters (`"name"`, `[name]`, `` `name` ``). The server treats it
     /// like a word (it can name a function), so the read check must see it.
     Quoted(&'a str, u8),
+    /// A delimited name with a known boundary whose value we do not decode.
+    OpaqueIdentifier(&'a str),
     Semicolon(usize),
     Punct(char),
 }

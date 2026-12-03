@@ -1359,6 +1359,202 @@ fn block_comment_ends_at_the_first_close_on_sqlite() {
 }
 
 #[test]
+fn clickhouse_native_quotes_keep_comment_openers_in_their_tokens() {
+    let engine = Engine::Clickhouse;
+    let single = [
+        "SELECT 1 AS “a//b”, 2",
+        "SELECT 1 AS “a# b”, 2",
+        "SELECT $1$a//b$1$, 2",
+        "SELECT $1$a# b$1$, 2",
+        "SELECT ‘a//b’, 2",
+        "SELECT ‘a# b’, 2",
+        "SELECT 1 AS“a/*b”, 2",
+        "SELECT ‘a--b’, 2",
+    ];
+    let multiple = [
+        "SELECT 1 AS “a//b”; SELECT 2",
+        "SELECT 1 AS “a# b”; SELECT 2",
+        "SELECT $1$a//b$1$; SELECT 2",
+        "SELECT $1$a# b$1$; SELECT 2",
+    ];
+    assert_eq!(
+        (single.map(|sql| f60_statement_texts(sql, engine)), multiple.map(|sql| check(sql, engine).problem_kind),),
+        (single.map(|sql| vec![vec![sql]]), multiple.map(|_| Some(StatementProblem::Multiple))),
+    );
+}
+
+#[test]
+fn sqlite_parameter_suffixes_keep_comment_openers_in_their_tokens() {
+    let engine = Engine::Sqlite;
+    for sql in
+        ["SELECT $arg(--note), 2", "SELECT @arg::part(/*note), 2", "SELECT :arg(--note), 2", "SELECT #arg(--note), 2"]
+    {
+        assert_eq!(f60_statement_texts(sql, engine), vec![vec![sql]; engine.grammar().modes.len()], "{sql}");
+    }
+}
+
+#[test]
+fn native_quote_boundaries_keep_archive_values_opaque() {
+    let engine = Engine::Clickhouse;
+    let single = "SELECT ‘a//sample’, $1$a# sample$1$, 2";
+    assert_eq!(crate::redact::redact_sql(single, engine), "SELECT …, '?', ?");
+    assert_eq!(
+        crate::fingerprint::fingerprint(single, engine).key,
+        crate::fingerprint::fingerprint("SELECT 'a', 'b', 2", engine).key,
+    );
+    let name = "SELECT 1 AS “a//sample”, 2";
+    assert_eq!(crate::redact::redact_sql(name, engine), "SELECT ? AS …, ?");
+    assert_eq!(crate::redact::redact_prose(&format!("Query `{name}` done"), engine), "Query `SELECT ? AS …, ?` done",);
+    assert_eq!(engine.statement_identifier_prefix("“sample”"), None);
+    assert!(engine.catalog_identifier_parts("“sample”").is_none());
+    assert!(tables_in("SELECT * FROM sample.“other”", engine).is_empty());
+    assert_eq!(tables_in("SELECT * FROM sample AS “other”, second", engine), ["sample", "second"]);
+    assert!(!reads_only("SELECT “sample”(1)", engine));
+    assert_eq!(
+        check("SELECT ‘unclosed", engine).problem_kind,
+        Some(StatementProblem::Lexical(LexError::UnclosedQuote)),
+    );
+    let sqlite = Engine::Sqlite;
+    assert_eq!(crate::redact::redact_sql("SELECT #arg(--sample), 2", sqlite), "SELECT …, ?");
+}
+
+#[test]
+fn continued_escape_strings_keep_the_escape_mode() {
+    let sql = "SELECT E'a' -- note\n'b\\' -- sample', 2";
+    for engine in [Engine::Postgres, Engine::Yugabyte] {
+        assert_eq!(f60_statement_texts(sql, engine), [vec![sql], vec![sql]]);
+        assert_eq!(crate::redact::redact_sql(sql, engine), "SELECT E'?', ?");
+        let glued = "SELECT 1#E'a' -- note\n'b\\' -- sample', 2";
+        assert_eq!(f60_statement_texts(glued, engine), [vec![glued], vec![glued]]);
+    }
+}
+
+#[test]
+fn comment_boundaries_match_the_conformance_table() {
+    fn spans(sql: &str, engine: Engine, expected: &[&str]) {
+        assert_eq!(
+            f60_statement_texts(sql, engine),
+            vec![expected.to_vec(); engine.grammar().modes.len()],
+            "{engine:?}: {sql:?}",
+        );
+    }
+
+    let clickhouse = Engine::Clickhouse;
+    for (sql, expected) in [
+        ("//x\nSELECT 1", "SELECT 1"),
+        ("SELECT 1 AS v//x\n", "SELECT 1 AS v"),
+        ("SELECT 1//x\n+2", "SELECT 1//x\n+2"),
+        ("SELECT 1+//x\n2", "SELECT 1+//x\n2"),
+        ("SELECT 1 //", "SELECT 1"),
+        ("///x\nSELECT 1", "SELECT 1"),
+    ] {
+        spans(sql, clickhouse, &[expected]);
+    }
+    for engine in Engine::ALL {
+        if engine != clickhouse {
+            spans("SELECT 1 // x", engine, &["SELECT 1 // x"]);
+        }
+        for sql in ["SELECT 'a//# /*b*/ -- c'", "SELECT \"a//# /*b*/ -- c\"", "SELECT 'a\rb' /* a\rb */"] {
+            spans(sql, engine, &[sql.strip_suffix(" /* a\rb */").unwrap_or(sql)]);
+        }
+        spans("SELECT 1 -- /*x*/\n+2", engine, &["SELECT 1 -- /*x*/\n+2"]);
+        spans("SELECT 1 /* -- x\n # x // x */ +2", engine, &["SELECT 1 /* -- x\n # x // x */ +2"]);
+        for sql in ["SELECT 1 /* x", "SELECT 1 /*", "SELECT 1 /*/"] {
+            assert_eq!(check(sql, engine).problem_kind, Some(StatementProblem::Lexical(LexError::UnclosedComment)));
+        }
+        for sql in ["SELECT 1 /**/", "SELECT 1 /***/"] {
+            spans(sql, engine, &["SELECT 1"]);
+        }
+        let grammar = engine.grammar();
+        if grammar.nested_block_comments {
+            spans("SELECT 1 /*//*/ +2", engine, &[]);
+            spans("SELECT 1 /* a /* b */ +2 */", engine, &["SELECT 1"]);
+        } else {
+            spans("SELECT 1 /*//*/ +2", engine, &["SELECT 1 /*//*/ +2"]);
+            spans("SELECT 1 /* a /* b */ +2 */", engine, &["SELECT 1 /* a /* b */ +2 */"]);
+        }
+        if grammar.accept_backtick_identifiers {
+            let sql = "SELECT `a//# /*b*/ -- c`";
+            spans(sql, engine, &[sql]);
+        }
+        if grammar.accept_bracket_identifiers {
+            let sql = "SELECT [a//# /*b*/ -- c]";
+            spans(sql, engine, &[sql]);
+        }
+        if matches!(engine, Engine::Postgres | Engine::Yugabyte | Engine::Clickhouse) {
+            let sql = "SELECT $tag$a//# /*b*/ -- c$tag$";
+            spans(sql, engine, &[sql]);
+        }
+        let line_openers: &[&str] = match engine {
+            Engine::Clickhouse => &["--", "#", "//"],
+            Engine::Mysql => &["--", "#"],
+            _ => &["--"],
+        };
+        for opener in line_openers {
+            for c in ['\x0c', '\x0b', '\u{0085}', '\u{2028}'] {
+                spans(&format!("SELECT 1 {opener} x{c}; SELECT 2"), engine, &["SELECT 1"]);
+            }
+            let crlf = format!("SELECT 1 {opener} x\r\n+2");
+            spans(&crlf, engine, &[&crlf]);
+            for end in ["\r", "\r+2", "\r\r\n+2"] {
+                let sql = format!("SELECT 1 {opener} x{end}");
+                if matches!(engine, Engine::Clickhouse | Engine::Mysql | Engine::Sqlite) {
+                    assert_eq!(
+                        check(&sql, engine).problem_kind,
+                        Some(StatementProblem::Lexical(LexError::UnusualWhitespace)),
+                        "{engine:?}: {sql:?}",
+                    );
+                    spans(&sql, engine, &[]);
+                } else if end == "\r" {
+                    spans(&sql, engine, &["SELECT 1"]);
+                } else {
+                    spans(&sql, engine, &[&sql]);
+                }
+            }
+        }
+        if !matches!(engine, Engine::Clickhouse | Engine::Mysql) {
+            spans("SELECT 1 # 2", engine, &["SELECT 1 # 2"]);
+        }
+    }
+
+    for engine in [Engine::Postgres, Engine::Yugabyte, Engine::Mssql] {
+        spans("--x\rSELECT 1", engine, &["SELECT 1"]);
+        spans("SELECT 1--x\r+2", engine, &["SELECT 1--x\r+2"]);
+        spans("SELECT 1+--x\r\n2", engine, &["SELECT 1+--x\r\n2"]);
+        spans("SELECT 1 --", engine, &["SELECT 1"]);
+    }
+    for engine in [clickhouse, Engine::Mysql] {
+        spans("# x\nSELECT 1", engine, &["SELECT 1"]);
+    }
+    for suffix in [" x", "\tx", "!x", "letter", "#x", "\n", ""] {
+        for (prefix, code) in
+            [("", ""), ("SELECT 1", "SELECT 1"), ("SELECT 1 AS v", "SELECT 1 AS v"), ("SELECT 'a'", "SELECT 'a'")]
+        {
+            let sql = format!("{prefix}#{suffix}");
+            if code.is_empty() {
+                spans(&sql, Engine::Mysql, &[]);
+            } else {
+                spans(&sql, Engine::Mysql, &[code]);
+            }
+        }
+        for prefix in ["SELECT 1 ", "SELECT 1 AS v"] {
+            let sql = format!("{prefix}#{suffix}");
+            let expected = if suffix.starts_with([' ', '!']) { prefix.trim_end() } else { sql.trim_end() };
+            spans(&sql, clickhouse, &[expected]);
+        }
+    }
+    for (engine, opener) in [(Engine::Clickhouse, "# "), (Engine::Clickhouse, "//"), (Engine::Mysql, "#")] {
+        let sql = format!("SELECT 1+{opener}x '--\n2");
+        spans(&sql, engine, &[&sql]);
+        let sql = format!("SELECT 1 {opener} /*x*/\n+2");
+        spans(&sql, engine, &[&sql]);
+    }
+    let sql = "SELECT 1 // \"left\\\"\n; SELECT 2 // \"--\"";
+    spans(sql, clickhouse, &["SELECT 1 // \"left\\\"\n;", "SELECT 2"]);
+    assert_eq!(check(sql, clickhouse).problem_kind, Some(StatementProblem::Multiple));
+}
+
+#[test]
 fn grammar_facts_preserve_read_admission() {
     use crate::{ErrorCode, ErrorDetail};
 

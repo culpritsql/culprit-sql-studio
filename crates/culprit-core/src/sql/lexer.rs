@@ -139,6 +139,26 @@ pub(super) fn lex_with_spans<'a>(
         let mut trivia = false;
         let c = bytes[i];
         let next = bytes.get(i + 1).copied();
+        if c >= 0x80
+            && let Some((kind, len, closed)) = grammar.unicode_quote(&text[i..])
+        {
+            if !closed {
+                return Err(LexError::UnclosedQuote);
+            }
+            i += len;
+            match kind {
+                DoubleQuote::String => literal(&text[start..i]),
+                DoubleQuote::Identifier => tokens.push(Token::OpaqueIdentifier(&text[start..i])),
+            }
+            code(start..i);
+            continue;
+        }
+        if let Some(len) = grammar.parenthesized_parameter_end(&bytes[i..]) {
+            i += len;
+            tokens.push(Token::Punct(c as char));
+            code(start..i);
+            continue;
+        }
         if let Some((_, end)) = grammar.line_comment(&text[i..], grammar.read_dash_comment) {
             // The boundary helper leaves CRLF in trivia. A CR inside the comment is bare, so the server or
             // transport could treat following text as code where this profile keeps it in the comment.
@@ -202,27 +222,33 @@ pub(super) fn lex_with_spans<'a>(
                 tokens.push(Token::Quoted(&text[i + 1..end - 1], b']'));
                 i = end;
             }
-            b'$' if grammar.dollar_quoted_strings => match dollar_tag(bytes, i) {
-                Some(tag) => {
-                    let end = dollar_quoted_end(bytes, i, tag)?;
-                    literal(&text[i..end]);
-                    i = end;
-                }
-                None => {
+            b'$' => {
+                if let Some(len) = dollar_quote_end(grammar, &text[i..])? {
+                    literal(&text[i..i + len]);
+                    i += len;
+                } else {
                     tokens.push(Token::Punct('$'));
                     i += 1;
                 }
-            },
+            }
             // Characters servers may read as whitespace (or ignore) but this lexer would take for part of a word or a
             // symbol: a non-breaking space or zero-width space between `1` and `EXEC` must never hide the keyword.
             _ if c < 0x20 || c == 0x7f || (c >= 0x80 && text[i..].chars().next().is_some_and(invisible)) => {
                 return Err(LexError::UnusualWhitespace);
             }
-            _ if is_word_start(c) => {
+            _ if is_word_start(c) && (c != b'@' || grammar.statement_word_extra_continue.contains(&c)) => {
                 let start = i;
                 while i < bytes.len()
                     && is_word_part(bytes[i])
+                    && (!matches!(bytes[i], b'@' | b'#') || grammar.statement_word_extra_continue.contains(&bytes[i]))
                     && (bytes[i] != b'#' || !grammar.hash_line_comment.ends_word())
+                    && !(matches!(bytes[i], b'@' | b'#')
+                        && i > start
+                        && grammar.parenthesized_parameter_end(&bytes[i..]).is_some())
+                    && !(bytes[i] >= 0x80
+                        && i > start
+                        && text.is_char_boundary(i)
+                        && grammar.starts_unicode_quote(&text[i..]))
                 {
                     i += 1;
                 }
@@ -234,7 +260,7 @@ pub(super) fn lex_with_spans<'a>(
                 }
                 // Postgres E'…' strings always treat backslashes as escapes.
                 if grammar.e_prefixed_string_escapes && word.eq_ignore_ascii_case("e") && bytes.get(i) == Some(&b'\'') {
-                    let end = quoted_end(bytes, i, b'\'', true)?;
+                    let end = escape_string_end(text, i, grammar)?;
                     literal(&text[start..end]);
                     i = end;
                 } else {
@@ -253,6 +279,15 @@ pub(super) fn lex_with_spans<'a>(
         }
     }
     Ok(())
+}
+
+/// The end of a PostgreSQL-style escape string from its opening ASCII single quote, including continuations.
+pub fn escape_string_end(text: &str, from: usize, grammar: &GrammarProfile) -> Result<usize, LexError> {
+    let mut end = quoted_end(text.as_bytes(), from, b'\'', true)?;
+    while let Some(next_quote) = grammar.escape_string_continuation(&text[end..]) {
+        end = quoted_end(text.as_bytes(), end + next_quote, b'\'', true)?;
+    }
+    Ok(end)
 }
 
 /// Whitespace, controls and format characters outside ASCII: invisible, and lexed differently by different servers.
@@ -344,12 +379,16 @@ pub fn skip_quoted_bytes(bytes: &[u8], from: usize, close: u8, backslash_escapes
 
 /// A Postgres dollar-quote opener at `from` (`$$` or `$tag$`); `$1` is a parameter, not a quote.
 pub fn dollar_tag(bytes: &[u8], from: usize) -> Option<&[u8]> {
-    let rest = &bytes[from + 1..];
-    let len = rest.iter().position(|b| *b == b'$')?;
-    let tag = &rest[..len];
-    let valid = tag.first().is_none_or(|b| b.is_ascii_alphabetic() || *b == b'_' || *b >= 0x80)
-        && tag.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b >= 0x80);
-    valid.then_some(&bytes[from..from + len + 2])
+    let rest = bytes.get(from + 1..)?;
+    let len = rest.iter().take_while(|b| b.is_ascii_alphanumeric() || **b == b'_' || **b >= 0x80).count();
+    let valid_start = len == 0 || !rest[0].is_ascii_digit();
+    (valid_start && rest.get(len) == Some(&b'$')).then(|| &bytes[from..from + len + 2])
+}
+
+/// The end of a dollar-quoted literal relative to its opening dollar, under this grammar.
+pub fn dollar_quote_end(grammar: &GrammarProfile, tail: &str) -> Result<Option<usize>, LexError> {
+    let bytes = tail.as_bytes();
+    grammar.dollar_quote_tag(bytes).map(|tag| dollar_quoted_end(bytes, 0, tag)).transpose()
 }
 
 pub fn dollar_quoted_end(bytes: &[u8], from: usize, tag: &[u8]) -> std::result::Result<usize, LexError> {

@@ -1,7 +1,7 @@
 //! Lossless byte-span SQL scanner shared by `fingerprint` and `redact`, parameterized by [`GrammarProfile`] and [`DoubleQuote`].
 
-use super::lexer::{DoubleQuote, block_comment_end, dollar_quoted_end, dollar_tag, quoted_end};
-use crate::dialect::{DashCommentRule, GrammarProfile, HashLineComment, LineCommentKind};
+use super::lexer::{DoubleQuote, block_comment_end, dollar_quoted_end, dollar_tag, escape_string_end, quoted_end};
+use crate::dialect::{DashCommentRule, DollarQuote, GrammarProfile, HashLineComment, LineCommentKind};
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScanOptions<'grammar> {
@@ -31,7 +31,7 @@ pub(crate) enum RawSpan<'a> {
         raw: &'a str,
         kind: LineCommentKind,
     },
-    /// Malformed text masked only in archive presentation, with no SQL comment semantics.
+    /// Text kept opaque in archive presentation, with no SQL comment semantics.
     OpaqueText(&'a str),
     /// `/* ... */`, with nesting determined by the grammar.
     BlockComment {
@@ -95,6 +95,20 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit:
             if !visit(RawSpan::Whitespace(&text[start..i])) {
                 return;
             }
+            continue;
+        }
+
+        let opaque_len = if !ch.is_ascii() {
+            grammar.unicode_quote(&text[i..]).map(|(_, len, _)| len)
+        } else {
+            grammar.parenthesized_parameter_end(&bytes[i..])
+        };
+        if let Some(len) = opaque_len {
+            prev_word_is_e = false;
+            if !visit(RawSpan::OpaqueText(&text[i..i + len])) {
+                return;
+            }
+            i += len;
             continue;
         }
 
@@ -199,12 +213,9 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit:
         }
 
         // Dollar-quoted string literals (`$$...$$` or `$tag$...$tag$`) on Postgres/Yugabyte/ClickHouse.
-        if b == b'$' && grammar.dollar_quoted_strings {
-            if let Some(tag) = dollar_tag(bytes, i) {
-                let (end, closed) = match dollar_quoted_end(bytes, i, tag) {
-                    Ok(end) => (end, true),
-                    Err(_) => (bytes.len(), false),
-                };
+        if b == b'$' && grammar.dollar_quote != DollarQuote::Disabled {
+            if let Some((len, closed)) = archive_dollar_quote_end(grammar, &text[i..]) {
+                let end = i + len;
                 prev_word_is_e = false;
                 if !visit(RawSpan::DollarString { raw: &text[i..end], closed }) {
                     return;
@@ -281,7 +292,10 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit:
         {
             let mut end = i + 1 + usize::from(next == Some(b'@'));
             while end < bytes.len() {
-                if grammar.dollar_quoted_strings && bytes[end] == b'$' && dollar_tag(bytes, end).is_some() {
+                if grammar.dollar_quote != DollarQuote::Disabled
+                    && bytes[end] == b'$'
+                    && archive_dollar_tag(grammar, &bytes[end..]).is_some()
+                {
                     break;
                 }
                 let next_ch = text[end..].chars().next().unwrap_or('\0');
@@ -327,7 +341,10 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit:
             let start = i;
             i += ch.len_utf8();
             while i < bytes.len() {
-                if grammar.dollar_quoted_strings && bytes[i] == b'$' && dollar_tag(bytes, i).is_some() {
+                if grammar.dollar_quote != DollarQuote::Disabled
+                    && bytes[i] == b'$'
+                    && archive_dollar_tag(grammar, &bytes[i..]).is_some()
+                {
                     break;
                 }
                 let next_ch = text[i..].chars().next().unwrap_or('\0');
@@ -416,6 +433,19 @@ pub(crate) fn skip_quoted_closed_bytes(text: &str, start: usize, close: u8, back
     (bytes.len(), false)
 }
 
+/// Also recognize legacy tag spellings in archived or incomplete text.
+fn archive_dollar_tag<'a>(grammar: &GrammarProfile, bytes: &'a [u8]) -> Option<&'a [u8]> {
+    grammar
+        .dollar_quote_tag(bytes)
+        .or_else(|| if grammar.dollar_quote == DollarQuote::AsciiWordTag { dollar_tag(bytes, 0) } else { None })
+}
+
+pub(crate) fn archive_dollar_quote_end(grammar: &GrammarProfile, tail: &str) -> Option<(usize, bool)> {
+    let bytes = tail.as_bytes();
+    let tag = archive_dollar_tag(grammar, bytes)?;
+    Some(dollar_quoted_end(bytes, 0, tag).map_or((tail.len(), false), |end| (end, true)))
+}
+
 pub(crate) fn skip_quoted_smart_bytes(
     grammar: &GrammarProfile,
     text: &str,
@@ -425,10 +455,10 @@ pub(crate) fn skip_quoted_smart_bytes(
     force_backslash: bool,
     stop_at_backtick: bool,
 ) -> (usize, bool) {
-    let (end, closed) = skip_quoted_closed_bytes(text, start, close, default_backslash || force_backslash);
     if force_backslash {
-        return (end, closed);
+        return escape_string_end(text, start, grammar).map_or((text.len(), false), |end| (end, true));
     }
+    let (end, closed) = skip_quoted_closed_bytes(text, start, close, default_backslash);
     let (alt_end, alt_closed) = skip_quoted_closed_bytes(text, start, close, !default_backslash);
     if alt_end == end && alt_closed == closed {
         return (end, closed);

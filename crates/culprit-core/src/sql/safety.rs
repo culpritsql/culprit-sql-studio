@@ -163,10 +163,14 @@ fn statement_reads_only(statement: &str, engine: Engine) -> bool {
         // A quoted name can call a function too ("pg_terminate_backend"(…), [openquery](…), `get_lock`(…)). Compare its
         // unescaped name; a name the lexer can't decode (escapes, Postgres U&"…") is treated as unsafe.
         let quoted_ok = tokens.iter().enumerate().all(|(at, token)| {
-            let Token::Quoted(raw, close) = token else { return true };
             if !matches!(tokens.get(at + 1), Some(Token::Punct('('))) {
                 return true;
             }
+            let (raw, close) = match token {
+                Token::Quoted(raw, close) => (raw, close),
+                Token::OpaqueIdentifier(_) => return false,
+                _ => return true,
+            };
             let unicode = at >= 2
                 && matches!(tokens[at - 1], Token::Punct('&'))
                 && matches!(tokens[at - 2], Token::Word(w) if w.eq_ignore_ascii_case("u"));

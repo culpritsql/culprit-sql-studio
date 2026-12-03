@@ -41,7 +41,7 @@ pub(super) fn read(text: &str, tokens: &[Token<'_>], at: &mut usize) -> Option<R
         .find_map(|token| match token {
             Token::Word(word) | Token::Quoted(word, _) => (word.as_ptr() as usize).checked_sub(text.as_ptr() as usize),
             Token::Semicolon(offset) => Some(*offset),
-            Token::Punct(_) => None,
+            Token::Punct(_) | Token::OpaqueIdentifier(_) => None,
         })
         .unwrap_or(text.len());
     literal_fragments(text.get(from..until)?, Engine::Mssql)?.is_empty().then_some(start..*at)

@@ -83,6 +83,9 @@ impl Engine {
 
 /// The end of the first component, including any compact identifier delimiters.
 pub(crate) fn identifier_token_end_for_grammar(grammar: &GrammarProfile, sql: &str) -> Option<usize> {
+    if grammar.starts_unicode_quote(sql) {
+        return None;
+    }
     match identifier_delimiter(grammar, sql) {
         Some(close) => quoted_end(sql.as_bytes(), 0, close, identifier_escapes(grammar, close)).ok(),
         None => Some(sql.find('.').unwrap_or(sql.len())),
@@ -119,10 +122,15 @@ fn statement_word<'a>(grammar: &GrammarProfile, text: &'a str) -> Option<&'a str
     if !(first.is_ascii_alphabetic() || first == b'_' || first >= 0x80) {
         return None;
     }
+    if grammar.starts_unicode_quote(text) {
+        return None;
+    }
     let end = bytes
         .iter()
-        .position(|&b| {
-            (b == b'#' && grammar.hash_line_comment.ends_word())
+        .enumerate()
+        .position(|(i, &b)| {
+            (b >= 0x80 && text.is_char_boundary(i) && grammar.starts_unicode_quote(&text[i..]))
+                || (b == b'#' && grammar.hash_line_comment.ends_word())
                 || !(b.is_ascii_alphanumeric()
                     || matches!(b, b'_' | b'$')
                     || b >= 0x80

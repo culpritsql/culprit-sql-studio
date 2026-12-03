@@ -2,7 +2,7 @@
 //! built on [`culprit_core::sql`] lexical primitives.
 
 use culprit_core::dialect::{DashCommentRule, GrammarProfile};
-use culprit_core::sql::{block_comment_end, dollar_tag};
+use culprit_core::sql::{block_comment_end, dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end};
 
 use super::unquote_ident;
 
@@ -28,9 +28,31 @@ pub(super) fn split_statements(sql: &str, grammar: &GrammarProfile) -> Vec<Strin
     split_statement_spans(sql, grammar).into_iter().map(|span| span.statement).collect()
 }
 
-fn parse_dollar_tag_str(sql: &str) -> Option<&str> {
-    let tag = dollar_tag(sql.as_bytes(), 0)?;
-    std::str::from_utf8(tag).ok()
+/// Quoting beyond the ASCII name and string delimiters handled in this module.
+fn extended_token_end(text: &str, start: usize, grammar: &GrammarProfile) -> Option<usize> {
+    let sql = &text[start..];
+    let first = sql.as_bytes()[0];
+    if grammar.e_prefixed_string_escapes
+        && matches!(first, b'e' | b'E')
+        && sql.as_bytes().get(1) == Some(&b'\'')
+        && text[..start].chars().next_back().is_none_or(|ch| !ch.is_alphanumeric() && !matches!(ch, '_' | '$'))
+    {
+        return Some(escape_string_end(sql, 1, grammar).unwrap_or(sql.len()));
+    }
+    if first == b'$' {
+        if let Some(len) = grammar.parenthesized_parameter_end(sql.as_bytes()) {
+            return Some(len);
+        }
+        // A linted script can have opaque routine bodies outside the ordinary read grammar.
+        return dollar_quote_end(grammar, sql).unwrap_or(Some(sql.len())).or_else(|| {
+            let tag = dollar_tag(sql.as_bytes(), 0)?;
+            Some(dollar_quoted_end(sql.as_bytes(), 0, tag).unwrap_or(sql.len()))
+        });
+    }
+    if first >= 0x80 {
+        return grammar.unicode_quote(sql).map(|(_, len, _)| len);
+    }
+    grammar.parenthesized_parameter_end(sql.as_bytes())
 }
 
 fn single_quote_escapes(grammar: &GrammarProfile, before_quote: &str) -> bool {
@@ -77,22 +99,7 @@ pub(super) fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<
     let mut in_double = false;
     let mut in_backtick = false;
     let mut in_bracket = false;
-    let mut dollar_tag: Option<String> = None;
     while let Some((idx, c)) = chars.next() {
-        if let Some(ref tag) = dollar_tag {
-            current.push(c);
-            stmt_end = idx + c.len_utf8();
-            if c == '$' && sql[idx..].starts_with(tag.as_str()) {
-                for _ in 0..tag.chars().count().saturating_sub(1) {
-                    if let Some((end_i, ch)) = chars.next() {
-                        current.push(ch);
-                        stmt_end = end_i + ch.len_utf8();
-                    }
-                }
-                dollar_tag = None;
-            }
-            continue;
-        }
         if in_single && backslash_escapes && c == '\\' {
             current.push(c);
             if let Some((end_i, next_c)) = chars.next() {
@@ -102,21 +109,11 @@ pub(super) fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<
             continue;
         }
         if !in_single && !in_double && !in_backtick && !in_bracket {
-            if c == '$'
-                && let Some(tag) = parse_dollar_tag_str(&sql[idx..])
-            {
-                if stmt_start.is_none() {
-                    stmt_start = Some(idx);
-                }
-                current.push(c);
-                stmt_end = idx + c.len_utf8();
-                for _ in 0..tag.chars().count().saturating_sub(1) {
-                    if let Some((end_i, ch)) = chars.next() {
-                        current.push(ch);
-                        stmt_end = end_i + ch.len_utf8();
-                    }
-                }
-                dollar_tag = Some(tag.to_string());
+            if let Some(len) = extended_token_end(sql, idx, grammar) {
+                stmt_start.get_or_insert(idx);
+                stmt_end = idx + len;
+                current.push_str(&sql[idx..stmt_end]);
+                while chars.next_if(|(at, _)| *at < stmt_end).is_some() {}
                 continue;
             }
             if let Some(len) = line_comment_len(&sql[idx..], grammar) {
@@ -201,21 +198,8 @@ pub(super) fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut close_delim: Option<char> = None;
-    let mut dollar_tag: Option<String> = None;
     let mut chars = stmt.char_indices().peekable();
     while let Some((idx, c)) = chars.next() {
-        if let Some(ref tag) = dollar_tag {
-            current.push(c);
-            if c == '$' && stmt[idx..].starts_with(tag.as_str()) {
-                for _ in 0..tag.chars().count().saturating_sub(1) {
-                    if let Some((_, ch)) = chars.next() {
-                        current.push(ch);
-                    }
-                }
-                dollar_tag = None;
-            }
-            continue;
-        }
         if let Some(q) = close_delim {
             current.push(c);
             if q == '\'' && c == '\\' {
@@ -235,16 +219,10 @@ pub(super) fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Vec<String> {
             }
             continue;
         }
-        if c == '$'
-            && let Some(tag) = parse_dollar_tag_str(&stmt[idx..])
-        {
-            current.push(c);
-            for _ in 0..tag.chars().count().saturating_sub(1) {
-                if let Some((_, ch)) = chars.next() {
-                    current.push(ch);
-                }
-            }
-            dollar_tag = Some(tag.to_string());
+        if let Some(len) = extended_token_end(stmt, idx, grammar) {
+            let end = idx + len;
+            current.push_str(&stmt[idx..end]);
+            while chars.next_if(|(at, _)| *at < end).is_some() {}
             continue;
         }
         if matches!(c, '\'' | '"' | '`') {
