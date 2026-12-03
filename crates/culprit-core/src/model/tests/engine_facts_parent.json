@@ -1,0 +1,981 @@
+{
+  "mssql": {
+    "default_port": 1433,
+    "page_size_kb": 8,
+    "evidence_presentation": {
+      "storage_about": "ui.beyond_time.storage.about",
+      "storage_untimed": "ui.beyond_time.storage.untimed",
+      "health_empty": "ui.health.empty_hint",
+      "generic_plan_context": "ui.plan_surface.generic_settings",
+      "statistics_freshness": "per-object",
+      "statistics_absence_known": false,
+      "workload_windowed_by_default": true,
+      "deadlock_source": "ui.deadlocks.source.mssql",
+      "wait_history": "ui.waits_panel.no_history.mssql",
+      "deadlock_time_window": true,
+      "retained_actual_plans": true
+    },
+    "partition_tail": "unbounded",
+    "label": "SQL Server",
+    "products": [
+      {
+        "id": "mssql",
+        "label": "SQL Server",
+        "plan_format": "core.engines.mssql.plan_format",
+        "prefix": null,
+        "wait_history_override": null
+      }
+    ],
+    "abilities": {
+      "sessions": true,
+      "wait_sample": true,
+      "deadlocks": true,
+      "measures_runs": true,
+      "plan_estimates": true,
+      "writes": true,
+      "periods": true,
+      "last_actual_plan": true,
+      "operator_progress": true,
+      "sign_in": true
+    },
+    "session_actions": [
+      "terminate"
+    ],
+    "session_id_format": "native-id",
+    "waiting_state": "suspended",
+    "connect": {
+      "choice": "SQL Server",
+      "file": false,
+      "ssh": true,
+      "example": "Server=tcp:shop.database.windows.net;Database=shop;User ID=app",
+      "accepts": "core.engines.mssql.accepts"
+    },
+    "limitations": [
+      "core.engines.mssql.limitation.query_store",
+      "core.engines.mssql.limitation.estimated_plan",
+      "core.engines.mssql.limitation.host"
+    ],
+    "refusals": {},
+    "sql_syntax": "mssql",
+    "statement_metrics": {
+      "planning": "compiling",
+      "planning_label": "core.engines.planning.compiling",
+      "planning_setting": null,
+      "compilation_history": true,
+      "reads": "pages",
+      "reads_label": "common.metric.pages_read_per_run",
+      "write_rows": "rows",
+      "lock_time": true,
+      "log": "transaction_log",
+      "log_name": "core.engines.log.transaction_log",
+      "log_label": "core.engines.log_written.transaction_log",
+      "missing_costs_note": null,
+      "errors_note": "core.engines.mssql.errors_note",
+      "runtime_note": "core.engines.mssql.runtime_note",
+      "runtime_histogram_note": null,
+      "runtime_cache_note": "core.engines.mssql.runtime_cache_note"
+    },
+    "constraint_validation": "optimizer-trust",
+    "cleanup_evidence": "logged-and-versioned-transactions",
+    "integrity_history_note": "core.engines.mssql.integrity_history",
+    "wait_sampling": "counters",
+    "connection_security": {
+      "modes": [
+        {
+          "value": "false",
+          "aliases": [
+            "optional"
+          ],
+          "label": "ui.connection_security.mode.optional",
+          "description": "ui.connection_security.description.optional",
+          "allows_plaintext": true,
+          "verifies_identity": false,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": true,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "true",
+          "aliases": [
+            "mandatory"
+          ],
+          "label": "ui.connection_security.mode.required",
+          "description": "ui.connection_security.description.mssql_required",
+          "allows_plaintext": false,
+          "verifies_identity": true,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": true,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "strict",
+          "aliases": [],
+          "label": "ui.connection_security.mode.strict",
+          "description": "ui.connection_security.description.strict",
+          "allows_plaintext": false,
+          "verifies_identity": true,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        }
+      ],
+      "default_mode": "true",
+      "local_default_mode": "true",
+      "mode_option": "encrypt",
+      "mode_aliases": [
+        "encrypt"
+      ],
+      "ca_option": "trustServerCertificateCA",
+      "ca_aliases": [
+        "trustServerCertificateCA"
+      ],
+      "ca_is_exclusive": false,
+      "trust_certificate_option": "trustServerCertificate",
+      "hostname_option": "hostNameInCertificate"
+    },
+    "native_plan_extension": "sqlplan",
+    "native_plan_save_label": "ui.plans.share.save_sqlplan",
+    "native_plan_save_hint": "ui.plans.share.save_sqlplan_hint",
+    "at_prefixed_compiled_parameters": true,
+    "primary_key_size_note": null,
+    "distributed_query_workers": false
+  },
+  "postgres": {
+    "default_port": 5432,
+    "page_size_kb": 8,
+    "evidence_presentation": {
+      "storage_about": "ui.beyond_time.storage.about_postgres",
+      "storage_untimed": "ui.beyond_time.storage.untimed_postgres",
+      "health_empty": "ui.health.empty_hint",
+      "generic_plan_context": "ui.plan_surface.generic_settings",
+      "statistics_freshness": "per-table",
+      "statistics_absence_known": true,
+      "workload_windowed_by_default": false,
+      "deadlock_source": "ui.deadlocks.source.postgres",
+      "wait_history": "ui.waits_panel.no_history.postgres",
+      "deadlock_time_window": false,
+      "retained_actual_plans": false
+    },
+    "partition_tail": "from-catalog",
+    "label": "PostgreSQL",
+    "products": [
+      {
+        "id": "postgres",
+        "label": "PostgreSQL",
+        "plan_format": "core.engines.postgres.plan_format",
+        "prefix": null,
+        "wait_history_override": null
+      },
+      {
+        "id": "timescale",
+        "label": "TimescaleDB",
+        "plan_format": "core.engines.postgres.timescale_plan_format",
+        "prefix": "TimescaleDB",
+        "wait_history_override": null
+      }
+    ],
+    "abilities": {
+      "sessions": true,
+      "wait_sample": true,
+      "deadlocks": true,
+      "measures_runs": true,
+      "plan_estimates": true,
+      "writes": true,
+      "periods": true,
+      "last_actual_plan": false,
+      "operator_progress": false,
+      "sign_in": true
+    },
+    "session_actions": [
+      "cancel",
+      "terminate"
+    ],
+    "session_id_format": "native-id",
+    "waiting_state": "active",
+    "connect": {
+      "choice": "PostgreSQL",
+      "file": false,
+      "ssh": true,
+      "example": "postgres://app@db.example.com:5432/shop",
+      "accepts": "core.engines.postgres.accepts"
+    },
+    "limitations": [
+      "core.engines.postgres.limitation.pg_stat_statements",
+      "core.engines.postgres.limitation.generic_plan",
+      "core.engines.postgres.limitation.logs"
+    ],
+    "refusals": {
+      "last_actual_plan": {
+        "message": "core.engines.postgres.refusal.last_actual_plan",
+        "hint": "core.engines.postgres.refusal.last_actual_plan_hint"
+      },
+      "operator_progress": {
+        "message": "core.engines.postgres.refusal.operator_progress",
+        "hint": "core.engines.refusal.operator_progress_hint"
+      }
+    },
+    "sql_syntax": "postgres",
+    "statement_metrics": {
+      "planning": "planning",
+      "planning_label": "core.engines.planning.planning",
+      "planning_setting": "pg_stat_statements.track_planning",
+      "compilation_history": false,
+      "reads": "pages",
+      "reads_label": "common.metric.pages_read_per_run",
+      "write_rows": "changed",
+      "lock_time": false,
+      "log": "wal",
+      "log_name": "core.engines.log.wal",
+      "log_label": "core.engines.log_written.wal",
+      "missing_costs_note": "core.engines.pg_stat_statements.missing_costs_note",
+      "errors_note": null,
+      "runtime_note": "core.engines.pg_stat_statements.runtime_note",
+      "runtime_histogram_note": null,
+      "runtime_cache_note": null
+    },
+    "constraint_validation": "check-exclusion",
+    "cleanup_evidence": "transaction-horizons",
+    "integrity_history_note": null,
+    "wait_sampling": "sessions",
+    "connection_security": {
+      "modes": [
+        {
+          "value": "disable",
+          "aliases": [],
+          "label": "ui.connection_security.mode.disabled",
+          "description": "ui.connection_security.description.disabled",
+          "allows_plaintext": true,
+          "verifies_identity": false,
+          "certificate_options": false,
+          "uses_ca": false,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "prefer",
+          "aliases": [],
+          "label": "ui.connection_security.mode.preferred",
+          "description": "ui.connection_security.description.preferred",
+          "allows_plaintext": true,
+          "verifies_identity": false,
+          "certificate_options": true,
+          "uses_ca": false,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "require",
+          "aliases": [],
+          "label": "ui.connection_security.mode.required",
+          "description": "ui.connection_security.description.required",
+          "allows_plaintext": false,
+          "verifies_identity": false,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": true
+        },
+        {
+          "value": "verify-ca",
+          "aliases": [],
+          "label": "ui.connection_security.mode.verify_ca",
+          "description": "ui.connection_security.description.verify_ca",
+          "allows_plaintext": false,
+          "verifies_identity": false,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "verify-full",
+          "aliases": [],
+          "label": "ui.connection_security.mode.verify_identity",
+          "description": "ui.connection_security.description.verify_identity",
+          "allows_plaintext": false,
+          "verifies_identity": true,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        }
+      ],
+      "default_mode": "verify-full",
+      "local_default_mode": "prefer",
+      "mode_option": "sslmode",
+      "mode_aliases": [
+        "sslmode"
+      ],
+      "ca_option": "sslrootcert",
+      "ca_aliases": [
+        "sslrootcert"
+      ],
+      "ca_is_exclusive": true,
+      "trust_certificate_option": null,
+      "hostname_option": null
+    },
+    "native_plan_extension": null,
+    "native_plan_save_label": "ui.plans.share.save_native",
+    "native_plan_save_hint": "ui.plans.share.save_native_hint",
+    "at_prefixed_compiled_parameters": false,
+    "primary_key_size_note": null,
+    "distributed_query_workers": false
+  },
+  "yugabyte": {
+    "default_port": 5433,
+    "page_size_kb": null,
+    "evidence_presentation": {
+      "storage_about": "ui.beyond_time.storage.about",
+      "storage_untimed": "ui.beyond_time.storage.untimed",
+      "health_empty": "ui.health.empty_hint",
+      "generic_plan_context": "ui.plan_surface.generic_settings",
+      "statistics_freshness": "unavailable",
+      "statistics_absence_known": false,
+      "workload_windowed_by_default": false,
+      "deadlock_source": "ui.deadlocks.source.yugabyte",
+      "wait_history": "ui.waits_panel.no_history.yugabyte",
+      "deadlock_time_window": false,
+      "retained_actual_plans": false
+    },
+    "partition_tail": "from-catalog",
+    "label": "YugabyteDB",
+    "products": [
+      {
+        "id": "yugabyte",
+        "label": "YugabyteDB",
+        "plan_format": "core.engines.yugabyte.plan_format",
+        "prefix": null,
+        "wait_history_override": null
+      }
+    ],
+    "abilities": {
+      "sessions": true,
+      "wait_sample": true,
+      "deadlocks": false,
+      "measures_runs": true,
+      "plan_estimates": true,
+      "writes": true,
+      "periods": true,
+      "last_actual_plan": false,
+      "operator_progress": false,
+      "sign_in": true
+    },
+    "session_actions": [
+      "cancel",
+      "terminate"
+    ],
+    "session_id_format": "native-id-and-generation",
+    "waiting_state": "active",
+    "connect": {
+      "choice": "YugabyteDB",
+      "file": false,
+      "ssh": true,
+      "example": "yugabyte://yugabyte@db.example.com:5433/yugabyte",
+      "accepts": "core.engines.yugabyte.accepts"
+    },
+    "limitations": [
+      "core.engines.yugabyte.limitation.storage",
+      "core.engines.yugabyte.limitation.nodes",
+      "core.engines.yugabyte.limitation.generic_plans",
+      "core.engines.yugabyte.limitation.sharding"
+    ],
+    "refusals": {
+      "deadlocks": {
+        "message": "core.engines.yugabyte.deadlocks",
+        "hint": "core.engines.yugabyte.refusal.deadlocks_hint"
+      },
+      "last_actual_plan": {
+        "message": "core.engines.yugabyte.refusal.last_actual_plan",
+        "hint": "core.engines.yugabyte.refusal.last_actual_plan_hint"
+      },
+      "operator_progress": {
+        "message": "core.engines.yugabyte.refusal.operator_progress",
+        "hint": "core.engines.yugabyte.refusal.operator_progress_hint"
+      }
+    },
+    "sql_syntax": "postgres",
+    "statement_metrics": {
+      "planning": "planning",
+      "planning_label": "core.engines.planning.planning",
+      "planning_setting": "pg_stat_statements.track_planning",
+      "compilation_history": false,
+      "reads": "pages",
+      "reads_label": "common.metric.pages_read_per_run",
+      "write_rows": "changed",
+      "lock_time": false,
+      "log": "transaction_log",
+      "log_name": "core.engines.log.transaction_log",
+      "log_label": "core.engines.log_written.transaction_log",
+      "missing_costs_note": "core.engines.pg_stat_statements.missing_costs_note",
+      "errors_note": null,
+      "runtime_note": "core.engines.yugabyte.runtime_note",
+      "runtime_histogram_note": null,
+      "runtime_cache_note": null
+    },
+    "constraint_validation": "deferred",
+    "cleanup_evidence": "unavailable",
+    "integrity_history_note": null,
+    "wait_sampling": "sessions",
+    "connection_security": {
+      "modes": [
+        {
+          "value": "disable",
+          "aliases": [],
+          "label": "ui.connection_security.mode.disabled",
+          "description": "ui.connection_security.description.disabled",
+          "allows_plaintext": true,
+          "verifies_identity": false,
+          "certificate_options": false,
+          "uses_ca": false,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "prefer",
+          "aliases": [],
+          "label": "ui.connection_security.mode.preferred",
+          "description": "ui.connection_security.description.preferred",
+          "allows_plaintext": true,
+          "verifies_identity": false,
+          "certificate_options": true,
+          "uses_ca": false,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "require",
+          "aliases": [],
+          "label": "ui.connection_security.mode.required",
+          "description": "ui.connection_security.description.required",
+          "allows_plaintext": false,
+          "verifies_identity": false,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": true
+        },
+        {
+          "value": "verify-ca",
+          "aliases": [],
+          "label": "ui.connection_security.mode.verify_ca",
+          "description": "ui.connection_security.description.verify_ca",
+          "allows_plaintext": false,
+          "verifies_identity": false,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "verify-full",
+          "aliases": [],
+          "label": "ui.connection_security.mode.verify_identity",
+          "description": "ui.connection_security.description.verify_identity",
+          "allows_plaintext": false,
+          "verifies_identity": true,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        }
+      ],
+      "default_mode": "verify-full",
+      "local_default_mode": "prefer",
+      "mode_option": "sslmode",
+      "mode_aliases": [
+        "sslmode"
+      ],
+      "ca_option": "sslrootcert",
+      "ca_aliases": [
+        "sslrootcert"
+      ],
+      "ca_is_exclusive": true,
+      "trust_certificate_option": null,
+      "hostname_option": null
+    },
+    "native_plan_extension": null,
+    "native_plan_save_label": "ui.plans.share.save_native",
+    "native_plan_save_hint": "ui.plans.share.save_native_hint",
+    "at_prefixed_compiled_parameters": false,
+    "primary_key_size_note": "ui.indexes.yugabyte_pk_size",
+    "distributed_query_workers": false
+  },
+  "mysql": {
+    "default_port": 3306,
+    "page_size_kb": null,
+    "evidence_presentation": {
+      "storage_about": "ui.beyond_time.storage.about",
+      "storage_untimed": "ui.beyond_time.storage.untimed",
+      "health_empty": "ui.health.empty_hint",
+      "generic_plan_context": "ui.plan_surface.generic_settings",
+      "statistics_freshness": "per-table",
+      "statistics_absence_known": false,
+      "workload_windowed_by_default": false,
+      "deadlock_source": "ui.deadlocks.source.mysql",
+      "wait_history": "ui.waits_panel.no_history.mysql",
+      "deadlock_time_window": true,
+      "retained_actual_plans": false
+    },
+    "partition_tail": "from-catalog",
+    "label": "MySQL",
+    "products": [
+      {
+        "id": "mysql",
+        "label": "MySQL",
+        "plan_format": "core.engines.mysql.plan_format",
+        "prefix": null,
+        "wait_history_override": null
+      },
+      {
+        "id": "mariadb",
+        "label": "MariaDB",
+        "plan_format": "core.engines.mysql.mariadb_plan_format",
+        "prefix": "MariaDB",
+        "wait_history_override": "ui.waits_panel.no_history.mariadb"
+      }
+    ],
+    "abilities": {
+      "sessions": true,
+      "wait_sample": true,
+      "deadlocks": true,
+      "measures_runs": true,
+      "plan_estimates": true,
+      "writes": true,
+      "periods": true,
+      "last_actual_plan": false,
+      "operator_progress": false,
+      "sign_in": true
+    },
+    "session_actions": [
+      "cancel",
+      "terminate"
+    ],
+    "session_id_format": "native-id",
+    "waiting_state": "active",
+    "connect": {
+      "choice": "MySQL / MariaDB",
+      "file": false,
+      "ssh": true,
+      "example": "mysql://app@db.example.com:3306/shop",
+      "accepts": "core.engines.mysql.accepts"
+    },
+    "limitations": [
+      "core.engines.mysql.limitation.digests",
+      "core.engines.mysql.limitation.innodb_status",
+      "core.engines.mysql.limitation.products"
+    ],
+    "refusals": {
+      "last_actual_plan": {
+        "message": "core.engines.mysql.refusal.last_actual_plan",
+        "hint": "core.engines.mysql.refusal.last_actual_plan_hint"
+      },
+      "operator_progress": {
+        "message": "core.engines.mysql.refusal.operator_progress",
+        "hint": "core.engines.refusal.operator_progress_hint"
+      }
+    },
+    "sql_syntax": "mysql",
+    "statement_metrics": {
+      "planning": "planning",
+      "planning_label": "core.engines.planning.planning",
+      "planning_setting": null,
+      "compilation_history": false,
+      "reads": "rows_examined",
+      "reads_label": "common.metric.rows_examined_per_run",
+      "write_rows": null,
+      "lock_time": true,
+      "log": "transaction_log",
+      "log_name": "core.engines.log.transaction_log",
+      "log_label": "core.engines.log_written.transaction_log",
+      "missing_costs_note": "core.engines.mysql.missing_costs_note",
+      "errors_note": null,
+      "runtime_note": "core.engines.mysql.runtime_note",
+      "runtime_histogram_note": "core.engines.mysql.runtime_histogram_note",
+      "runtime_cache_note": null
+    },
+    "constraint_validation": "unsupported",
+    "cleanup_evidence": "shared-undo-read-views",
+    "integrity_history_note": null,
+    "wait_sampling": "counters",
+    "connection_security": {
+      "modes": [
+        {
+          "value": "DISABLED",
+          "aliases": [
+            "disable"
+          ],
+          "label": "ui.connection_security.mode.disabled",
+          "description": "ui.connection_security.description.disabled",
+          "allows_plaintext": true,
+          "verifies_identity": false,
+          "certificate_options": false,
+          "uses_ca": false,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "PREFERRED",
+          "aliases": [],
+          "label": "ui.connection_security.mode.preferred",
+          "description": "ui.connection_security.description.preferred",
+          "allows_plaintext": true,
+          "verifies_identity": false,
+          "certificate_options": true,
+          "uses_ca": false,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "REQUIRED",
+          "aliases": [
+            "trust"
+          ],
+          "label": "ui.connection_security.mode.required",
+          "description": "ui.connection_security.description.required",
+          "allows_plaintext": false,
+          "verifies_identity": false,
+          "certificate_options": true,
+          "uses_ca": false,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "VERIFY_CA",
+          "aliases": [
+            "verify-ca"
+          ],
+          "label": "ui.connection_security.mode.verify_ca",
+          "description": "ui.connection_security.description.verify_ca",
+          "allows_plaintext": false,
+          "verifies_identity": false,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "VERIFY_IDENTITY",
+          "aliases": [
+            "verify-full"
+          ],
+          "label": "ui.connection_security.mode.verify_identity",
+          "description": "ui.connection_security.description.verify_identity",
+          "allows_plaintext": false,
+          "verifies_identity": true,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        }
+      ],
+      "default_mode": "VERIFY_IDENTITY",
+      "local_default_mode": "PREFERRED",
+      "mode_option": "ssl-mode",
+      "mode_aliases": [
+        "sslmode",
+        "ssl-mode",
+        "ssl_mode"
+      ],
+      "ca_option": "ssl-ca",
+      "ca_aliases": [
+        "sslrootcert",
+        "ssl-ca",
+        "ssl_ca"
+      ],
+      "ca_is_exclusive": true,
+      "trust_certificate_option": null,
+      "hostname_option": null
+    },
+    "native_plan_extension": null,
+    "native_plan_save_label": "ui.plans.share.save_native",
+    "native_plan_save_hint": "ui.plans.share.save_native_hint",
+    "at_prefixed_compiled_parameters": false,
+    "primary_key_size_note": null,
+    "distributed_query_workers": false
+  },
+  "sqlite": {
+    "default_port": null,
+    "page_size_kb": null,
+    "evidence_presentation": {
+      "storage_about": "ui.beyond_time.storage.about",
+      "storage_untimed": "ui.beyond_time.storage.untimed",
+      "health_empty": "ui.health.empty_sqlite",
+      "generic_plan_context": "ui.plan_surface.generic_sqlite",
+      "statistics_freshness": "unavailable",
+      "statistics_absence_known": false,
+      "workload_windowed_by_default": false,
+      "deadlock_source": "ui.deadlocks.source.sqlite",
+      "wait_history": "ui.waits_panel.no_history.sqlite",
+      "deadlock_time_window": false,
+      "retained_actual_plans": false
+    },
+    "partition_tail": "unsupported",
+    "label": "SQLite",
+    "products": [
+      {
+        "id": "sqlite",
+        "label": "SQLite",
+        "plan_format": "core.engines.sqlite.plan_format",
+        "prefix": null,
+        "wait_history_override": null
+      }
+    ],
+    "abilities": {
+      "sessions": false,
+      "wait_sample": false,
+      "deadlocks": false,
+      "measures_runs": false,
+      "plan_estimates": false,
+      "writes": false,
+      "periods": false,
+      "last_actual_plan": false,
+      "operator_progress": false,
+      "sign_in": false
+    },
+    "session_actions": [],
+    "session_id_format": "native-id",
+    "waiting_state": "active",
+    "connect": {
+      "choice": "SQLite",
+      "file": true,
+      "ssh": false,
+      "example": "~/code/shop/db/production.sqlite3",
+      "accepts": "core.engines.sqlite.accepts"
+    },
+    "limitations": [
+      "core.engines.sqlite.limitation.connections",
+      "core.engines.sqlite.limitation.library",
+      "core.engines.sqlite.limitation.access_paths",
+      "core.engines.sqlite.limitation.wal"
+    ],
+    "refusals": {
+      "deadlocks": {
+        "message": "core.engines.sqlite.refusal.deadlocks",
+        "hint": "core.engines.sqlite.refusal.deadlocks_hint"
+      },
+      "last_actual_plan": {
+        "message": "core.engines.sqlite.refusal.plans",
+        "hint": "core.engines.sqlite.refusal.plans_hint"
+      },
+      "measures_runs": {
+        "message": "core.engines.sqlite.refusal.plans",
+        "hint": "core.engines.sqlite.refusal.plans_hint"
+      },
+      "operator_progress": {
+        "message": "core.engines.sqlite.refusal.sessions",
+        "hint": "core.engines.sqlite.refusal.sessions_hint"
+      },
+      "periods": {
+        "message": "core.engines.sqlite.refusal.periods",
+        "hint": "core.engines.sqlite.refusal.periods_hint"
+      },
+      "plan_estimates": {
+        "message": "core.engines.sqlite.refusal.plans",
+        "hint": "core.engines.sqlite.refusal.plans_hint"
+      },
+      "sessions": {
+        "message": "core.engines.sqlite.refusal.sessions",
+        "hint": "core.engines.sqlite.refusal.sessions_hint"
+      },
+      "sign_in": {
+        "message": "core.engines.sqlite.refusal.sign_in",
+        "hint": null
+      },
+      "wait_sample": {
+        "message": "core.engines.sqlite.refusal.wait_sample",
+        "hint": "core.engines.sqlite.refusal.wait_sample_hint"
+      },
+      "writes": {
+        "message": "core.engines.sqlite.refusal.writes",
+        "hint": "core.engines.sqlite.refusal.writes_hint"
+      }
+    },
+    "sql_syntax": "sqlite",
+    "statement_metrics": {
+      "planning": "planning",
+      "planning_label": "core.engines.planning.planning",
+      "planning_setting": null,
+      "compilation_history": false,
+      "reads": "pages",
+      "reads_label": "common.metric.pages_read_per_run",
+      "write_rows": "returned",
+      "lock_time": false,
+      "log": "transaction_log",
+      "log_name": "core.engines.log.transaction_log",
+      "log_label": "core.engines.log_written.transaction_log",
+      "missing_costs_note": null,
+      "errors_note": null,
+      "runtime_note": "core.engines.sqlite.runtime_note",
+      "runtime_histogram_note": null,
+      "runtime_cache_note": null
+    },
+    "constraint_validation": "unsupported",
+    "cleanup_evidence": "file-lock",
+    "integrity_history_note": null,
+    "wait_sampling": null,
+    "connection_security": null,
+    "native_plan_extension": null,
+    "native_plan_save_label": "ui.plans.share.save_native",
+    "native_plan_save_hint": "ui.plans.share.save_native_hint",
+    "at_prefixed_compiled_parameters": false,
+    "primary_key_size_note": null,
+    "distributed_query_workers": false
+  },
+  "clickhouse": {
+    "default_port": 8443,
+    "page_size_kb": null,
+    "evidence_presentation": {
+      "storage_about": "ui.beyond_time.storage.about",
+      "storage_untimed": "ui.beyond_time.storage.untimed",
+      "health_empty": "ui.health.empty_hint",
+      "generic_plan_context": "ui.plan_surface.generic_settings",
+      "statistics_freshness": "unavailable",
+      "statistics_absence_known": false,
+      "workload_windowed_by_default": true,
+      "deadlock_source": "core.engines.clickhouse.inspect_query",
+      "wait_history": "core.engines.clickhouse.waits",
+      "deadlock_time_window": false,
+      "retained_actual_plans": false
+    },
+    "partition_tail": "unsupported",
+    "label": "ClickHouse",
+    "products": [
+      {
+        "id": "clickhouse",
+        "label": "ClickHouse",
+        "plan_format": "core.engines.clickhouse.plan_format",
+        "prefix": null,
+        "wait_history_override": null
+      }
+    ],
+    "abilities": {
+      "sessions": true,
+      "wait_sample": false,
+      "deadlocks": false,
+      "measures_runs": false,
+      "plan_estimates": false,
+      "writes": false,
+      "periods": true,
+      "last_actual_plan": false,
+      "operator_progress": false,
+      "sign_in": true
+    },
+    "session_actions": [],
+    "session_id_format": "native-id",
+    "waiting_state": "active",
+    "connect": {
+      "choice": "ClickHouse",
+      "file": false,
+      "ssh": false,
+      "example": "clickhouse://reader@db.example.com:8443/analytics",
+      "accepts": "core.engines.clickhouse.accepts"
+    },
+    "limitations": [
+      "core.engines.clickhouse.history"
+    ],
+    "refusals": {
+      "deadlocks": {
+        "message": "core.engines.refusal.cant",
+        "hint": null
+      },
+      "last_actual_plan": {
+        "message": "core.engines.refusal.cant",
+        "hint": null
+      },
+      "measures_runs": {
+        "message": "core.engines.refusal.cant",
+        "hint": null
+      },
+      "operator_progress": {
+        "message": "core.engines.refusal.cant",
+        "hint": null
+      },
+      "plan_estimates": {
+        "message": "core.engines.refusal.cant",
+        "hint": null
+      },
+      "wait_sample": {
+        "message": "core.engines.refusal.cant",
+        "hint": null
+      },
+      "writes": {
+        "message": "core.engines.refusal.cant",
+        "hint": null
+      }
+    },
+    "sql_syntax": "clickhouse",
+    "statement_metrics": {
+      "planning": "planning",
+      "planning_label": "core.engines.planning.planning",
+      "planning_setting": null,
+      "compilation_history": false,
+      "reads": "rows_read",
+      "reads_label": "core.engines.clickhouse.reads",
+      "write_rows": null,
+      "lock_time": false,
+      "log": "unavailable",
+      "log_name": "core.engines.clickhouse.no_log",
+      "log_label": "core.engines.clickhouse.no_log",
+      "missing_costs_note": null,
+      "errors_note": null,
+      "runtime_note": "core.engines.clickhouse.history",
+      "runtime_histogram_note": null,
+      "runtime_cache_note": null
+    },
+    "constraint_validation": "unsupported",
+    "cleanup_evidence": "unavailable",
+    "integrity_history_note": null,
+    "wait_sampling": null,
+    "connection_security": {
+      "modes": [
+        {
+          "value": "verify-full",
+          "aliases": [],
+          "label": "ui.connection_security.mode.verify_identity",
+          "description": "ui.connection_security.description.verify_identity",
+          "allows_plaintext": false,
+          "verifies_identity": true,
+          "certificate_options": true,
+          "uses_ca": true,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        },
+        {
+          "value": "disable",
+          "aliases": [],
+          "label": "ui.connection_security.mode.disabled",
+          "description": "ui.connection_security.description.disabled",
+          "allows_plaintext": true,
+          "verifies_identity": false,
+          "certificate_options": false,
+          "uses_ca": false,
+          "allows_trust_certificate": false,
+          "ca_verifies_certificate": false
+        }
+      ],
+      "default_mode": "verify-full",
+      "local_default_mode": "verify-full",
+      "mode_option": "sslmode",
+      "mode_aliases": [
+        "sslmode"
+      ],
+      "ca_option": "sslrootcert",
+      "ca_aliases": [
+        "sslrootcert",
+        "sslca"
+      ],
+      "ca_is_exclusive": true,
+      "trust_certificate_option": null,
+      "hostname_option": null
+    },
+    "native_plan_extension": null,
+    "native_plan_save_label": "ui.plans.share.save_native",
+    "native_plan_save_hint": "ui.plans.share.save_native_hint",
+    "at_prefixed_compiled_parameters": false,
+    "primary_key_size_note": null,
+    "distributed_query_workers": true
+  }
+}

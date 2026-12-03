@@ -361,7 +361,7 @@ mod tests {
 
     #[test]
     fn exported_facts_retain_the_core_product_rules() {
-        for engine in Engine::ALL {
+        for engine in crate::builtin_roster().engines() {
             let facts = engine.facts();
             let json = serde_json::to_string(&facts).unwrap();
             let decoded: super::super::EngineFacts = serde_json::from_str(&json).unwrap();

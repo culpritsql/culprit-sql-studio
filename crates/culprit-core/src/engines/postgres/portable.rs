@@ -401,6 +401,7 @@ pub(in crate::engines) static PROFILE: Profile = Profile {
     connection: &CONNECTION,
     plan: &PLAN,
     grammar: &GRAMMAR,
+    wire_sql_syntax: "postgres",
     catalog: &CATALOG,
     capabilities: &CAPABILITIES,
     reporting: &REPORTING,

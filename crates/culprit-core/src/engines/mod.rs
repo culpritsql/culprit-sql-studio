@@ -255,40 +255,57 @@ impl Engine {
 
     /// What the app reads about this engine (see [`EngineFacts`]).
     pub fn facts(self) -> EngineFacts {
-        let spec = self.spec();
-        let abilities = spec.abilities();
-        EngineFacts {
-            default_port: spec.default_port(),
-            page_size_kb: spec.page_size_kb(),
-            evidence_presentation: spec.evidence_presentation(),
-            connection_security: spec.connection_security(),
-            partition_tail: spec.partition_tail(),
-            products: spec.products().iter().map(legacy_facts::product_facts).collect(),
-            statement_metrics: spec.statement_metrics(),
-            constraint_validation: spec.constraint_validation(),
-            cleanup_evidence: spec.cleanup_evidence(),
-            integrity_history_note: spec.integrity_history_note().map(str::to_owned),
-            wait_sampling: spec.wait_sampling(),
-            sql_syntax: legacy_sql_syntax_for_wire(self),
-            label: spec.label().into(),
-            abilities,
-            session_actions: spec.session_actions(),
-            session_id_format: spec.session_id_format(),
-            waiting_state: spec.waiting_state().into(),
-            connect: spec.connect(),
-            limitations: spec.limitation_keys().iter().map(|key| key.to_string()).collect(),
-            refusals: Ability::ALL
-                .into_iter()
-                .filter(|a| !abilities.has(*a))
-                .map(|a| (wire_name(&a), spec.refusal(a)))
-                .collect(),
-            native_plan_extension: spec.native_plan_extension().map(str::to_owned),
-            native_plan_save_label: spec.native_plan_save_label().to_owned(),
-            native_plan_save_hint: spec.native_plan_save_hint().to_owned(),
-            at_prefixed_compiled_parameters: spec.at_prefixed_compiled_parameters(),
-            primary_key_size_note: spec.primary_key_size_note().map(str::to_owned),
-            distributed_query_workers: spec.distributed_query_workers(),
-        }
+        builtin_engine_facts(self)
+    }
+}
+
+fn builtin_engine_facts(id: EngineId) -> EngineFacts {
+    builtin_roster().require(&id).expect("the built-in roster admits every saved engine").facts()
+}
+
+impl ResolvedEngine {
+    /// The app's engine facts derived from this admitted engine.
+    pub fn facts(self) -> EngineFacts {
+        build_engine_facts(self.spec())
+    }
+}
+
+fn build_engine_facts(spec: &Profile) -> EngineFacts {
+    let abilities = spec.abilities();
+    EngineFacts {
+        default_port: spec.default_port(),
+        page_size_kb: spec.page_size_kb(),
+        evidence_presentation: spec.evidence_presentation(),
+        connection_security: spec.connection_security(),
+        partition_tail: spec.partition_tail(),
+        products: spec.products().iter().map(legacy_facts::product_facts).collect(),
+        statement_metrics: spec.statement_metrics(),
+        constraint_validation: spec.constraint_validation(),
+        cleanup_evidence: spec.cleanup_evidence(),
+        integrity_history_note: spec.integrity_history_note().map(str::to_owned),
+        wait_sampling: spec.wait_sampling(),
+        sql_syntax: SqlSyntax::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(
+            spec.wire_sql_syntax,
+        ))
+        .expect("a built-in profile declares a known legacy browser wire tag"),
+        label: spec.label().into(),
+        abilities,
+        session_actions: spec.session_actions(),
+        session_id_format: spec.session_id_format(),
+        waiting_state: spec.waiting_state().into(),
+        connect: spec.connect(),
+        limitations: spec.limitation_keys().iter().map(|key| key.to_string()).collect(),
+        refusals: Ability::ALL
+            .into_iter()
+            .filter(|a| !abilities.has(*a))
+            .map(|a| (wire_name(&a), spec.refusal(a)))
+            .collect(),
+        native_plan_extension: spec.native_plan_extension().map(str::to_owned),
+        native_plan_save_label: spec.native_plan_save_label().to_owned(),
+        native_plan_save_hint: spec.native_plan_save_hint().to_owned(),
+        at_prefixed_compiled_parameters: spec.at_prefixed_compiled_parameters(),
+        primary_key_size_note: spec.primary_key_size_note().map(str::to_owned),
+        distributed_query_workers: spec.distributed_query_workers(),
     }
 }
 
@@ -311,18 +328,6 @@ fn builtin_profile(id: EngineId) -> &'static Profile {
         Engine::Mysql => &mysql::portable::PROFILE,
         Engine::Sqlite => &sqlite::portable::PROFILE,
         Engine::Clickhouse => &clickhouse::portable::PROFILE,
-    }
-}
-
-/// Project an engine to its old syntax tag for wire and saved shapes.
-/// Replace with generated grammar facts in the versioned schema landing (UI open-engine landing 2).
-fn legacy_sql_syntax_for_wire(engine: Engine) -> SqlSyntax {
-    match engine {
-        Engine::Mssql => SqlSyntax::Mssql,
-        Engine::Postgres | Engine::Yugabyte => SqlSyntax::Postgres,
-        Engine::Mysql => SqlSyntax::Mysql,
-        Engine::Sqlite => SqlSyntax::Sqlite,
-        Engine::Clickhouse => SqlSyntax::Clickhouse,
     }
 }
 

@@ -22,6 +22,8 @@ pub struct Profile {
     pub connection: &'static ConnectionProfile,
     pub plan: &'static PlanProfile,
     pub grammar: &'static GrammarProfile,
+    /// Legacy browser wire tag. The grammar itself is declared independently.
+    pub wire_sql_syntax: &'static str,
     pub catalog: &'static CatalogProfile,
     pub capabilities: &'static CapabilityProfile,
     pub reporting: &'static ReportingProfile,

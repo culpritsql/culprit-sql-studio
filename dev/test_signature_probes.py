@@ -22,6 +22,7 @@ PROFILE = """
             products: postgres.products,
             plan: postgres.plan,
             grammar: postgres.grammar,
+            wire_sql_syntax: postgres.wire_sql_syntax,
             catalog: postgres.catalog,
             capabilities: postgres.capabilities,
             reporting: postgres.reporting,

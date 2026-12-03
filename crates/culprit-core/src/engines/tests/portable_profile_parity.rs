@@ -333,7 +333,8 @@ fn dialect_cases(dialect: &dyn Dialect) -> Vec<(String, Value)> {
     cases
 }
 
-fn capture(engine: Engine, spec: &(impl AnswerSource + ?Sized)) -> Vec<Answer> {
+fn capture(owner: crate::ResolvedEngine, spec: &(impl AnswerSource + ?Sized)) -> Vec<Answer> {
+    let engine = owner.id();
     let mut rows = Vec::new();
     let mut record = Recorder { engine, rows: &mut rows };
     macro_rules! answer {
@@ -363,7 +364,7 @@ fn capture(engine: Engine, spec: &(impl AnswerSource + ?Sized)) -> Vec<Answer> {
     answer!(evidence_presentation);
     answer!(connection_security);
     answer!(partition_tail);
-    let facts = engine.facts();
+    let facts = owner.facts();
     answer!(products, "default", facts.products);
     answer!(sql_syntax, "default", facts.sql_syntax);
     answer!(statement_metrics);
@@ -873,8 +874,8 @@ fn setting_parts(change: SettingChange) -> (String, Option<String>) {
 
 fn transcript(locale: &str) -> Vec<Answer> {
     crate::i18n::scope(locale, || {
-        let mut rows: Vec<_> = Engine::ALL.into_iter().flat_map(|engine| capture(engine, engine.spec())).collect();
         let roster = crate::builtin_roster();
+        let mut rows: Vec<_> = roster.engines().flat_map(|engine| capture(engine, engine.spec())).collect();
         for engine in roster.engines() {
             let policy = engine.plan_policy();
             let mut recorder = Recorder { engine: engine.id(), rows: &mut rows };
@@ -1054,7 +1055,7 @@ fn portable_answer_table_covers_profile_accessors() {
         .chain(["sql_syntax"]) // The legacy tag is an EngineFacts field, independent of grammar.
         .collect();
     assert_eq!(declared.len(), 118);
-    for engine in Engine::ALL {
+    for engine in crate::builtin_roster().engines() {
         let rows = crate::i18n::scope("en", || capture(engine, engine.spec()));
         let covered: BTreeSet<_> = rows.iter().map(|row| row.method.as_str()).collect();
         let unique: BTreeSet<_> = rows.iter().map(|row| (&row.method, &row.case)).collect();

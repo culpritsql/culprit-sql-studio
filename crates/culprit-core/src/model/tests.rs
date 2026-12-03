@@ -62,31 +62,33 @@ fn independent_quantile_bounds_are_not_rewritten_by_statement_extrema() {
 /// view answer as the engine does and can't drift from it.
 #[test]
 fn engine_facts_are_exported_for_the_app() {
+    let roster = crate::builtin_roster();
     let table: std::collections::BTreeMap<String, crate::engines::EngineFacts> =
-        Engine::ALL.iter().map(|e| (wire_name(e), e.facts())).collect();
-    assert_eq!(table.len(), Engine::ALL.len());
+        roster.engines().map(|engine| (wire_name(&engine.id()), engine.facts())).collect();
+    assert_eq!(table.len(), roster.engines().len());
     // Every ability an engine lacks has its own reason.
-    for e in Engine::ALL {
+    for e in roster.engines() {
         for a in Ability::ALL {
-            if !e.abilities().has(a) {
+            if !e.spec().abilities().has(a) {
                 assert!(!e.spec().refusal(a).message.is_empty(), "{e} {a:?}");
             }
         }
     }
-    if let Ok(dir) = std::env::var("TS_RS_EXPORT_DIR") {
-        // In the engines' own order (`Engine::ALL`), which the app keeps wherever it lists them.
-        struct InOrder;
-        impl serde::Serialize for InOrder {
-            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-                use serde::ser::SerializeMap;
-                let mut map = serializer.serialize_map(Some(Engine::ALL.len()))?;
-                for e in Engine::ALL {
-                    map.serialize_entry(&wire_name(&e), &e.facts())?;
-                }
-                map.end()
+    // In the engines' own order (the built-in roster), which the app keeps wherever it lists them.
+    struct InOrder<'a>(&'a crate::Roster);
+    impl serde::Serialize for InOrder<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeMap;
+            let mut map = serializer.serialize_map(Some(self.0.engines().len()))?;
+            for e in self.0.engines() {
+                map.serialize_entry(&wire_name(&e.id()), &e.facts())?;
             }
+            map.end()
         }
-        let text = serde_json::to_string_pretty(&InOrder).expect("facts") + "\n";
+    }
+    let text = serde_json::to_string_pretty(&InOrder(&roster)).expect("facts") + "\n";
+    assert_eq!(text, include_str!("tests/engine_facts_parent.json"));
+    if let Ok(dir) = std::env::var("TS_RS_EXPORT_DIR") {
         std::fs::write(std::path::Path::new(&dir).join("engines.json"), text).expect("app/src/gen/engines.json");
         let source_ids =
             serde_json::to_string_pretty(&crate::source_id::exported_catalog()).expect("source-ids") + "\n";
@@ -107,9 +109,13 @@ fn statement_and_sampling_semantics_cover_every_engine_and_round_trip() {
         (Engine::Sqlite, "Planning", Some("Rows returned per run"), "log", None),
         (Engine::Clickhouse, "Planning", None, "log volume", None),
     ];
-    assert_eq!(cases.map(|c| c.0), Engine::ALL, "Declare the semantics of each new engine explicitly");
+    let roster = crate::builtin_roster();
+    assert!(
+        roster.engines().map(crate::ResolvedEngine::id).eq(cases.map(|case| case.0)),
+        "Declare the semantics of each new engine explicitly"
+    );
     for (engine, planning, rows, log, sampling) in cases {
-        let facts = engine.facts();
+        let facts = roster.require(&engine).unwrap().facts();
         assert_eq!(t(&facts.statement_metrics.planning_label, &[]), planning);
         assert_eq!(facts.statement_metrics.write_rows_label.as_deref(), rows);
         assert_eq!(t(&facts.statement_metrics.log_name, &[]), log);
