@@ -70,7 +70,9 @@ pub use profile::{
     CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCostInput, PlanCoverageWording,
     PlanFlavorLabel, Profile, ServerPolicyInput,
 };
-pub use roster::{EngineRefusal, ResolveResult, ResolvedEngine, Roster, RosterBuildError, builtin_roster};
+pub use roster::{
+    EngineRefusal, ResolveResult, ResolvedEngine, Roster, RosterBuildError, ValueAdmissionError, builtin_roster,
+};
 pub use statement_metrics::{PlanningStep, ReadUnit, StatementMetrics, WriteLog, WriteRows};
 pub use yugabyte::node_member as ysql_node_member;
 pub use yugabyte::session_target as ysql_session_target;
