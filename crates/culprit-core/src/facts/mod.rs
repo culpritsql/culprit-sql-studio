@@ -921,17 +921,17 @@ impl EngineFact {
 
     pub(crate) fn redact_for_sharing(
         &mut self,
-        engine: crate::Engine,
+        grammar: &crate::dialect::GrammarProfile,
         obs_source: &mut crate::SourceId,
         sources: &mut [crate::SourceOutcome],
     ) -> crate::redact::FactShareDisposition {
         match self {
-            Self::Mssql(fact) => fact.redact_for_sharing(engine, obs_source, sources),
-            Self::Postgres(fact) => fact.redact_for_sharing(engine, obs_source, sources),
-            Self::Mysql(fact) => fact.redact_for_sharing(engine, obs_source, sources),
-            Self::Yugabyte(fact) => fact.redact_for_sharing(engine, obs_source, sources),
-            Self::Clickhouse(fact) => fact.redact_for_sharing(engine, obs_source, sources),
-            Self::Sqlite(fact) => fact.redact_for_sharing(engine, obs_source, sources),
+            Self::Mssql(fact) => fact.redact_for_sharing(grammar, obs_source, sources),
+            Self::Postgres(fact) => fact.redact_for_sharing(obs_source, sources),
+            Self::Mysql(fact) => fact.redact_for_sharing(obs_source, sources),
+            Self::Yugabyte(fact) => fact.redact_for_sharing(obs_source, sources),
+            Self::Clickhouse(fact) => fact.redact_for_sharing(obs_source, sources),
+            Self::Sqlite(fact) => fact.redact_for_sharing(obs_source, sources),
         }
     }
 

@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{Snapshot, SourceOutcome, SourceState};
+use crate::{Engine, Snapshot, SourceOutcome, SourceState};
 
 fn read() -> Box<WaitCounterSnapshot> {
     let row = WaitCounterObservation {
@@ -39,7 +39,8 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     original.observations.push(row);
     original.read_complete = false;
     let before = original.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>();
-    let shared = redact(original, Engine::Mssql).unwrap();
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
+    let shared = redact(original, &snapshot.server).unwrap();
     assert!(shared.is_valid_for(Engine::Mssql));
     assert_eq!(
         shared.observations.iter().map(WaitCounterObservation::resource_wait_time_ms).collect::<Vec<_>>(),
@@ -54,7 +55,7 @@ fn sharing_preserves_exact_counter_semantics_counts_and_partial_body_while_maski
     }
     assert!(encoded.contains("9007199254740993"));
     assert!(encoded.contains("2020-01-01T00:00:00.000000001Z"));
-    assert_eq!(serde_json::to_string(&redact(shared, Engine::Mssql).unwrap()).unwrap(), encoded);
+    assert_eq!(serde_json::to_string(&redact(shared, &snapshot.server).unwrap()).unwrap(), encoded);
 }
 
 #[test]

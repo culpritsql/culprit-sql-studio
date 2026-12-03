@@ -1,8 +1,9 @@
 //! Sharing masks unrecognized native labels without changing exact measurements or source/read qualification.
 use super::{opaque, redact_read_context};
-use crate::{Engine, ResetMarker, Result, telemetry::*};
+use crate::{ResetMarker, Result, ServerInfo, telemetry::*};
 
-pub(super) fn redact(mut read: Box<WaitCounterSnapshot>, engine: Engine) -> Result<Box<WaitCounterSnapshot>> {
+pub(super) fn redact(mut read: Box<WaitCounterSnapshot>, owner: &ServerInfo) -> Result<Box<WaitCounterSnapshot>> {
+    let engine = owner.engine;
     if !read.is_valid_for(engine) {
         return Err(CollectionStop::InvalidPage.error());
     }

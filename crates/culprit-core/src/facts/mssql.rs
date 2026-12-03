@@ -712,11 +712,11 @@ impl MssqlFact {
 
     pub(crate) fn redact_for_sharing(
         &mut self,
-        engine: crate::Engine,
+        grammar: &crate::dialect::GrammarProfile,
         obs_source: &mut crate::SourceId,
         sources: &mut [crate::SourceOutcome],
     ) -> crate::redact::FactShareDisposition {
-        crate::redact::mssql::snapshot::redact_for_sharing(self, engine, obs_source, sources)
+        crate::redact::mssql::snapshot::redact_for_sharing(self, grammar, obs_source, sources)
     }
 
     pub(crate) fn is_withheld_replication_fact(&self) -> bool {

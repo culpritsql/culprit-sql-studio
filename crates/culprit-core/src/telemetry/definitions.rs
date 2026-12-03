@@ -112,6 +112,7 @@ impl DefinitionPayload {
         let text = crate::redact::redact_native(raw, engine);
         Self::redacted_plan(raw, text, engine.spec().native_plan_extension())
     }
+    /// Both the native text and the policy must come from the same checked plan view.
     pub fn plan_in(raw: &str, policy: crate::PlanPolicy) -> Self {
         let text = crate::redact::redact_native_in(raw, policy);
         Self::redacted_plan(raw, text, policy.native_plan_extension())

@@ -58,11 +58,11 @@ fn scoped_statement_admission_matches_saved_entries() {
                 "{engine:?}: {sql}",
             );
             assert_eq!(
-                comparable(read_only_statement_for_grammar(sql, grammar, profile)),
+                comparable(read_only_statement_for_grammar(sql, profile)),
                 comparable(read_only_statement(sql, engine)),
                 "{engine:?}: {sql}",
             );
-            assert_eq!(check_for_grammar(sql, grammar, profile), check(sql, engine), "{engine:?}: {sql}");
+            assert_eq!(check_for_grammar(sql, profile), check(sql, engine), "{engine:?}: {sql}");
         }
     }
 }

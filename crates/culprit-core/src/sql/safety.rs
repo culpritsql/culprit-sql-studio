@@ -111,11 +111,12 @@ fn side_effect_family(policy: &ReadSafetyProfile, name: &str) -> bool {
 /// User-defined functions can still have side effects, so callers also run reads in a read-only transaction where the
 /// engine has one, and a read-only login is the only complete guarantee.
 pub fn reads_only(text: &str, engine: Engine) -> bool {
-    reads_only_for_grammar(text, engine.grammar(), engine.spec())
+    reads_only_for_grammar(text, engine.spec())
 }
 
-/// Classify a read using the supplied grammar and the profile that owns its read-safety facts.
-pub fn reads_only_for_grammar(text: &str, grammar: &GrammarProfile, profile: &crate::Profile) -> bool {
+/// Classify a read using the owner's grammar and read-safety facts.
+pub fn reads_only_for_grammar(text: &str, profile: &crate::Profile) -> bool {
+    let grammar = profile.grammar();
     single_statement_for_grammar(text, grammar)
         .is_ok_and(|statement| statement_reads_only_for_grammar(statement, grammar, profile.read_safety()))
 }
@@ -125,13 +126,9 @@ pub fn read_only_statement(text: &str, engine: Engine) -> Result<&str> {
     read_only_statement_with_policy(text, engine.grammar(), engine.read_safety())
 }
 
-/// Return the admitted read using the matching grammar and profile supplied by the operation.
-pub fn read_only_statement_for_grammar<'a>(
-    text: &'a str,
-    grammar: &GrammarProfile,
-    profile: &crate::Profile,
-) -> Result<&'a str> {
-    read_only_statement_with_policy(text, grammar, profile.read_safety())
+/// Return the admitted read using the owner's grammar and read-safety facts.
+pub fn read_only_statement_for_grammar<'a>(text: &'a str, profile: &crate::Profile) -> Result<&'a str> {
+    read_only_statement_with_policy(text, profile.grammar(), profile.read_safety())
 }
 
 fn read_only_statement_with_policy<'a>(
@@ -212,10 +209,11 @@ fn statement_reads_only_for_grammar(statement: &str, grammar: &GrammarProfile, p
 
 /// Classify `text` for the run path: reads run as they are, anything else needs confirmation on production.
 pub fn check(text: &str, engine: Engine) -> StatementCheck {
-    check_for_grammar(text, engine.grammar(), engine.spec())
+    check_for_grammar(text, engine.spec())
 }
 
-pub fn check_for_grammar(text: &str, grammar: &GrammarProfile, profile: &crate::Profile) -> StatementCheck {
+pub fn check_for_grammar(text: &str, profile: &crate::Profile) -> StatementCheck {
+    let grammar = profile.grammar();
     let statement = match single_statement_for_grammar(text, grammar) {
         Ok(statement) => statement,
         Err(e) => {
@@ -358,7 +356,7 @@ mod tests {
                 "SELECT `a;b` FROM orders; SELECT 2",
                 "EXPLAIN QUERY PLAN PRAGMA query_only",
             ] {
-                let scoped = reads_only_for_grammar(sql, engine.grammar(), engine.spec());
+                let scoped = reads_only_for_grammar(sql, engine.spec());
                 assert_eq!(scoped, reads_only(sql, engine), "{engine:?}: {sql:?}");
                 assert_eq!(scoped, read_only_statement(sql, engine).is_ok(), "{engine:?}: {sql:?}");
             }

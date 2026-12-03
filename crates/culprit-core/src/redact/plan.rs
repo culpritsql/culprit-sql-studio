@@ -276,6 +276,7 @@ pub fn redact_native(raw: &str, engine: Engine) -> String {
     redact_native_for(raw, engine.grammar(), engine.redact_xml_plan())
 }
 
+/// Redact original plan text from a checked view. Pass the raw text and policy from the same `PlanView`.
 pub fn redact_native_in(raw: &str, policy: PlanPolicy) -> String {
     redact_native_for(raw, policy.grammar(), policy.redact_xml_plan())
 }

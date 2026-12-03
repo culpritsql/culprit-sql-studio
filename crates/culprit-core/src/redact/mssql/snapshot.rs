@@ -10,7 +10,7 @@ use crate::telemetry::{
     PageIndexOperationRelation, PageIndexOperations, PageWaitResolution, RecordedManagedInstanceResourceRead,
     RecordedOperationalRead, RecordedPerformanceCounters, RecordedPoolSettingsRead, RecordedQueryHistoryRead,
 };
-use crate::{Engine, ObservationBody, SourceId, SourceOutcome, source_id};
+use crate::{ObservationBody, SourceId, SourceOutcome, dialect::GrammarProfile, source_id};
 
 pub(crate) fn withdraw_for_sharing(fact: &mut MssqlFact) -> FactShareDisposition {
     match fact {
@@ -118,7 +118,7 @@ pub(crate) fn withdraw_for_sharing(fact: &mut MssqlFact) -> FactShareDisposition
 
 pub(crate) fn redact_for_sharing(
     fact: &mut MssqlFact,
-    engine: Engine,
+    grammar: &GrammarProfile,
     obs_source: &mut SourceId,
     sources: &mut [SourceOutcome],
 ) -> FactShareDisposition {
@@ -161,7 +161,7 @@ pub(crate) fn redact_for_sharing(
             }
             for row in &mut evidence.observations {
                 if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::CompilerWaiter(waiter))) = &mut row.body {
-                    waiter.request.redact(engine);
+                    waiter.request.redact_for_grammar(grammar);
                     redact_activity_context_for_sharing(&mut waiter.request);
                 }
             }
@@ -175,7 +175,7 @@ pub(crate) fn redact_for_sharing(
         }
         MssqlFact::PageWaits(evidence) => {
             for observation in &mut evidence.observations {
-                observation.redact(engine);
+                observation.request.redact_for_grammar(grammar);
                 redact_activity_context_for_sharing(&mut observation.request);
                 if let Some(target) = &mut observation.target
                     && !redact_page_target(target)
@@ -198,8 +198,8 @@ pub(crate) fn redact_for_sharing(
         }
         MssqlFact::TaskSpaceRead(evidence) => {
             for observation in &mut evidence.observations {
-                observation.redact(engine);
                 if let Some(request) = &mut observation.request {
+                    request.redact_for_grammar(grammar);
                     redact_activity_context_for_sharing(request);
                 }
             }

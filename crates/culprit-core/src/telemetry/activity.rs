@@ -322,8 +322,12 @@ impl ActivityObservation {
         })
     }
     pub fn redact(&mut self, engine: crate::Engine) {
+        self.redact_for_grammar(engine.grammar());
+    }
+
+    pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let DefinitionPayload::Available { text, .. } = &self.statement {
-            self.statement = DefinitionPayload::sql(text, engine);
+            self.statement = DefinitionPayload::sql_with_grammar(text, grammar);
         }
     }
     pub fn counters(&self) -> &ActivityCounters {

@@ -391,7 +391,6 @@ impl YugabyteFact {
 
     pub(crate) fn redact_for_sharing(
         &mut self,
-        _engine: crate::Engine,
         _obs_source: &mut crate::SourceId,
         _sources: &mut [crate::SourceOutcome],
     ) -> crate::redact::FactShareDisposition {

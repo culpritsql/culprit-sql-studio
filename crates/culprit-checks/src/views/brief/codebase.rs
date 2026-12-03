@@ -599,7 +599,7 @@ impl FixSql {
                 out.index |= has("INDEX");
                 out.creates_index |= first == "CREATE" && has("INDEX");
                 out.concurrently |= has("CONCURRENTLY");
-            } else if culprit_core::sql::reads_only_for_grammar(statement, profile.grammar(), profile) {
+            } else if culprit_core::sql::reads_only_for_grammar(statement, profile) {
                 out.reads = true;
             } else {
                 match finding.facts.fix_kind {

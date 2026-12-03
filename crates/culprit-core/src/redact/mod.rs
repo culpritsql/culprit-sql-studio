@@ -338,18 +338,31 @@ fn admit_shared_evidence<T>(
 /// nothing has to be picked back out of their prose: re-check this, don't redact the findings of the original.
 #[cfg(feature = "telemetry")]
 pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
-    let engine = snapshot.server.engine;
-    redact_snapshot_with(snapshot, engine, engine.spec())
+    match redact_snapshot_with(snapshot, snapshot.server.engine.spec(), |plan| {
+        Ok::<_, std::convert::Infallible>(redact_plan(plan))
+    }) {
+        Ok(redacted) => redacted,
+        Err(never) => match never {},
+    }
+}
+
+/// Redact a checked snapshot and its plans under the same roster.
+/// Report entry points admit nested plans before redaction. A refusal here means the caller skipped that admission.
+#[cfg(feature = "telemetry")]
+pub fn redact_snapshot_in(snapshot: &crate::ResolvedSnapshot<'_>) -> crate::Result<Snapshot> {
+    redact_snapshot_with(snapshot.wire(), snapshot.engine().spec(), |plan| {
+        let engine = snapshot.roster().require(&plan.engine)?;
+        let view = crate::engines::PlanView::open(plan, engine.plan_policy())?;
+        Ok(redact_plan_in(view))
+    })
 }
 
 #[cfg(feature = "telemetry")]
-pub fn redact_snapshot_in(snapshot: &crate::ResolvedSnapshot<'_>) -> Snapshot {
-    let engine = snapshot.engine();
-    redact_snapshot_with(snapshot.wire(), engine.id(), engine.spec())
-}
-
-#[cfg(feature = "telemetry")]
-fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Profile) -> Snapshot {
+fn redact_snapshot_with<E>(
+    snapshot: &Snapshot,
+    profile: &crate::Profile,
+    redact_nested_plan: impl Fn(&crate::Plan) -> std::result::Result<crate::Plan, E>,
+) -> std::result::Result<Snapshot, E> {
     let mut s = snapshot.clone();
     if page_server_reads::redact(&mut s).is_err() {
         s.record_unavailable_evidence(crate::source_id::QUERY_STORE, crate::message!("view.page_server_reads.invalid"));
@@ -368,7 +381,7 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
     if let Some(read) = s.pressure.as_mut().and_then(|pressure| pressure.wait_counters.take()) {
         // The raw carrier is validated before masking. Sharing never repairs an invalid original population.
         let names = read.sources.iter().map(|source| source.source.clone()).collect::<Vec<_>>();
-        let result = wait_counters::redact(read, engine);
+        let result = wait_counters::redact(read, &snapshot.server);
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::WAITS,
@@ -432,7 +445,8 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
                 crate::message!("collected.memory_clerks.sharing_withheld"),
             );
         }
-        let result = resource_counters::redact(counters, crate::native_spec(engine).performance_counters());
+        let result =
+            resource_counters::redact(counters, crate::native_spec(snapshot.server.engine).performance_counters());
         let redacted = admit_shared_evidence(
             &mut s,
             crate::source_id::PERFORMANCE_COUNTERS,
@@ -484,7 +498,7 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
     let mut observations = std::mem::take(&mut s.observations);
     observations.retain_mut(|obs| match &mut obs.body {
         crate::ObservationBody::Engine(fact) => {
-            match fact.redact_for_sharing(engine, &mut obs.source, &mut s.sources) {
+            match fact.redact_for_sharing(grammar, &mut obs.source, &mut s.sources) {
                 FactShareDisposition::Keep => true,
                 FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                     withheld_after_scrub.push((order, source, message));
@@ -544,7 +558,7 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
             redact_target(&mut focus.target);
             redact_partition(&mut focus.partition);
             focus.epoch = opaque(&focus.epoch);
-            focus.original.redact(engine);
+            focus.original.redact_for_grammar(grammar);
             redact_activity_context_for_sharing(&mut focus.original);
             redact_native_identity(&mut focus.statement_identity);
             focus.original.statement_identity = Some(focus.statement_identity.clone());
@@ -657,11 +671,11 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
             q.native_identity = None;
             q.native_plan_identity = None;
             q.text = redact_stmt(&q.text);
-            q.plan = q.plan.as_ref().map(redact_plan);
+            q.plan = q.plan.as_ref().map(&redact_nested_plan).transpose()?;
             if let Some(history) = &mut q.plan_history {
                 history.source.redact(redact_scoped_message);
                 history.note.redact(redact_scoped_message);
-                history.captured_plan = history.captured_plan.as_ref().map(redact_plan);
+                history.captured_plan = history.captured_plan.as_ref().map(&redact_nested_plan).transpose()?;
             }
             for p in &mut q.plans {
                 p.native_identity = None;
@@ -696,8 +710,8 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
         if let Some(grants) = &mut p.request_memory {
             redact_read_context(&mut grants.context);
             for grant in &mut grants.observations {
-                grant.redact(engine);
                 if let Some(request) = &mut grant.request {
+                    request.redact_for_grammar(grammar);
                     redact_activity_context_for_sharing(request);
                 }
             }
@@ -710,7 +724,7 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
             read.capture.revision = None;
             for row in &mut read.observations {
                 if let crate::telemetry::DefinitionPayload::Available { text, .. } = &row.statement {
-                    row.statement = crate::telemetry::DefinitionPayload::sql(text, engine);
+                    row.statement = crate::telemetry::DefinitionPayload::sql_with_grammar(text, grammar);
                 }
             }
         }
@@ -737,7 +751,7 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
     }
     if let Some(report) = &mut s.deadlocks {
         for d in &mut report.deadlocks {
-            d.redact(engine);
+            d.redact_in(profile);
         }
         if report.note.is_some() {
             report.note = Some(
@@ -747,7 +761,7 @@ fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Pr
             );
         }
     }
-    s
+    Ok(s)
 }
 
 /// Redact literal values in a partition bound expression (`FOR VALUES IN ('tenant_a', 'tenant_b')`) while keeping
@@ -876,7 +890,7 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
     let roster = crate::Roster::new([snapshot.server.engine]).unwrap();
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     assert_eq!(
-        serde_json::to_string(&redact_snapshot_in(&admitted)).unwrap(),
+        serde_json::to_string(&redact_snapshot_in(&admitted).unwrap()).unwrap(),
         serde_json::to_string(&redact_snapshot(&snapshot)).unwrap(),
     );
 }
@@ -891,7 +905,7 @@ fn admitted_postgres_and_mssql_snapshot_redaction_matches_saved_output() {
         let roster = crate::Roster::new([snapshot.server.engine]).unwrap();
         let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         assert_eq!(
-            serde_json::to_string(&redact_snapshot_in(&admitted)).unwrap(),
+            serde_json::to_string(&redact_snapshot_in(&admitted).unwrap()).unwrap(),
             serde_json::to_string(&redact_snapshot(&snapshot)).unwrap(),
             "{:?}",
             snapshot.server.engine,

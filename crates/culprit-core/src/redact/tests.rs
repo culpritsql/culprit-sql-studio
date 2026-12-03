@@ -127,6 +127,71 @@ fn retained_plan_bodies_are_redacted_with_their_parent_snapshot() {
     assert!(cached.raw.is_none());
 }
 
+const CURRENT_PLAN_SAMPLE: &str = "current-plan-sample";
+const RETAINED_PLAN_SAMPLE: &str = "retained-plan-sample";
+
+fn snapshot_with_foreign_plans() -> Snapshot {
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    let mut current = mysql.queries()[0].plan.clone().unwrap();
+    current.statement = Some(format!("SELECT \"{CURRENT_PLAN_SAMPLE}\""));
+    current.raw = Some(format!("EXPLAIN SELECT \"{CURRENT_PLAN_SAMPLE}\"").into());
+    let mut retained = current.clone();
+    retained.statement = Some(format!("SELECT \"{RETAINED_PLAN_SAMPLE}\""));
+    retained.raw = Some(format!("EXPLAIN SELECT \"{RETAINED_PLAN_SAMPLE}\"").into());
+    query.plan = Some(current);
+    query.plan_history = Some(crate::PlanHistory {
+        source: "plan cache".into(),
+        kind: crate::PlanHistoryKind::Cache,
+        note: "cache observation".into(),
+        captured_plan_id: None,
+        captured_plan: Some(retained),
+    });
+    snapshot
+}
+
+#[test]
+fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
+    let snapshot = snapshot_with_foreign_plans();
+    let roster = crate::builtin_roster();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let shared = redact_snapshot_in(&checked).unwrap();
+    let output = serde_json::to_string(&shared).unwrap();
+    assert_eq!(output, serde_json::to_string(&redact_snapshot(&snapshot)).unwrap());
+    assert!(!output.contains(CURRENT_PLAN_SAMPLE));
+    assert!(!output.contains(RETAINED_PLAN_SAMPLE));
+    let current = shared.queries()[0].plan.as_ref().unwrap();
+    let retained = shared.queries()[0].plan_history.as_ref().unwrap().captured_plan.as_ref().unwrap();
+    for plan in [current, retained] {
+        assert_eq!(plan.engine, Engine::Mysql);
+        assert_eq!(plan.statement.as_deref(), Some("SELECT \"?\""));
+        assert!(plan.raw.is_none());
+    }
+}
+
+#[test]
+fn scoped_snapshot_redaction_refuses_excluded_plans() {
+    let roster = crate::Roster::new([Engine::Sqlite]).unwrap();
+    let expected = serde_json::to_value(roster.require(&Engine::Mysql).unwrap_err()).unwrap();
+    for (include_current, include_retained) in [(true, true), (true, false), (false, true)] {
+        let mut snapshot = snapshot_with_foreign_plans();
+        let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+        if !include_current {
+            query.plan = None;
+        }
+        if !include_retained {
+            query.plan_history = None;
+        }
+        let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let returned = serde_json::to_value(redact_snapshot_in(&checked)).unwrap();
+        assert_eq!(returned.get("Err"), Some(&expected), "the whole snapshot must be refused");
+        let bytes = serde_json::to_string(&returned).unwrap();
+        assert!(!bytes.contains(CURRENT_PLAN_SAMPLE));
+        assert!(!bytes.contains(RETAINED_PLAN_SAMPLE));
+    }
+}
+
 #[test]
 fn a_redacted_snapshot_keeps_no_planted_value() {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))

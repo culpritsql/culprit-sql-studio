@@ -520,7 +520,6 @@ impl PostgresFact {
 
     pub(crate) fn redact_for_sharing(
         &mut self,
-        _engine: crate::Engine,
         obs_source: &mut crate::SourceId,
         _sources: &mut [crate::SourceOutcome],
     ) -> crate::redact::FactShareDisposition {
