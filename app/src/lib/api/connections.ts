@@ -3,6 +3,7 @@ import type { ObservedProbeAttempt } from "../../gen/ObservedProbeAttempt";
 import type { ConnectionSettings } from "../../gen/ConnectionSettings";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { ImportCandidate } from "../../gen/ImportCandidate";
+import type { ImportSelection } from "../../gen/ImportSelection";
 import type { ImportSource } from "../../gen/ImportSource";
 import type { NewConnection } from "../../gen/NewConnection";
 import type { ParsedConnection } from "../../gen/ParsedConnection";
@@ -26,7 +27,7 @@ export interface ConnectionsApi {
   setSsh(name: string, ssh: SshConfig | null): Promise<ConnectionInfo>;
   testSsh(name: string, ssh: SshConfig | null, signal?: AbortSignal, acquisition?: (report: ProviderAcquisitionReport) => void, askedFor?: boolean): Promise<ServerInfo>;
   importCandidates(source: ImportSource | null): Promise<ImportCandidate[]>;
-  importConnections(items: ImportCandidate[]): Promise<ConnectionInfo[]>;
+  importConnections(items: ImportSelection[]): Promise<ConnectionInfo[]>;
   /** The log scans read the statements from when the database keeps none (SQLite); null stops. */
   setQueryLog(name: string, path: string | null): Promise<ConnectionInfo>;
 }

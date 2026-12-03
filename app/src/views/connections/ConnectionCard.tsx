@@ -106,6 +106,7 @@ export function ConnectionCard({ connection: c }: { connection: ConnectionInfo }
         </span>
         {headline && <span className="conn-summary" title={headline}>{headline}</span>}
       </button>
+      {c.save_warning === "legacy_reports_not_moved" && <div className="import-note" role="status">{t("ui.connection_card.legacy_reports_not_moved")}</div>}
       <div className="conn-card-footer">
         <span className={`conn-when ${c.last_report && stale(c.last_report.taken_at) ? "stale" : ""}`}
           title={c.last_report ? (stale(c.last_report.taken_at) ? t("ui.connection_card.stale", { time: c.last_report.taken_at }) : c.last_report.taken_at) : undefined}>

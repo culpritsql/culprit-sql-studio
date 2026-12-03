@@ -179,6 +179,32 @@
   text-overflow: ellipsis;
 }
 
+.connection-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 12px;
+  margin: 0 8px 8px 52px;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+  overflow-wrap: anywhere;
+}
+.connection-review dl,
+.connection-review dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin: 0;
+  min-width: 0;
+}
+.connection-review dl { column-gap: 14px; }
+.connection-review dt { color: var(--text-3); }
+.connection-review dd { margin: 0; min-width: 0; }
+.connection-review .connection-review-caution { height: auto; min-height: 19px; white-space: normal; }
+
+.connection-review p { margin: 0; }
+.connection-review-policy { margin: 8px 8px 0; }
+
 .discovery-search input {
   min-width: 0;
 }

@@ -24,13 +24,14 @@ import type { SaveQuery } from "../gen/SaveQuery";
 import type { WaitSample } from "../gen/WaitSample";
 import type { WaitsReport } from "../gen/WaitsReport";
 import type { Api, UpdateProgress } from "./api";
+import { demoConnectionPreview } from "./demo-connection-previews";
 import { demoSecurityInfo, validateDemoSettings } from "./demo-security";
 import { samePopulation } from "./report-selection";
 import { sessionActionIsCurrent } from "./session-actions";
 import { demoCloud } from "./demo-cloud";
 import { demoRows } from "./demo-rows";
 import { previewSql } from "./schema-model";
-import { admitEngine, can, connectionSecurityFacts, connectFacts, engineFacts, refusal, sessionActions, unsupportedEngineMessage, waitingState } from "./engines";
+import { admitEngine, can, connectFacts, engineFacts, refusal, sessionActions, unsupportedEngineMessage, waitingState } from "./engines";
 import { sameSamplePlan } from "./plan-samples";
 import { discoveryPage } from "./discovery-results";
 import { t } from "./i18n";
@@ -304,13 +305,20 @@ export async function demoApi(): Promise<Api> {
       },
     };
   };
+  const imports = demoConnectionPreview(() => t("engine.import.preview_changed"));
+  const discoveries = demoConnectionPreview(() => t("engine.discovery.preview_changed"));
+  const publishDiscoveries = (items: DiscoveredDatabase[], signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    const page = discoveryPage(items);
+    return { ...page, items: discoveries.publish(page.items) };
+  };
   const sampleFor = async (cloud: "azure" | "aws", terms: string[]) => {
     await new Promise((r) => setTimeout(r, 400));
     const sample = await discoverSample();
     return sample
       .filter((d) => (d.cloud ?? "azure") === cloud)
       .filter((d) => terms.every((t) => `${d.database} ${d.server}`.toLowerCase().includes(t.toLowerCase())))
-      .map((d) => ({ ...d, saved_as: connections.find((c) => c.name === d.saved_as)?.name ?? null }));
+      .map((d) => ({ ...d, saved_as: connections.find((c) => c.name === d.saved_as || (c.host === d.host && c.database === (d.database || null)))?.name ?? null }));
   };
   return {
     kind: "demo",
@@ -352,9 +360,10 @@ export async function demoApi(): Promise<Api> {
       connections = connections.map((c) => (c.name === old ? renamed : c));
       return renamed;
     },
-    discoverAzure: async (terms) => discoveryPage(await sampleFor("azure", terms)),
-    discoverAws: async (terms, regions) =>
-      discoveryPage((await sampleFor("aws", terms)).filter((d) => regions.length === 0 || regions.includes(d.region ?? ""))),
+    discoverAzure: async (terms, signal) => publishDiscoveries(await sampleFor("azure", terms), signal),
+    discoverAws: async (terms, regions, signal) => publishDiscoveries(
+      (await sampleFor("aws", terms)).filter((d) => regions.length === 0 || regions.includes(d.region ?? "")), signal,
+    ),
     // The demo's reports were worded when they were saved: the app's own words follow the language.
     setLanguage: async () => {},
     setPassword: async (name, password) => {
@@ -377,27 +386,12 @@ export async function demoApi(): Promise<Api> {
     importCandidates: async (source) => {
       await new Promise((r) => setTimeout(r, 250));
       const sample = await importSample();
-      return sample
+      return imports.publish(sample
         .filter((c) => source === null || c.source === source)
-        .map((c) => ({ ...c, saved_as: connections.find((x) => x.host === c.host && x.database === c.database)?.name ?? null }));
+        .map((c) => ({ ...c, saved_as: connections.find((x) => x.host === c.host && x.database === c.database)?.name ?? null })));
     },
     importConnections: async (items) => {
-      const added: ConnectionInfo[] = items.map((c) => ({
-        security: demoSecurityInfo(c.engine, c.host, c.auth, c.options),
-        name: c.alias,
-        engine: c.engine,
-        environment: c.environment,
-        host: c.host,
-        port: c.port,
-        database: c.database,
-        user: c.user,
-        auth: c.auth,
-        has_secret: false,
-        display: `${c.user ? `${c.user}@` : ""}${c.host}${c.port ? `:${c.port}` : ""}${c.database ? `/${c.database}` : ""}`,
-        last_report: null,
-        agent_access: "stats",
-        query_log: null,
-      }));
+      const added = imports.save(items);
       connections = [...connections, ...added];
       return added;
     },
@@ -422,28 +416,7 @@ export async function demoApi(): Promise<Api> {
     cancelSignIn: async () => {},
     openSignInPage: async () => {},
     addDiscovered: async (items) => {
-      const added: ConnectionInfo[] = items.map((d) => {
-        const port = d.port ?? 1433;
-        const auth = d.cloud === "aws" ? d.auth : "entra";
-        const facts = connectionSecurityFacts(d.engine);
-        const securityOptions = facts ? { [facts.mode_option]: facts.default_mode, ...(d.cloud === "aws" ? { [facts.ca_option]: "rds" } : {}) } : {};
-        return {
-          security: demoSecurityInfo(d.engine, d.host, auth, securityOptions),
-          name: d.alias,
-          engine: d.engine,
-          environment: d.environment,
-          host: d.host,
-          port,
-          database: d.database || null,
-          user: d.user,
-          auth,
-          has_secret: false,
-          display: `${d.user ? `${d.user}@` : ""}${d.host}:${port}${d.database ? `/${d.database}` : ""}`,
-          agent_access: "stats",
-        query_log: null,
-          last_report: null,
-        };
-      });
+      const added = discoveries.save(items);
       connections = [...connections, ...added];
       return added;
     },

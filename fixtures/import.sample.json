@@ -15,7 +15,28 @@
       "encrypt": "true"
     },
     "note": null,
-    "saved_as": null
+    "saved_as": null,
+    "review": {
+      "engine": "mssql",
+      "host": "shop-sql-stg.database.windows.net",
+      "port": 1433,
+      "database": "shop",
+      "user": null,
+      "auth": "entra",
+      "tls_mode": {
+        "kind": "explicit",
+        "id": "true",
+        "label_key": "ui.connection_security.mode.required"
+      },
+      "certificate_hostname": null,
+      "trust_server_certificate": null,
+      "application_intent": null,
+      "bundled_rds_ca": false,
+      "weaker_than_default": false,
+      "ca_certificate": null,
+      "ca_extends_default_roots": false,
+      "source_tls_not_imported": true
+    }
   },
   {
     "alias": "shop-prod",
@@ -33,7 +54,28 @@
       "encrypt": "true"
     },
     "note": null,
-    "saved_as": null
+    "saved_as": null,
+    "review": {
+      "engine": "mssql",
+      "host": "shop-sql-prd.database.windows.net",
+      "port": 1433,
+      "database": "shop",
+      "user": null,
+      "auth": "entra",
+      "tls_mode": {
+        "kind": "explicit",
+        "id": "true",
+        "label_key": "ui.connection_security.mode.required"
+      },
+      "certificate_hostname": null,
+      "trust_server_certificate": null,
+      "application_intent": null,
+      "bundled_rds_ca": false,
+      "weaker_than_default": false,
+      "ca_certificate": null,
+      "ca_extends_default_roots": false,
+      "source_tls_not_imported": false
+    }
   },
   {
     "alias": "billing",
@@ -52,7 +94,28 @@
       "trustServerCertificate": "true"
     },
     "note": null,
-    "saved_as": null
+    "saved_as": null,
+    "review": {
+      "engine": "mssql",
+      "host": "build-box",
+      "port": 1533,
+      "database": "billing",
+      "user": "ci",
+      "auth": "password",
+      "tls_mode": {
+        "kind": "explicit",
+        "id": "false",
+        "label_key": "ui.connection_security.mode.optional"
+      },
+      "certificate_hostname": null,
+      "trust_server_certificate": true,
+      "application_intent": null,
+      "bundled_rds_ca": false,
+      "weaker_than_default": true,
+      "ca_certificate": null,
+      "ca_extends_default_roots": false,
+      "source_tls_not_imported": false
+    }
   },
   {
     "alias": "orders-local",
@@ -70,7 +133,28 @@
       "sslmode": "disable"
     },
     "note": null,
-    "saved_as": null
+    "saved_as": null,
+    "review": {
+      "engine": "postgres",
+      "host": "localhost",
+      "port": 5433,
+      "database": "orders",
+      "user": "app",
+      "auth": "password",
+      "tls_mode": {
+        "kind": "explicit",
+        "id": "disable",
+        "label_key": "ui.connection_security.mode.disabled"
+      },
+      "certificate_hostname": null,
+      "trust_server_certificate": null,
+      "application_intent": null,
+      "bundled_rds_ca": false,
+      "weaker_than_default": true,
+      "ca_certificate": null,
+      "ca_extends_default_roots": false,
+      "source_tls_not_imported": false
+    }
   },
   {
     "alias": "events",
@@ -86,7 +170,29 @@
     "auth": "password",
     "options": {},
     "note": null,
-    "saved_as": null
+    "saved_as": null,
+    "review": {
+      "engine": "mysql",
+      "host": "events.example",
+      "port": 3306,
+      "database": "events",
+      "user": "events_ro",
+      "auth": "password",
+      "tls_mode": {
+        "kind": "default",
+        "id": "VERIFY_IDENTITY",
+        "label_key": "ui.connection_security.mode.verify_identity",
+        "local": false
+      },
+      "certificate_hostname": null,
+      "trust_server_certificate": null,
+      "application_intent": null,
+      "bundled_rds_ca": false,
+      "weaker_than_default": false,
+      "ca_certificate": null,
+      "ca_extends_default_roots": false,
+      "source_tls_not_imported": true
+    }
   },
   {
     "alias": "reports",
@@ -102,7 +208,30 @@
     "auth": "password",
     "options": {},
     "note": "Uses Windows authentication there; Culprit needs a SQL login and asks for its password.",
-    "saved_as": null
+    "saved_as": null,
+    "review": {
+      "engine": "mssql",
+      "host": "10.0.0.5",
+      "port": null,
+      "database": "reports",
+      "user": null,
+      "auth": "password",
+      "tls_mode": {
+        "kind": "default",
+        "id": "true",
+        "label_key": "ui.connection_security.mode.required",
+        "local": false
+      },
+      "certificate_hostname": null,
+      "trust_server_certificate": null,
+      "application_intent": null,
+      "bundled_rds_ca": false,
+      "weaker_than_default": false,
+      "ca_certificate": null,
+      "ca_extends_default_roots": false,
+      "source_tls_not_imported": false,
+      "default_port": 1433
+    }
   },
   {
     "alias": "shop-localhost",
@@ -118,6 +247,28 @@
     "auth": "password",
     "options": {},
     "note": null,
-    "saved_as": null
+    "saved_as": null,
+    "review": {
+      "engine": "postgres",
+      "host": "localhost",
+      "port": 55432,
+      "database": "demo",
+      "user": "postgres",
+      "auth": "password",
+      "tls_mode": {
+        "kind": "default",
+        "id": "prefer",
+        "label_key": "ui.connection_security.mode.preferred",
+        "local": true
+      },
+      "certificate_hostname": null,
+      "trust_server_certificate": null,
+      "application_intent": null,
+      "bundled_rds_ca": false,
+      "weaker_than_default": false,
+      "ca_certificate": null,
+      "ca_extends_default_roots": false,
+      "source_tls_not_imported": false
+    }
   }
 ]

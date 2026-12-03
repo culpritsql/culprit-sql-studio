@@ -12,7 +12,7 @@ export function discoveryPage(items: DiscoveredDatabase[]): DiscoveryPage {
   return { items: items.slice(0, DISCOVERY_LIMIT), has_more: items.length > DISCOVERY_LIMIT, warnings: [] };
 }
 
-export const discoveryKey = (database: DiscoveredDatabase) => `${database.cloud}/${database.host}/${database.database}`;
+export const discoveryKey = (database: DiscoveredDatabase) => database.candidate_id ?? `${database.cloud}/${database.host}/${database.database}`;
 
 /** Only a small, fully visible search may preselect fresh, non-production connections. */
 export function preselectedDiscoveries(page: DiscoveryPage, terms: string): Record<string, boolean> {
