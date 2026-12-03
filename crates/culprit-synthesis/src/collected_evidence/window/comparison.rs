@@ -11,11 +11,15 @@ pub(super) fn prepare(
     mut parts: Vec<Part<'_>>,
     originals: &[&dyn OriginalProjection],
     observed: &PublishedResourceWindow,
+    engine: RetainedAccess<'_>,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<(PreparedPopulation, CollectedWindowComparison)> {
     let mut comparison = qualification(&parts)?;
     if !comparison.gaps.is_empty() {
-        return Ok((merge::prepare(parts.into_iter().map(|part| part.prepared), originals, observed)?, comparison));
+        return Ok((
+            merge::prepare(parts.into_iter().map(|part| part.prepared), originals, observed, engine)?,
+            comparison,
+        ));
     }
     let periods = PeriodSelection::new(&parts, observed, &mut comparison.gaps)?;
     let recent_parts = parts.split_off(periods.recent);
@@ -23,18 +27,17 @@ pub(super) fn prepare(
     comparison.baseline_inputs = baseline_parts.iter().map(|part| part.input.original.clone()).collect();
     comparison.recent_inputs = recent_parts.iter().map(|part| part.input.original.clone()).collect();
     check()?;
-    let before = merge_parts(baseline_parts, &periods.before)?;
-    let after = merge_parts(recent_parts, &periods.after)?;
-    comparison.changes =
-        changes(&before, &after, &periods, originals[0].source().target.engine(), &mut comparison.gaps)?;
+    let before = merge_parts(baseline_parts, &periods.before, engine)?;
+    let after = merge_parts(recent_parts, &periods.after, engine)?;
+    comparison.changes = changes(&before, &after, &periods, engine.id(), &mut comparison.gaps)?;
     let mut populations = Vec::new();
     if !parts.is_empty() {
         let prior = PublishedResourceWindow { from: observed.from.clone(), until: periods.before.from.clone() };
-        populations.push(merge_parts(parts, &prior)?);
+        populations.push(merge_parts(parts, &prior, engine)?);
     }
     populations.extend([before, after]);
     check()?;
-    Ok((merge::prepare(populations, originals, observed)?, comparison))
+    Ok((merge::prepare(populations, originals, observed, engine)?, comparison))
 }
 
 fn qualification(parts: &[Part<'_>]) -> Result<CollectedWindowComparison> {
@@ -119,9 +122,13 @@ fn retain_boundary(
     }
     Ok(())
 }
-fn merge_parts(parts: Vec<Part<'_>>, observed: &PublishedResourceWindow) -> Result<PreparedPopulation> {
+fn merge_parts(
+    parts: Vec<Part<'_>>,
+    observed: &PublishedResourceWindow,
+    engine: RetainedAccess<'_>,
+) -> Result<PreparedPopulation> {
     let originals = parts.iter().map(|part| part.original).collect::<Vec<_>>();
-    merge::prepare(parts.into_iter().map(|part| part.prepared), &originals, observed)
+    merge::prepare(parts.into_iter().map(|part| part.prepared), &originals, observed, engine)
 }
 
 fn changes(

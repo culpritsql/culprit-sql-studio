@@ -18,7 +18,11 @@ pub(super) struct ComparisonPlan<'a> {
     pub issues: Vec<DerivedContextIssue>,
 }
 impl<'a> ComparisonPlan<'a> {
-    pub fn select(primary: &dyn OriginalProjection, originals: &[&'a dyn OriginalProjection]) -> Result<Self> {
+    pub fn select(
+        primary: &dyn OriginalProjection,
+        originals: &[&'a dyn OriginalProjection],
+        engine: RetainedAccess<'_>,
+    ) -> Result<Self> {
         let mut plan = Self { comparison: None, issues: vec![] };
         let as_of = time(primary.collected_from())?;
         let mut candidates = Vec::new();
@@ -26,7 +30,7 @@ impl<'a> ComparisonPlan<'a> {
             if catalogs::selection::dataset(original) != Some(SnapshotDataset::Settings) {
                 continue;
             }
-            if !catalogs::selection::same_scope(primary, original) {
+            if !catalogs::selection::same_scope_with(primary, original, engine) {
                 plan.issue(DerivedContextIssue::UnqualifiedCatalogScope);
                 continue;
             }
@@ -59,14 +63,15 @@ impl<'a> ComparisonPlan<'a> {
             plan.issue(DerivedContextIssue::UnknownCatalogClock);
             return Ok(plan);
         }
-        let (before, after) =
-            match configurations(*previous).and_then(|before| configurations(*current).map(|after| (before, after))) {
-                Ok(pair) => pair,
-                Err(issue) => {
-                    plan.issue(issue);
-                    return Ok(plan);
-                }
-            };
+        let (before, after) = match configurations(*previous, engine.id())
+            .and_then(|before| configurations(*current, engine.id()).map(|after| (before, after)))
+        {
+            Ok(pair) => pair,
+            Err(issue) => {
+                plan.issue(issue);
+                return Ok(plan);
+            }
+        };
         if before.is_empty() || before.keys().ne(after.keys()) {
             plan.issue(DerivedContextIssue::PartialCatalog);
             return Ok(plan);
@@ -92,6 +97,24 @@ impl<'a> ComparisonPlan<'a> {
         pipeline: &culprit_checks::Pipeline,
         budget: &mut OutputBudget,
     ) -> Result<Vec<DerivedChange>> {
+        self.project_impl(description, pipeline, None, budget)
+    }
+    pub(super) fn project_in(
+        &self,
+        description: &DerivedDiagnosisDescription,
+        pipeline: &culprit_checks::Pipeline,
+        owner: ResolvedEngine,
+        budget: &mut OutputBudget,
+    ) -> Result<Vec<DerivedChange>> {
+        self.project_impl(description, pipeline, Some(owner), budget)
+    }
+    fn project_impl(
+        &self,
+        description: &DerivedDiagnosisDescription,
+        pipeline: &culprit_checks::Pipeline,
+        owner: Option<ResolvedEngine>,
+        budget: &mut OutputBudget,
+    ) -> Result<Vec<DerivedChange>> {
         let Some(comparison) = &self.comparison else { return Ok(vec![]) };
         let DerivedChangeEvaluation::Settings { observed_after, observed_until, .. } = &comparison.evaluation else {
             return Err(locate_error!(invalid()));
@@ -110,7 +133,16 @@ impl<'a> ComparisonPlan<'a> {
         )?;
         let database = current.identity.as_ref().map(IncidentDatabaseSelector::from_route).transpose()?;
         let mut output = Vec::new();
-        for change in culprit_checks::history_diff::diff(Some(&previous), &current, vec![]) {
+        let changes = match owner {
+            Some(owner) => {
+                let engine = EngineAccess::admitted(owner);
+                engine.require_owner(previous.server.engine)?;
+                engine.require_owner(current.server.engine)?;
+                culprit_checks::history_diff::diff_in(Some(&previous), &current, vec![], engine)
+            }
+            None => culprit_checks::history_diff::diff(Some(&previous), &current, vec![]),
+        };
+        for change in changes {
             let inputs = references(comparison, change.object.as_deref())?;
             let mut row = DerivedChange {
                 analysis_id: description.analysis_id.clone(),
@@ -139,7 +171,10 @@ fn native_ordered(previous: &dyn OriginalProjection, current: &dyn OriginalProje
     let after = current.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
     Ok(time(&before.observed_until)? <= time(&after.observed_from)?)
 }
-fn configurations(original: &dyn OriginalProjection) -> std::result::Result<Configurations, DerivedContextIssue> {
+fn configurations(
+    original: &dyn OriginalProjection,
+    engine: EngineId,
+) -> std::result::Result<Configurations, DerivedContextIssue> {
     if !catalogs::complete(original) {
         return Err(DerivedContextIssue::PartialCatalog);
     }
@@ -154,7 +189,7 @@ fn configurations(original: &dyn OriginalProjection) -> std::result::Result<Conf
             SettingNature::Unknown => return Err(DerivedContextIssue::PartialCatalog),
             SettingNature::Configuration => {}
         }
-        let setting = catalogs::settings::project(original, value)?;
+        let setting = catalogs::settings::project_with_owner(original, value, engine)?;
         let key = serde_json::to_vec(&(&value.source, &value.namespace, &value.name, value.scope))
             .map_err(|_| DerivedContextIssue::PartialCatalog)?;
         if settings.insert(key, setting.clone()).is_some() || !names.insert(setting.name.to_ascii_lowercase()) {

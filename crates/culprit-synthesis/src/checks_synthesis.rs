@@ -1,5 +1,6 @@
 //! One pure host adapter reuses the existing diagnosis pipeline and original-evidence interpreters.
 //! Native acquisition, durable scheduling, authentication and publication stay with their existing owners.
+use crate::retained_access::RetainedAccess;
 use culprit_core::{locate_error, telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
@@ -48,6 +49,26 @@ impl ChecksSynthesizer {
         recorded_at: &str,
         display: &DerivedDisplayContext,
     ) -> Result<DerivedDiagnosis> {
+        self.synthesize_captures_impl(primary, context, recorded_at, display, None)
+    }
+    pub fn synthesize_captures_in(
+        &self,
+        primary: &EvidenceCapture,
+        context: &[&EvidenceCapture],
+        recorded_at: &str,
+        display: &DerivedDisplayContext,
+        roster: &Roster,
+    ) -> Result<DerivedDiagnosis> {
+        self.synthesize_captures_impl(primary, context, recorded_at, display, Some(roster))
+    }
+    fn synthesize_captures_impl(
+        &self,
+        primary: &EvidenceCapture,
+        context: &[&EvidenceCapture],
+        recorded_at: &str,
+        display: &DerivedDisplayContext,
+        roster: Option<&Roster>,
+    ) -> Result<DerivedDiagnosis> {
         if context.len() >= MAX_DERIVED_CAPTURES {
             return Err(capacity());
         }
@@ -56,7 +77,10 @@ impl ChecksSynthesizer {
             .map(EvidenceCapture::verified_original)
             .collect::<Result<Vec<_>>>()?;
         let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
-        self.analyze_originals(&borrowed, recorded_at, display, vec![])
+        match roster {
+            Some(roster) => self.analyze_originals_in(&borrowed, recorded_at, display, vec![], roster),
+            None => self.analyze_originals(&borrowed, recorded_at, display, vec![]),
+        }
     }
     pub fn analyzer(&self) -> ComponentVersion {
         Self::builtin_analyzer()
@@ -82,14 +106,30 @@ impl ChecksSynthesizer {
         context_issues: Vec<DerivedContextIssue>,
     ) -> Result<DerivedDiagnosis> {
         // One wording owner serves both authenticated intake adapters and restores the caller's locale.
-        culprit_core::i18n::scope("en", || self.project_originals(originals, recorded_at, display, context_issues))
+        culprit_core::i18n::scope("en", || {
+            self.project_originals(originals, recorded_at, display, context_issues, None)
+        })
     }
+    pub fn analyze_originals_in(
+        &self,
+        originals: &[&dyn OriginalProjection],
+        recorded_at: &str,
+        display: &DerivedDisplayContext,
+        context_issues: Vec<DerivedContextIssue>,
+        roster: &Roster,
+    ) -> Result<DerivedDiagnosis> {
+        culprit_core::i18n::scope("en", || {
+            self.project_originals(originals, recorded_at, display, context_issues, Some(roster))
+        })
+    }
+
     fn project_originals(
         &self,
         originals: &[&dyn OriginalProjection],
         recorded_at: &str,
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
+        roster: Option<&Roster>,
     ) -> Result<DerivedDiagnosis> {
         let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
         if !display.is_valid()
@@ -106,6 +146,12 @@ impl ChecksSynthesizer {
         }
         let mut description = description(originals, recorded_at, self.analyzer(), &self.rules_version, display)?;
         description.context_issues = context_issues;
+        if let Some(roster) = roster {
+            for original in originals {
+                roster.require(&original.source().target.engine())?;
+            }
+        }
+        let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
         let standalone_catalog = if catalog_findings::supports(primary) {
             Some(catalog_findings::analyze(primary, originals, &self.pipeline)?)
         } else {
@@ -114,9 +160,9 @@ impl ChecksSynthesizer {
         let catalogs = if standalone_catalog.is_some() {
             crate::collected_evidence::catalogs::CatalogContext::default()
         } else {
-            crate::collected_evidence::catalogs::CatalogContext::from_originals(primary, originals)?
+            crate::collected_evidence::catalogs::CatalogContext::from_originals_with(primary, originals, engine)?
         };
-        let changes = changes::ComparisonPlan::select(primary, originals)?;
+        let changes = changes::ComparisonPlan::select(primary, originals, engine)?;
         let job_executions = job_executions::JobExecutionPlan::select(primary)?;
         let replication = replication_trends::ReplicationComparison::select(originals)?;
         let catalog_issues = standalone_catalog.as_ref().map_or(catalogs.issues(), |c| c.issues.as_slice());
@@ -147,11 +193,11 @@ impl ChecksSynthesizer {
             DerivedDiagnosis { description: description.clone(), incidents: vec![], findings: vec![], changes: vec![] };
         let mut budget = OutputBudget::new(&output)?;
         if matches!(primary.source().observation, SourceObservation::Diagnostics(_)) {
-            output.incidents = incidents::project(originals, &description, &mut budget)?;
+            output.incidents = incidents::project(originals, &description, roster, &mut budget)?;
             description.output_coverage.incidents = DerivedOutputCoverage::Evaluated;
         }
         if settings::supports(primary) {
-            let projected = settings::findings(primary, &description, &self.pipeline, &mut budget)?;
+            let projected = settings::findings(primary, &description, &self.pipeline, engine, &mut budget)?;
             output.findings = projected.findings;
             description.finding_evaluations = projected.evaluations;
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
@@ -163,14 +209,22 @@ impl ChecksSynthesizer {
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
         if operational::supports(primary) {
-            let projected = operational::findings(primary, &description, &self.pipeline, &catalogs, &mut budget)?;
+            let projected =
+                operational::findings(primary, &description, &self.pipeline, &catalogs, engine, &mut budget)?;
             output.findings = projected.findings;
             description.finding_evaluations = projected.evaluations;
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
         if statement_counters::supports(primary) {
-            let projected =
-                statement_counters::project(primary, originals, &description, &self.pipeline, &catalogs, &mut budget)?;
+            let projected = statement_counters::project(
+                primary,
+                originals,
+                &description,
+                &self.pipeline,
+                &catalogs,
+                roster,
+                &mut budget,
+            )?;
             output.findings = projected.findings;
             description.finding_evaluations = projected.evaluations;
             if projected.evaluated {
@@ -178,12 +232,15 @@ impl ChecksSynthesizer {
             }
         }
         if primary.source().query_history().is_some() {
-            let projected = queries::findings(primary, &description, &self.pipeline, &catalogs, &mut budget)?;
+            let projected = queries::findings(primary, &description, &self.pipeline, &catalogs, roster, &mut budget)?;
             output.findings = projected.findings;
             description.finding_evaluations = projected.evaluations;
             description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
         }
-        output.changes = changes.project(&description, &self.pipeline, &mut budget)?;
+        output.changes = match engine.owner() {
+            Some(owner) => changes.project_in(&description, &self.pipeline, owner, &mut budget)?,
+            None => changes.project(&description, &self.pipeline, &mut budget)?,
+        };
         if let Some(comparison) = replication {
             output.changes.extend(comparison.project(&description, &mut budget)?);
         }

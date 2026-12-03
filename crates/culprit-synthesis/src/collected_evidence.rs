@@ -1,7 +1,7 @@
 //! A verified historical query capture can feed the existing pure checks without a database provider or credentials.
 use culprit_core::{
-    CollectorNote, Environment, MissingCapability, Result, SNAPSHOT_FORMAT, ServerInfo, Snapshot, SourceOutcome,
-    SourceState, Workload,
+    AnalysisOrigin, CollectorNote, Environment, MissingCapability, Result, Roster, SNAPSHOT_FORMAT, ServerInfo,
+    Snapshot, SourceOutcome, SourceState, Workload,
     collected_analysis::*,
     locate_error,
     serialization::{JsonSizeError, json_size},
@@ -24,13 +24,17 @@ mod waits;
 pub use catalog_findings::{
     CatalogProvenance, RetainedCatalogAnalysis, analyze_catalog_originals, record_provenance, supports_catalog_findings,
 };
-pub use operational::{RetainedOperationalAnalysis, analyze_operational_original, supports_operational};
+pub use operational::{
+    RetainedOperationalAnalysis, analyze_operational_original, analyze_operational_original_in, supports_operational,
+};
+pub(crate) use settings::analyze_settings_original_impl;
 pub use settings::{RetainedSettingsAnalysis, analyze_settings_original, settings_read};
 #[cfg(test)]
 mod tests;
 mod window;
+use crate::retained_access::RetainedAccess;
 pub use window::analyze_window;
-pub use window::analyze_window_with;
+pub use window::{analyze_window_with, analyze_window_with_in};
 #[cfg(any(test, feature = "test-support"))]
 pub mod window_fixture;
 #[cfg(any(test, feature = "test-support"))]
@@ -46,10 +50,38 @@ pub fn analyze(
     analyze_with_limit(capture, population, MAX_RETAINED_ANALYSIS_BYTES)
 }
 
+pub fn analyze_in(
+    capture: &EvidenceCapture,
+    population: Option<&culprit_core::telemetry::NativeIdentity>,
+    pipeline: &culprit_checks::Pipeline,
+    roster: &Roster,
+) -> Result<CollectedQueryAnalysis> {
+    analyze_with_limit_in(capture, population, MAX_RETAINED_ANALYSIS_BYTES, pipeline, roster)
+}
+
 pub fn analyze_with_limit(
     capture: &EvidenceCapture,
     population: Option<&culprit_core::telemetry::NativeIdentity>,
     limit: usize,
+) -> Result<CollectedQueryAnalysis> {
+    analyze_with_limit_impl(capture, population, limit, None)
+}
+
+pub fn analyze_with_limit_in(
+    capture: &EvidenceCapture,
+    population: Option<&culprit_core::telemetry::NativeIdentity>,
+    limit: usize,
+    pipeline: &culprit_checks::Pipeline,
+    roster: &Roster,
+) -> Result<CollectedQueryAnalysis> {
+    analyze_with_limit_impl(capture, population, limit, Some((pipeline, roster)))
+}
+
+fn analyze_with_limit_impl(
+    capture: &EvidenceCapture,
+    population: Option<&culprit_core::telemetry::NativeIdentity>,
+    limit: usize,
+    scoped: Option<(&culprit_checks::Pipeline, &Roster)>,
 ) -> Result<CollectedQueryAnalysis> {
     validation::warehouse_capture(capture)?;
     let original = capture.verified_original()?;
@@ -59,14 +91,25 @@ pub fn analyze_with_limit(
         analyses: Vec::new(),
     };
     let retained = json_size(&analysis, limit).map_err(output_size_error)?;
+    let legacy_pipeline;
+    let (pipeline, roster) = match scoped {
+        Some((pipeline, roster)) => (pipeline, Some(roster)),
+        None => {
+            legacy_pipeline = culprit_checks::Pipeline::builtin();
+            (&legacy_pipeline, None)
+        }
+    };
     analysis.analyses = analyze_original_with_limit(
         &original,
         population,
-        capture.range_id(),
         limit - retained,
-        &culprit_checks::Pipeline::builtin(),
-        culprit_core::AnalysisOrigin::ArchivedTelemetry,
-        &catalogs::CatalogContext::default(),
+        &AnalysisPolicy {
+            analysis_key: capture.range_id(),
+            pipeline,
+            origin: culprit_core::AnalysisOrigin::ArchivedTelemetry,
+            catalogs: &catalogs::CatalogContext::default(),
+        },
+        roster,
     )?;
     Ok(analysis)
 }
@@ -77,14 +120,32 @@ pub fn analyze_original_with_catalogs(
     pipeline: &culprit_checks::Pipeline,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
+    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, None)
+}
+
+pub fn analyze_original_with_catalogs_in(
+    capture: &dyn OriginalProjection,
+    analysis_key: &str,
+    pipeline: &culprit_checks::Pipeline,
+    catalogs: &catalogs::CatalogContext,
+    roster: &Roster,
+) -> Result<Vec<CollectedQueryAnalysisResult>> {
+    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, Some(roster))
+}
+
+fn analyze_original_with_catalogs_impl(
+    capture: &dyn OriginalProjection,
+    analysis_key: &str,
+    pipeline: &culprit_checks::Pipeline,
+    catalogs: &catalogs::CatalogContext,
+    roster: Option<&Roster>,
+) -> Result<Vec<CollectedQueryAnalysisResult>> {
     analyze_original_with_limit(
         capture,
         None,
-        analysis_key,
         MAX_RETAINED_ANALYSIS_BYTES - 2,
-        pipeline,
-        culprit_core::AnalysisOrigin::RetainedInput,
-        catalogs,
+        &AnalysisPolicy { analysis_key, pipeline, origin: AnalysisOrigin::RetainedInput, catalogs },
+        roster,
     )
 }
 /// Comparison uses the same empty historical Snapshot owner, with only the admitted settings populated.
@@ -111,13 +172,10 @@ pub fn settings_snapshot(
 fn analyze_original_with_limit(
     capture: &dyn OriginalProjection,
     population: Option<&culprit_core::telemetry::NativeIdentity>,
-    analysis_key: &str,
     limit: usize,
-    pipeline: &culprit_checks::Pipeline,
-    origin: culprit_core::AnalysisOrigin,
-    catalogs: &catalogs::CatalogContext,
+    policy: &AnalysisPolicy<'_>,
+    roster: Option<&Roster>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    let policy = AnalysisPolicy { analysis_key, pipeline, origin, catalogs };
     let database = validation::capture(capture)?;
     let selected = populations::PopulationIndex::new(capture, population)?;
     let definitions = validation::Definitions::new(capture)?;
@@ -130,7 +188,8 @@ fn analyze_original_with_limit(
             &database,
             population.clone(),
             selected.rows(population)?,
-            &policy,
+            policy,
+            RetainedAccess::resolve(roster, capture.source().target.engine())?,
         )?;
         let comma = usize::from(!results.is_empty());
         let remaining = limit
@@ -160,9 +219,10 @@ fn analyze_population(
     population: CollectedQueryPopulation,
     rows: &populations::NativeRows<'_>,
     policy: &AnalysisPolicy<'_>,
+    engine: RetainedAccess<'_>,
 ) -> Result<CollectedQueryAnalysisResult> {
-    let prepared = prepare_population(capture, definitions, population, rows)?;
-    finish_population(capture, database, prepared, policy)
+    let prepared = prepare_population(capture, definitions, population, rows, engine)?;
+    finish_population(capture, database, prepared, policy, engine)
 }
 
 struct PreparedPopulation {
@@ -178,6 +238,7 @@ fn prepare_population(
     definitions: &validation::Definitions<'_>,
     population: CollectedQueryPopulation,
     rows: &populations::NativeRows<'_>,
+    engine: RetainedAccess<'_>,
 ) -> Result<PreparedPopulation> {
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
@@ -194,7 +255,8 @@ fn prepare_population(
         limitations.push(limit(None, CollectedAnalysisLimit::ExecutionPopulationUnknown));
         (None, vec![], true)
     } else {
-        let (queries, inputs, partial) = groups::project(capture, definitions, &population, rows, &mut limitations)?;
+        let (queries, inputs, partial) =
+            groups::project(capture, definitions, &population, rows, engine, &mut limitations)?;
         (workload(capture, &population, totals.as_ref(), queries, &mut limitations)?, inputs, partial)
     };
     let membership_incomplete = capture
@@ -216,6 +278,7 @@ fn finish_population(
     database: &culprit_core::DatabaseIdentity,
     prepared: PreparedPopulation,
     policy: &AnalysisPolicy<'_>,
+    engine: RetainedAccess<'_>,
 ) -> Result<CollectedQueryAnalysisResult> {
     let PreparedPopulation { population, totals, query_inputs, workload, partial, mut limitations } = prepared;
     let runtime_totals = totals.as_ref().map(groups::CapturedTotals::report);
@@ -224,7 +287,7 @@ fn finish_population(
     if policy.catalogs.settings_complete() {
         limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
     }
-    let report = run_retained_snapshot(snapshot, policy.pipeline, policy.origin, &mut limitations);
+    let report = finish_retained_report(engine.run(policy.pipeline, snapshot)?, policy.origin, &mut limitations);
     Ok(CollectedQueryAnalysisResult {
         runtime_totals,
         population,
@@ -402,7 +465,14 @@ fn run_retained_snapshot(
     origin: culprit_core::AnalysisOrigin,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> culprit_core::Report {
-    let mut report = pipeline.run(snapshot);
+    finish_retained_report(pipeline.run(snapshot), origin, limitations)
+}
+
+fn finish_retained_report(
+    mut report: culprit_core::Report,
+    origin: AnalysisOrigin,
+    limitations: &mut Vec<CollectedAnalysisLimitation>,
+) -> culprit_core::Report {
     if let Some(provenance) = &mut report.provenance {
         provenance.origin = origin;
     }

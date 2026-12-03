@@ -49,6 +49,7 @@ impl EvidenceRequest {
 }
 
 pub struct EvidenceService {
+    pipeline: Arc<culprit_checks::Pipeline>,
     roster: Arc<culprit_core::Roster>,
     recovery: Arc<dyn ObjectReadTransport>,
     contract: Contract,
@@ -56,6 +57,7 @@ pub struct EvidenceService {
 }
 /// Source-free warehouse/recovery composition. It has no source inventory, Outbox, scheduler or write owner.
 pub struct EvidenceRuntime {
+    pipeline: Arc<culprit_checks::Pipeline>,
     roster: Arc<culprit_core::Roster>,
     recovery: recovery::RecoveryRegistry,
     evidence_stores: stores::StoreRegistry,
@@ -65,6 +67,7 @@ pub struct EvidenceRuntime {
 impl EvidenceRuntime {
     pub fn new(roster: Arc<culprit_core::Roster>) -> Self {
         Self {
+            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
             roster,
             recovery: recovery::RecoveryRegistry::builtins(),
             evidence_stores: stores::StoreRegistry::builtins(),
@@ -75,6 +78,7 @@ impl EvidenceRuntime {
 
     pub fn empty(roster: Arc<culprit_core::Roster>) -> Self {
         Self {
+            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
             roster,
             recovery: Default::default(),
             evidence_stores: Default::default(),
@@ -123,12 +127,16 @@ impl EvidenceRuntime {
             store.catalog().digest().into(),
         )?;
         let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(recovery.clone())));
-        Ok(EvidenceService { roster: self.roster.clone(), recovery, contract, reader })
+        Ok(EvidenceService { pipeline: self.pipeline.clone(), roster: self.roster.clone(), recovery, contract, reader })
     }
 }
 impl EvidenceService {
     pub fn roster(&self) -> &culprit_core::Roster {
         &self.roster
+    }
+
+    pub fn pipeline(&self) -> &culprit_checks::Pipeline {
+        &self.pipeline
     }
 
     pub fn contract(&self) -> &Contract {
@@ -160,3 +168,6 @@ fn invalid() -> culprit_core::Error {
 
 #[cfg(test)]
 mod boundary_tests;
+
+#[cfg(test)]
+mod roster_tests;

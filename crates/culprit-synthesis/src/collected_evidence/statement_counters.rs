@@ -32,8 +32,41 @@ pub fn analyze_statement_counters(
     pipeline: &culprit_checks::Pipeline,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<StatementCounterOutcome> {
+    analyze_statement_counters_impl(primary, originals, pipeline, catalogs, None)
+}
+
+pub fn analyze_statement_counters_in(
+    primary: &dyn OriginalProjection,
+    originals: &[&dyn OriginalProjection],
+    pipeline: &culprit_checks::Pipeline,
+    catalogs: &catalogs::CatalogContext,
+    roster: &Roster,
+) -> Result<StatementCounterOutcome> {
+    analyze_statement_counters_impl(primary, originals, pipeline, catalogs, Some(roster))
+}
+
+fn analyze_statement_counters_impl(
+    primary: &dyn OriginalProjection,
+    originals: &[&dyn OriginalProjection],
+    pipeline: &culprit_checks::Pipeline,
+    catalogs: &catalogs::CatalogContext,
+    roster: Option<&Roster>,
+) -> Result<StatementCounterOutcome> {
     let (primary_snapshot, primary_rows) = counter_snapshot(primary)?;
-    culprit_checks::statement_work::explain(&primary_snapshot, primary.is_read_complete())?;
+    if let Some(roster) = roster {
+        for original in originals {
+            roster.require(&original.source().target.engine())?;
+        }
+    }
+    let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
+    match engine.owner() {
+        Some(owner) => culprit_checks::statement_work::explain_in(
+            &primary_snapshot,
+            primary.is_read_complete(),
+            culprit_core::EngineAccess::admitted(owner),
+        )?,
+        None => culprit_checks::statement_work::explain(&primary_snapshot, primary.is_read_complete())?,
+    };
     let counter_only = counter_only_limitations(&primary_snapshot, primary.is_read_complete())?;
 
     let CollectionTarget::Database(database) = &primary.source().target else {
@@ -42,7 +75,7 @@ pub fn analyze_statement_counters(
     let Some(primary_ctx) = primary.source().observation.snapshot_acquisition_context() else {
         return Ok(StatementCounterOutcome::CounterOnly { limitations: counter_only });
     };
-    if database.engine != Engine::Postgres
+    if engine.id() != Engine::Postgres
         || !primary_ctx.has_qualified_local_owner()
         || primary_ctx.database_writable.is_none()
         || !primary.is_read_complete()
@@ -65,6 +98,7 @@ pub fn analyze_statement_counters(
         windows,
         pipeline,
         catalogs,
+        engine,
     )
     .map(|evaluated| StatementCounterOutcome::Evaluated(Box::new(evaluated)))
 }
@@ -486,6 +520,7 @@ fn evaluate_population<'a>(
     windows: StatementWindows,
     pipeline: &culprit_checks::Pipeline,
     catalogs: &catalogs::CatalogContext,
+    engine: RetainedAccess<'_>,
 ) -> Result<EvaluatedStatementCounters> {
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
@@ -644,7 +679,7 @@ fn evaluate_population<'a>(
         limitations.retain(|limitation| limitation.reason != CollectedAnalysisLimit::MissingSettings);
     }
     let report =
-        run_retained_snapshot(snapshot, pipeline, culprit_core::AnalysisOrigin::RetainedInput, &mut limitations);
+        finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
     Ok(EvaluatedStatementCounters { report, limitations, query_evidence })
 }
 

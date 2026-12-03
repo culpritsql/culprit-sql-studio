@@ -134,17 +134,20 @@ pub(in crate::evidence) async fn read_retaining_session<'a>(
         WarehouseWindowView::CompatibleWorkload => {
             let captures = assembly.captures.values().cloned().collect::<Vec<_>>();
             let window = request.window.clone();
+            let roster = service.roster.clone();
+            let pipeline = service.pipeline.clone();
             let (analysis, telemetry) = assembly
                 .session
                 .analyze(move |fence| {
                     let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
-                    let analysis = culprit_synthesis::collected_evidence::analyze_window_with(
+                    let analysis = culprit_synthesis::collected_evidence::analyze_window_with_in(
                         &captures,
                         &window,
-                        &culprit_checks::Pipeline::builtin(),
+                        &pipeline,
+                        &roster,
                         &|| fence.check(),
                     )?;
-                    let telemetry = telemetry::project(&captures, &|| fence.check())?;
+                    let telemetry = telemetry::project(&captures, &roster, &|| fence.check())?;
                     Ok((analysis, telemetry))
                 })
                 .await?;

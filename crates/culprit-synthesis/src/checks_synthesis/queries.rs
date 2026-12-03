@@ -14,14 +14,16 @@ pub(super) fn findings(
     description: &DerivedDiagnosisDescription,
     pipeline: &culprit_checks::Pipeline,
     catalogs: &crate::collected_evidence::catalogs::CatalogContext,
+    roster: Option<&Roster>,
     budget: &mut OutputBudget,
 ) -> Result<FindingProjection> {
-    let analyses = crate::collected_evidence::analyze_original_with_catalogs(
-        original,
-        &original.original().key()?,
-        pipeline,
-        catalogs,
-    )?;
+    let key = original.original().key()?;
+    let analyses = match roster {
+        Some(roster) => {
+            crate::collected_evidence::analyze_original_with_catalogs_in(original, &key, pipeline, catalogs, roster)?
+        }
+        None => crate::collected_evidence::analyze_original_with_catalogs(original, &key, pipeline, catalogs)?,
+    };
     let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();
     let mut evaluations = evaluation::Evaluations::new();

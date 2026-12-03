@@ -213,7 +213,7 @@ async fn pure_window_cancellation_and_input_ceiling_refuse_output_without_reopen
     let original = capture.verified_original().unwrap();
     let originals: [&dyn OriginalProjection; 1] = [&original];
     let calls = Cell::new(0);
-    let error = analyze_originals(&originals, &window(6, 7), &culprit_checks::Pipeline::builtin(), &|| {
+    let error = analyze_originals(&originals, &window(6, 7), &culprit_checks::Pipeline::builtin(), None, &|| {
         calls.set(calls.get() + 1);
         if calls.get() > 2 { Err(CollectionStop::Cancelled.error()) } else { Ok(()) }
     })

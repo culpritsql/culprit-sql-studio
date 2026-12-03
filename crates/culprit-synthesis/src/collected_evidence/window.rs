@@ -24,6 +24,26 @@ pub fn analyze_window_with(
     pipeline: &culprit_checks::Pipeline,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
+    analyze_window_impl(captures, window, pipeline, None, check)
+}
+
+pub fn analyze_window_with_in(
+    captures: &[&EvidenceCapture],
+    window: &PublishedResourceWindow,
+    pipeline: &culprit_checks::Pipeline,
+    roster: &Roster,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<CollectedQueryWindowAnalysis> {
+    analyze_window_impl(captures, window, pipeline, Some(roster), check)
+}
+
+fn analyze_window_impl(
+    captures: &[&EvidenceCapture],
+    window: &PublishedResourceWindow,
+    pipeline: &culprit_checks::Pipeline,
+    roster: Option<&Roster>,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<CollectedQueryWindowAnalysis> {
     check()?;
     if !window.is_valid() {
         return Err(DeliveryProblem::InvalidContract.error());
@@ -50,13 +70,14 @@ pub fn analyze_window_with(
     }
     let originals = captures.iter().map(|capture| capture.verified_original()).collect::<Result<Vec<_>>>()?;
     let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
-    analyze_originals(&borrowed, window, pipeline, check)
+    analyze_originals(&borrowed, window, pipeline, roster, check)
 }
 
 fn analyze_originals(
     originals: &[&dyn OriginalProjection],
     window: &PublishedResourceWindow,
     pipeline: &culprit_checks::Pipeline,
+    roster: Option<&Roster>,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
     check()?;
@@ -68,12 +89,19 @@ fn analyze_originals(
         gaps: vec![],
     };
     let selected = selection::originals(originals, window, &mut output)?;
+    if let Some(roster) = roster {
+        for original in originals {
+            check()?;
+            roster.require(&original.source().target.engine())?;
+        }
+    }
     let mut populations = BTreeMap::<Vec<u8>, Vec<Part<'_>>>::new();
     for index in selected {
         check()?;
         let original = originals[index];
+        let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
         let history = original.source().query_history().ok_or_else(|| locate_error!(invalid()))?;
-        let catalog = Arc::new(catalogs::CatalogContext::from_originals(original, originals)?);
+        let catalog = Arc::new(catalogs::CatalogContext::from_originals_with(original, originals, engine)?);
         let catalog_inputs = catalog
             .inputs()
             .iter()
@@ -96,7 +124,8 @@ fn analyze_originals(
                 (!qualified).then_some(original.original()),
             ))
             .map_err(|_| locate_error!(invalid()))?;
-            let prepared = prepare_population(original, &definitions, population.clone(), native.rows(population)?)?;
+            let prepared =
+                prepare_population(original, &definitions, population.clone(), native.rows(population)?, engine)?;
             let input = CollectedWindowInput {
                 original: original.original().clone(),
                 interval: history.interval.clone(),
@@ -120,7 +149,7 @@ fn analyze_originals(
         parts.sort_by_key(|part| part.from);
         for chain in selection::chains(parts, &mut output)? {
             check()?;
-            let section = section(chain, pipeline, check)?;
+            let section = section(chain, pipeline, roster, check)?;
             check()?;
             uncovered(&section, window, &mut output.gaps)?;
             output.sections.push(section);
@@ -144,6 +173,7 @@ struct Part<'a> {
 fn section(
     parts: Vec<Part<'_>>,
     pipeline: &culprit_checks::Pipeline,
+    roster: Option<&Roster>,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedWindowSection> {
     let first = parts.first().ok_or_else(|| locate_error!(invalid()))?;
@@ -171,7 +201,8 @@ fn section(
     );
     let originals = parts.iter().map(|part| part.original).collect::<Vec<_>>();
     let catalog = parts[0].catalog.clone();
-    let (prepared, comparison) = comparison::prepare(parts, &originals, &observed, check)?;
+    let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
+    let (prepared, comparison) = comparison::prepare(parts, &originals, &observed, engine, check)?;
     let policy = AnalysisPolicy {
         analysis_key: &analysis_key,
         pipeline,
@@ -179,7 +210,7 @@ fn section(
         catalogs: catalog.as_ref(),
     };
     let database = validation::capture(original)?;
-    let analysis = finish_population(original, &database, prepared, &policy)?;
+    let analysis = finish_population(original, &database, prepared, &policy, engine)?;
     let analysis_id = digest(
         &serde_json::to_vec(&(
             WINDOW_RULES_VERSION,

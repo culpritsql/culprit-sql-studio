@@ -8,19 +8,46 @@ pub fn append(
     episode: &DiagnosticEpisode,
     explanation: &mut Explanation,
 ) -> Result<()> {
+    append_impl(originals, episode, explanation, None)
+}
+
+pub fn append_in(
+    originals: &[&dyn OriginalProjection],
+    episode: &DiagnosticEpisode,
+    owner: ResolvedEngine,
+    explanation: &mut Explanation,
+) -> Result<()> {
+    append_impl(originals, episode, explanation, Some(EngineAccess::admitted(owner)))
+}
+
+fn append_impl(
+    originals: &[&dyn OriginalProjection],
+    episode: &DiagnosticEpisode,
+    explanation: &mut Explanation,
+    engine: Option<EngineAccess>,
+) -> Result<()> {
     let Some((basis, position)) = resolve(originals, &episode.first)? else { return Ok(()) };
     let TelemetryRecord::Activity(actor) = &basis.records()[position].row().record else { return Ok(()) };
+    let saved_id = basis.source().target.engine();
+    if let Some(engine) = engine {
+        engine.require_owner(saved_id)?;
+    }
+    let id = engine.map_or(saved_id, EngineAccess::id);
     let supported = actor.wait.as_ref().is_some_and(|wait| {
         wait.class == Some(ActivityWaitClass::LogRateGovernance)
-            || wait.native_type.as_deref().is_some_and(|native| {
-                culprit_core::native_spec(basis.source().target.engine()).commit_wait_stage(native).is_some()
-            })
+            || wait
+                .native_type
+                .as_deref()
+                .is_some_and(|native| culprit_core::native_spec(id).commit_wait_stage(native).is_some())
     });
     if !supported {
         return Ok(());
     };
     let inputs = inputs(originals, basis.original())?;
-    let report = culprit_checks::commit_pipeline::explain(&inputs, &episode.first)?;
+    let report = match engine {
+        Some(engine) => culprit_checks::commit_pipeline::explain_in(&inputs, &episode.first, engine)?,
+        None => culprit_checks::commit_pipeline::explain(&inputs, &episode.first)?,
+    };
     let Some(mechanism) = &report.mechanism else {
         explanation.limitations.push(report.summary);
         explanation.limitations.extend(report.limitations);

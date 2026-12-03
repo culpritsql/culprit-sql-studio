@@ -3,7 +3,7 @@ use culprit_core::{DerivedContextIssue as Issue, Engine, MeasurementScope};
 
 /// The same native-to-Setting mapping is used by scans, retained analysis and historical comparisons.
 pub fn project(original: &dyn OriginalProjection, value: &SettingObservation) -> std::result::Result<Setting, Issue> {
-    project_with_role_filter(original, value, false)
+    project_with_owner(original, value, original.source().target.engine())
 }
 
 fn has_qualified_server_partition(source: &CollectionDescription) -> bool {
@@ -17,6 +17,7 @@ fn has_qualified_server_partition(source: &CollectionDescription) -> bool {
 pub(super) fn project_for_checks(
     original: &dyn OriginalProjection,
     value: &SettingObservation,
+    engine: Engine,
 ) -> std::result::Result<Option<Setting>, Issue> {
     if original
         .source()
@@ -31,7 +32,7 @@ pub(super) fn project_for_checks(
             return Err(Issue::UnqualifiedCatalogScope);
         }
         let ctx = original.source().observation.snapshot_settings_context().ok_or(Issue::PartialCatalog)?;
-        if !ctx.is_valid_for(original.source().target.engine()) {
+        if !ctx.is_valid_for(engine) {
             return Err(Issue::PartialCatalog);
         }
         if value.nature != SettingNature::Configuration {
@@ -44,7 +45,7 @@ pub(super) fn project_for_checks(
         }
         return Ok(value.to_postgres_setting_for_role(writable));
     }
-    if original.source().target.engine() == Engine::Sqlite
+    if engine == Engine::Sqlite
         && value.is_valid()
         && value.namespace == "main.file"
         && value.scope == MeasurementScope::Database
@@ -52,13 +53,13 @@ pub(super) fn project_for_checks(
     {
         return Ok(None);
     }
-    project_with_role_filter(original, value, true).map(Some)
+    project_with_owner(original, value, engine).map(Some)
 }
 
-fn project_with_role_filter(
+pub(crate) fn project_with_owner(
     original: &dyn OriginalProjection,
     value: &SettingObservation,
-    _for_checks: bool,
+    engine: Engine,
 ) -> std::result::Result<Setting, Issue> {
     if !value.is_valid() || value.nature == SettingNature::Unknown {
         return Err(Issue::PartialCatalog);
@@ -66,7 +67,6 @@ fn project_with_role_filter(
     if value.scope == MeasurementScope::Server && !has_qualified_server_partition(original.source()) {
         return Err(Issue::UnqualifiedCatalogScope);
     }
-    let engine = original.source().target.engine();
     if let Some(context) = original.source().observation.snapshot_settings_context() {
         if !context.is_valid_for(engine) {
             return Err(Issue::PartialCatalog);

@@ -6,6 +6,7 @@ use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mec
 pub fn append(
     originals: &[&dyn OriginalProjection],
     answer: &RelationalInputAnswer,
+    roster: Option<&Roster>,
     explanation: &mut Explanation,
 ) -> Result<()> {
     if !answer.is_valid() {
@@ -30,11 +31,19 @@ pub fn append(
     if native.relational_input_proof.as_ref() != input_proof.as_deref() {
         return Err(locate_error!(invalid()));
     }
-    let entry = crate::collected_resources::explain_cached_plan_original(
-        original.source(),
-        SnapshotDataset::RetainedPlans,
-        definition,
-    )?;
+    let entry = match roster {
+        Some(roster) => crate::collected_resources::explain_cached_plan_original_in(
+            original.source(),
+            SnapshotDataset::RetainedPlans,
+            definition,
+            roster,
+        )?,
+        None => crate::collected_resources::explain_cached_plan_original(
+            original.source(),
+            SnapshotDataset::RetainedPlans,
+            definition,
+        )?,
+    };
     for limitation in entry.limitations {
         push_once(&mut explanation.limitations, limitation.explanation);
     }

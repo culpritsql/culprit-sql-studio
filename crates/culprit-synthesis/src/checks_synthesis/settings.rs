@@ -33,15 +33,16 @@ pub(super) fn findings(
     original: &dyn OriginalProjection,
     description: &DerivedDiagnosisDescription,
     pipeline: &culprit_checks::Pipeline,
+    engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,
 ) -> Result<queries::FindingProjection> {
-    let analysis = crate::collected_evidence::analyze_settings_original(original, pipeline)?;
+    let analysis = crate::collected_evidence::analyze_settings_original_impl(original, pipeline, engine)?;
     let mut evaluations = evaluation::Evaluations::new();
     evaluations.add_settings(&analysis, 0, original.source().target.engine())?;
     let database = original.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;
     let mut findings = finding_rows::FindingRows::new();
     for finding in &analysis.report.findings {
-        let inputs = references(original, finding)?;
+        let inputs = references(original, finding, engine)?;
         let derived = DerivedFinding {
             analysis_id: description.analysis_id.clone(),
             database: database.clone(),
@@ -56,7 +57,11 @@ pub(super) fn findings(
     }
     Ok(queries::FindingProjection { findings: findings.finish(), evaluations: evaluations.finish() })
 }
-fn references(original: &dyn OriginalProjection, finding: &Finding) -> Result<Vec<DiagnosticEvidenceRef>> {
+fn references(
+    original: &dyn OriginalProjection,
+    finding: &Finding,
+    engine: RetainedAccess<'_>,
+) -> Result<Vec<DiagnosticEvidenceRef>> {
     if finding.subject.kind != SubjectKind::Setting {
         return Ok(vec![]);
     }
@@ -68,7 +73,7 @@ fn references(original: &dyn OriginalProjection, finding: &Finding) -> Result<Ve
             matches!(&row.row().record, TelemetryRecord::Setting(setting)
             if (setting.name == finding.subject.name
                 && matches!(setting.scope, MeasurementScope::Server | MeasurementScope::Node | MeasurementScope::Database))
-                || (original.source().target.engine() == Engine::Mssql
+                || (engine.id() == Engine::Mssql
                     && mssql_setting_matches(&finding.subject.name, setting)))
         })
         .map(|(position, _)| original.reference(position))

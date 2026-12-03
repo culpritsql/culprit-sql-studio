@@ -47,11 +47,12 @@ pub(super) fn append_operational(
     capture: &EvidenceCapture,
     captures: &[&EvidenceCapture],
     native_clock: &WindowNativeClock,
+    roster: &culprit_core::Roster,
     telemetry: &mut WindowTelemetry,
 ) -> Result<()> {
     match dataset {
         MssqlDataset::CurrentRequestMemory => {
-            if let Ok(analysis) = culprit_synthesis::collected_resources::request_memory(capture) {
+            if let Ok(analysis) = culprit_synthesis::collected_resources::request_memory_in(capture, roster) {
                 telemetry.memory_grants.push(WindowMemoryGrantPoint {
                     original: super::reference(capture)?,
                     native_clock: native_clock.clone(),

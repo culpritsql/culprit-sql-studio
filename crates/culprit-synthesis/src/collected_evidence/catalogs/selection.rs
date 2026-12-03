@@ -22,6 +22,14 @@ pub fn dataset(original: &dyn OriginalProjection) -> Option<SnapshotDataset> {
 }
 
 pub fn same_scope(primary: &dyn OriginalProjection, original: &dyn OriginalProjection) -> bool {
+    same_scope_with(primary, original, RetainedAccess::Legacy(primary.source().target.engine()))
+}
+
+pub(crate) fn same_scope_with(
+    primary: &dyn OriginalProjection,
+    original: &dyn OriginalProjection,
+    engine: RetainedAccess<'_>,
+) -> bool {
     let Some(database) = primary.source().target.database() else { return false };
     if primary.source().target != original.source().target
         || !primary.source().partition_is_consistent()
@@ -31,7 +39,7 @@ pub fn same_scope(primary: &dyn OriginalProjection, original: &dyn OriginalProje
     {
         return false;
     }
-    let native = culprit_core::native_spec(database.engine);
+    let native = culprit_core::native_spec(engine.id());
     let has_local_owner = native.requires_local_catalog_owner_without_incarnation()
         || matches!(primary.source().partition, SourcePartition::InstanceLocal { .. })
         || matches!(original.source().partition, SourcePartition::InstanceLocal { .. })
@@ -122,6 +130,7 @@ pub(super) struct CatalogSelection<'a> {
 pub(super) fn heads<'a>(
     primary: &dyn OriginalProjection,
     originals: &[&'a dyn OriginalProjection],
+    engine: RetainedAccess<'_>,
 ) -> Result<CatalogSelection<'a>> {
     let as_of = validation::time(primary.collected_from())?;
     let mut heads: Vec<(SnapshotDataset, u16, &'a dyn OriginalProjection, bool)> = Vec::new();
@@ -133,7 +142,7 @@ pub(super) fn heads<'a>(
         let Some(dataset) = dataset(original) else {
             continue;
         };
-        if !same_scope(primary, original) {
+        if !same_scope_with(primary, original, engine) {
             issue(&mut issues, Issue::UnqualifiedCatalogScope);
             continue;
         }

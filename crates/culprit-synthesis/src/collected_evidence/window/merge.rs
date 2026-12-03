@@ -11,6 +11,7 @@ pub(super) fn prepare(
     prepared: impl IntoIterator<Item = PreparedPopulation>,
     originals: &[&dyn OriginalProjection],
     observed: &PublishedResourceWindow,
+    engine: RetainedAccess<'_>,
 ) -> Result<PreparedPopulation> {
     let mut prepared = prepared.into_iter();
     let first = prepared.next().ok_or_else(|| locate_error!(invalid()))?;
@@ -71,7 +72,7 @@ pub(super) fn prepare(
     let mut projected = Vec::new();
     let mut inputs = Vec::new();
     for (id, group) in queries {
-        if let Some(query) = query(&id, &group, &native, source, &mut limitations)? {
+        if let Some(query) = query(&id, &group, &native, source, engine, &mut limitations)? {
             projected.push(query);
         } else {
             partial = true;
@@ -137,6 +138,7 @@ fn query(
     group: &QueryParts,
     native: &native::NativeInputs<'_>,
     source: &CollectionDescription,
+    engine: RetainedAccess<'_>,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<QueryStat>> {
     let Some(first) = group.queries.first() else { return Err(locate_error!(invalid())) };
@@ -180,7 +182,7 @@ fn query(
     query.plan_id = selected.map(|plan| plan.id.clone());
     query.native_plan_identity = selected.and_then(|plan| plan.native_identity.clone());
     let definition = selected.and_then(|selected| native.plan(&selected.id));
-    query.plan = groups::plan(definition, source.target.engine(), limitations)?;
+    query.plan = groups::plan(definition, engine, limitations)?;
     if let Some(history) = &mut query.plan_history {
         history.captured_plan_id = query.plan_id.clone();
         history.captured_plan = None;

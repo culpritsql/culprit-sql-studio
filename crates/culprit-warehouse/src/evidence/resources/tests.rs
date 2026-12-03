@@ -236,6 +236,7 @@ impl Archive {
             cancellation: CollectionCancellation::default(),
         });
         let service = EvidenceService {
+            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
             roster: Arc::new(culprit_core::builtin_roster()),
             recovery: objects.clone(),
             contract,

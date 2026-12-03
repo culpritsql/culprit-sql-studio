@@ -1,7 +1,11 @@
 use super::*;
 use culprit_core::locate_error;
 
-pub(super) fn populate_backup_history(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
+pub(super) fn populate_backup_history(
+    original: &dyn OriginalProjection,
+    snapshot: &mut Snapshot,
+    _engine: RetainedAccess<'_>,
+) -> Result<()> {
     let mut observations = Vec::with_capacity(original.records().len());
     for row in original.records() {
         let TelemetryRecord::Operational(obs) = &row.row().record else { return Err(locate_error!(invalid())) };
@@ -125,7 +129,7 @@ pub(super) fn apply_posture(
     }
 }
 
-type Projection = fn(&dyn OriginalProjection, &mut Snapshot) -> Result<()>;
+type Projection = fn(&dyn OriginalProjection, &mut Snapshot, RetainedAccess<'_>) -> Result<()>;
 pub(super) fn projector(dataset: MssqlDataset) -> Option<Projection> {
     match dataset {
         MssqlDataset::PlanCacheSummary => Some(populate_plan_cache),
@@ -135,7 +139,11 @@ pub(super) fn projector(dataset: MssqlDataset) -> Option<Projection> {
     }
 }
 
-fn populate_plan_cache(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
+fn populate_plan_cache(
+    original: &dyn OriginalProjection,
+    snapshot: &mut Snapshot,
+    _engine: RetainedAccess<'_>,
+) -> Result<()> {
     let read = original.operational_read()?;
     let mut gauges = BTreeMap::<&str, u64>::new();
     for row in &read.observations {
@@ -172,7 +180,11 @@ fn populate_plan_cache(original: &dyn OriginalProjection, snapshot: &mut Snapsho
     Ok(())
 }
 
-fn populate_wait_counters(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
+fn populate_wait_counters(
+    original: &dyn OriginalProjection,
+    snapshot: &mut Snapshot,
+    engine: RetainedAccess<'_>,
+) -> Result<()> {
     let mut rows = Vec::with_capacity(original.records().len());
     for row in original.records() {
         let TelemetryRecord::WaitCounter(obs) = &row.row().record else { return Err(locate_error!(invalid())) };
@@ -185,7 +197,7 @@ fn populate_wait_counters(original: &dyn OriginalProjection, snapshot: &mut Snap
     for coverage in &read.sources {
         set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
     }
-    let native = culprit_core::native_spec(snapshot.server.engine);
+    let native = culprit_core::native_spec(engine.id());
     let mut waits = Vec::new();
     for obs in &read.observations {
         if obs.scope != MeasurementScope::Database || obs.wait_type.starts_with("SLEEP_") {

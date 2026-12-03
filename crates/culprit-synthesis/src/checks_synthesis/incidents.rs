@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 pub(super) fn project(
     originals: &[&dyn OriginalProjection],
     description: &DerivedDiagnosisDescription,
+    roster: Option<&Roster>,
     budget: &mut OutputBudget,
 ) -> Result<Vec<DerivedIncident>> {
     let primary = *originals.first().ok_or_else(|| locate_error!(invalid()))?;
@@ -42,7 +43,10 @@ pub(super) fn project(
         };
         let episode = &revision.episode;
         let mut affected_queries = affected(originals, episode)?;
-        let mut explanation = explanations.for_episode(episode)?;
+        let mut explanation = match roster {
+            Some(roster) => explanations.for_episode_in(episode, roster)?,
+            None => explanations.for_episode(episode)?,
+        };
         affected_queries.extend(explanation.affected.iter().cloned());
         let mut affected_queries = distinct(affected_queries)?;
         let original_interval = match (&episode.signal, &episode.scope.population) {

@@ -112,6 +112,7 @@ pub(super) fn project(
     definitions: &validation::Definitions<'_>,
     population: &CollectedQueryPopulation,
     rows: &super::populations::NativeRows<'_>,
+    engine: super::RetainedAccess<'_>,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<(Vec<QueryStat>, Vec<CollectedQueryInput>, bool)> {
     let mut groups = BTreeMap::<String, BTreeMap<String, NativeGroup<'_>>>::new();
@@ -156,7 +157,7 @@ pub(super) fn project(
     let mut runtime_plans = BTreeSet::new();
     for (id, plans) in groups {
         let groups = plans.values().collect::<Vec<_>>();
-        match query(capture, &id, &groups, limitations)? {
+        match query(capture, &id, &groups, engine, limitations)? {
             Some(query) => {
                 inputs.push(CollectedQueryInput {
                     query_id: id.clone(),
@@ -269,6 +270,7 @@ fn query(
     capture: &dyn OriginalProjection,
     id: &str,
     groups: &[&NativeGroup<'_>],
+    engine: super::RetainedAccess<'_>,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<QueryStat>> {
     let Some(first) = groups.first() else { return Err(locate_error!(invalid())) };
@@ -279,7 +281,7 @@ fn query(
     for group in groups {
         let Some(definition) = group.plan else { continue };
         let Some(part) = aggregate(capture, &definition.id, &group.rows, limitations)? else { continue };
-        let parsed = plan(Some(definition), capture.source().target.engine(), limitations)?;
+        let parsed = plan(Some(definition), engine, limitations)?;
         variants.push(PlanVariant {
             native_identity: Some(definition.identity.clone()),
             id: definition.id.clone(),
@@ -513,12 +515,12 @@ fn extreme(current: Option<String>, next: Option<&str>, minimum: bool) -> Result
 
 pub(super) fn plan(
     definition: Option<&PlanDefinition>,
-    engine: culprit_core::Engine,
+    engine: super::RetainedAccess<'_>,
     limitations: &mut Vec<CollectedAnalysisLimitation>,
 ) -> Result<Option<Plan>> {
     let Some(definition) = definition else { return Ok(None) };
     if let DefinitionPayload::Available { text, .. } = &definition.plan
-        && let Ok(mut plan) = culprit_plans::parse_native_plan(text, engine)
+        && let Some(mut plan) = engine.parse(text)?
     {
         plan.facts_mut().constants_redacted = true;
         return Ok(Some(plan));

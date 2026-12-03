@@ -99,6 +99,6 @@ impl EvidenceService {
             choices.get(detail - 1).ok_or_else(|| DeliveryProblem::InvalidContract.error())?.query(&query.resource)?;
         drop(choices);
         drop(report);
-        Box::pin(super::read(&mut session, &selected)).await
+        Box::pin(super::read(&mut session, &selected, &self.roster)).await
     }
 }

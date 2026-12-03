@@ -86,9 +86,25 @@ impl<'a> IncidentExplanations<'a> {
     }
 
     pub fn for_episode(&self, episode: &DiagnosticEpisode) -> Result<Explanation> {
-        let mut explanation = from_report(self.originals, episode, &self.jobs)?;
-        source_answers::append(self.originals, episode, &mut explanation)?;
-        commit_pipeline::append(self.originals, episode, &mut explanation)?;
+        self.for_episode_impl(episode, None)
+    }
+
+    pub fn for_episode_in(&self, episode: &DiagnosticEpisode, roster: &Roster) -> Result<Explanation> {
+        self.for_episode_impl(episode, Some(roster))
+    }
+
+    fn for_episode_impl(&self, episode: &DiagnosticEpisode, roster: Option<&Roster>) -> Result<Explanation> {
+        let mut explanation = from_report(self.originals, episode, &self.jobs, roster)?;
+        source_answers::append(self.originals, episode, roster, &mut explanation)?;
+        match roster {
+            Some(roster) => {
+                if let Some((basis, _)) = resolve(self.originals, &episode.first)? {
+                    let owner = roster.require(&basis.source().target.engine())?;
+                    commit_pipeline::append_in(self.originals, episode, owner, &mut explanation)?;
+                }
+            }
+            None => commit_pipeline::append(self.originals, episode, &mut explanation)?,
+        }
         explanation.candidates = super::incidents::distinct(explanation.candidates)?;
         Ok(explanation)
     }
@@ -98,6 +114,7 @@ fn from_report(
     originals: &[&dyn OriginalProjection],
     episode: &DiagnosticEpisode,
     jobs: &job_history::JobHistory<'_>,
+    roster: Option<&Roster>,
 ) -> Result<Explanation> {
     let Some(report) = &episode.report else { return Ok(Explanation::default()) };
     let reference = report.evidence();
@@ -105,8 +122,9 @@ fn from_report(
     if !report.matches_observation(episode, original.source(), original.records()[position].row()) {
         return Err(locate_error!(invalid()));
     }
+    let engine = RetainedAccess::resolve(roster, original.source().target.engine())?;
     match report {
-        DiagnosticReport::Blocking { .. } => blocking(original),
+        DiagnosticReport::Blocking { .. } => blocking_impl(original, engine),
         DiagnosticReport::CurrentRequestWork { .. } => current_work(original, position),
         DiagnosticReport::OriginalObservation { .. } => {
             if let DiagnosticSignal::OriginalObservation {
@@ -132,7 +150,7 @@ fn from_report(
                 jobs.annotate(original, position, &mut explanation)?;
                 return Ok(explanation);
             }
-            original_observation(original, position)
+            original_observation_impl(original, position, engine)
         }
         _ => match original.source().observation.engine_scope() {
             Some(EngineFact::Mssql(fact)) => mssql::focused_report(fact, report, original, position),
@@ -179,6 +197,10 @@ fn push_unique(values: &mut Vec<String>, value: String) {
     }
 }
 pub fn blocking(original: &dyn OriginalProjection) -> Result<Explanation> {
+    blocking_impl(original, RetainedAccess::Legacy(original.source().target.engine()))
+}
+
+fn blocking_impl(original: &dyn OriginalProjection, engine: RetainedAccess<'_>) -> Result<Explanation> {
     let rows = original
         .records()
         .iter()
@@ -218,7 +240,7 @@ pub fn blocking(original: &dyn OriginalProjection) -> Result<Explanation> {
         specialized = true;
     }
     if !specialized && let Some(blocking) = &report.blocking {
-        enrich_blocking_root_cause(original, &report.context, &rows, blocking, &mut explanation);
+        enrich_blocking_root_cause(original, &report.context, &rows, blocking, engine.id(), &mut explanation);
     }
     if let Some(progress) = &report.maintenance_progress {
         explanation.merge_followup(Explanation::words(
@@ -240,6 +262,7 @@ fn enrich_blocking_root_cause(
     context: &NativeReadContext,
     rows: &[ActivityFrameRow<'_>],
     blocking: &Blocking,
+    engine: EngineId,
     explanation: &mut Explanation,
 ) {
     if !original.is_read_complete() || !context.has_qualified_local_owner() {
@@ -301,7 +324,7 @@ fn enrich_blocking_root_cause(
         );
     }
 
-    let is_object_data_lock = original.source().target.engine() == Engine::Mssql
+    let is_object_data_lock = engine == Engine::Mssql
         && chain
             .lock
             .as_ref()
@@ -328,8 +351,28 @@ fn chain_contains_session(node: &culprit_core::blocking::BlockNode, session_id: 
     node.session == session_id || node.children.iter().any(|child| chain_contains_session(child, session_id))
 }
 pub fn original_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+    original_observation_impl(original, position, RetainedAccess::Legacy(original.source().target.engine()))
+}
+
+pub fn original_observation_in(
+    original: &dyn OriginalProjection,
+    position: usize,
+    roster: &Roster,
+) -> Result<Explanation> {
+    original_observation_impl(
+        original,
+        position,
+        RetainedAccess::resolve(Some(roster), original.source().target.engine())?,
+    )
+}
+
+fn original_observation_impl(
+    original: &dyn OriginalProjection,
+    position: usize,
+    engine: RetainedAccess<'_>,
+) -> Result<Explanation> {
     if original.source().observation.events().is_some() {
-        return deadlock_observation(original, position);
+        return deadlock_observation(original, position, engine);
     }
     let Some(header) = original.source().observation.snapshot() else { return Ok(Explanation::default()) };
     match header.dataset {
@@ -354,20 +397,26 @@ pub fn original_observation(original: &dyn OriginalProjection, position: usize) 
     }
 }
 
-fn deadlock_observation(original: &dyn OriginalProjection, position: usize) -> Result<Explanation> {
+fn deadlock_observation(
+    original: &dyn OriginalProjection,
+    position: usize,
+    engine: RetainedAccess<'_>,
+) -> Result<Explanation> {
     let TelemetryRecord::Deadlock(event) =
         &original.records().get(position).ok_or_else(|| locate_error!(invalid()))?.row().record
     else {
         return Err(locate_error!(invalid()));
     };
-    let engine = original.source().target.engine();
     let mut graph = culprit_core::Deadlock::new(
         &original.source().source,
         Some(event.at.clone()),
         event.processes.clone(),
         event.resources.clone(),
     );
-    graph.redact(engine);
+    match engine.owner() {
+        Some(owner) => graph.redact_in(owner.spec()),
+        None => graph.redact(engine.id()),
+    }
     let mut actions = Vec::new();
     for fix in &graph.fixes {
         let entry = match &fix.sql {
@@ -393,7 +442,7 @@ fn deadlock_observation(original: &dyn OriginalProjection, position: usize) -> R
         let query = DerivedIncidentQuery {
             causal_role: None,
             identity: None,
-            sql: DefinitionPayload::sql(statement, engine),
+            sql: DefinitionPayload::sql(statement, engine.id()),
             caller: None,
             evidence: vec![reference.clone()],
         };

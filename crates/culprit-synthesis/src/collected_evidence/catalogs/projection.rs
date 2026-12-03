@@ -2,13 +2,12 @@ use super::*;
 use culprit_core::{DerivedContextIssue as Issue, Engine, locate_error};
 
 impl CatalogContext {
-    pub(super) fn project(&mut self, input: u16, original: &dyn OriginalProjection) -> Result<()> {
+    pub(super) fn project(&mut self, input: u16, original: &dyn OriginalProjection, engine: Engine) -> Result<()> {
         let native = original.source().observation.snapshot().ok_or_else(|| locate_error!(invalid()))?;
         if !complete(original) {
             self.issue(Issue::PartialCatalog);
             return Ok(());
         }
-        let engine = original.source().target.engine();
         if native.dataset != SnapshotDataset::Settings && engine != Engine::Mssql {
             return match engine {
                 Engine::Postgres => self.project_postgres_dataset(native.dataset, input, original),
@@ -25,7 +24,7 @@ impl CatalogContext {
         for (position, row) in original.records().iter().enumerate() {
             match (native.dataset, &row.row().record) {
                 (SnapshotDataset::Settings, TelemetryRecord::Setting(setting)) => {
-                    match settings::project_for_checks(original, setting) {
+                    match settings::project_for_checks(original, setting, engine) {
                         Ok(Some(setting)) => self.settings.push(setting),
                         Ok(None) => {}
                         Err(issue) => {

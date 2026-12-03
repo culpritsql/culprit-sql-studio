@@ -4,7 +4,9 @@
 use super::*;
 use crate::collected_evidence::{
     catalogs::CatalogContext,
-    statement_counters::{StatementCounterOutcome, StatementFindingEvidence, analyze_statement_counters},
+    statement_counters::{
+        StatementCounterOutcome, StatementFindingEvidence, analyze_statement_counters, analyze_statement_counters_in,
+    },
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,11 +26,16 @@ pub(super) fn project(
     description: &DerivedDiagnosisDescription,
     pipeline: &culprit_checks::Pipeline,
     catalogs: &CatalogContext,
+    roster: Option<&Roster>,
     budget: &mut OutputBudget,
 ) -> Result<StatementCounterProjection> {
     let engine = primary.source().target.engine();
     let mut evaluations = evaluation::Evaluations::new();
-    match analyze_statement_counters(primary, originals, pipeline, catalogs)? {
+    let outcome = match roster {
+        Some(roster) => analyze_statement_counters_in(primary, originals, pipeline, catalogs, roster)?,
+        None => analyze_statement_counters(primary, originals, pipeline, catalogs)?,
+    };
+    match outcome {
         StatementCounterOutcome::CounterOnly { limitations } => {
             evaluations.add_statement_counters(limitations, &[], &[], &[], engine)?;
             Ok(StatementCounterProjection { findings: vec![], evaluations: evaluations.finish(), evaluated: false })

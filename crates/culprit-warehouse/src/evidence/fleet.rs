@@ -516,6 +516,7 @@ mod tests {
         let fixture =
             ReadOnlyFixture::capture_at(source, records, 880_001, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
         let service = EvidenceService {
+            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
             roster: Arc::new(culprit_core::builtin_roster()),
             recovery: fixture.transport(),
             contract: fixture.contract.clone(),
@@ -569,6 +570,7 @@ mod tests {
         )
         .await;
         let service = EvidenceService {
+            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
             roster: Arc::new(culprit_core::builtin_roster()),
             recovery: fixture.transport(),
             contract: fixture.contract.clone(),

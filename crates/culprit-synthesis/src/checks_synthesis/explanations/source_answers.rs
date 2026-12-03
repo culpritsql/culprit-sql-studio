@@ -8,6 +8,7 @@ mod readable_secondary_recovery;
 pub fn append(
     originals: &[&dyn OriginalProjection],
     episode: &DiagnosticEpisode,
+    roster: Option<&Roster>,
     explanation: &mut Explanation,
 ) -> Result<()> {
     for stage in episode.source_reads.iter() {
@@ -17,7 +18,7 @@ pub fn append(
         }
         let mut followup = Explanation::default();
         match answer.as_ref() {
-            SourceReadAnswer::Mssql(value) => mssql::append(originals, value, &mut followup),
+            SourceReadAnswer::Mssql(value) => mssql::append(originals, value, roster, &mut followup),
             SourceReadAnswer::Mysql(value) => mysql::append(originals, value, &mut followup),
             SourceReadAnswer::Postgres(value) => postgres::append(originals, episode, value, &mut followup),
             SourceReadAnswer::ReadableSecondaryRecovery(value) => {

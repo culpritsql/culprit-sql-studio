@@ -27,6 +27,25 @@ pub fn analyze_operational_original(
     catalogs: &catalogs::CatalogContext,
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<RetainedOperationalAnalysis> {
+    analyze_operational_original_impl(original, catalogs, pipeline, None)
+}
+
+pub fn analyze_operational_original_in(
+    original: &dyn OriginalProjection,
+    catalogs: &catalogs::CatalogContext,
+    pipeline: &culprit_checks::Pipeline,
+    roster: &Roster,
+    owner: culprit_core::ResolvedEngine,
+) -> Result<RetainedOperationalAnalysis> {
+    analyze_operational_original_impl(original, catalogs, pipeline, Some((roster, owner)))
+}
+
+fn analyze_operational_original_impl(
+    original: &dyn OriginalProjection,
+    catalogs: &catalogs::CatalogContext,
+    pipeline: &culprit_checks::Pipeline,
+    scoped: Option<(&Roster, culprit_core::ResolvedEngine)>,
+) -> Result<RetainedOperationalAnalysis> {
     let source = original.source();
     let database = source.target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
     if !supports_operational(original) || !source.partition_is_consistent() || !original.original().is_valid() {
@@ -41,6 +60,10 @@ pub fn analyze_operational_original(
         events.observed_at.clone()
     } else {
         return Err(locate_error!(invalid()));
+    };
+    let engine = match scoped {
+        Some((roster, owner)) => RetainedAccess::bind(roster, owner, source.target.engine())?,
+        None => RetainedAccess::Legacy(source.target.engine()),
     };
     let mut limitations = vec![
         limit(None, CollectedAnalysisLimit::MissingCurrentServerMetadata),
@@ -67,18 +90,18 @@ pub fn analyze_operational_original(
             SnapshotDataset::Operational => populate_operational(original, &mut snapshot)?,
             SnapshotDataset::Cleanup => populate_cleanup(original, &mut snapshot)?,
             SnapshotDataset::Mssql(dataset) => {
-                mssql::projector(dataset).ok_or_else(|| locate_error!(invalid()))?(original, &mut snapshot)?
+                mssql::projector(dataset).ok_or_else(|| locate_error!(invalid()))?(original, &mut snapshot, engine)?
             }
             _ => return Err(locate_error!(invalid())),
         }
     } else if let Some(events) = source.observation.events() {
-        populate_deadlocks(original, events, &mut snapshot)?;
+        populate_deadlocks(original, events, &mut snapshot, engine)?;
     } else {
         return Err(locate_error!(invalid()));
     }
 
     let report =
-        run_retained_snapshot(snapshot, pipeline, culprit_core::AnalysisOrigin::RetainedInput, &mut limitations);
+        finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
     Ok(RetainedOperationalAnalysis { report, limitations })
 }
 
@@ -177,6 +200,7 @@ fn populate_deadlocks(
     original: &dyn OriginalProjection,
     events: &EventHistoryDescription,
     snapshot: &mut Snapshot,
+    engine: RetainedAccess<'_>,
 ) -> Result<()> {
     let from = chrono::DateTime::parse_from_rfc3339(&events.from).map_err(|_| locate_error!(invalid()))?;
     let until = chrono::DateTime::parse_from_rfc3339(&events.until).map_err(|_| locate_error!(invalid()))?;
@@ -205,7 +229,10 @@ fn populate_deadlocks(
             event.processes.clone(),
             event.resources.clone(),
         );
-        graph.redact(snapshot.server.engine);
+        match engine.owner() {
+            Some(owner) => graph.redact_in(owner.spec()),
+            None => graph.redact(engine.id()),
+        }
         deadlocks.push(graph);
     }
     deadlocks.sort_by(|a, b| b.at.cmp(&a.at));

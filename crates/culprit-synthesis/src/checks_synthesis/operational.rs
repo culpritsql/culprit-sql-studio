@@ -13,10 +13,18 @@ pub(super) fn findings(
     description: &DerivedDiagnosisDescription,
     pipeline: &culprit_checks::Pipeline,
     catalogs: &CatalogContext,
+    engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,
 ) -> Result<queries::FindingProjection> {
-    let engine = primary.source().target.engine();
-    let analysis = crate::collected_evidence::analyze_operational_original(primary, catalogs, pipeline)?;
+    let analysis = match engine {
+        RetainedAccess::Admitted { roster, owner } => {
+            crate::collected_evidence::analyze_operational_original_in(primary, catalogs, pipeline, roster, owner)?
+        }
+        RetainedAccess::Legacy(_) => {
+            crate::collected_evidence::analyze_operational_original(primary, catalogs, pipeline)?
+        }
+    };
+    let engine = engine.id();
     let mut evaluations = evaluation::Evaluations::new();
     evaluations.add_operational(&analysis, 0, catalogs.inputs(), engine)?;
     let database = primary.source().target.database().map(IncidentDatabaseSelector::from_route).transpose()?;

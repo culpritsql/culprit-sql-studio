@@ -10,13 +10,14 @@ use culprit_core::locate_error;
 pub(super) fn append(
     originals: &[&dyn OriginalProjection],
     value: &MssqlAnswer,
+    roster: Option<&Roster>,
     followup: &mut Explanation,
 ) -> Result<()> {
     match value {
         MssqlAnswer::TemporaryResources(answer) => temporary(originals, answer, followup),
         MssqlAnswer::QueryCompilation(answer) => query_compilation::append(originals, answer, followup),
         MssqlAnswer::WorkerStarvation(answer) => workers::append(originals, answer, followup),
-        MssqlAnswer::RelationalInputs(answer) => relational_inputs::append(originals, answer, followup),
+        MssqlAnswer::RelationalInputs(answer) => relational_inputs::append(originals, answer, roster, followup),
         MssqlAnswer::CurrentExecutionProfile(answer) => execution_profiles::append(originals, answer, followup),
         MssqlAnswer::OutputGrantRetention(answer) => output_grant::append(originals, answer, followup),
     }

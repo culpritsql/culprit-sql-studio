@@ -14,19 +14,28 @@ const MAX_WAIT_DELTAS_PER_INTERVAL: usize = 32;
 
 pub(super) fn project(
     captures: &[&EvidenceCapture],
+    roster: &culprit_core::Roster,
     check_cancelled: &dyn Fn() -> Result<()>,
 ) -> Result<Option<WindowTelemetry>> {
     let mut telemetry = WindowTelemetry::default();
     let mut seen_deadlocks = BTreeSet::new();
 
-    type WaitPoint<'a> =
-        (DiagnosticCaptureRef, String, String, bool, Engine, MeasurementScope, Vec<&'a WaitCounterObservation>);
+    type WaitPoint<'a> = (
+        DiagnosticCaptureRef,
+        String,
+        String,
+        bool,
+        culprit_core::ResolvedEngine,
+        MeasurementScope,
+        Vec<&'a WaitCounterObservation>,
+    );
     let mut wait_groups: BTreeMap<String, Vec<WaitPoint<'_>>> = BTreeMap::new();
     let mut schema_heads: Vec<(SnapshotDataset, (String, String), &EvidenceCapture)> = Vec::new();
 
     for capture in captures {
         check_cancelled()?;
         let source = capture.source();
+        let owner = roster.require(&source.target.engine())?;
         let native_clock = WindowNativeClock::from_original(source);
 
         if let Some(projection) = culprit_synthesis::collected_evidence::native_operations::for_source(source) {
@@ -139,7 +148,6 @@ pub(super) fn project(
         }
 
         if source.observation.collection() == TelemetryCollection::DeadlockHistory {
-            let engine = source.target.engine();
             for record in capture.records() {
                 if let TelemetryRecord::Deadlock(event) = &record.row().record {
                     let mut deadlock = Deadlock::new(
@@ -149,7 +157,7 @@ pub(super) fn project(
                         event.resources.clone(),
                     );
                     deadlock.pattern = event.pattern;
-                    culprit_core::deadlock::classify(engine, &mut deadlock);
+                    culprit_core::deadlock::classify_in(owner.spec(), &mut deadlock);
                     if seen_deadlocks.insert(deadlock.id.clone()) {
                         telemetry.deadlocks.push(deadlock);
                     }
@@ -192,7 +200,7 @@ pub(super) fn project(
                     }
                 }
                 SnapshotDataset::Mssql(dataset) => {
-                    super::mssql::append_operational(dataset, capture, captures, &native_clock, &mut telemetry)?
+                    super::mssql::append_operational(dataset, capture, captures, &native_clock, roster, &mut telemetry)?
                 }
                 SnapshotDataset::Mysql(dataset) => {
                     super::mysql::append_operational(dataset, capture, &native_clock, &mut telemetry)?
@@ -233,7 +241,7 @@ pub(super) fn project(
                     from.clone(),
                     until.clone(),
                     capture.is_read_complete(),
-                    source.target.engine(),
+                    owner,
                     scope,
                     rows,
                 ));
@@ -256,7 +264,7 @@ pub(super) fn project(
                 }
             }
             let mut waits = Vec::new();
-            let native = culprit_core::native_spec(curr.4);
+            let native = culprit_core::native_spec(curr.4.id());
             for row in &curr.6 {
                 if row.reset == ResetMarker::Unknown {
                     continue;
@@ -409,6 +417,7 @@ mod tests {
         .await;
         let reader = EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport())));
         let service = EvidenceService {
+            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
             roster: Arc::new(culprit_core::builtin_roster()),
             recovery: fixture.transport(),
             contract: fixture.contract.clone(),
@@ -480,7 +489,9 @@ mod tests {
                 .collect();
             captures.push(read_capture(source, rows, sequence, &[EvidenceFamily::WaitCounterSamples]).await);
         }
-        let telemetry = project(&captures.iter().collect::<Vec<_>>(), &|| Ok(())).unwrap().unwrap();
+        let telemetry = project(&captures.iter().collect::<Vec<_>>(), &culprit_core::builtin_roster(), &|| Ok(()))
+            .unwrap()
+            .unwrap();
         let [interval] = telemetry.wait_intervals.as_slice() else { panic!("expected one wait interval") };
         assert_eq!(interval.waits.len(), expected.len());
         let actual: BTreeMap<_, _> = interval
@@ -520,7 +531,9 @@ mod tests {
         let jobs_cap = read_capture(jobs_src, jobs_rows, 970_006, &[EvidenceFamily::OperationalSamples]).await;
 
         let refs = [&storage_cap, &clerk_cap, &grant_cap, &spill_cap, &defs_cap, &jobs_cap];
-        let projected = project(&refs, &|| Ok(())).expect("projection ok").expect("non-empty telemetry");
+        let projected = project(&refs, &culprit_core::builtin_roster(), &|| Ok(()))
+            .expect("projection ok")
+            .expect("non-empty telemetry");
 
         assert_eq!(projected.storage.len(), 1);
         assert!(projected.storage[0].report.file_summary.is_some());

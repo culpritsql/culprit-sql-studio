@@ -12,6 +12,14 @@ pub fn analyze_settings_original(
     original: &dyn OriginalProjection,
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<RetainedSettingsAnalysis> {
+    analyze_settings_original_impl(original, pipeline, RetainedAccess::Legacy(original.source().target.engine()))
+}
+
+pub(crate) fn analyze_settings_original_impl(
+    original: &dyn OriginalProjection,
+    pipeline: &culprit_checks::Pipeline,
+    engine: RetainedAccess<'_>,
+) -> Result<RetainedSettingsAnalysis> {
     let header = validate_original(original)?;
     let projection = project_settings(original)?;
     let mut limitations = vec![
@@ -52,7 +60,7 @@ pub fn analyze_settings_original(
         (!projection.complete).then(|| culprit_core::message!("engine.collected_analysis.partial_settings").into())
     };
     let report =
-        run_retained_snapshot(snapshot, pipeline, culprit_core::AnalysisOrigin::RetainedInput, &mut limitations);
+        finish_retained_report(engine.run(pipeline, snapshot)?, AnalysisOrigin::RetainedInput, &mut limitations);
     Ok(RetainedSettingsAnalysis { report, limitations })
 }
 

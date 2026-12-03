@@ -2,6 +2,7 @@
 use super::{EvidenceMetadataLookup, EvidenceReadPermit, EvidenceService, EvidenceSession, session::ReadFence};
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::{EvidenceReadBudget, RecoveryPayloadBudget, SelectedEvidenceRecords};
+use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeMap, sync::Arc};
 mod text;
@@ -51,11 +52,15 @@ impl EvidenceService {
         }
         let mut session = self.session(budget, token)?.retaining(permit);
         session.validate_resource_selector(&query.resource).await?;
-        Box::pin(read(&mut session, query)).await
+        Box::pin(read(&mut session, query, &self.roster)).await
     }
 }
 
-async fn read(session: &mut EvidenceSession<'_>, query: &WarehouseArtifactQuery) -> Result<WarehouseArtifactReport> {
+async fn read(
+    session: &mut EvidenceSession<'_>,
+    query: &WarehouseArtifactQuery,
+    roster: &Arc<Roster>,
+) -> Result<WarehouseArtifactReport> {
     let mut groups = BTreeMap::<String, Vec<DiagnosticEvidenceRef>>::new();
     for reference in &query.references {
         let key = reference.capture_ref().key()?;
@@ -76,8 +81,9 @@ async fn read(session: &mut EvidenceSession<'_>, query: &WarehouseArtifactQuery)
         let expected = query.expected_sql_sha256.clone();
         let text_read = text::ArtifactTextRead::new(query)?;
         let before = allowance.payloads;
+        let roster = roster.clone();
         let (rows, next) = session
-            .analyze(move |fence| ArtifactProjection { group, expected, allowance, text_read }.run(fence))
+            .analyze(move |fence| ArtifactProjection { group, expected, allowance, text_read }.run(fence, &roster))
             .await?;
         allowance = next;
         for row in rows {
@@ -249,12 +255,12 @@ struct ArtifactProjection {
     text_read: text::ArtifactTextRead,
 }
 impl ArtifactProjection {
-    fn run(mut self, fence: &ReadFence) -> Result<(Vec<RowResult>, ArtifactAllowance)> {
+    fn run(mut self, fence: &ReadFence, roster: &Roster) -> Result<(Vec<RowResult>, ArtifactAllowance)> {
         let selections = std::mem::take(&mut self.group.admitted);
         let mut output = Vec::with_capacity(selections.len());
         for (reference, linked_from) in selections {
             fence.check()?;
-            output.push(self.record(reference, linked_from, fence)?);
+            output.push(self.record(reference, linked_from, fence, roster)?);
         }
         Ok((output, self.allowance))
     }
@@ -263,6 +269,7 @@ impl ArtifactProjection {
         reference: DiagnosticEvidenceRef,
         linked_from: Vec<DiagnosticEvidenceRef>,
         fence: &ReadFence,
+        roster: &Roster,
     ) -> Result<RowResult> {
         let owner = self.group.owner(&reference)?;
         let Some(row) = owner.selected(&reference)? else {
@@ -287,7 +294,7 @@ impl ArtifactProjection {
                 return Err(capacity());
             }
             let (plan, limitations) = if matches!(payload, WarehouseArtifactText::Complete { .. }) {
-                parsed_plan(field.kind, field.payload, metadata.source().target.engine())
+                parsed_plan(field.kind, field.payload, metadata.source().target.engine(), roster)?
             } else {
                 (None, vec![])
             };
@@ -325,21 +332,24 @@ fn parsed_plan(
     kind: DefinitionContentKind,
     payload: &DefinitionPayload,
     engine: Engine,
-) -> (Option<Box<Plan>>, Vec<String>) {
+    roster: &Roster,
+) -> Result<(Option<Box<Plan>>, Vec<String>)> {
     if kind != DefinitionContentKind::Plan {
-        return (None, vec![]);
+        return Ok((None, vec![]));
     }
     let DefinitionPayload::Available { text, .. } = payload else {
-        return (None, vec![]);
+        return Ok((None, vec![]));
     };
-    match culprit_plans::parse_native_plan(text, engine) {
+    let owner = roster.require(&engine)?;
+    Ok(match PlanRoster::new(roster, BUILTIN_PLAN_FORMATS).parse(text, Some(owner.id()), |_, _| {}) {
         Ok(mut plan) => {
             plan.raw = None;
             plan.facts_mut().constants_redacted = true;
             (Some(Box::new(plan)), vec![])
         }
-        Err(_) => (None, vec![t!("artifact.reader.plan_unavailable")]),
-    }
+        Err(PlanReadError::Invalid(_)) => (None, vec![t!("artifact.reader.plan_unavailable")]),
+        Err(refusal) => return Err(refusal.into_error()),
+    })
 }
 fn capacity() -> Error {
     DeliveryProblem::Capacity.error()
