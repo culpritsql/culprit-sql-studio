@@ -77,9 +77,15 @@ pub(super) fn show(
                 .with_hint(t!("cli.list_findings", connection = &connection))
         })
     };
-    let (report, index) = match crate::selected_report_file(ws, &connection, report.as_deref()) {
-        Some(path) => ws.select_from_file(path, select)?,
-        None => ws.select_from_latest(&connection, None, select)?.ok_or_else(|| crate::no_saved_report(&connection))?,
+    use crate::ReportSource;
+    let (report, index) = match crate::select_report_source(ws, &connection, report.as_deref()) {
+        ReportSource::File(path) => ws.select_from_file(path, select)?,
+        ReportSource::Saved(source) => {
+            source.select_from_report(None, None, select)?.ok_or_else(|| crate::no_saved_report(&connection))?
+        }
+        ReportSource::Alias => {
+            ws.select_from_latest(&connection, None, select)?.ok_or_else(|| crate::no_saved_report(&connection))?
+        }
     };
     let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
     out.show_in(&admitted, &report.findings[index])?;

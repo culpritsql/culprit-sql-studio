@@ -669,22 +669,34 @@ pub(crate) fn fail_code(report: &Report, fail_on: Option<SeverityArg>) -> u8 {
 }
 
 pub(crate) fn load(ws: &Workspace, connection: &str, path: Option<&PathBuf>) -> culprit_core::Result<Report> {
-    if let Some(path) = selected_report_file(ws, connection, path.map(PathBuf::as_path)) {
-        return ws.analyze_file(path);
+    match select_report_source(ws, connection, path.map(PathBuf::as_path)) {
+        ReportSource::File(path) => ws.analyze_file(path),
+        ReportSource::Saved(source) => source.report(None, None)?.ok_or_else(|| no_saved_report(connection)),
+        ReportSource::Alias => ws.latest_report(connection, None)?.ok_or_else(|| no_saved_report(connection)),
     }
-    ws.latest_report(connection, None)?.ok_or_else(|| no_saved_report(connection))
 }
 
-pub(crate) fn selected_report_file<'a>(
-    ws: &Workspace,
+pub(crate) enum ReportSource<'a> {
+    File(&'a std::path::Path),
+    Saved(Box<culprit_workspace::agent::AgentRead<'a>>),
+    Alias,
+}
+
+pub(crate) fn select_report_source<'a>(
+    ws: &'a Workspace,
     connection: &'a str,
     path: Option<&'a std::path::Path>,
-) -> Option<&'a std::path::Path> {
-    path.or_else(|| {
-        let saved = culprit_workspace::store::Store::new(ws.paths());
-        (connection.to_ascii_lowercase().ends_with(".json") && saved.get(connection).is_err())
-            .then(|| std::path::Path::new(connection))
-    })
+) -> ReportSource<'a> {
+    if let Some(path) = path {
+        return ReportSource::File(path);
+    }
+    if connection.to_ascii_lowercase().ends_with(".json") {
+        return ws.agent_read(connection).map_or_else(
+            |_| ReportSource::File(std::path::Path::new(connection)),
+            |source| ReportSource::Saved(Box::new(source)),
+        );
+    }
+    ReportSource::Alias
 }
 
 pub(crate) fn no_saved_report(connection: &str) -> Error {

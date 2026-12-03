@@ -28,15 +28,16 @@ pub(crate) fn parse_connection(
     engine: Option<culprit_core::Engine>,
     ssh: Option<bool>,
 ) -> Result<ParsedConnection> {
-    let parsed = if ssh.unwrap_or(false) {
-        culprit_workspace::parse_connection_with_ssh(input.expose_secret(), engine)
-    } else {
-        culprit_workspace::parse_connection(input.expose_secret(), engine)
-    }?;
-    if let Some(id) = parsed.engine {
-        ws.roster().require(&id)?;
-    }
-    Ok(parsed)
+    preview_connection(&ws, input.expose_secret(), engine, ssh.unwrap_or(false))
+}
+
+fn preview_connection(
+    ws: &culprit_workspace::Workspace,
+    input: &str,
+    engine: Option<culprit_core::Engine>,
+    ssh: bool,
+) -> Result<ParsedConnection> {
+    ws.parse_connection_in(input, engine, ssh)
 }
 #[tauri::command]
 pub(crate) async fn test_connection(
@@ -191,5 +192,34 @@ mod tests {
         std::fs::remove_dir_all(&home).unwrap();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("postgres"));
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+    use culprit_core::{Engine, Roster};
+    use std::sync::Arc;
+
+    #[test]
+    fn preview_checks_structure_and_admission_before_tls_wording() {
+        let home = std::env::temp_dir();
+        let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+        let ws = culprit_workspace::Workspace::open_in(home, roster);
+        for ssh in [false, true] {
+            for malformed in ["postgres://", "postgres://fixture.invalid:bad/shop"] {
+                let expected = culprit_workspace::parse_connection(malformed, None).err().unwrap();
+                let actual = preview_connection(&ws, malformed, None, ssh).err().unwrap();
+                assert_eq!(
+                    (actual.code, actual.message, actual.hint),
+                    (expected.code, expected.message, expected.hint)
+                );
+            }
+            let error =
+                preview_connection(&ws, "postgres://fixture.invalid/shop?sslmode=not-a-mode", None, ssh).err().unwrap();
+            let excluded = ws.roster().require(&Engine::Postgres).err().unwrap();
+            assert_eq!(error.message, excluded.message);
+            assert_eq!(error.hint, excluded.hint);
+        }
     }
 }

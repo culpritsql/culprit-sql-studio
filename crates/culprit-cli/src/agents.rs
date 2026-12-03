@@ -120,6 +120,14 @@ impl From<AgentArg> for AgentAccess {
     }
 }
 
+fn check_saved_names(ws: &Workspace, names: &[String]) -> Result<()> {
+    let store = culprit_workspace::store::Store::new(ws.paths());
+    for name in names {
+        store.get(name)?;
+    }
+    Ok(())
+}
+
 /// Serve MCP on stdin/stdout. Diagnostics go to stderr only; stdout belongs to the protocol.
 pub async fn mcp(ws: Workspace, args: McpArgs) -> Result<u8> {
     culprit_mcp::serve_stdio(mcp_server(ws, args)?).await?;
@@ -135,9 +143,7 @@ pub(crate) fn mcp_server(ws: Workspace, args: McpArgs) -> Result<culprit_mcp::Cu
     } else {
         culprit_mcp::ToolMode::Standard
     };
-    for name in &args.connections {
-        ws.connection(name)?;
-    }
+    check_saved_names(&ws, &args.connections)?;
     let options = culprit_mcp::Options { tool_mode, connections: args.connections, ..Default::default() };
     let roster = ws.shared_roster();
     let mut server = culprit_mcp::CulpritMcp::new(Arc::new(ws), options);
@@ -228,9 +234,7 @@ pub fn audit(ws: &Workspace, args: AuditArgs, out: &Out) -> Result<u8> {
 pub async fn agent(ws: &Workspace, command: AgentCommand, out: &Out) -> Result<u8> {
     match command {
         AgentCommand::Init(args) => {
-            for name in &args.connections {
-                ws.connection(name)?;
-            }
+            check_saved_names(ws, &args.connections)?;
             let dir = args.dir.canonicalize().map_err(|e| Error::not_found(format!("{}: {e}", args.dir.display())))?;
             let report =
                 culprit_mcp::init(&culprit_mcp::InitOptions { dir, connections: args.connections, mcp: !args.no_mcp })?;

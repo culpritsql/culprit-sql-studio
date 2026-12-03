@@ -825,7 +825,8 @@ impl CulpritMcp {
                     }
                     PlanSelector::Sql(text) => {
                         let source = self.start_agent_read(&connection)?;
-                        let (statement, ()) = admitted.statement(source.engine(), &text, &[], |_, _| ())?;
+                        let (statement, ()) =
+                            admitted.statement(self.roster().require(&source.engine())?, &text, &[], |_, _| ())?;
                         let plan = source.explain_admitted(statement, &[]).await;
                         self.publication_connection(&source, &connection)?;
                         plan?
@@ -904,7 +905,8 @@ impl CulpritMcp {
                 let admitted = receipt.admit()?;
                 let source = self.start_agent_read(&a.connection)?;
                 let indexes = a.with_indexes.unwrap_or_default();
-                let (statement, ()) = admitted.statement(source.engine(), &a.sql, &indexes, |_, _| ())?;
+                let (statement, ()) =
+                    admitted.statement(self.roster().require(&source.engine())?, &a.sql, &indexes, |_, _| ())?;
                 let plan = source.explain_admitted(statement, &indexes).await;
                 self.publication_connection(&source, &a.connection)?;
                 Ok(view::plan_in(self.ws.plan_view(&plan?)?))
@@ -1219,7 +1221,8 @@ impl CulpritMcp {
     ) -> ToolResult<Value> {
         let source = self.start_agent_read(name)?;
         let access = source.access();
-        let (statement, read_only) = admitted.statement(source.engine(), text, &[], sql::reads_only)?;
+        let (statement, read_only) =
+            admitted.statement(self.roster().require(&source.engine())?, text, &[], sql::reads_only_for_grammar)?;
         if access != AgentAccess::Query {
             return Err(Error::new(
                 ErrorCode::PermissionDenied,

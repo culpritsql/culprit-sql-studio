@@ -184,15 +184,16 @@ impl EngineAdmission {
     /// Stage two uses only the actual visible connection's dialect. Publish SQL and indexes together after checking both.
     pub(super) fn statement<'a, T>(
         self,
-        engine: culprit_core::Engine,
+        engine: culprit_core::ResolvedEngine,
         text: &'a str,
         indexes: &[String],
-        classify: impl FnOnce(&str, culprit_core::Engine) -> T,
+        classify: impl FnOnce(&str, culprit_core::ResolvedEngine) -> T,
     ) -> ToolResult<(&'a str, T)> {
-        let statement = validate_argument(sql::single_statement(text, engine))?;
+        let grammar = engine.grammar();
+        let statement = validate_argument(sql::single_statement_for_grammar(text, grammar))?;
         for index in indexes {
-            validate_argument(sql::single_statement(index, engine))?;
-            if !sql::creates_index(index, engine) {
+            validate_argument(sql::single_statement_for_grammar(index, grammar))?;
+            if !sql::creates_index_for_grammar(index, grammar) {
                 return Err(ToolFailure::InvalidArguments(Error::invalid(culprit_core::t!(
                     "engine.execution.not_an_index"
                 ))));

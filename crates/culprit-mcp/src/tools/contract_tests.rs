@@ -442,6 +442,37 @@ async fn dialect_checks_only_admit_sql_for_the_actual_visible_engine() {
 }
 
 #[tokio::test]
+async fn excluded_visible_sql_never_reaches_dialect_validation_or_audit_statement() {
+    use culprit_core::{Engine, Roster};
+    use culprit_workspace::Workspace;
+    use std::sync::Arc;
+
+    let host = Host::new();
+    let full = host.standard_server_with_warehouse();
+    add_shop(&full);
+    let args = json!({"connection":"shop","sql":"SELECT 1; SELECT 2"}).as_object().unwrap().clone();
+    let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let ws = Workspace::open_in(full.ws.paths().config.clone(), roster);
+    let restricted = CulpritMcp::new(Arc::new(ws), crate::Options::default());
+    let invalid = full.handle("contract", "explain", args.clone()).await;
+    assert_ne!(body(&invalid)["error"]["hint"], "mssql");
+    let excluded = restricted.handle("contract", "explain", args.clone()).await;
+    assert_eq!(body(&excluded)["error"]["hint"], "mssql");
+    assert!(restricted.ws.audit_log(1).unwrap()[0].sql.is_none());
+
+    let valid = json!({"connection":"shop","sql":"SELECT 1"}).as_object().unwrap().clone();
+    let excluded = restricted.handle("contract", "explain", valid).await;
+    assert_eq!(body(&excluded)["error"]["hint"], "mssql");
+    assert!(restricted.ws.audit_log(1).unwrap()[0].sql.is_none());
+
+    full.ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+    let hidden = restricted.handle("contract", "explain", args).await;
+    assert_eq!(body(&hidden)["error"], json!(hidden_connection("shop")));
+    assert!(restricted.ws.audit_log(1).unwrap()[0].sql.is_none());
+    host.assert_source_free();
+}
+
+#[tokio::test]
 async fn session_and_connection_replies_admit_owners_after_grants() {
     use culprit_core::{Engine, Roster};
     use culprit_workspace::Workspace;
