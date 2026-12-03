@@ -10,7 +10,7 @@ use culprit_core::{Engine, dialect::GrammarProfile};
 use super::lex::StatementSpan;
 
 pub(super) fn confirmed_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<Range<usize>> {
-    // Both lexers can treat a bare CR as ending a comment that still covers SQL on the server.
+    // Keep rewrite eligibility unchanged on scripts with bare CR, independent of diagnostic boundaries.
     if sql.match_indices('\r').any(|(offset, _)| sql.as_bytes().get(offset + 1) != Some(&b'\n')) {
         return Vec::new();
     }

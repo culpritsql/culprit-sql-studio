@@ -140,6 +140,11 @@ pub(super) fn lex_with_spans<'a>(
         let c = bytes[i];
         let next = bytes.get(i + 1).copied();
         if let Some((_, end)) = grammar.line_comment(&text[i..], grammar.read_dash_comment) {
+            // The boundary helper leaves CRLF in trivia. A CR inside the comment is bare, so the server or
+            // transport could treat following text as code where this profile keeps it in the comment.
+            if bytes[i..i + end].contains(&b'\r') {
+                return Err(LexError::UnusualWhitespace);
+            }
             i += end;
             continue;
         }
@@ -270,8 +275,7 @@ pub(crate) fn is_word_part(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c == b'@' || c == b'#' || c >= 0x80
 }
 
-/// Where a `--` or `#` comment ends. Servers end it at a carriage return as well as a line feed (Postgres does, and
-/// so may others): ending it at either one never hides text the server runs, so `-- note\rEXEC …` shows its EXEC.
+/// End of a comment at either CR or LF. Grammar-aware readers use [`GrammarProfile::line_comment`].
 pub fn line_end(bytes: &[u8], from: usize) -> usize {
     bytes[from..].iter().position(|b| matches!(b, b'\n' | b'\r')).map_or(bytes.len(), |p| from + p + 1)
 }

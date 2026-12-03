@@ -206,6 +206,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn bundled_sqlite_comment_boundaries() {
+        let connection = Connection::open_in_memory().unwrap();
+        let version: String = connection.query_row("SELECT sqlite_version()", [], |row| row.get(0)).unwrap();
+        let scalar = |sql| connection.query_row(sql, [], |row| row.get::<_, i64>(0));
+
+        let nested = scalar("SELECT 1 /* a /* b */ + 1").unwrap();
+        let bare_cr = scalar("SELECT 1 -- note\r + 1").unwrap();
+        let crlf = scalar("SELECT 1 -- note\r\n + 1").unwrap();
+        let nonempty_eof = scalar("SELECT 1 /* note").unwrap();
+        let bare_opener = scalar("SELECT 1 /*");
+        println!(
+            "SQLite {version}: first close {nested}, bare CR {bare_cr}, CRLF {crlf}, EOF {nonempty_eof}, bare opener {bare_opener:?}"
+        );
+        assert_eq!((nested, bare_cr, crlf, nonempty_eof), (2, 1, 2, 1));
+        assert!(bare_opener.is_err());
+    }
+
+    #[test]
     fn only_the_extended_busy_timeout_establishes_a_lock_deadline() {
         use culprit_core::error::{DatabaseCode, DatabaseFailure, FailureClass};
         use rusqlite::ffi::{

@@ -42,6 +42,9 @@ pub struct GrammarProfile {
     pub hash_line_comments: bool,
     /// Whether `//` opens a line comment. See ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:320–329`.
     pub slash_line_comments: bool,
+    /// A bare CR ends a line comment only under `CrOrLf`. See MySQL 8.4.8 `sql/sql_lex.cc:1752–1759`,
+    /// MariaDB 11.4.10 `sql/sql_lex.cc:2260–2265`, and ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:126–129`.
+    pub line_comment_end: LineCommentEnd,
     pub read_dash_comment: DashCommentRule,
     pub span_dash_comment: DashCommentRule,
     pub nested_block_comments: bool,
@@ -77,6 +80,12 @@ pub enum LineCommentKind {
     Dash,
     Hash,
     Slash,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LineCommentEnd {
+    CrOrLf,
+    Lf,
 }
 
 #[derive(Clone, Copy)]
@@ -189,7 +198,17 @@ impl GrammarProfile {
         } else {
             return None;
         };
-        Some((kind, text.find(['\r', '\n']).unwrap_or(text.len())))
+        Some((kind, self.line_comment_body_end(text)))
+    }
+
+    pub(crate) fn line_comment_body_end(&self, text: &str) -> usize {
+        let end = match self.line_comment_end {
+            LineCommentEnd::CrOrLf => text.find(['\r', '\n']),
+            LineCommentEnd::Lf => text.find('\n'),
+        };
+        let Some(end) = end else { return text.len() };
+        // Keep CRLF together as trivia so redaction preserves both bytes.
+        if text.as_bytes()[end] == b'\n' && text[..end].ends_with('\r') { end - 1 } else { end }
     }
 
     pub fn quote_strict(&self, name: &str) -> String {

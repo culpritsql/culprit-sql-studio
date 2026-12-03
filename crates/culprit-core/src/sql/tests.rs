@@ -403,7 +403,14 @@ fn no_tsql_statement_keyword_hides_behind_any_separator() {
 fn a_carriage_return_ends_a_line_comment() {
     assert!(!reads_only("SELECT 1 -- note\r, pg_stat_statements_reset()", Engine::Postgres));
     assert!(single_statement("SELECT 1 -- note\rCOMMIT CREATE TABLE t (a int)", Engine::Mssql).is_err());
-    assert!(!reads_only("SELECT 1 # note\r, GET_LOCK('a', 10)", Engine::Mysql));
+    let mysql = Engine::Mysql;
+    let error = read_only_statement("SELECT 1 # note\r, GET_LOCK('a', 10)", mysql).unwrap_err();
+    assert_eq!(
+        error.detail,
+        Some(crate::ErrorDetail::Statement(StatementProblem::Lexical(LexError::UnusualWhitespace)))
+    );
+    assert!(!reads_only("SELECT 1 # note\r\n, GET_LOCK('a', 10)", mysql));
+    assert_eq!(crate::redact::redact_sql("SELECT 1 # note\r quoted\n+ 2", mysql), "SELECT ? # …\n+ ?");
     // An ordinary comment on its own line still reads.
     assert!(reads_only("SELECT 1 -- note\r\n", Engine::Postgres));
 }
@@ -1234,6 +1241,36 @@ fn f60_statement_texts(sql: &str, engine: Engine) -> Vec<Vec<&str>> {
         .into_iter()
         .map(|ranges| ranges.into_iter().map(|range| &sql[range]).collect())
         .collect()
+}
+
+#[test]
+fn line_comment_end_follows_the_engine_grammar() {
+    let sql = "SELECT 1 -- note\r'sample\n+ 2;\nSELECT 3";
+    let first = "SELECT 1 -- note\r'sample\n+ 2";
+    let crlf = "SELECT 1 -- note\r\n+ 2";
+    let ambiguous = Some(crate::ErrorDetail::Statement(StatementProblem::Lexical(LexError::UnusualWhitespace)));
+    for engine in [Engine::Clickhouse, Engine::Mysql, Engine::Sqlite] {
+        assert_eq!(read_only_statement(sql, engine).unwrap_err().detail, ambiguous, "{engine:?}");
+        assert_eq!(read_only_statement(first, engine).unwrap_err().detail, ambiguous, "{engine:?}");
+        assert_eq!(f60_statement_texts(sql, engine), vec![Vec::<&str>::new(); engine.grammar().modes.len()]);
+        assert_eq!(read_only_statement(crlf, engine).unwrap(), crlf);
+        assert_eq!(crate::redact::redact_sql(sql, engine), "SELECT ? -- …\n+ ?;\nSELECT ?");
+        assert_eq!(crate::redact::redact_sql(crlf, engine), "SELECT ? -- …\r\n+ ?");
+        assert_eq!(
+            crate::fingerprint::fingerprint(sql, engine).key,
+            crate::fingerprint::fingerprint("SELECT 1 + 2; SELECT 3", engine).key
+        );
+        assert_eq!(
+            crate::redact::redact_prose(&format!("Query `{sql}` done"), engine),
+            "Query `SELECT ? -- …\n+ ?;\nSELECT ?` done",
+        );
+    }
+    assert_eq!(f60_statement_texts(sql, Engine::Postgres), [Vec::<&str>::new(), Vec::new()]);
+    for (engine, opener) in [(Engine::Clickhouse, "//"), (Engine::Clickhouse, "#"), (Engine::Mysql, "#")] {
+        let text = sql.replace("--", opener);
+        assert_eq!(read_only_statement(&text, engine).unwrap_err().detail, ambiguous);
+        assert_eq!(crate::redact::redact_sql(&text, engine), format!("SELECT ? {opener} …\n+ ?;\nSELECT ?"));
+    }
 }
 
 #[test]

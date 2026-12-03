@@ -3,7 +3,7 @@
 //! Lexical scanning is shared with [`crate::sql::scanner`] so quoting, dollar-quoted strings, dialect escapes, and
 //! MySQL `ANSI_QUOTES` mode agree with statement safety and fingerprinting.
 
-use crate::dialect::LineCommentKind;
+use crate::dialect::{LineCommentEnd, LineCommentKind};
 use crate::model::Engine;
 use crate::sql::{
     DoubleQuote, dollar_quoted_end, dollar_tag,
@@ -95,7 +95,7 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
         }
         if in_code_span
             && let Some((kind, end)) = grammar.line_comment(&text[i..], grammar.span_dash_comment)
-            && kind == LineCommentKind::Slash
+            && (kind == LineCommentKind::Slash || grammar.line_comment_end == LineCommentEnd::Lf)
         {
             // A Markdown fence can end the SQL snippet before the physical line ends.
             let raw = &text[i..i + end];

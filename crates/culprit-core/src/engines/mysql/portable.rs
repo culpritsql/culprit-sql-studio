@@ -621,6 +621,7 @@ pub(in crate::engines) static GRAMMAR: GrammarProfile = GrammarProfile {
     e_prefixed_string_escapes: false,
     hash_line_comments: true,
     slash_line_comments: false,
+    line_comment_end: crate::dialect::LineCommentEnd::Lf,
     read_dash_comment: DashCommentRule::AsciiSpaceOrControlOrEof,
     span_dash_comment: DashCommentRule::UnicodeWhitespaceOrEof,
     nested_block_comments: false,

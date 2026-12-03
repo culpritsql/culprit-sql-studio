@@ -980,7 +980,12 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
     let foreign_key = "ALTER TABLE orders ADD FOREIGN KEY (ParentId) REFERENCES parent (id);";
     for comment in ["# hold;", "-- hold;"] {
         let bare = format!("{comment}\r{foreign_key}");
-        assert_lint_rewrite(&mysql, &bare, None);
+        if comment.starts_with("--") {
+            assert!(lint_sql(&mysql, &bare).is_empty());
+            assert_eq!(apply_sql_fixes(&mysql, &bare), (bare.clone(), 0));
+        } else {
+            assert_lint_rewrite(&mysql, &bare, None);
+        }
         let crlf = format!("{comment}\r\n{foreign_key}");
         let findings = lint_sql(&mysql, &crlf);
         assert_eq!(findings.len(), 1);
@@ -992,6 +997,10 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
     }
     let postgres = lint_target_snapshot("public", "orders");
     assert_lint_rewrite(&postgres, "VACUUM FULL orders;\r", None);
+    let bare = "-- note\rVACUUM FULL orders;";
+    assert_lint_rewrite(&postgres, bare, None);
+    let findings = lint_sql(&postgres, bare);
+    assert_eq!(findings[0].facts.statement.as_ref().unwrap().sql, "VACUUM FULL orders;");
 }
 
 #[test]
@@ -1108,6 +1117,17 @@ fn slash_comments_keep_quotes_out_of_diagnostic_spans() {
     let sql = "SELECT 1 // note 'sample\n+ 2;\nSELECT 3";
     assert_eq!(split_statements(sql, Engine::Clickhouse.grammar()), ["SELECT 1 \n+ 2", "SELECT 3"]);
     assert_eq!(split_statements(sql, Engine::Postgres.grammar()), [sql]);
+}
+
+#[test]
+fn bare_cr_does_not_end_lf_only_comments() {
+    use super::lex::split_statements;
+
+    let sql = "SELECT 1 -- note\r'sample\n+ 2;\nSELECT 3";
+    for engine in [Engine::Clickhouse, Engine::Mysql, Engine::Sqlite] {
+        assert_eq!(split_statements(sql, engine.grammar()), ["SELECT 1 \n+ 2", "SELECT 3"], "{engine:?}");
+    }
+    assert_eq!(split_statements(sql, Engine::Postgres.grammar()), ["SELECT 1 \r'sample\n+ 2;\nSELECT 3"]);
 }
 
 #[test]
