@@ -206,8 +206,8 @@ fn scoped_catalog_twins_preserve_demo_plan_output() {
         insights::mark_snapshot(&mut legacy_workload);
         let mut legacy_keys = snapshot.clone();
         insights::mark_snapshot_keys(&mut legacy_keys);
-        let scoped_workload = insights::mark_snapshot_in(admitted);
-        let scoped_keys = insights::mark_snapshot_keys_in(admitted);
+        let scoped_workload = insights::mark_snapshot_in(admitted).unwrap();
+        let scoped_keys = insights::mark_snapshot_keys_in(admitted).unwrap();
         assert_eq!(scoped_workload.len(), snapshot.queries().len());
         assert_eq!(scoped_keys.len(), snapshot.queries().len());
         for (index, query) in snapshot.queries().iter().enumerate() {
@@ -255,8 +255,7 @@ fn mixed_owner_catalog_uses_the_snapshot_and_the_plans_own_native_policy() {
     let scoped = insights::mark_plan_in(view, admitted).unwrap();
     assert_eq!(scoped.engine, Engine::Mssql);
     assert_eq!(scoped.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
-    let indexes = scoped.root.facts().table_indexes.as_ref().unwrap();
-    assert!(indexes.iter().any(|index| index.name == "orders_status_idx"), "PostgreSQL catalog index");
+    assert!(scoped.root.facts().table_indexes.is_none(), "a detached plan has no catalog association");
     let mut legacy = plan.clone();
     insights::mark_plan(&mut legacy, &snapshot);
     same_bytes(scoped, legacy, "mixed-owner catalog", plan.engine);
@@ -289,6 +288,33 @@ fn workload_row(snapshot: &Snapshot, mut plan: Plan, statement: &str, last_seen:
     query.text = statement.into();
     query.last_seen = Some(last_seen.into());
     query
+}
+
+#[test]
+fn report_plan_catalog_requires_the_selected_row_and_same_owner() {
+    let roster = builtin_roster();
+    let snapshot: Snapshot = serde_json::from_str(POSTGRES).unwrap();
+    let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let row = &snapshot.queries()[0];
+    let plan = scan_plan(Engine::Postgres, "public.orders", 1.0);
+    let view = PlanView::resolve(&plan, &roster).unwrap();
+
+    let detached = insights::mark_plan_in(view, admitted).unwrap();
+    assert!(detached.root.facts().table_indexes.is_none());
+    let fetched = insights::mark_report_plan_in(view, admitted, row).unwrap();
+    assert!(fetched.root.props.contains_key(insights::TABLE_INDEXES));
+    let mut previous = plan.clone();
+    insights::mark_plan(&mut previous, &snapshot);
+    same_bytes(&fetched, &previous, "selected report catalog", Engine::Postgres);
+
+    let copied = row.clone();
+    let foreign = scan_plan(Engine::Yugabyte, "public.orders", 1.0);
+    let foreign = PlanView::resolve(&foreign, &roster).unwrap();
+    let refusal: culprit_core::Error = culprit_core::EngineRefusal::InvalidSource.into();
+    for (view, row) in [(view, &copied), (foreign, row)] {
+        let error = insights::mark_report_plan_in(view, admitted, row).unwrap_err();
+        same_bytes(error, &refusal, "report catalog source refusal", view.id());
+    }
 }
 
 #[test]
@@ -329,28 +355,63 @@ fn catalog_marking_uses_the_snapshot_roster_for_detached_and_workload_plans() {
 
     let roster = builtin_roster();
     let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let workload = insights::mark_snapshot_in(admitted);
+    let workload = insights::mark_snapshot_in(admitted).unwrap();
     assert_eq!(workload.len(), 3);
     assert!(workload[1].is_none());
     assert!(workload[2].is_some());
     for marked in [insights::mark_plan_in(stats, admitted).unwrap(), workload[0].clone().unwrap()] {
         assert_eq!(marked.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
-        assert!(marked.root.facts().table_indexes.as_ref().unwrap().iter().any(|i| i.name == "orders_status_idx"));
+        assert!(marked.root.facts().table_indexes.is_none(), "foreign index columns are withheld");
     }
-    let marked = insights::mark_snapshot_keys_in(admitted);
+    let marked = insights::mark_snapshot_keys_in(admitted).unwrap();
     assert_eq!(marked.len(), 3);
     assert!(marked[0].is_some());
     assert!(marked[1].is_none());
     let columns =
         marked[2].as_ref().and_then(|plan| plan.root.facts().possible_index_columns.as_deref()).unwrap_or_default();
-    assert_eq!(columns.len(), 1, "the admitted MySQL plan gets its key columns from PostgreSQL");
-    assert_eq!(columns[0].name, "orders_status_idx");
-    assert_eq!(columns[0].columns, ["status"]);
+    assert!(columns.is_empty(), "the PostgreSQL catalog cannot explain the MySQL plan's possible keys");
+}
+
+#[test]
+fn malformed_workload_plans_refuse_the_batch_instead_of_looking_absent() {
+    let roster = builtin_roster();
+    let mut snapshot: Snapshot = serde_json::from_str(POSTGRES).unwrap();
+    let ordinary = scan_plan(Engine::Postgres, "public.orders", 1.0);
+    let mut live = ordinary.clone();
+    for _ in 0..culprit_core::MAX_PLAN_DEPTH {
+        let child = std::mem::replace(&mut live.root, ordinary.root.clone());
+        live.root.children.push(child);
+    }
+    let good = workload_row(&snapshot, live, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z");
+    let mut absent = good.clone();
+    absent.plan = None;
+    snapshot.workload.as_mut().unwrap().queries = vec![absent, good.clone()];
+    let batch = [insights::mark_snapshot_in, insights::mark_snapshot_keys_in];
+    for mark in batch {
+        let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+        let marked = mark(checked).unwrap();
+        assert!(marked[0].is_none());
+        assert_eq!(marked[1].as_ref().unwrap().depth(), culprit_core::MAX_PLAN_DEPTH + 1);
+    }
+
+    let mut foreign = ordinary;
+    foreign.facts_mut().current_type_schema =
+        Some(Box::new(culprit_core::telemetry::MssqlCurrentTypeSchema::unavailable(
+            "2026-11-19T12:00:00Z".into(),
+            culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::Restricted,
+        )));
+    let mut malformed = good;
+    malformed.plan = Some(foreign);
+    snapshot.workload.as_mut().unwrap().queries.push(malformed);
+    let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    for mark in batch {
+        assert_eq!(mark(checked).err(), Some(culprit_core::EngineRefusal::InvalidSource));
+    }
 }
 
 #[test]
 fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
-    let mut snapshot: Snapshot = serde_json::from_str(POSTGRES).unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(MSSQL).unwrap();
     let ordinary = scan_plan(Engine::Mssql, "public.removed_orders", 1.0);
     let recent =
         workload_row(&snapshot, ordinary.clone(), "SELECT * FROM public.removed_orders", "2026-10-11T11:00:00Z");
@@ -368,9 +429,9 @@ fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
 
     let roster = builtin_roster();
     let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    let plans = insights::mark_snapshot_in(admitted);
+    let plans = insights::mark_snapshot_in(admitted).unwrap();
     let [Some(recent), Some(stopped), Some(system)] = plans.as_slice() else {
-        panic!("all three mixed-owner workload plans must be marked");
+        panic!("all three attached workload plans must be marked");
     };
     assert!(recent.facts().statistics_maintenance.is_none());
     assert!(recent.root.facts().table_missing.is_none());
@@ -386,7 +447,7 @@ fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
     let mut saved = snapshot;
     insights::mark_snapshot(&mut saved);
     for (scoped, row) in plans.iter().zip(saved.queries()) {
-        same_bytes(scoped, &row.plan, "mixed stopped workload", Engine::Mssql);
+        same_bytes(scoped, &row.plan, "stopped workload", Engine::Mssql);
     }
 }
 
@@ -403,7 +464,7 @@ fn workload_logical_rows_require_both_catalog_and_plan_owners() {
             rows.push(workload_row(&snapshot, plan, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z"));
         }
         snapshot.workload.as_mut().unwrap().queries = rows;
-        let marked = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &roster).unwrap());
+        let marked = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&snapshot, &roster).unwrap()).unwrap();
         let [Some(postgres), Some(yugabyte)] = marked.as_slice() else {
             panic!("both workload plans must be marked");
         };
@@ -549,15 +610,17 @@ fn catalog_number_interpretation_is_declared_for_every_owner() {
 }
 
 #[test]
-fn detached_catalog_stamps_numeric_facts_only_from_their_owner() {
+fn attached_catalog_stamps_numeric_facts_only_from_their_owner() {
     let roster = builtin_roster();
     let mut postgres: Snapshot = serde_json::from_str(POSTGRES).unwrap();
     let yugabyte: Snapshot = serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
     let mut plan = scan_plan(Engine::Yugabyte, "public.orders", 1.0);
     plan.root.table_rows = Some(42.0);
-    let view = PlanView::resolve(&plan, &roster).unwrap();
     for (snapshot, expected) in [(&postgres, 42.0), (&yugabyte, 20_000.0)] {
-        let admitted = ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let mut attached = snapshot.clone();
+        attached.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
+        let admitted = ResolvedSnapshot::resolve(&attached, &roster).unwrap();
+        let view = PlanView::resolve(attached.queries()[0].plan.as_ref().unwrap(), &roster).unwrap();
         let scoped = insights::mark_plan_in(view, admitted).unwrap();
         assert_eq!(scoped.root.table_rows, Some(expected), "{}", snapshot.server.engine);
         let mut saved = plan.clone();
@@ -578,13 +641,84 @@ fn detached_catalog_stamps_numeric_facts_only_from_their_owner() {
     postgres.settings.push(setting);
     let mut plan = scan_plan(Engine::Mssql, "public.orders", 1.0);
     plan.facts_mut().cost_threshold_for_parallelism = Some(999.0);
-    let view = PlanView::resolve(&plan, &roster).unwrap();
     for (snapshot, expected) in [(&postgres, 999.0), (&sql_server, threshold)] {
-        let admitted = ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
+        let mut attached = snapshot.clone();
+        attached.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
+        let admitted = ResolvedSnapshot::resolve(&attached, &roster).unwrap();
+        let view = PlanView::resolve(attached.queries()[0].plan.as_ref().unwrap(), &roster).unwrap();
         let scoped = insights::mark_plan_in(view, admitted).unwrap();
         assert_eq!(scoped.facts().cost_threshold_for_parallelism, Some(expected), "{}", snapshot.server.engine);
         let mut saved = plan.clone();
         insights::mark_plan(&mut saved, snapshot);
         assert_eq!(saved.facts().cost_threshold_for_parallelism, Some(expected), "saved {}", snapshot.server.engine);
+    }
+}
+
+#[test]
+fn catalog_marks_require_the_recorded_plan_and_its_own_catalog() {
+    let full = builtin_roster();
+    let postgres: Snapshot = serde_json::from_str(POSTGRES).unwrap();
+    let mut yugabyte: Snapshot = serde_json::from_str(include_str!("../../../fixtures/yugabyte-demo.json")).unwrap();
+    let mut recorded = scan_plan(Engine::Yugabyte, "public.orders", 1.0);
+    recorded.root.table_rows = Some(42.0);
+    let attached = yugabyte.workload.as_mut().unwrap().queries.first_mut().unwrap();
+    attached.plan = Some(recorded.clone());
+    let recorded = yugabyte.queries()[0].plan.as_ref().unwrap();
+    let view = PlanView::resolve(recorded, &full).unwrap();
+    let same = ResolvedSnapshot::resolve(&yugabyte, &full).unwrap();
+    let matching = insights::mark_plan_in(view, same).unwrap();
+    assert_eq!(matching.root.table_rows, Some(20_000.0));
+    assert!(matching.root.facts().table_indexes.as_ref().unwrap().iter().any(|index| index.hash_columns.is_some()));
+
+    let mut different = yugabyte.clone();
+    different.server.database = "other_orders".into();
+    if let Some(identity) = &mut different.identity {
+        identity.database = different.server.database.clone();
+    }
+    let other = ResolvedSnapshot::resolve(&different, &full).unwrap();
+    let other_db = insights::mark_plan_in(view, other).unwrap();
+    assert_eq!(other_db.root.table_rows, Some(42.0));
+    assert!(other_db.root.facts().table_indexes.is_none());
+
+    // Different owners can deliberately share a workload. The catalog still describes only its owner.
+    let mut mixed = yugabyte.clone();
+    let foreign = scan_plan(Engine::Postgres, "public.orders", 1.0);
+    mixed.workload.as_mut().unwrap().queries[0].plan = Some(foreign);
+    let mixed = insights::mark_snapshot_in(ResolvedSnapshot::resolve(&mixed, &full).unwrap()).unwrap();
+    assert!(mixed[0].as_ref().unwrap().root.facts().table_indexes.is_none());
+    let scoped = insights::mark_plan_in(view, ResolvedSnapshot::resolve(&postgres, &full).unwrap()).unwrap();
+    assert!(scoped.root.facts().table_indexes.is_none());
+}
+
+#[test]
+fn matching_names_do_not_qualify_foreign_column_types_or_possible_keys() {
+    let roster = builtin_roster();
+    let mut mssql: Snapshot = serde_json::from_str(MSSQL).unwrap();
+    let mut mysql: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mysql-demo.json")).unwrap();
+    let mut conversion = scan_plan(Engine::Mssql, "shop.orders", 1.0);
+    conversion.root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[shop].[orders].[status],0)=[@p1]".into());
+    let column = mssql.columns.iter_mut().find(|c| c.table == "orders" && c.name == "status").unwrap();
+    column.data_type = "nvarchar(64)".into();
+    let foreign_column = mysql.columns.iter_mut().find(|c| c.table == "orders" && c.name == "status").unwrap();
+    foreign_column.data_type.clone_from(&column.data_type);
+    for (snapshot, should_mark) in [(&mssql, true), (&mysql, false)] {
+        let mut attached = (*snapshot).clone();
+        attached.workload.as_mut().unwrap().queries[0].plan = Some(conversion.clone());
+        let admitted = ResolvedSnapshot::resolve(&attached, &roster).unwrap();
+        let marked = insights::mark_snapshot_in(admitted).unwrap();
+        assert_eq!(!marked[0].as_ref().unwrap().facts().changed_columns.is_empty(), should_mark);
+    }
+
+    let index = mysql.indexes.iter().find(|i| i.table == "orders" && !i.key_names().is_empty()).unwrap().clone();
+    let mut key_plan = scan_plan(Engine::Mysql, &format!("{}.{}", index.schema, index.table), 1.0);
+    key_plan.root.facts_mut().possible_index_names = vec![index.name.clone()];
+    let foreign = mssql.indexes.iter_mut().find(|i| i.schema == index.schema && i.table == index.table).unwrap();
+    foreign.name.clone_from(&index.name);
+    for (snapshot, should_mark) in [(&mysql, true), (&mssql, false)] {
+        let mut attached = (*snapshot).clone();
+        attached.workload.as_mut().unwrap().queries[0].plan = Some(key_plan.clone());
+        let admitted = ResolvedSnapshot::resolve(&attached, &roster).unwrap();
+        let plans = insights::mark_snapshot_keys_in(admitted).unwrap();
+        assert_eq!(plans[0].as_ref().unwrap().root.facts().possible_index_columns.is_some(), should_mark);
     }
 }

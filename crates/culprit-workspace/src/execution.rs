@@ -530,26 +530,28 @@ impl Execution<'_> {
             }
             let engine = self.reports.roster.require(&snapshot.server.engine)?;
             let admitted = ResolvedSnapshot::open(snapshot, self.reports.roster, engine)?;
-            plan = culprit_plans::insights::mark_plan_in(PlanView::open(&plan, policy)?, admitted)?;
-            if let Some(q) = snapshot.queries().iter().find(|q| q.id == query_id) {
+            let view = PlanView::open(&plan, policy)?;
+            if let Some(q) = snapshot.queries().iter().find(|q| q.id == query_id)
+                && view.id() == engine.id()
+                && (plan_id.is_none() || q.plan_history_matches_workload())
+                && plan_id.is_none_or(|id| q.plan_id.as_deref() == Some(id) || q.plans.iter().any(|p| p.id == id))
+            {
+                plan = culprit_plans::insights::mark_report_plan_in(view, admitted, q)?;
                 culprit_plans::insights::mark_query_in(&mut plan, &q.text, policy)?;
-                if (plan_id.is_none() || q.plan_history_matches_workload())
-                    && plan_id.is_none_or(|id| q.plan_id.as_deref() == Some(id) || q.plans.iter().any(|p| p.id == id))
-                {
-                    let mut measured = q.clone();
-                    if let Some(id) = plan_id {
-                        measured.plan_id = Some(id.into());
-                    }
-                    plan.insights = Some(culprit_checks::query_plan_insights_in(
-                        snapshot,
-                        &measured,
-                        plan_input(&plan, policy)?,
-                        Some(EngineAccess::admitted(engine)),
-                    ));
-                    present_plan_in(&mut plan, policy, Some((&measured, engine.plan_policy().read_unit())))?;
-                    return Ok(plan);
+                let mut measured = q.clone();
+                if let Some(id) = plan_id {
+                    measured.plan_id = Some(id.into());
                 }
+                plan.insights = Some(culprit_checks::query_plan_insights_in(
+                    snapshot,
+                    &measured,
+                    plan_input(&plan, policy)?,
+                    Some(EngineAccess::admitted(engine)),
+                ));
+                present_plan_in(&mut plan, policy, Some((&measured, engine.plan_policy().read_unit())))?;
+                return Ok(plan);
             }
+            plan = culprit_plans::insights::mark_plan_in(view, admitted)?;
         }
         let mut items = culprit_plans::insights::insights_in(plan_input(&plan, policy)?);
         for i in &mut items {

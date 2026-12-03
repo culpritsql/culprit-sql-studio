@@ -126,8 +126,8 @@ pub(super) fn table_indexes(n: &PlanNode) -> Option<Vec<culprit_core::PlanIndexC
 mod snapshot;
 #[cfg(feature = "telemetry")]
 pub use snapshot::{
-    mark_changed_columns, mark_plan, mark_plan_in, mark_possible_keys, mark_snapshot, mark_snapshot_in,
-    mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
+    mark_changed_columns, mark_plan, mark_plan_in, mark_possible_keys, mark_report_plan_in, mark_snapshot,
+    mark_snapshot_in, mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
 };
 
 /// Facts of a catalog column used to check a captured conversion.

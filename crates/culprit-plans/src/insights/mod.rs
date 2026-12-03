@@ -49,8 +49,8 @@ pub use catalog::{
 };
 #[cfg(feature = "telemetry")]
 pub use catalog::{
-    mark_changed_columns, mark_plan, mark_plan_in, mark_possible_keys, mark_snapshot, mark_snapshot_in,
-    mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
+    mark_changed_columns, mark_plan, mark_plan_in, mark_possible_keys, mark_report_plan_in, mark_snapshot,
+    mark_snapshot_in, mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
 };
 use catalog::{table_indexes, updates_statistics};
 pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence, conversion_evidence_in};

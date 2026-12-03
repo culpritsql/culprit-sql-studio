@@ -34,6 +34,9 @@ impl<'a> SnapshotCatalog<'a> {
     }
 
     fn apply(&self, plan: &mut Plan, stopped: bool, owner: Engine, is_system_object: impl Fn(&str) -> bool + Copy) {
+        if self.owner != owner {
+            return;
+        }
         apply_catalog_for(
             plan,
             CatalogContext {
@@ -41,8 +44,8 @@ impl<'a> SnapshotCatalog<'a> {
                 tables: &self.tables,
                 partition_parents: &self.partitions,
                 table_kinds: &self.kinds,
-                logical_rows: self.rows.as_ref().filter(|_| owner == self.owner),
-                parallel_settings: self.parallel.as_deref().filter(|_| owner == self.owner),
+                logical_rows: self.rows.as_ref(),
+                parallel_settings: self.parallel.as_deref(),
                 stopped,
             },
             owner,
@@ -67,7 +70,8 @@ pub fn mark_snapshot(snapshot: &mut Snapshot) {
     }
 }
 
-/// Mark an independently opened plan. Its own SQL is known, but its last execution time is not.
+/// Compatibility entry with a catalog whose source the caller has already established.
+/// Admitted callers use the row-bound projection instead.
 pub fn mark_plan(plan: &mut Plan, snapshot: &Snapshot) {
     let owner = plan.engine;
     mark_plan_for(plan, snapshot, snapshot.server.engine.spec().plan.catalog_numbers, owner, |object| {
@@ -75,17 +79,53 @@ pub fn mark_plan(plan: &mut Plan, snapshot: &Snapshot) {
     });
 }
 
-/// Mark a fetched or independently opened plan against the admitted snapshot's catalog.
-/// The snapshot's roster must admit the plan. The rebound plan uses its own owner's catalog rules.
+/// Mark the plan's own statement, and use the admitted catalog when this exact plan is carried by the snapshot.
+/// A detached plan has no captured database identity. Equal table names or engine IDs cannot supply that link.
 pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> culprit_core::Result<Plan> {
-    let owner = snapshot.roster().require(&view.id())?;
-    let view = PlanView::open(view.wire(), owner.plan_policy())?;
+    let view = crate::admission::PlanRoster::new(snapshot.roster(), &[]).open(view.wire())?;
     let input = PlanInput::Resolved(view);
     let mut plan = view.wire().clone();
-    mark_plan_for(&mut plan, snapshot.wire(), snapshot.engine().plan_policy().catalog_numbers(), view.id(), |object| {
+    if carries_plan(snapshot.wire(), view.wire()) {
+        mark_plan_for(
+            &mut plan,
+            snapshot.wire(),
+            snapshot.engine().plan_policy().catalog_numbers(),
+            view.id(),
+            |object| input.is_system_object(object),
+        );
+    } else if let Some(statement) = plan.statement.clone() {
+        mark_query_for(&mut plan, &statement, view.id());
+    }
+    Ok(plan)
+}
+
+/// Mark a plan fetched for a selected workload row with that report's catalog.
+/// The caller binds the fetch to the row and requested plan ID. The row supplies no statement or clock here.
+pub fn mark_report_plan_in(
+    view: PlanView<'_>,
+    snapshot: ResolvedSnapshot<'_>,
+    query: &QueryStat,
+) -> culprit_core::Result<Plan> {
+    let view = crate::admission::PlanRoster::new(snapshot.roster(), &[]).open(view.wire())?;
+    let wire = snapshot.wire();
+    if view.id() != snapshot.engine().id() || !wire.queries().iter().any(|row| std::ptr::eq(row, query)) {
+        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+    }
+    let input = PlanInput::Resolved(view);
+    let mut plan = view.wire().clone();
+    mark_plan_for(&mut plan, wire, snapshot.engine().plan_policy().catalog_numbers(), view.id(), |object| {
         input.is_system_object(object)
     });
     Ok(plan)
+}
+
+fn carries_plan(snapshot: &Snapshot, plan: &Plan) -> bool {
+    snapshot.queries().iter().any(|row| {
+        row.plan
+            .iter()
+            .chain(row.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
+            .any(|captured| std::ptr::eq(captured, plan))
+    })
 }
 
 fn mark_plan_for(
@@ -99,17 +139,19 @@ fn mark_plan_for(
         mark_query_for(plan, &statement, owner);
     }
     SnapshotCatalog::new(snapshot, &snapshot.columns, numbers).apply(plan, false, owner, is_system_object);
-    let indexes = indexes(&snapshot.indexes);
-    apply_possible_keys_for(plan, &indexes, owner);
-    apply_index_methods(&mut plan.root, &indexes);
+    if snapshot.server.engine == owner {
+        let indexes = indexes(&snapshot.indexes);
+        apply_possible_keys_for(plan, &indexes, owner);
+        apply_index_methods(&mut plan.root, &indexes);
+    }
 }
 
 /// Mark the plans carried by the snapshot's workload, using each row's own statement and clock.
-/// The result has one slot per workload row, with `None` for missing or unadmitted plans.
-pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> Vec<Option<Plan>> {
-    let rows = admitted_workload_rows(snapshot);
+/// Absent plans keep their slot. A refused plan aborts projection before any catalog facts are applied.
+pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> culprit_core::ResolveResult<Vec<Option<Plan>>> {
+    let rows = admitted_workload_rows(snapshot)?;
     if rows.iter().all(Option::is_none) {
-        return vec![None; rows.len()];
+        return Ok(vec![None; rows.len()]);
     }
     let catalog = SnapshotCatalog::new(
         snapshot.wire(),
@@ -121,7 +163,8 @@ pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> Vec<Option<Plan>> {
         .workload
         .as_ref()
         .and_then(|workload| workload.window_end.as_deref().and_then(format::epoch_seconds));
-    rows.into_iter()
+    Ok(rows
+        .into_iter()
         .map(|row| {
             let (query, view) = row?;
             let stopped = query_stopped(end, query.last_seen.as_deref());
@@ -131,33 +174,39 @@ pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> Vec<Option<Plan>> {
             catalog.apply(&mut plan, stopped, view.id(), |object| input.is_system_object(object));
             Some(plan)
         })
-        .collect()
+        .collect())
 }
 
 /// Mark possible keys on the snapshot's workload plans using its index catalog.
-/// The result has one slot per workload row, with `None` for missing or unadmitted plans.
-pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> Vec<Option<Plan>> {
-    let rows = admitted_workload_rows(snapshot);
+/// Absent plans keep their slot. A refused plan aborts projection before any catalog facts are applied.
+pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> culprit_core::ResolveResult<Vec<Option<Plan>>> {
+    let rows = admitted_workload_rows(snapshot)?;
     if rows.iter().all(Option::is_none) {
-        return vec![None; rows.len()];
+        return Ok(vec![None; rows.len()]);
     }
     let indexes = indexes(&snapshot.wire().indexes);
-    rows.into_iter()
+    Ok(rows
+        .into_iter()
         .map(|row| {
             let (_, view) = row?;
             let mut plan = view.wire().clone();
-            apply_possible_keys_for(&mut plan, &indexes, view.id());
+            if view.id() == snapshot.engine().id() {
+                apply_possible_keys_for(&mut plan, &indexes, view.id());
+            }
             Some(plan)
         })
-        .collect()
+        .collect())
 }
 
-fn admitted_workload_rows(snapshot: ResolvedSnapshot<'_>) -> Vec<Option<(&QueryStat, PlanView<'_>)>> {
+fn admitted_workload_rows(
+    snapshot: ResolvedSnapshot<'_>,
+) -> culprit_core::ResolveResult<Vec<Option<(&QueryStat, PlanView<'_>)>>> {
+    let plans = crate::admission::PlanRoster::new(snapshot.roster(), &[]);
     snapshot
         .wire()
         .queries()
         .iter()
-        .map(|query| Some((query, PlanView::resolve(query.plan.as_ref()?, snapshot.roster()).ok()?)))
+        .map(|query| query.plan.as_ref().map(|plan| plans.open(plan).map(|view| (query, view))).transpose())
         .collect()
 }
 
@@ -176,7 +225,9 @@ pub fn mark_possible_keys(plan: &mut Plan, catalog: &[IndexStat]) {
 pub fn mark_snapshot_index_kinds(snapshot: &mut Snapshot) {
     let Some(workload) = snapshot.workload.as_mut() else { return };
     let indexes = indexes(&snapshot.indexes);
-    for plan in workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
+    for plan in
+        workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()).filter(|plan| plan.engine == snapshot.server.engine)
+    {
         apply_index_methods(&mut plan.root, &indexes);
     }
 }
@@ -184,7 +235,9 @@ pub fn mark_snapshot_index_kinds(snapshot: &mut Snapshot) {
 pub fn mark_snapshot_keys(snapshot: &mut Snapshot) {
     let Some(workload) = snapshot.workload.as_mut() else { return };
     let indexes = indexes(&snapshot.indexes);
-    for plan in workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()) {
+    for plan in
+        workload.queries.iter_mut().filter_map(|q| q.plan.as_mut()).filter(|plan| plan.engine == snapshot.server.engine)
+    {
         apply_possible_keys(plan, &indexes);
     }
 }
