@@ -338,6 +338,17 @@ fn admit_shared_evidence<T>(
 #[cfg(feature = "telemetry")]
 pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
     let engine = snapshot.server.engine;
+    redact_snapshot_with(snapshot, engine, engine.spec())
+}
+
+#[cfg(feature = "telemetry")]
+pub fn redact_snapshot_in(snapshot: &crate::ResolvedSnapshot<'_>) -> Snapshot {
+    let engine = snapshot.engine();
+    redact_snapshot_with(snapshot.wire(), engine.id(), engine.spec())
+}
+
+#[cfg(feature = "telemetry")]
+fn redact_snapshot_with(snapshot: &Snapshot, engine: Engine, profile: &crate::Profile) -> Snapshot {
     let mut s = snapshot.clone();
     if page_server_reads::redact(&mut s).is_err() {
         s.record_unavailable_evidence(crate::source_id::QUERY_STORE, crate::message!("view.page_server_reads.invalid"));
@@ -458,7 +469,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         missing.fix = None;
         missing.action = None;
     }
-    let ansi_quotes = engine.grammar().ansi_quotes_sql_mode
+    let ansi_quotes = profile.grammar().ansi_quotes_sql_mode
         && snapshot
             .setting("sql_mode")
             .is_some_and(|m| m.value.split(',').any(|f| f.trim().eq_ignore_ascii_case("ANSI_QUOTES")));
@@ -728,8 +739,7 @@ pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
         }
         if report.note.is_some() {
             report.note = Some(
-                engine
-                    .spec()
+                profile
                     .deadlock_limitation()
                     .unwrap_or_else(|| "Deadlock collection was limited; details omitted from shared data.".into()),
             );
@@ -852,3 +862,15 @@ pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
 
 #[cfg(all(test, feature = "telemetry"))]
 mod tests;
+
+#[cfg(all(test, feature = "telemetry"))]
+#[test]
+fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
+    let snapshot: crate::Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let roster = crate::Roster::new([snapshot.server.engine]).unwrap();
+    let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    assert_eq!(
+        serde_json::to_string(&redact_snapshot_in(&admitted)).unwrap(),
+        serde_json::to_string(&redact_snapshot(&snapshot)).unwrap(),
+    );
+}

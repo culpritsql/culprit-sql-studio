@@ -920,6 +920,10 @@ pub(super) fn query_json(report: &Report, q: &QueryStat) -> Value {
 }
 
 pub(super) fn compact_report(report: &Report, path: &Path) -> Value {
+    compact_report_in(report, path, report.snapshot.server.engine.spec())
+}
+
+pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_core::Profile) -> Value {
     let s = &report.snapshot;
     json!({
         "connection": s.connection,
@@ -946,7 +950,7 @@ pub(super) fn compact_report(report: &Report, path: &Path) -> Value {
         "findings": report.findings,
         "locked": report.locked,
         "assessments": report.assessments,
-        "engine_limitations": s.server.engine.spec().limitations(),
+        "engine_limitations": profile.limitations(),
         "numa_nodes":report.numa_nodes.as_ref().map(|reports|reports.iter().map(observations::compact_numa_nodes).collect::<Vec<_>>()),
         "change_capture":{
         "cdc":report.change_capture.cdc.as_ref().map(|reports|reports.iter().map(|report|observations::compact_change_capture((&report.title,&report.summary),report.source_state,report.read_complete,report.context.as_ref(),&report.limitations,&report.entries,&report.sources)).collect::<Vec<_>>()),

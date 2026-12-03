@@ -352,13 +352,32 @@ mod telemetry_changes {
 
     /// Judge every query between the two periods.
     pub fn compare(connection: &str, engine: Engine, data: PeriodData, options: &CompareOptions) -> Changes {
+        compare_with(connection, engine, engine.spec(), data, options)
+    }
+
+    pub fn compare_in(
+        connection: &str,
+        engine: crate::ResolvedEngine,
+        data: PeriodData,
+        options: &CompareOptions,
+    ) -> Changes {
+        compare_with(connection, engine.id(), engine.spec(), data, options)
+    }
+
+    fn compare_with(
+        connection: &str,
+        engine: Engine,
+        profile: &crate::Profile,
+        data: PeriodData,
+        options: &CompareOptions,
+    ) -> Changes {
         let min = options.min_executions.max(1.0);
         let covered = data.baseline_coverage >= 0.5;
         let recent_total_ms = data.recent_total.total_ms;
         let mut judged: Vec<QueryChange> = data
             .queries
             .into_iter()
-            .filter_map(|q| judge(q, engine, data.source, covered, recent_total_ms, min, options))
+            .filter_map(|q| judge(q, profile, data.source, covered, recent_total_ms, min, options))
             .collect();
         judged.sort_by(|a, b| a.status.cmp(&b.status).then(b.impact_ms.total_cmp(&a.impact_ms)));
         let unchanged = judged.iter().filter(|q| q.status == ChangeStatus::Unchanged).count();
@@ -411,7 +430,7 @@ mod telemetry_changes {
 
     fn judge(
         q: QueryPeriods,
-        engine: Engine,
+        profile: &crate::Profile,
         source: TimelineSource,
         covered: bool,
         recent_total_ms: f64,
@@ -481,7 +500,7 @@ mod telemetry_changes {
             reason,
             context: Vec::new(),
         };
-        change.headline = headline(&change, engine, source, min);
+        change.headline = headline_in(&change, profile, source, min);
         Some(change)
     }
 
@@ -527,13 +546,17 @@ mod telemetry_changes {
 
     /// Plain-language sentence for one query. Times are UTC here; the app shows them in local time.
     pub fn headline(c: &QueryChange, engine: Engine, source: TimelineSource, min: f64) -> String {
+        headline_in(c, engine.spec(), source, min)
+    }
+
+    pub fn headline_in(c: &QueryChange, profile: &crate::Profile, source: TimelineSource, min: f64) -> String {
         use crate::format::{count, percent};
         let per_run = |b: &PeriodStats, r: &PeriodStats| {
             t!("core.changes.per_run", before = run_time(b.mean_ms), after = run_time(r.mean_ms))
         };
         // What switched: SQL Server's Query Store numbers its plans; elsewhere it is the plan Culprit captured.
         let switch_words = |s: &PlanSwitch| -> String {
-            let numbered = engine.spec().numbers_query_store_plans() && source == TimelineSource::QueryStore;
+            let numbered = profile.numbers_query_store_plans() && source == TimelineSource::QueryStore;
             match (numbered, s.what.as_deref()) {
                 (true, None) => t!("core.changes.switch.query_store", from = &s.from, to = &s.to),
                 (true, Some(what)) => {

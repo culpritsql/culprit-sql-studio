@@ -319,6 +319,14 @@ pub struct ClusterHealth {
 }
 
 pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
+    compare_for_owner(previous, current, current.server.engine);
+}
+
+pub fn compare_in(previous: &Snapshot, current: &mut Snapshot, engine: crate::ResolvedEngine) {
+    compare_for_owner(previous, current, engine.id());
+}
+
+fn compare_for_owner(previous: &Snapshot, current: &mut Snapshot, id: crate::EngineId) {
     if !previous.same_database(current)
         || crate::format::epoch_seconds(&previous.taken_at)
             .zip(crate::format::epoch_seconds(&current.taken_at))
@@ -344,7 +352,7 @@ pub fn compare(previous: &Snapshot, current: &mut Snapshot) {
                 reference: Some(reference.clone()),
             });
     }
-    crate::native_spec(current.server.engine).compare_engine_observations(previous, current);
+    crate::native_spec(id).compare_engine_observations(previous, current);
 }
 
 #[cfg(all(test, feature = "telemetry"))]

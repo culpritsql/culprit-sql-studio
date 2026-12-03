@@ -86,7 +86,7 @@ impl<'a> Scan<'a> {
         if snapshot.options.is_none() {
             snapshot.options = Some(options.clone());
         }
-        record_unreported_optional_sources(snapshot, options);
+        record_unreported_optional_sources_in(snapshot, options, self.engine);
         // An application log has no native execution-group identity. It can supply the default view, while an
         // explicit native selection must retain its own unavailable evidence instead of borrowing log timings.
         if let Some(log) = log.filter(|_| options.workload_population.is_none() || snapshot.workload.is_some()) {
@@ -205,7 +205,7 @@ impl<'a> Scan<'a> {
         previous: Option<reports::ReportSummary>,
     ) -> Result<CollectedScan> {
         self.stamp(&mut snapshot, name)?;
-        record_unreported_optional_sources(&mut snapshot, options);
+        record_unreported_optional_sources_in(&mut snapshot, options, self.engine);
         if let Some(deadlocks) = &evidence.deadlocks {
             snapshot.deadlocks = Some(deadlocks.clone());
         }
@@ -273,10 +273,14 @@ impl CollectedPopulationScan {
 
 /// A provider may omit an optional reader. An explicit request must still explain the missing qualification,
 /// without guessing support or replacing native evidence and coverage supplied by an embedding provider.
-fn record_unreported_optional_sources(snapshot: &mut Snapshot, options: &SnapshotOptions) {
+fn record_unreported_optional_sources_in(
+    snapshot: &mut Snapshot,
+    options: &SnapshotOptions,
+    engine: culprit_core::ResolvedEngine,
+) {
     use culprit_core::{SourceOutcome, SourceState};
     for opt_in in SnapshotOptIn::requested(options) {
-        if opt_in.is_assessed(snapshot) {
+        if opt_in.is_assessed_in(snapshot, engine) {
             continue;
         }
         let source = opt_in.fallback_source();
@@ -375,12 +379,16 @@ impl CollectedScan {
             }
             // This scan's changes come before the checks: an index the scans saw appear this week isn't unused yet, nor
             // one whose usage counters started over.
-            let changes =
-                culprit_checks::history_diff::diff_with(previous.as_ref(), &snapshot, recorded, || engine.grammar());
+            let changes = culprit_checks::history_diff::diff_in(
+                previous.as_ref(),
+                &snapshot,
+                recorded,
+                culprit_core::EngineAccess::admitted(engine),
+            );
             let age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine)?;
             // Lock escalations, index contention and operational counters are counted since startup with no time for each:
             // compare against the earliest compatible scan covering the selected window.
-            reports::apply_counter_baselines(&dir, &mut snapshot, previous.as_ref());
+            reports::apply_counter_baselines_in(&dir, &mut snapshot, previous.as_ref(), engine);
             reports::apply_compilation_baseline(&dir, &mut snapshot, previous.as_ref());
             // pg_stat_statements' evictions are counted since its last reset: the oldest of Culprit's scans a day or more
             // back tells the rate they go at now, else the previous scan's count tells new ones.
@@ -400,6 +408,13 @@ impl CollectedScan {
         })
         .await
     }
+}
+
+#[cfg(test)]
+fn record_unreported_optional_sources(snapshot: &mut Snapshot, options: &SnapshotOptions) {
+    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+    let engine = roster.require(&snapshot.server.engine).unwrap();
+    record_unreported_optional_sources_in(snapshot, options, engine);
 }
 
 #[cfg(test)]

@@ -255,11 +255,29 @@ pub fn counters_history(dir: &Path, now: &str) -> Vec<Counters> {
 /// scan-time baseline remains evidence when its original report was pruned; absence of that file does not erase
 /// the measurements stored in this scan. Writes nothing.
 pub fn rebase_on_scans(dir: &Path, snapshot: &mut culprit_core::Snapshot) {
+    rebase_on_scans_with(dir, snapshot, apply_counter_baselines);
+}
+
+pub(crate) fn rebase_on_scans_in(
+    dir: &Path,
+    snapshot: &mut culprit_core::Snapshot,
+    engine: culprit_core::ResolvedEngine,
+) {
+    rebase_on_scans_with(dir, snapshot, |dir, snapshot, immediate| {
+        apply_counter_baselines_in(dir, snapshot, immediate, engine);
+    });
+}
+
+fn rebase_on_scans_with(
+    dir: &Path,
+    snapshot: &mut culprit_core::Snapshot,
+    compare: impl FnOnce(&Path, &mut culprit_core::Snapshot, Option<&culprit_core::Snapshot>),
+) {
     apply_compilation_baseline(dir, snapshot, None);
     if let Some(baseline) = evictions_baseline(dir, snapshot) {
         snapshot.evictions_before = Some(baseline);
     }
-    apply_counter_baselines(dir, snapshot, None);
+    compare(dir, snapshot, None);
     rebuild_timeline(dir, snapshot);
 }
 
@@ -271,6 +289,26 @@ pub(crate) fn apply_counter_baselines(
     dir: &Path,
     snapshot: &mut culprit_core::Snapshot,
     immediate: Option<&culprit_core::Snapshot>,
+) {
+    apply_counter_baselines_with(dir, snapshot, immediate, culprit_core::operations::compare);
+}
+
+pub(crate) fn apply_counter_baselines_in(
+    dir: &Path,
+    snapshot: &mut culprit_core::Snapshot,
+    immediate: Option<&culprit_core::Snapshot>,
+    engine: culprit_core::ResolvedEngine,
+) {
+    apply_counter_baselines_with(dir, snapshot, immediate, |before, current| {
+        culprit_core::operations::compare_in(before, current, engine);
+    });
+}
+
+fn apply_counter_baselines_with(
+    dir: &Path,
+    snapshot: &mut culprit_core::Snapshot,
+    immediate: Option<&culprit_core::Snapshot>,
+    compare: impl FnOnce(&culprit_core::Snapshot, &mut culprit_core::Snapshot),
 ) {
     if !snapshot.indexes.iter().any(|i| i.contention.is_some())
         && (snapshot.counters().next().is_none())
@@ -331,7 +369,7 @@ pub(crate) fn apply_counter_baselines(
             // Missing native owner/reset proof in the closest matching scan cannot be bypassed by an older one.
             if !has_baseline {
                 if let Some(first) = &first_candidate {
-                    culprit_core::operations::compare(first, snapshot);
+                    compare(first, snapshot);
                 }
                 snapshot.escalations_before = None;
                 snapshot.contention_before = None;
@@ -379,7 +417,7 @@ pub(crate) fn apply_counter_baselines(
     // Operational counters keep their own source/reset contract. Missing index-counter authority must not erase
     // their independent comparison with the closest saved scan.
     if let Some(first) = &first_candidate {
-        culprit_core::operations::compare(first, snapshot);
+        compare(first, snapshot);
     }
 
     if let Some(previous) = chosen.as_ref() {

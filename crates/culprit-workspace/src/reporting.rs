@@ -2,7 +2,7 @@
 //! provider, connection configuration or secret store. Workload windows and exact report ids stay part of each read.
 
 use crate::{ReportSummary, analysis, export, reports, store::Paths, trends};
-use culprit_core::{Check, Drift, Error, Report, Result, t};
+use culprit_core::{Check, CheckEngines, CheckPlans, Drift, EngineAccess, Error, Report, Result, t};
 use std::sync::Arc;
 
 pub(crate) struct Reports<'a> {
@@ -39,9 +39,14 @@ impl Reports<'_> {
         let mut input = reports::load_analysis_input(path)?;
         let engine = self.roster.require(&input.snapshot.server.engine)?;
         if let Some(dir) = path.parent() {
-            reports::rebase_on_scans(dir, &mut input.snapshot);
+            reports::rebase_on_scans_in(dir, &mut input.snapshot, engine);
         }
         analysis::admitted(input, self.checks, self.roster, engine)
+    }
+
+    fn view_scope(&self, report: &Report) -> Result<(EngineAccess, CheckPlans<'_>)> {
+        let engine = self.roster.require(&report.snapshot.server.engine)?;
+        Ok((EngineAccess::admitted(engine), CheckEngines::Admitted(self.roster).plans()))
     }
 
     /// A saved scan with its checks run again, so a fix to a check reaches the scans saved before it: what a person
@@ -183,7 +188,8 @@ impl Reports<'_> {
     /// advice from an older report still links to today's findings).
     pub(crate) fn index_advice(&self, name: &str) -> Result<culprit_core::IndexAdvice> {
         let report = self.latest_report(name, None)?.ok_or_else(|| no_saved_report(name))?;
-        Ok(culprit_checks::index_advice(&report))
+        let (engine, plans) = self.view_scope(&report)?;
+        culprit_checks::index_advice_in(&report, engine, plans)
     }
 
     /// The index advisor's plan for a report already in hand (a saved file, a fixture).
@@ -195,7 +201,8 @@ impl Reports<'_> {
     /// different scan; ids must belong to this connection's report directory.
     pub(crate) fn index_advice_at(&self, name: &str, report_id: &str) -> Result<culprit_core::IndexAdvice> {
         let report = self.report_at(name, report_id)?;
-        Ok(culprit_checks::index_advice(&report))
+        let (engine, plans) = self.view_scope(&report)?;
+        culprit_checks::index_advice_in(&report, engine, plans)
     }
 
     pub(crate) fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
@@ -216,7 +223,11 @@ impl Reports<'_> {
             report.snapshot.connection = name.to_string();
             Ok(report)
         };
-        drift_reports(&load(a)?, &load(b)?)
+        let (a, b) = (load(a)?, load(b)?);
+        let (a_engine, _) = self.view_scope(&a)?;
+        let (b_engine, _) = self.view_scope(&b)?;
+        require_same_drift_engine(&a, &b, || (a_engine.profile().label(), b_engine.profile().label()))?;
+        Ok(culprit_checks::drift_in(&a, &b, a_engine, b_engine))
     }
 
     pub(crate) fn plan_report(&self, name: &str, report_id: Option<&str>) -> Result<Option<Report>> {
@@ -251,7 +262,8 @@ impl Reports<'_> {
                     .with_hint(t!("engine.reporting.no_report_yet_hint"))
             })?,
         };
-        Ok(crate::explain_waits(&report.snapshot))
+        let (engine, _) = self.view_scope(&report)?;
+        Ok(culprit_checks::waits::explain_in(&report.snapshot, engine))
     }
 }
 
@@ -284,17 +296,27 @@ fn read_digest(path: &std::path::Path) -> Result<Option<culprit_core::Digest>> {
 }
 
 pub(crate) fn drift_reports(a: &Report, b: &Report) -> Result<Drift> {
+    require_same_drift_engine(a, b, || (a.snapshot.server.engine.label(), b.snapshot.server.engine.label()))?;
+    Ok(culprit_checks::drift(a, b))
+}
+
+fn require_same_drift_engine(
+    a: &Report,
+    b: &Report,
+    labels: impl FnOnce() -> (&'static str, &'static str),
+) -> Result<()> {
     let (ea, eb) = (a.snapshot.server.engine, b.snapshot.server.engine);
     if ea != eb {
+        let (engine_a, engine_b) = labels();
         return Err(Error::invalid(t!(
             "engine.reporting.drift_engines",
             a = &a.snapshot.connection,
-            engine_a = ea.to_string(),
+            engine_a = engine_a,
             b = &b.snapshot.connection,
-            engine_b = eb.to_string()
+            engine_b = engine_b
         )));
     }
-    Ok(culprit_checks::drift(a, b))
+    Ok(())
 }
 
 /// The dashboard for a report already in hand (a saved file, a fixture), without a live read.
