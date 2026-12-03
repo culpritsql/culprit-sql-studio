@@ -1285,3 +1285,20 @@ fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
     let sql = r#"SELECT "a\"; SELECT 2; rest";"#;
     assert!(confirmed_statement_spans(sql, Engine::Mysql.grammar()).is_empty());
 }
+
+#[test]
+fn admitted_lint_and_rewrite_match_saved_entry_output() {
+    let mut snapshot = postgres_snapshot();
+    snapshot.tables[0].rows = Some(500_000.0);
+    let sql = format!("CREATE INDEX idx_example ON {} (created_at);", snapshot.tables[0].qualified());
+    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let engine = culprit_core::EngineAccess::admitted(roster.resolve(&Engine::Postgres).unwrap());
+    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+    let legacy = lint_sql(&snapshot, &sql);
+    let admitted = super::lint_sql_in(&snapshot, &sql, engine, plans).unwrap();
+    assert!(!legacy.is_empty());
+    assert_eq!(serde_json::to_string(&admitted).unwrap(), serde_json::to_string(&legacy).unwrap());
+    let legacy = apply_sql_fixes(&snapshot, &sql);
+    assert_eq!(legacy.1, 1);
+    assert_eq!(super::apply_sql_fixes_in(&snapshot, &sql, engine, plans).unwrap(), legacy);
+}

@@ -168,6 +168,27 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
+        self.apply(s, findings, s.server.engine.dialect())
+    }
+
+    fn refine_traced_in(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<RefinementDecision> {
+        self.apply(s, findings, engine.profile().dialect())
+    }
+}
+
+impl Rule {
+    fn apply(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        dialect: &dyn culprit_core::dialect::Dialect,
+    ) -> Vec<RefinementDecision> {
         let decisions = decide(self.0, s, findings);
         let sources: Vec<_> = decisions.iter().map(|d| findings[d.from].clone()).collect();
         let trace = decisions
@@ -198,7 +219,7 @@ impl Refine for Rule {
                 Evidence::Statistics { ref target, .. } => {
                     if let Some(sql) = f.fix.as_mut().and_then(|fix| fix.sql.as_mut())
                         && !sql.contains("ANALYZE")
-                        && let Some(refresh) = s.server.engine.dialect().refresh_statistics(target)
+                        && let Some(refresh) = dialect.refresh_statistics(target)
                     {
                         sql.push('\n');
                         sql.push_str(&refresh);

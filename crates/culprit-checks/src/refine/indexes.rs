@@ -57,7 +57,12 @@ fn same_table(s: &Snapshot, a: &str, b: &str) -> bool {
     }
 }
 
-fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
+fn decide_in(
+    policy: Policy,
+    s: &Snapshot,
+    findings: &[Finding],
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Vec<Decision> {
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
         let action = match policy {
@@ -166,7 +171,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                             g.facts.refine_role,
                             Some(culprit_core::FindingRole::MissingIndex | culprit_core::FindingRole::FilteredScan)
                         ) && g.subject.name.eq_ignore_ascii_case(&f.subject.name)
-                            && lifecycle::recommends_unfiltered_index(s, g)
+                            && lifecycle::recommends_unfiltered_index_in(s, g, grammar)
                     })
                     .collect();
                 // Match the detector's own leading-column rule. A column later in a composite key isn't enough to
@@ -209,7 +214,28 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        let decisions = decide(self.0, s, findings);
+        self.apply(s, findings, s.server.engine.grammar())
+    }
+
+    fn refine_traced_in(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<RefinementDecision> {
+        self.apply(s, findings, engine.grammar())
+    }
+}
+
+impl Rule {
+    fn apply(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        grammar: &culprit_core::dialect::GrammarProfile,
+    ) -> Vec<RefinementDecision> {
+        let decisions = decide_in(self.0, s, findings, grammar);
         let trace = decisions
             .iter()
             .map(|d| {

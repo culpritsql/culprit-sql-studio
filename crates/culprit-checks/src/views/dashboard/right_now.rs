@@ -2,12 +2,12 @@
 
 use super::*;
 
-pub(super) fn not_read(s: &Snapshot) -> Tile {
-    if !s.server.engine.has_server() {
+pub(super) fn not_read(profile: &Profile) -> Tile {
+    if !profile.abilities().sessions {
         let mut tile = Tile::new(
             TileKey::Now,
             TileStatus::Unavailable,
-            t!("view.dashboard.now.serverless", engine = s.server.engine.to_string()),
+            t!("view.dashboard.now.serverless", engine = profile.label().to_string()),
         );
         tile.detail = Some(t!("view.dashboard.now.serverless_detail"));
         return tile;

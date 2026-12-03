@@ -16,7 +16,10 @@ mod target;
 #[cfg(test)]
 mod tests;
 
-use culprit_core::{Finding, FindingCause, Metric, Snapshot, StatementEvidence, TableStat, Unit, format, t};
+use culprit_core::{
+    CheckPlans, EngineAccess, Finding, FindingCause, Metric, Profile, QueryStat, Snapshot, StatementEvidence,
+    TableStat, Unit, format, t,
+};
 
 use alter_table::{check_alter_table, collect_validated_constraint_tables};
 use index_ddl::{
@@ -35,11 +38,39 @@ pub(super) struct ScriptContext<'a> {
     pub(super) created_indexes: &'a [(String, Vec<String>)],
     pub(super) validated_tables: &'a [String],
     pub(super) in_transaction: bool,
+    pub(super) profile: &'a Profile,
+    pub(super) monitoring: &'a dyn Fn(&QueryStat) -> culprit_core::Result<bool>,
 }
 
 /// Lint one or more SQL statements (such as a migration file) against the catalog and table sizes in `snapshot`.
 pub fn lint_sql(snapshot: &Snapshot, sql: &str) -> Vec<Finding> {
-    let grammar = snapshot.server.engine.grammar();
+    lint_sql_with(snapshot, sql, snapshot.server.engine.spec(), &|query| Ok(crate::support::is_monitoring_query(query)))
+        .expect("legacy linting does not admit plans")
+}
+
+pub fn lint_sql_in(
+    snapshot: &Snapshot,
+    sql: &str,
+    engine: EngineAccess,
+    plans: CheckPlans<'_>,
+) -> culprit_core::Result<Vec<Finding>> {
+    engine.require_owner(snapshot.server.engine)?;
+    lint_sql_with(snapshot, sql, engine.profile(), &|query| monitoring_query_in(query, plans))
+}
+
+fn monitoring_query_in(query: &QueryStat, plans: CheckPlans<'_>) -> culprit_core::Result<bool> {
+    let Some(plan) = &query.plan else { return Ok(crate::support::is_monitoring_text(&query.text)) };
+    let input = crate::views::plan_advice::plan_input(plan, Some(plans))?;
+    Ok(crate::support::is_monitoring_query_in(query, input))
+}
+
+fn lint_sql_with(
+    snapshot: &Snapshot,
+    sql: &str,
+    profile: &Profile,
+    monitoring: &dyn Fn(&QueryStat) -> culprit_core::Result<bool>,
+) -> culprit_core::Result<Vec<Finding>> {
+    let grammar = profile.grammar();
     let spans = split_statement_spans(sql, grammar);
     let confirmed_spans = confirmed_statement_spans(sql, grammar);
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
@@ -57,23 +88,50 @@ pub fn lint_sql(snapshot: &Snapshot, sql: &str) -> Vec<Finding> {
         let evidence =
             StatementEvidence { sql: source.into(), start: utf16, end: utf16 + source.encode_utf16().count(), line };
         let first = findings.len();
-        let ctx =
-            ScriptContext { created_indexes: &created_indexes, validated_tables: &validated_tables, in_transaction };
-        let rewrite = RewriteInput::read(snapshot.server.engine, sql, span, &confirmed_spans);
-        lint_single_statement(snapshot, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut findings);
+        let ctx = ScriptContext {
+            created_indexes: &created_indexes,
+            validated_tables: &validated_tables,
+            in_transaction,
+            profile,
+            monitoring,
+        };
+        let rewrite = RewriteInput::read_in(profile, sql, span, &confirmed_spans);
+        lint_single_statement(snapshot, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut findings)?;
         for finding in &mut findings[first..] {
             finding.facts.statement = Some(evidence.clone());
         }
     }
-    findings
+    Ok(findings)
 }
 
 /// Apply all safe DDL auto-fixes (`Fix.sql`) recommended by [`lint_sql`] to `sql`, returning `(rewritten_sql, fixes_applied)`.
 pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
-    let grammar = snapshot.server.engine.grammar();
+    apply_sql_fixes_with(snapshot, sql, snapshot.server.engine.spec(), &|query| {
+        Ok(crate::support::is_monitoring_query(query))
+    })
+    .expect("legacy linting does not admit plans")
+}
+
+pub fn apply_sql_fixes_in(
+    snapshot: &Snapshot,
+    sql: &str,
+    engine: EngineAccess,
+    plans: CheckPlans<'_>,
+) -> culprit_core::Result<(String, usize)> {
+    engine.require_owner(snapshot.server.engine)?;
+    apply_sql_fixes_with(snapshot, sql, engine.profile(), &|query| monitoring_query_in(query, plans))
+}
+
+fn apply_sql_fixes_with(
+    snapshot: &Snapshot,
+    sql: &str,
+    profile: &Profile,
+    monitoring: &dyn Fn(&QueryStat) -> culprit_core::Result<bool>,
+) -> culprit_core::Result<(String, usize)> {
+    let grammar = profile.grammar();
     let spans = split_statement_spans(sql, grammar);
     if spans.is_empty() {
-        return (sql.to_string(), 0);
+        return Ok((sql.to_string(), 0));
     }
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
     let mut created_indexes = collect_script_indexes(&statements, grammar);
@@ -92,9 +150,11 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
                 created_indexes: &created_indexes,
                 validated_tables: &validated_tables,
                 in_transaction,
+                profile,
+                monitoring,
             };
-            let rewrite = RewriteInput::read(snapshot.server.engine, sql, span, &confirmed_spans);
-            lint_single_statement(snapshot, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut stmt_findings);
+            let rewrite = RewriteInput::read_in(profile, sql, span, &confirmed_spans);
+            lint_single_statement(snapshot, &span.statement, &rewrite, &ctx, &mut in_transaction, &mut stmt_findings)?;
         }
 
         out.push_str(&sql[last_pos..span.start]);
@@ -103,8 +163,7 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
         for f in &stmt_findings {
             if f.facts.cause == Some(FindingCause::ForeignKeyIndex)
                 && !(in_transaction
-                    && snapshot.server.engine.spec().online_index_ddl()
-                        == culprit_core::engines::OnlineIndexDdlKind::PostgresConcurrently)
+                    && profile.online_index_ddl() == culprit_core::engines::OnlineIndexDdlKind::PostgresConcurrently)
                 && let Some(fix_sql) = f.fix.as_ref().and_then(|fix| fix.sql.as_deref())
             {
                 let trimmed = fix_sql.trim();
@@ -133,7 +192,7 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
         last_pos = span.end;
     }
     out.push_str(&sql[last_pos..]);
-    (out, applied)
+    Ok((out, applied))
 }
 
 fn lint_single_statement(
@@ -143,25 +202,25 @@ fn lint_single_statement(
     ctx: &ScriptContext<'_>,
     in_transaction: &mut bool,
     findings: &mut Vec<Finding>,
-) {
-    let Some(tokens) = tokenize(stmt, snapshot.server.engine.grammar()) else { return };
+) -> culprit_core::Result<()> {
+    let Some(tokens) = tokenize(stmt, ctx.profile.grammar()) else { return Ok(()) };
     if tokens.is_empty() {
-        return;
+        return Ok(());
     }
     let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
     if is_transaction_begin(&upper) {
         *in_transaction = true;
-        return;
+        return Ok(());
     }
     if is_transaction_end(&upper) {
         *in_transaction = false;
-        return;
+        return Ok(());
     }
-    check_concurrent_in_tx(snapshot, stmt, &tokens, &upper, *in_transaction, findings);
-    check_create_index(snapshot, stmt, &tokens, rewrite.accepted.as_ref(), *in_transaction, findings);
-    check_drop_or_truncate(snapshot, stmt, &tokens, &upper, rewrite.accepted.as_ref(), *in_transaction, findings);
-    check_maintenance(snapshot, stmt, &tokens, &upper, rewrite.accepted.as_ref(), *in_transaction, findings);
-    check_alter_table(snapshot, stmt, &tokens, rewrite, ctx, findings);
+    check_concurrent_in_tx(ctx.profile, stmt, &tokens, &upper, *in_transaction, findings);
+    check_create_index(snapshot, stmt, &tokens, rewrite.accepted.as_ref(), ctx, findings);
+    check_drop_or_truncate(snapshot, stmt, &tokens, &upper, rewrite.accepted.as_ref(), ctx, findings)?;
+    check_maintenance(snapshot, stmt, &tokens, &upper, rewrite.accepted.as_ref(), ctx, findings);
+    check_alter_table(snapshot, stmt, &tokens, rewrite, ctx, findings)
 }
 
 fn is_transaction_begin(upper: &[String]) -> bool {
@@ -197,14 +256,8 @@ pub(super) fn unquote_ident(raw: &str) -> String {
 /// Whether `table` on `snapshot` supports `CREATE/DROP/REINDEX ... CONCURRENTLY`.
 /// Delegates to [`culprit_core::Profile::table_dialect`] so ordinary PostgreSQL tables require `CONCURRENTLY` while
 /// TimescaleDB-managed hypertables and chunks (and non-PostgreSQL engines) do not.
-pub(super) fn supports_concurrent_index(snapshot: &Snapshot, table: Option<&TableStat>) -> bool {
-    snapshot
-        .server
-        .engine
-        .spec()
-        .table_dialect(table.and_then(|t| t.kind.as_deref()))
-        .drop_index("", "t", "i")
-        .contains("CONCURRENTLY")
+pub(super) fn supports_concurrent_index(profile: &Profile, table: Option<&TableStat>) -> bool {
+    profile.table_dialect(table.and_then(|t| t.kind.as_deref())).drop_index("", "t", "i").contains("CONCURRENTLY")
 }
 
 pub(super) fn find_table<'a>(snapshot: &'a Snapshot, raw: &str) -> Option<&'a TableStat> {

@@ -113,6 +113,25 @@ pub(crate) fn qualified_participants<'a>(
     observations: &[&'a ExecutionGrantObservation],
     source: Option<&SourceOutcome>,
 ) -> Result<Vec<Participant<'a>>> {
+    qualified_participants_with_id(context, observations, source, context.target.engine())
+}
+
+pub(crate) fn qualified_participants_in<'a>(
+    context: &NativeReadContext,
+    observations: &[&'a ExecutionGrantObservation],
+    source: Option<&SourceOutcome>,
+    engine: culprit_core::EngineAccess,
+) -> Result<Vec<Participant<'a>>> {
+    engine.require_owner(context.target.engine())?;
+    qualified_participants_with_id(context, observations, source, engine.id())
+}
+
+fn qualified_participants_with_id<'a>(
+    context: &NativeReadContext,
+    observations: &[&'a ExecutionGrantObservation],
+    source: Option<&SourceOutcome>,
+    id: Engine,
+) -> Result<Vec<Participant<'a>>> {
     let Some(database) = context.target.database() else { return Err(invalid()) };
     if !context.is_valid()
         || !matches!(context.partition, SourcePartition::InstanceLocal { .. })
@@ -154,7 +173,7 @@ pub(crate) fn qualified_participants<'a>(
                 })
                 .map(|request| &request.key);
             let resource = qualified_request.and(observation.resource.as_ref());
-            let mechanism = qualified_request.and_then(|_| observed_mechanism(observation, context.target.engine()));
+            let mechanism = qualified_request.and_then(|_| observed_mechanism(observation, id));
             Ok(Participant { observation, key, resource, mechanism, qualified_request, shared_admission_scope })
         })
         .collect()

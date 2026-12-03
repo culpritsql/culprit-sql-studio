@@ -6,7 +6,7 @@ use std::ops::Range;
 use culprit_core::engines::OnlineIndexDdlKind;
 use culprit_core::sql::{LexError, block_comment_end, statement_spans};
 use culprit_core::{
-    Engine,
+    Profile,
     dialect::{GrammarProfile, HashLineComment},
 };
 
@@ -119,14 +119,14 @@ impl AcceptedStatement<'_> {
 }
 
 impl<'a> RewriteInput<'a> {
-    pub fn read(engine: Engine, sql: &'a str, span: &StatementSpan, confirmed_spans: &[Range<usize>]) -> Self {
+    pub fn read_in(profile: &'a Profile, sql: &'a str, span: &StatementSpan, confirmed_spans: &[Range<usize>]) -> Self {
         if !has_span(confirmed_spans, span.start, span.end) {
             return Self { alter_target: None, accepted: None };
         }
         let original = &sql[span.segment_start..span.segment_end];
         let visible_start = span.start - span.segment_start;
         let visible_end = span.end - span.segment_start;
-        let mut cursor = Cursor::new(engine, original);
+        let mut cursor = Cursor::new(profile, original);
         let Some(verb) = cursor.identifier() else { return Self { alter_target: None, accepted: None } };
         let start = verb.start;
         let leading_comments = cursor.comments;
@@ -189,22 +189,22 @@ struct Token<'a> {
 
 #[derive(Clone, Copy)]
 struct Cursor<'a> {
-    engine: Engine,
+    profile: &'a Profile,
     source: &'a str,
     pos: usize,
     comments: usize,
 }
 
 impl<'a> Cursor<'a> {
-    fn new(engine: Engine, source: &'a str) -> Self {
-        Self { engine, source, pos: 0, comments: 0 }
+    fn new(profile: &'a Profile, source: &'a str) -> Self {
+        Self { profile, source, pos: 0, comments: 0 }
     }
 
     fn trivia(&mut self) -> Option<()> {
         loop {
             let trimmed = self.source[self.pos..].trim_start_matches([' ', '\t', '\r', '\n', '\x0b', '\x0c']);
             self.pos = self.source.len() - trimmed.len();
-            match sql_comment(self.engine.grammar(), trimmed).ok()? {
+            match sql_comment(self.profile.grammar(), trimmed).ok()? {
                 Some(comment) => {
                     self.pos += comment.len();
                     self.comments += 1;
@@ -225,9 +225,12 @@ impl<'a> Cursor<'a> {
     }
 
     fn keyword(&mut self, word: &str) -> bool {
-        let engine = self.engine;
-        self.take(|source| engine.statement_identifier_prefix(source).filter(|token| token.eq_ignore_ascii_case(word)))
-            .is_some()
+        let grammar = self.profile.grammar();
+        self.take(|source| {
+            culprit_core::dialect::statement_identifier_prefix_for_grammar(grammar, source)
+                .filter(|token| token.eq_ignore_ascii_case(word))
+        })
+        .is_some()
     }
 
     fn keywords(&mut self, words: &[&str]) -> bool {
@@ -245,12 +248,12 @@ impl<'a> Cursor<'a> {
     }
 
     fn identifier(&mut self) -> Option<Token<'a>> {
-        let engine = self.engine;
-        self.take(|source| engine.statement_identifier_prefix(source))
+        let grammar = self.profile.grammar();
+        self.take(|source| culprit_core::dialect::statement_identifier_prefix_for_grammar(grammar, source))
     }
 
     fn identifier_name(&mut self) -> Option<Token<'a>> {
-        self.identifier().filter(|token| !self.engine.spec().is_reserved_identifier(token.text))
+        self.identifier().filter(|token| !self.profile.is_reserved_identifier(token.text))
     }
 
     fn name(&mut self) -> Option<SourceName<'a>> {
@@ -294,7 +297,7 @@ impl<'a> Cursor<'a> {
     }
 
     fn create_index(&mut self) -> Option<Shape<'a>> {
-        let online = self.engine.spec().online_index_ddl();
+        let online = self.profile.online_index_ddl();
         self.keyword("UNIQUE");
         if online == OnlineIndexDdlKind::MssqlOnlineOn && !self.keyword("CLUSTERED") {
             self.keyword("NONCLUSTERED");
@@ -316,7 +319,7 @@ impl<'a> Cursor<'a> {
 
     fn drop_index(&mut self) -> Option<Shape<'a>> {
         self.keyword("INDEX").then_some(())?;
-        match self.engine.spec().online_index_ddl() {
+        match self.profile.online_index_ddl() {
             OnlineIndexDdlKind::PostgresConcurrently => {
                 self.keywords(&["IF", "EXISTS"]);
                 self.name().map(Shape::DropIndex)
@@ -365,17 +368,17 @@ impl<'a> Cursor<'a> {
             fk.keyword("REFERENCES").then_some(())?;
             fk.name()?;
             let parent_keys = fk.keys(false)?;
-            if parent_keys.iter().any(|key| self.engine.spec().is_reserved_identifier(key)) {
+            if parent_keys.iter().any(|key| self.profile.is_reserved_identifier(key)) {
                 return None;
             }
-            if self.engine.spec().supports_vacuum_and_not_valid_constraints() {
+            if self.profile.supports_vacuum_and_not_valid_constraints() {
                 fk.keywords(&["NOT", "VALID"]);
             }
             *self = fk;
             return Some(Shape::AddForeignKey { table, keys });
         }
 
-        if self.engine.spec().online_index_ddl() != OnlineIndexDdlKind::MysqlInplaceLockNone {
+        if self.profile.online_index_ddl() != OnlineIndexDdlKind::MysqlInplaceLockNone {
             return None;
         }
         self.keyword("COLUMN");

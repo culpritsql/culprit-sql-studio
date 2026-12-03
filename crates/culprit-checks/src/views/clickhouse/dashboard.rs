@@ -29,7 +29,7 @@ pub(crate) fn health(report: &Report) -> Tile {
     tile
 }
 
-pub(crate) fn replication(snapshot: &Snapshot) -> Tile {
+pub(crate) fn replication(snapshot: &Snapshot, profile: &culprit_core::Profile) -> Tile {
     use culprit_core::{SourceState, telemetry::ClickHouseObservation};
     let outcome = snapshot.source_outcome("system.replicas");
     let mut count = 0;
@@ -45,7 +45,10 @@ pub(crate) fn replication(snapshot: &Snapshot) -> Tile {
     let (status, message) = if affected > 0 {
         (TileStatus::Watch, t!("provider.clickhouse.replication.faults", affected = format::count(affected as f64)))
     } else if !outcome.is_some_and(|o| matches!(o.state, SourceState::Empty | SourceState::Collected)) {
-        (TileStatus::Unavailable, t!("view.dashboard.replication.unreadable", family = family(&snapshot.server)))
+        (
+            TileStatus::Unavailable,
+            t!("view.dashboard.replication.unreadable", family = family_in(&snapshot.server, profile)),
+        )
     } else if count == 0 {
         (TileStatus::Info, t!("provider.clickhouse.replication.empty"))
     } else {

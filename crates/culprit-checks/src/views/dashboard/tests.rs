@@ -36,11 +36,19 @@ fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
         .collect(),
         ..Default::default()
     });
-    let english = i18n::scope("en", || super::deadlocks::deadlocks(&report));
+    let english = i18n::scope("en", || {
+        super::deadlocks::deadlocks(&report, report.snapshot.server.engine.spec(), &|ability| {
+            report.snapshot.server.engine.refused(ability)
+        })
+    });
     let ids = |tile: &Tile| tile.items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
     assert_eq!(english.items.len(), 3);
     for language in ["de", "fr", "es"] {
-        let translated = i18n::scope(language, || super::deadlocks::deadlocks(&report));
+        let translated = i18n::scope(language, || {
+            super::deadlocks::deadlocks(&report, report.snapshot.server.engine.spec(), &|ability| {
+                report.snapshot.server.engine.refused(ability)
+            })
+        });
         assert_eq!(ids(&translated), ids(&english), "{language}");
         assert_ne!(translated.items[0].label, english.items[0].label);
     }
@@ -148,4 +156,18 @@ fn wait_categories_read_mid_sentence() {
             "everything else",
         ]
     );
+}
+
+#[test]
+fn admitted_dashboard_and_digest_match_saved_entry_output() {
+    let report = crate::analyze(crate::waits::snapshot_with(Engine::Postgres));
+    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.resolve(&Engine::Postgres).unwrap());
+    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+    let legacy = dashboard(&report);
+    let admitted = dashboard_in(&report, access, plans).unwrap();
+    assert_eq!(serde_json::to_string(&admitted).unwrap(), serde_json::to_string(&legacy).unwrap());
+    let legacy = crate::digest(&report, None, 5, 5);
+    let admitted = crate::digest_in(&report, None, 5, 5, access, plans).unwrap();
+    assert_eq!(serde_json::to_string(&admitted).unwrap(), serde_json::to_string(&legacy).unwrap());
 }

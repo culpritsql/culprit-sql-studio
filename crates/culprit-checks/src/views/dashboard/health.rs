@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn health(report: &Report) -> Tile {
+pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
     if s.pressure.as_ref().is_none_or(|p| p.signals.is_empty()) {
         if let Some(tile) = crate::views::yugabyte::node_resources_health_tile(report) {
@@ -22,8 +22,8 @@ pub(super) fn health(report: &Report) -> Tile {
                 Tile::new(TileKey::Health, TileStatus::Info, t!("view.dashboard.health.operational")),
             );
         }
-        let engine = s.server.engine.to_string();
-        let headline = if s.server.engine.has_server() {
+        let engine = profile.label().to_string();
+        let headline = if profile.abilities().sessions {
             t!("view.dashboard.health.none")
         } else {
             t!("view.dashboard.health.serverless", engine = &engine)
@@ -40,7 +40,7 @@ pub(super) fn health(report: &Report) -> Tile {
         .or_else(|| s.notes.iter().find(|n| n.collector.contains("pressure")).map(|n| n.message.to_string()));
         tile.detail = Some(match note {
             Some(note) => note,
-            None if !s.server.engine.has_server() => t!("view.dashboard.health.serverless_detail", engine = &engine),
+            None if !profile.abilities().sessions => t!("view.dashboard.health.serverless_detail", engine = &engine),
             None => t!("view.dashboard.health.scan_again"),
         });
         return tile;

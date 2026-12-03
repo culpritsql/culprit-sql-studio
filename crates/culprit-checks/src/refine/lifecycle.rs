@@ -111,13 +111,17 @@ pub(super) fn has_measured_index_work(s: &Snapshot, f: &Finding) -> bool {
     known_queries(s, f).is_some_and(|q| support::index_work_is_material(s, &q))
 }
 
-pub(super) fn recommends_unfiltered_index(s: &Snapshot, f: &Finding) -> bool {
+pub(super) fn recommends_unfiltered_index_in(
+    s: &Snapshot,
+    f: &Finding,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> bool {
     f.is_actionable()
         && has_measured_index_work(s, f)
         && f.fix
             .as_ref()
             .and_then(|fix| fix.sql.as_deref())
-            .is_some_and(|sql| culprit_core::sql::creates_unfiltered_index(sql, s.server.engine))
+            .is_some_and(|sql| culprit_core::sql::creates_unfiltered_index_for_grammar(sql, grammar))
 }
 
 fn decide(
@@ -164,7 +168,8 @@ fn decide(
                     && let Some((seconds, last)) = silences.into_iter().min_by(|a, b| a.0.total_cmp(&b.0))
                 {
                     let by_first_scan = last_ran_by_first_scan(w, &last);
-                    let successor = one.then(|| query_successor(s, queries[0])).flatten().map(|q| q.id.clone());
+                    let successor =
+                        one.then(|| query_successor_in(s, queries[0], profile())).flatten().map(|q| q.id.clone());
                     push(at, Change::Stopped { seconds, last, one, by_first_scan, successor }, Vec::new());
                 } else {
                     let quiet: Vec<_> = queries.iter().filter_map(|q| query_quiet(s, q)).collect();
@@ -206,7 +211,8 @@ fn decide(
             Policy::Creation if f.inactive && s.workload.is_some() => {
                 if creates_something_for(f) {
                     let q = known_queries(s, f).unwrap_or_default();
-                    let successor = (q.len() == 1).then(|| query_successor(s, q[0])).flatten().map(|q| q.id.clone());
+                    let successor =
+                        (q.len() == 1).then(|| query_successor_in(s, q[0], profile())).flatten().map(|q| q.id.clone());
                     push(at, Change::Creation { one: f.queries.len() <= 1, successor }, Vec::new());
                 }
             }
@@ -233,7 +239,7 @@ fn decide(
                         .fix
                         .as_ref()
                         .and_then(|fix| fix.sql.as_deref())
-                        .is_some_and(|sql| culprit_core::sql::creates_index(sql, s.server.engine)),
+                        .is_some_and(|sql| culprit_core::sql::creates_index_for_grammar(sql, profile().grammar())),
                 };
                 if creates_idx && !has_measured_index_work(s, f) {
                     push(at, Change::IndexWork, Vec::new());

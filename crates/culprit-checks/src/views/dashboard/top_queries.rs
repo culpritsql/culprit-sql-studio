@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn top_queries(s: &Snapshot) -> Tile {
+pub(super) fn top_queries(s: &Snapshot, profile: &Profile) -> Tile {
     let Some(w) = &s.workload else {
         return no_workload(TileKey::TopQueries, t!("view.dashboard.no_workload.top_queries"));
     };
@@ -10,8 +10,10 @@ pub(super) fn top_queries(s: &Snapshot) -> Tile {
     // Each one's share as every surface states it (over Culprit's scans where they measured it), and one whose cost is
     // behind it (stopped, or ran once) never takes the place of one that runs.
     let share = |q: &QueryStat| w.statement_share(q).min(1.0);
-    let mut queries: Vec<(&QueryStat, bool)> =
-        app_queries(s).filter(|q| q.total_time_ms > 0.0).map(|q| (q, crate::query_is_history(s, q))).collect();
+    let mut queries: Vec<(&QueryStat, bool)> = app_queries_with_profile(s, profile)
+        .filter(|q| q.total_time_ms > 0.0)
+        .map(|q| (q, crate::query_is_history(s, q)))
+        .collect();
     queries.sort_by(|(a, a_history), (b, b_history)| a_history.cmp(b_history).then(share(b).total_cmp(&share(a))));
     let queries: Vec<&QueryStat> = queries.into_iter().map(|(q, _)| q).collect();
     if queries.is_empty() || total <= 0.0 {

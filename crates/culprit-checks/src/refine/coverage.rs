@@ -43,7 +43,28 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        let decisions = decide(self.0, s, findings);
+        self.apply(s, findings, s.server.engine.grammar())
+    }
+
+    fn refine_traced_in(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<RefinementDecision> {
+        self.apply(s, findings, engine.grammar())
+    }
+}
+
+impl Rule {
+    fn apply(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        grammar: &culprit_core::dialect::GrammarProfile,
+    ) -> Vec<RefinementDecision> {
+        let decisions = decide_in(self.0, s, findings, grammar);
         let trace = decisions
             .iter()
             .map(|d| RefinementDecision {
@@ -125,7 +146,17 @@ fn selected_spilling_sort(s: &Snapshot, reference: &QueryRef) -> bool {
     matching.next().is_none() && node.kind == NodeKind::Sort && node.warnings.contains(&PlanWarning::Spill)
 }
 
+#[cfg(test)]
 fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
+    decide_in(policy, s, findings, s.server.engine.grammar())
+}
+
+fn decide_in(
+    policy: Policy,
+    s: &Snapshot,
+    findings: &[Finding],
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Vec<Decision> {
     let heavy = if matches!(policy, Policy::Heavy) { heavy_causes(s, findings) } else { BTreeMap::new() };
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
@@ -157,7 +188,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                         }
                         // Use the same eligibility decision as index-work. A candidate whose SQL will be withheld cannot
                         // promise to cover a foreign key; this is independent of the relative order of these rules.
-                        let eligible = lifecycle::recommends_unfiltered_index(s, g);
+                        let eligible = lifecycle::recommends_unfiltered_index_in(s, g, grammar);
                         let keys = &g.facts.index_keys;
                         eligible && cols.iter().all(|c| keys.iter().take(cols.len()).any(|k| k.eq_ignore_ascii_case(c)))
                     })

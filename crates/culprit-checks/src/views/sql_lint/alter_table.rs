@@ -2,7 +2,7 @@
 
 use culprit_core::engines::OnlineIndexDdlKind;
 use culprit_core::{
-    Actionability, Category, Confidence, Engine, Finding, FindingCause, Fix, Severity, Snapshot, SubjectKind,
+    Actionability, Category, Confidence, Finding, FindingCause, Fix, Profile, Severity, Snapshot, SubjectKind,
     TableStat, t,
 };
 
@@ -71,10 +71,10 @@ pub(super) fn check_alter_table(
     rewrite: &RewriteInput<'_>,
     ctx: &ScriptContext<'_>,
     findings: &mut Vec<Finding>,
-) {
+) -> culprit_core::Result<()> {
     let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
     if upper.first().map(String::as_str) != Some("ALTER") || upper.get(1).map(String::as_str) != Some("TABLE") {
-        return;
+        return Ok(());
     }
     let mut pos = 2;
     if upper.get(pos).map(String::as_str) == Some("IF") && upper.get(pos + 1).map(String::as_str) == Some("EXISTS") {
@@ -83,12 +83,12 @@ pub(super) fn check_alter_table(
     if upper.get(pos).map(String::as_str) == Some("ONLY") {
         pos += 1;
     }
-    let Some(table_token) = tokens.get(pos) else { return };
+    let Some(table_token) = tokens.get(pos) else { return Ok(()) };
     let Some(table) = find_table(snapshot, table_token) else {
-        return;
+        return Ok(());
     };
     if pos + 1 >= tokens.len() {
-        return;
+        return Ok(());
     }
 
     let before_count = findings.len();
@@ -102,10 +102,10 @@ pub(super) fn check_alter_table(
         before_count,
     };
     for (clause_tokens, clause_upper) in split_top_level_commas(&tokens[pos + 1..], &upper[pos + 1..]) {
-        check_alter_table_action(&scope, clause_tokens, clause_upper, findings);
+        check_alter_table_action(&scope, clause_tokens, clause_upper, findings)?;
     }
     let adds_fk = upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]);
-    if snapshot.server.engine.spec().online_index_ddl() == OnlineIndexDdlKind::MysqlInplaceLockNone
+    if ctx.profile.online_index_ddl() == OnlineIndexDdlKind::MysqlInplaceLockNone
         && is_large_table(table)
         && !has_mysql_online_ddl(&upper)
         && !adds_fk
@@ -137,7 +137,8 @@ pub(super) fn check_alter_table(
             summary: t!("view.sql_lint.mysql_online_ddl.fix"),
             sql: scope.edit.and_then(|edit| {
                 let Shape::AddColumn(name) = edit.shape else { return None };
-                established_table(snapshot, name, table).then(|| edit.append(", ALGORITHM=INPLACE, LOCK=NONE"))
+                established_table(scope.ctx.profile.grammar(), snapshot, name, table)
+                    .then(|| edit.append(", ALGORITHM=INPLACE, LOCK=NONE"))
             }),
             cost: None,
         });
@@ -145,6 +146,7 @@ pub(super) fn check_alter_table(
         f.verify = vec![t!("view.sql_lint.mysql_online_ddl.verify")];
         findings.push(f);
     }
+    Ok(())
 }
 
 struct AlterTableScope<'a> {
@@ -162,18 +164,19 @@ fn check_alter_table_action(
     tokens: &[String],
     upper: &[String],
     findings: &mut Vec<Finding>,
-) {
+) -> culprit_core::Result<()> {
     check_foreign_key_clause(scope, tokens, upper, findings);
-    check_drop_or_rename_column(scope, tokens, upper, findings);
+    check_drop_or_rename_column(scope, tokens, upper, findings)?;
     check_add_not_null_without_default(scope, tokens, upper, findings);
 
     if !is_large_table(scope.table) {
-        return;
+        return Ok(());
     }
 
     check_postgres_constraint_additions(scope, tokens, upper, findings);
     check_add_volatile_default(scope, tokens, upper, findings);
     check_column_type_or_set_not_null(scope, tokens, upper, findings);
+    Ok(())
 }
 
 fn check_foreign_key_clause(
@@ -199,7 +202,7 @@ fn check_drop_or_rename_column(
     tokens: &[String],
     upper: &[String],
     findings: &mut Vec<Finding>,
-) {
+) -> culprit_core::Result<()> {
     if upper.first().map(String::as_str) == Some("DROP") {
         let second = upper.get(1).map(String::as_str).unwrap_or("");
         if !matches!(second, "CONSTRAINT" | "FOREIGN" | "CHECK" | "PRIMARY" | "UNIQUE" | "INDEX") {
@@ -217,8 +220,9 @@ fn check_drop_or_rename_column(
                     scope.table,
                     Some(&col_name),
                     "DROP COLUMN",
+                    scope.ctx,
                     findings,
-                );
+                )?;
             }
         }
     } else if upper.first().map(String::as_str) == Some("RENAME") {
@@ -232,11 +236,20 @@ fn check_drop_or_rename_column(
                     scope.table,
                     Some(&col_name),
                     "RENAME COLUMN",
+                    scope.ctx,
                     findings,
-                );
+                )?;
             }
         } else if second == "TO" {
-            check_workload_references(scope.snapshot, scope.stmt, scope.table, None, "RENAME TABLE", findings);
+            check_workload_references(
+                scope.snapshot,
+                scope.stmt,
+                scope.table,
+                None,
+                "RENAME TABLE",
+                scope.ctx,
+                findings,
+            )?;
         } else if !matches!(second, "CONSTRAINT" | "INDEX" | "KEY" | "")
             && upper.get(2).map(String::as_str) == Some("TO")
             && let Some(raw_col) = tokens.get(1)
@@ -248,8 +261,9 @@ fn check_drop_or_rename_column(
                 scope.table,
                 Some(&col_name),
                 "RENAME COLUMN",
+                scope.ctx,
                 findings,
-            );
+            )?;
         }
     } else if upper.first().map(String::as_str) == Some("CHANGE") {
         let col_idx = if upper.get(1).map(String::as_str) == Some("COLUMN") { 2 } else { 1 };
@@ -263,11 +277,13 @@ fn check_drop_or_rename_column(
                     scope.table,
                     Some(&old_col),
                     "RENAME COLUMN",
+                    scope.ctx,
                     findings,
-                );
+                )?;
             }
         }
     }
+    Ok(())
 }
 
 fn check_add_not_null_without_default(
@@ -370,7 +386,7 @@ fn check_postgres_constraint_additions(
     upper: &[String],
     findings: &mut Vec<Finding>,
 ) {
-    if !scope.snapshot.server.engine.spec().supports_vacuum_and_not_valid_constraints()
+    if !scope.ctx.profile.supports_vacuum_and_not_valid_constraints()
         || upper.first().map(String::as_str) != Some("ADD")
     {
         return;
@@ -592,7 +608,7 @@ fn check_column_type_or_set_not_null(
                 && c.name.eq_ignore_ascii_case(&col_name)
         });
         match existing {
-            Some(col) => !is_metadata_only_type_change(scope.snapshot.server.engine, &col.data_type, &new_type),
+            Some(col) => !is_metadata_only_type_change(scope.ctx.profile, &col.data_type, &new_type),
             None => true,
         }
     });
@@ -627,7 +643,7 @@ fn check_column_type_or_set_not_null(
         f.verify = vec![t!("view.sql_lint.verify.lock_timeout")];
         findings.push(f);
     } else if has_set_not_null
-        && scope.snapshot.server.engine.spec().supports_vacuum_and_not_valid_constraints()
+        && scope.ctx.profile.supports_vacuum_and_not_valid_constraints()
         && !table_validated
         && !findings[scope.before_count..]
             .iter()
@@ -726,19 +742,26 @@ fn check_foreign_key_addition(
             parent = raw_parent,
             name = &child_table.name
         );
-        let spec = snapshot.server.engine.spec();
+        let spec = scope.ctx.profile;
         let pg_in_tx = ctx.in_transaction && spec.online_index_ddl() == OnlineIndexDdlKind::PostgresConcurrently;
         f.fix = Some(Fix {
             summary: t!("view.sql_lint.unindexed_fk.fix", table = &child_qual, columns = &cols_label),
             sql: scope.edit.filter(|_| !pg_in_tx).and_then(|edit| {
                 let Shape::AddForeignKey { table: name, keys } = &edit.shape else { return None };
-                if !established_table(snapshot, *name, child_table)
+                if !established_table(scope.ctx.profile.grammar(), snapshot, *name, child_table)
                     || !keys.iter().copied().map(unquote_ident).eq(child_cols.iter().map(String::as_str))
                     || keys.iter().any(|key| spec.is_reserved_identifier(key))
                 {
                     return None;
                 }
-                crate::support::create_statement_index_sql(snapshot, child_table, name.text, child_cols, keys)
+                crate::support::create_statement_index_sql_in(
+                    snapshot,
+                    child_table,
+                    name.text,
+                    child_cols,
+                    keys,
+                    scope.ctx.profile,
+                )
             }),
             cost: None,
         });
@@ -936,8 +959,8 @@ fn parse_type_spec(raw: &str) -> (String, Option<(u32, Option<u32>)>) {
     (base, params)
 }
 
-fn is_metadata_only_type_change(engine: Engine, old_type: &str, new_type: &str) -> bool {
+fn is_metadata_only_type_change(profile: &Profile, old_type: &str, new_type: &str) -> bool {
     let (old_base, old_params) = parse_type_spec(old_type);
     let (new_base, new_params) = parse_type_spec(new_type);
-    engine.spec().metadata_only_type_widening(&old_base, old_params, &new_base, new_params)
+    profile.metadata_only_type_widening(&old_base, old_params, &new_base, new_params)
 }

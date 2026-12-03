@@ -10,7 +10,7 @@ pub fn annotate_plans(snapshot: &mut Snapshot) {
     annotate(snapshot, None).expect("legacy plans have no admission");
 }
 
-pub(crate) fn annotate_admitted_plans(
+pub fn annotate_admitted_plans(
     snapshot: &mut Snapshot,
     engine: EngineAccess,
     plans: CheckPlans<'_>,
@@ -67,6 +67,27 @@ pub fn present_retained_plan(plan: &mut Plan, note: &str) {
     culprit_plans::view::present_plan(plan, None);
 }
 
+pub fn present_retained_plan_in(
+    plan: &mut Plan,
+    note: &str,
+    policy: culprit_core::PlanPolicy,
+) -> culprit_core::Result<()> {
+    let input = PlanInput::Resolved(culprit_core::engines::PlanView::open(plan, policy)?);
+    let insights = retained_insights(input, note);
+    let view = culprit_plans::view::with_insights_in(input, None, Some(&insights));
+    plan.insights = Some(insights);
+    plan.view = Some(view);
+    Ok(())
+}
+
+fn native_statistics_note(input: PlanInput<'_>, statement: &str) -> Option<String> {
+    let owner = match input {
+        PlanInput::Resolved(view) => view.id(),
+        PlanInput::Saved(plan) => plan.engine,
+    };
+    culprit_plans::insights::statistics_maintenance_note(owner, statement)
+}
+
 fn retained_insights(plan: PlanInput<'_>, note: &str) -> PlanInsights {
     let mut items = culprit_plans::insights::insights_in(plan);
     for item in &mut items {
@@ -82,14 +103,14 @@ pub fn query_plan_insights(snapshot: &Snapshot, query: &QueryStat, plan: &Plan) 
     query_plan_insights_in(snapshot, query, PlanInput::Saved(plan), None)
 }
 
-fn query_plan_insights_in(
+pub fn query_plan_insights_in(
     snapshot: &Snapshot,
     query: &QueryStat,
     input: PlanInput<'_>,
     engine: Option<EngineAccess>,
 ) -> PlanInsights {
     let plan = input.wire();
-    if let Some(note) = culprit_plans::insights::statistics_maintenance_note(plan.engine, &query.text) {
+    if let Some(note) = native_statistics_note(input, &query.text) {
         return PlanInsights { scan_context: Some(true), items: Vec::new(), note: Some(note) };
     }
     let mut items = catalog_insights_in(snapshot, query, input, engine);
@@ -141,7 +162,7 @@ pub(crate) fn catalog_insights_in(
     engine: Option<EngineAccess>,
 ) -> Vec<PlanInsight> {
     let plan = input.wire();
-    if culprit_plans::insights::statistics_maintenance_note(plan.engine, &query.text).is_some() {
+    if native_statistics_note(input, &query.text).is_some() {
         return Vec::new();
     }
     let mut found = culprit_plans::insights::insights_in(input);

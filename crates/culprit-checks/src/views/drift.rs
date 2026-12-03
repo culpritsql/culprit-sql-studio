@@ -20,6 +20,19 @@ pub const NOT_SETTINGS: &[&str] = &[
 ];
 
 pub fn drift(a: &Report, b: &Report) -> Drift {
+    drift_with(a, b, (a.snapshot.server.engine.spec(), b.snapshot.server.engine.spec()))
+}
+
+pub fn drift_in(
+    a: &Report,
+    b: &Report,
+    a_engine: culprit_core::EngineAccess,
+    b_engine: culprit_core::EngineAccess,
+) -> Drift {
+    drift_with(a, b, (a_engine.profile(), b_engine.profile()))
+}
+
+fn drift_with(a: &Report, b: &Report, profiles: (&culprit_core::Profile, &culprit_core::Profile)) -> Drift {
     let (sa, sb) = (&a.snapshot, &b.snapshot);
     let side = |s: &Snapshot| DriftSide {
         connection: s.connection.clone(),
@@ -35,9 +48,9 @@ pub fn drift(a: &Report, b: &Report) -> Drift {
         let title = t!(
             "view.drift.engines_differ",
             a = names.a,
-            engine_a = sa.server.engine.to_string(),
+            engine_a = profiles.0.label(),
             b = names.b,
-            engine_b = sb.server.engine.to_string()
+            engine_b = profiles.1.label()
         );
         return Drift {
             a: side(sa),
@@ -48,8 +61,8 @@ pub fn drift(a: &Report, b: &Report) -> Drift {
                 presence: DriftPresence::Different,
                 subject: "engine".into(),
                 title,
-                a: Some(sa.server.engine.label().into()),
-                b: Some(sb.server.engine.label().into()),
+                a: Some(profiles.0.label().into()),
+                b: Some(profiles.1.label().into()),
                 sql: None,
                 sql_for: None,
             }],
@@ -69,7 +82,7 @@ pub fn drift(a: &Report, b: &Report) -> Drift {
         columns(&names, sa, sb, &tables_a, &tables_b, &mut items);
     }
     if no_indexes.is_none() {
-        indexes(&names, sa, sb, &tables_a, &tables_b, &mut items);
+        indexes(&names, sa, sb, &tables_a, &tables_b, &mut items, profiles);
     }
     foreign_keys(&names, sa, sb, &tables_a, &tables_b, &mut items);
     constraints(&names, sa, sb, &tables_a, &tables_b, &mut items);
@@ -295,6 +308,7 @@ fn indexes(
     ta: &BTreeMap<String, String>,
     tb: &BTreeMap<String, String>,
     items: &mut Vec<DriftItem>,
+    profiles: (&culprit_core::Profile, &culprit_core::Profile),
 ) {
     // Indexes of a table that exists on one side only are part of that table's difference.
     let shared = |i: &&IndexStat| {
@@ -306,7 +320,7 @@ fn indexes(
     let mut matched_a: BTreeSet<usize> = BTreeSet::new();
     let mut matched_b: BTreeSet<usize> = BTreeSet::new();
 
-    let grammar = sa.server.engine.grammar();
+    let grammar = profiles.0.grammar();
     let compare = |i, j| compare_index_definition(grammar, i, j, RedactedFilterComparison::Drift);
     for (x, i) in ia.iter().enumerate() {
         if let Some(y) = ib
@@ -375,15 +389,22 @@ fn indexes(
         }
     }
     for (_, i) in ia.iter().enumerate().filter(|(x, _)| !matched_a.contains(x)) {
-        items.push(missing_index(i, n.a, n.b, sb, DriftPresence::OnlyA));
+        items.push(missing_index(i, n.a, n.b, sb, profiles.1, DriftPresence::OnlyA));
     }
     for (_, j) in ib.iter().enumerate().filter(|(y, _)| !matched_b.contains(y)) {
-        items.push(missing_index(j, n.b, n.a, sa, DriftPresence::OnlyB));
+        items.push(missing_index(j, n.b, n.a, sa, profiles.0, DriftPresence::OnlyB));
     }
 }
 
 /// `index` exists in `has` and not in `lacks`, whose snapshot is `target`.
-fn missing_index(index: &IndexStat, has: &str, lacks: &str, target: &Snapshot, presence: DriftPresence) -> DriftItem {
+fn missing_index(
+    index: &IndexStat,
+    has: &str,
+    lacks: &str,
+    target: &Snapshot,
+    profile: &culprit_core::Profile,
+    presence: DriftPresence,
+) -> DriftItem {
     let (table, keys) = (index.qualified_table(), index.key_names().join(", "));
     let title = if index.is_primary_key {
         t!("view.drift.missing_primary_key", table = table, keys = keys, has = has, lacks = lacks)
@@ -394,7 +415,7 @@ fn missing_index(index: &IndexStat, has: &str, lacks: &str, target: &Snapshot, p
     };
     let definition = format!("{} {}", index.name, definition(index));
     let (a, b) = if presence == DriftPresence::OnlyA { (Some(definition), None) } else { (None, Some(definition)) };
-    let sql = create_sql(target, index);
+    let sql = create_sql(target, index, profile);
     DriftItem {
         kind: DriftKind::Index,
         presence,
@@ -409,11 +430,11 @@ fn missing_index(index: &IndexStat, has: &str, lacks: &str, target: &Snapshot, p
 
 /// The statement that creates `index` (as defined on the other side) in `target`. Primary keys and clustered indexes
 /// reshape the table, so they are left to a person.
-fn create_sql(target: &Snapshot, index: &IndexStat) -> Option<String> {
+fn create_sql(target: &Snapshot, index: &IndexStat, profile: &culprit_core::Profile) -> Option<String> {
     if index.is_primary_key || index.is_clustered || index.columns.is_empty() {
         return None;
     }
-    if target.server.engine.spec().requires_native_index_definition() {
+    if profile.requires_native_index_definition() {
         // Native definitions preserve composite HASH groups, ordered keys, collations and operator classes.
         // Rebuilding one from column names alone changes its distribution and may create a write hotspot.
         return index
@@ -431,7 +452,7 @@ fn create_sql(target: &Snapshot, index: &IndexStat) -> Option<String> {
             return None;
         }
     }
-    let dialect = target.server.engine.spec().table_dialect(kind);
+    let dialect = profile.table_dialect(kind);
     let online = if supports_online_index(target) { culprit_core::Online::Yes } else { culprit_core::Online::No };
     dialect.create_index(&culprit_core::NewIndex {
         target: &dialect.qualified(&[&index.schema, &index.table]),
@@ -802,9 +823,9 @@ mod tests {
         index.is_clustered = false;
         index.is_unique = true;
         index.columns = vec!["device_id".into()];
-        assert!(create_sql(&snapshot, &index).is_none());
+        assert!(create_sql(&snapshot, &index, snapshot.server.engine.spec()).is_none());
         index.columns.push("observed_at DESC".into());
-        let sql = create_sql(&snapshot, &index).unwrap();
+        let sql = create_sql(&snapshot, &index, snapshot.server.engine.spec()).unwrap();
         assert!(
             sql.starts_with("CREATE UNIQUE INDEX")
                 && !sql.contains("CONCURRENTLY")

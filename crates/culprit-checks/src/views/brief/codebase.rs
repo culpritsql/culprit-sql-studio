@@ -10,7 +10,7 @@ use culprit_core::{AdviceDisposition, ApplicationAdvice, FindingRole, FixActionK
 /// a finding about what the database holds now (a setting, an index, statistics) does it say the next scan should no
 /// longer have it: a count kept since a reset, a forced plan that helps or a statistic no query reads stays on the list
 /// after the right change, so the check is the finding's own "How to verify", or what a later scan can show.
-pub(super) fn codebase(report: &Report, finding: &Finding) -> String {
+pub(super) fn codebase(report: &Report, finding: &Finding, profile: &Profile) -> String {
     let s = &report.snapshot;
     let statements: Vec<&QueryStat> =
         finding.queries.iter().filter_map(|r| s.workload.as_ref()?.query(&r.id)).collect();
@@ -35,7 +35,7 @@ pub(super) fn codebase(report: &Report, finding: &Finding) -> String {
             s.connection
         );
     }
-    let sql = FixSql::read(finding, s.server.engine);
+    let sql = FixSql::read(finding, profile);
     let mut said: Vec<String> = Vec::new();
     if finding.inactive && statements.is_empty() && finding.facts.refine_role == Some(FindingRole::MissingIndex) {
         said.push("This scan identifies no statement behind this historical index request. Make no change for it unless the optimizer asks again; a later scan can show the new request.".into());
@@ -66,7 +66,7 @@ pub(super) fn codebase(report: &Report, finding: &Finding) -> String {
             s.workload.as_ref().map(|w| w.window_phrase()).unwrap_or_else(|| "the scan's window".into())
         ));
     } else {
-        where_the_change_is(s, finding, &sql, &statements, &app, &mut said);
+        where_the_change_is(s, finding, &sql, &statements, &app, &mut said, profile);
     }
     // A fix that asks for no change has none to wait for: the next scan shows where the finding stands.
     let declines = !finding.inactive && !once && advises_no_change(finding);
@@ -83,6 +83,7 @@ fn where_the_change_is(
     statements: &[&QueryStat],
     app: &[&QueryStat],
     said: &mut Vec<String>,
+    profile: &Profile,
 ) {
     let declines = advises_no_change(finding);
     // Reaching a cloud cap has two routes: reduce the workload first, then change capacity if needed. Its
@@ -125,8 +126,8 @@ fn where_the_change_is(
              pool options)."
                 .into(),
         );
-    } else if let Some(waited) = wait_investigation(s, finding, app).filter(|_| !app.is_empty()) {
-        said.push(waited.sentence(s, app));
+    } else if let Some(waited) = wait_investigation(s, finding, app, profile).filter(|_| !app.is_empty()) {
+        said.push(waited.sentence(s, app, profile));
     } else if sql.fallback {
         said.push(format!(
             "The change the fix prefers is in the application's code: find where it sends {these} (search for {their} \
@@ -147,7 +148,7 @@ fn where_the_change_is(
             format!(
                 "The fix doesn't recommend this change as things stand: make no schema change for this finding unless \
                  the condition the fix gives holds, and then ship it {}",
-                schema_shipping(s, sql)
+                schema_shipping(sql, profile)
             )
         } else {
             "The fix asks for no change as things stand: there is nothing to do in the codebase for this finding."
@@ -240,7 +241,7 @@ fn where_the_change_is(
     }
     if sql.schema {
         let what = if sql.index { "index change" } else { "schema change" };
-        said.push(format!("Ship the fix's {what} {}", schema_shipping(s, sql)));
+        said.push(format!("Ship the fix's {what} {}", schema_shipping(sql, profile)));
     }
     if sql.in_the_application {
         // The fix's SQL offers a change in the application among its options: its comments say which.
@@ -349,7 +350,7 @@ impl Scope {
 
 /// "the way this project ships schema changes (a migration), keeping …": the options the fix's SQL already has, and what
 /// they need from a migration.
-fn schema_shipping(s: &Snapshot, sql: &FixSql) -> String {
+fn schema_shipping(sql: &FixSql, profile: &Profile) -> String {
     let mut out = "the way this project ships schema changes (a migration), keeping the options the fix's SQL already \
                    has."
         .to_string();
@@ -361,12 +362,12 @@ fn schema_shipping(s: &Snapshot, sql: &FixSql) -> String {
         );
     }
     // A file the application opens itself: building an index holds its write lock to the end.
-    if sql.creates_index && !s.server.engine.has_server() {
+    if sql.creates_index && !profile.abilities().sessions {
         let _ = write!(
             out,
             " {} builds an index under the database's write lock, so the application's writes wait until it finishes: \
              run it when writes are quiet.",
-            s.server.engine.label()
+            profile.label()
         );
     }
     out
@@ -540,7 +541,7 @@ struct FixSql {
 }
 
 impl FixSql {
-    fn read(finding: &Finding, engine: Engine) -> FixSql {
+    fn read(finding: &Finding, profile: &Profile) -> FixSql {
         let sql = finding.fix.as_ref().and_then(|f| f.sql.as_deref()).unwrap_or_default();
         let code: Vec<&str> = sql.lines().filter(|l| !l.trim_start().starts_with("--")).collect();
         let mut out = FixSql {
@@ -598,7 +599,7 @@ impl FixSql {
                 out.index |= has("INDEX");
                 out.creates_index |= first == "CREATE" && has("INDEX");
                 out.concurrently |= has("CONCURRENTLY");
-            } else if culprit_core::sql::reads_only(statement, engine) {
+            } else if culprit_core::sql::reads_only_for_grammar(statement, profile.grammar(), profile) {
                 out.reads = true;
             } else {
                 match finding.facts.fix_kind {
@@ -708,9 +709,9 @@ enum Waited {
 }
 
 /// Route recorded or candidate waits to evidence gathering before proposing an application edit.
-fn wait_investigation(s: &Snapshot, finding: &Finding, app: &[&QueryStat]) -> Option<Waited> {
+fn wait_investigation(s: &Snapshot, finding: &Finding, app: &[&QueryStat], profile: &Profile) -> Option<Waited> {
     finding.fix.as_ref()?;
-    let sql = FixSql::read(finding, s.server.engine);
+    let sql = FixSql::read(finding, profile);
     if sql.upkeep || sql.schema || sql.plan_pin || sql.local || sql.other || sql.in_the_application {
         return None;
     }
@@ -730,19 +731,19 @@ fn wait_investigation(s: &Snapshot, finding: &Finding, app: &[&QueryStat]) -> Op
 
 impl Waited {
     /// Where the work is, in the code around the statements rather than in them.
-    fn sentence(self, s: &Snapshot, app: &[&QueryStat]) -> String {
+    fn sentence(self, s: &Snapshot, app: &[&QueryStat], profile: &Profile) -> String {
         let short = "keep those transactions short: commit right after the write, with no network calls or other slow \
                      work before the commit";
         match self {
             Waited::SlowRuns => {
                 // The rows an insert's foreign keys check are share-locked: what holds them holds the insert, in
                 // the fix's own words for this engine.
-                let referenced = referenced_tables(s, app);
+                let referenced = referenced_tables(s, app, profile);
                 format!(
                     "The fix changes no statement: the slow runs may have waited rather than worked (the summary says \
                      for what). Where they waited for another transaction, it is one of those the fix names: find the \
                      code that writes to {}{} inside a transaction, and {short}.",
-                    written_tables(s, app),
+                    written_tables(app, profile),
                     if referenced.is_empty() {
                         String::new()
                     } else {
@@ -791,11 +792,10 @@ fn quotes_its_statement(finding: &Finding) -> bool {
 }
 
 /// "`public.apps`": the tables an insert's foreign keys reference, whose rows it checks and share-locks.
-fn referenced_tables(s: &Snapshot, app: &[&QueryStat]) -> String {
-    let engine = s.server.engine;
+fn referenced_tables(s: &Snapshot, app: &[&QueryStat], profile: &Profile) -> String {
     let mut names: Vec<String> = Vec::new();
     for q in app.iter().filter(|q| first_verb(main_statement(&q.text)).is_some_and(|(_, v)| v == "insert")) {
-        for target in write_targets(q, engine) {
+        for target in write_targets_in(q, profile.grammar()) {
             for k in s.foreign_keys.iter().filter(|k| names_table(&target, &k.schema, &k.table)) {
                 let name = format!("`{}.{}`", k.ref_schema, k.ref_table);
                 if !names.contains(&name) {
@@ -809,8 +809,8 @@ fn referenced_tables(s: &Snapshot, app: &[&QueryStat]) -> String {
 
 /// "`public.app_salts`": the tables the statements write (`write_targets`: their plans' modifications, else their
 /// text's target), else the tables their plans read; "the same tables" when nothing names one.
-fn written_tables(s: &Snapshot, app: &[&QueryStat]) -> String {
-    let mut found: Vec<String> = app.iter().flat_map(|q| write_targets(q, s.server.engine)).collect();
+fn written_tables(app: &[&QueryStat], profile: &Profile) -> String {
+    let mut found: Vec<String> = app.iter().flat_map(|q| write_targets_in(q, profile.grammar())).collect();
     if found.is_empty() {
         found = app
             .iter()

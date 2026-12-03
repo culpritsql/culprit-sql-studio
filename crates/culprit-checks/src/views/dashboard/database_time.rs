@@ -99,11 +99,11 @@ pub(super) struct PlanChange<'a> {
 
 /// New plans of queries that matter (2% of database time or more), newest plan per query, biggest share first.
 /// The same rule as the plan flags on the chart.
-pub(super) fn plan_changes<'a>(s: &'a Snapshot, w: &Workload) -> Vec<PlanChange<'a>> {
+pub(super) fn plan_changes<'a>(s: &'a Snapshot, w: &Workload, profile: &Profile) -> Vec<PlanChange<'a>> {
     let from = w.window_start.as_deref().and_then(format::epoch_seconds);
     // A plan switch of a query that has since stopped running is history, not news. Its share as every surface states
     // it ([`Workload::statement_share`]).
-    let mut out: Vec<PlanChange> = app_queries(s)
+    let mut out: Vec<PlanChange> = app_queries_with_profile(s, profile)
         .filter(|q| q.workload_plans().len() >= 2 && w.statement_share(q) >= 0.02)
         .filter(|q| !crate::query_is_history(s, q))
         .filter_map(|q| {
@@ -126,7 +126,7 @@ pub(super) fn plan_changes<'a>(s: &'a Snapshot, w: &Workload) -> Vec<PlanChange<
     out
 }
 
-pub(super) fn db_time(s: &Snapshot) -> Tile {
+pub(super) fn db_time(s: &Snapshot, profile: &Profile) -> Tile {
     let Some(w) = &s.workload else { return no_workload(TileKey::DbTime, t!("view.dashboard.no_workload.db_time")) };
     let per_day = w.measurement_hours() >= PER_DAY_MIN_HOURS;
     let window = window_phrase(w);
@@ -176,7 +176,7 @@ pub(super) fn db_time(s: &Snapshot) -> Tile {
         span(w.measurement_hours()),
     ));
 
-    let changes = plan_changes(s, w);
+    let changes = plan_changes(s, w, profile);
     let total = format::duration(w.total_time_ms);
     let factor = |t: &Trend| t!("common.factor", n = format::digits(format!("{:.1}", t.ratio)));
     let (status, takeaway) = match trend(w) {

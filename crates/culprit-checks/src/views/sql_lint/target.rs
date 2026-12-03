@@ -1,7 +1,7 @@
 //! Catalog identity checks for automatic SQL. Diagnostic lookup belongs to the individual lint rules.
 
-use culprit_core::dialect::CatalogIdentifier;
-use culprit_core::{Engine, IndexStat, Snapshot, TableStat};
+use culprit_core::dialect::{CatalogIdentifier, GrammarProfile, catalog_identifier_parts_for_grammar};
+use culprit_core::{IndexStat, Snapshot, TableStat};
 
 use super::rewrite::SourceName;
 
@@ -11,8 +11,8 @@ struct CatalogTarget {
 }
 
 impl CatalogTarget {
-    fn from_name(engine: Engine, name: SourceName<'_>) -> Option<Self> {
-        let part = |token| engine.catalog_identifier_parts(token)?.pop();
+    fn from_name(grammar: &GrammarProfile, name: SourceName<'_>) -> Option<Self> {
+        let part = |token| catalog_identifier_parts_for_grammar(grammar, token)?.pop();
         let schema = match name.schema {
             Some(schema) => Some(part(schema)?),
             None => None,
@@ -39,21 +39,27 @@ impl CatalogTarget {
 }
 
 /// A diagnostic can authorize SQL only when its row is the unique exact match.
-pub(super) fn established_table(snapshot: &Snapshot, name: SourceName<'_>, diagnostic: &TableStat) -> bool {
-    CatalogTarget::from_name(snapshot.server.engine, name)
+pub(super) fn established_table(
+    grammar: &GrammarProfile,
+    snapshot: &Snapshot,
+    name: SourceName<'_>,
+    diagnostic: &TableStat,
+) -> bool {
+    CatalogTarget::from_name(grammar, name)
         .and_then(|target| target.resolve(&snapshot.tables, |table| (&table.schema, &table.name)))
         .is_some_and(|candidate| std::ptr::eq(candidate, diagnostic))
 }
 
 /// For table-local indexes the caller has already established the ON table.
 pub(super) fn established_index(
+    grammar: &GrammarProfile,
     snapshot: &Snapshot,
     name: SourceName<'_>,
     index: &IndexStat,
     table: &TableStat,
     table_local: bool,
 ) -> bool {
-    let Some(target) = CatalogTarget::from_name(snapshot.server.engine, name) else {
+    let Some(target) = CatalogTarget::from_name(grammar, name) else {
         return false;
     };
     let candidates =

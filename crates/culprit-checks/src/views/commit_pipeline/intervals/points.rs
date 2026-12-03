@@ -1,7 +1,11 @@
 //! Select native-source captures before counter identities, including genuine zero-row or incomplete endpoints.
 use super::*;
 use culprit_core::locate_error;
-pub(super) fn collect<'a>(originals: &'a [Original<'a>], report: &mut CommitPipelineReport) -> Result<Vec<Frame<'a>>> {
+pub(super) fn collect<'a>(
+    originals: &'a [Original<'a>],
+    report: &mut CommitPipelineReport,
+    id: EngineId,
+) -> Result<Vec<Frame<'a>>> {
     let mut frames = Vec::new();
     for original in originals {
         if !relevant_target(&original.source.target, &report.context) {
@@ -30,7 +34,7 @@ pub(super) fn collect<'a>(originals: &'a [Original<'a>], report: &mut CommitPipe
                     culprit_core::ObservationBody::CounterSet(set) => points.push(Point {
                         reference: &row.reference,
                         set,
-                        values: facts::counter_values(original.source.target.engine(), &observation.source, set),
+                        values: facts::counter_values(id, &observation.source, set),
                     }),
                     other => {
                         if let Some(file) = crate::views::mssql::commit_pipeline::log_file_io(other) {

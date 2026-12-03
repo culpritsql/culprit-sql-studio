@@ -2,14 +2,14 @@
 
 use super::*;
 
-pub(super) fn plans(s: &Snapshot) -> Tile {
+pub(super) fn plans(s: &Snapshot, profile: &Profile) -> Tile {
     let Some(w) = &s.workload else { return no_workload(TileKey::Plans, t!("view.dashboard.no_workload.plans")) };
     // Plans of queries that stopped running (most likely changed by a deploy) would describe code that is gone, and a
     // statement that ran once isn't what the application runs.
     let with_plans: Vec<&QueryStat> =
-        app_queries(s).filter(|q| q.plan.is_some() && !crate::query_is_history(s, q)).collect();
+        app_queries_with_profile(s, profile).filter(|q| q.plan.is_some() && !crate::query_is_history(s, q)).collect();
     if with_plans.is_empty() {
-        let total = app_queries(s).filter(|q| q.plan.is_some()).count();
+        let total = app_queries_with_profile(s, profile).filter(|q| q.plan.is_some()).count();
         if total > 0 {
             let mut tile = Tile::new(
                 TileKey::Plans,
@@ -122,7 +122,7 @@ pub(super) fn plans(s: &Snapshot) -> Tile {
         }
     };
     let mut tile = Tile::new(TileKey::Plans, status, takeaway);
-    let total = app_queries(s).filter(|q| q.plan.is_some()).count();
+    let total = app_queries_with_profile(s, profile).filter(|q| q.plan.is_some()).count();
     let excluded = total - captured;
     let mut coverage = t!("view.dashboard.plans.coverage", n = captured, captured = captured.to_string(),);
     if excluded > 0 {

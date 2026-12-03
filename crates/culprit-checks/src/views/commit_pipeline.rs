@@ -71,6 +71,22 @@ impl Original<'_> {
 
 /// `primary` is one exact native Activity row, not a caller-selected display key or a SQL-text match.
 pub fn explain(originals: &[Original<'_>], primary: &DiagnosticEvidenceRef) -> Result<CommitPipelineReport> {
+    explain_with(originals, primary, None)
+}
+
+pub fn explain_in(
+    originals: &[Original<'_>],
+    primary: &DiagnosticEvidenceRef,
+    engine: EngineAccess,
+) -> Result<CommitPipelineReport> {
+    explain_with(originals, primary, Some(engine))
+}
+
+fn explain_with(
+    originals: &[Original<'_>],
+    primary: &DiagnosticEvidenceRef,
+    engine: Option<EngineAccess>,
+) -> Result<CommitPipelineReport> {
     if originals.len() > MAX_DERIVED_CAPTURES || !primary.is_valid() {
         return Err(locate_error!(invalid()));
     }
@@ -97,6 +113,11 @@ pub fn explain(originals: &[Original<'_>], primary: &DiagnosticEvidenceRef) -> R
         .collect::<Result<Vec<_>>>()?;
     let frame = ActivityFrameEvidence::new(original.source, &rows, original.read_complete)?;
     let context = frame.context();
+    let owner = original.source.target.engine();
+    if let Some(engine) = engine {
+        engine.require_owner(owner)?;
+    }
+    let id = engine.map_or(owner, EngineAccess::id);
     let native_wait = actor.wait.as_ref().and_then(|wait| wait.native_type.clone());
     let qualified = original.read_complete
         && frame.is_qualified()
@@ -110,16 +131,15 @@ pub fn explain(originals: &[Original<'_>], primary: &DiagnosticEvidenceRef) -> R
         && frame.native().coverage.error_code != Some(ErrorCode::PermissionDenied);
     let stage = qualified
         .then(|| {
-            native_wait
-                .as_deref()
-                .and_then(|native| culprit_core::native_spec(original.source.target.engine()).commit_wait_stage(native))
-                .or_else(|| {
+            native_wait.as_deref().and_then(|native| culprit_core::native_spec(id).commit_wait_stage(native)).or_else(
+                || {
                     actor
                         .wait
                         .as_ref()
                         .filter(|wait| wait.class == Some(ActivityWaitClass::LogRateGovernance))
                         .map(|_| CommitPipelineStage::RateGovernance { component: None })
-                })
+                },
+            )
         })
         .flatten();
     let mut report = CommitPipelineReport {
@@ -150,9 +170,9 @@ pub fn explain(originals: &[Original<'_>], primary: &DiagnosticEvidenceRef) -> R
         verify: t!("view.commit_pipeline.verify"),
         limitations: vec![],
     };
-    facts::append(originals, &mut report)?;
+    facts::append(originals, &mut report, id)?;
     increases::append(originals, &mut report)?;
-    intervals::append(originals, &mut report)?;
+    intervals::append(originals, &mut report, id)?;
     words::render(&mut report, qualified);
     Ok(report)
 }

@@ -6,9 +6,36 @@ use culprit_core::{
 };
 
 pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Result<StatementWorkReport> {
+    explain_with(snapshot, read_complete, None)
+}
+
+pub fn explain_in(
+    snapshot: &StatementCounterSnapshot,
+    read_complete: bool,
+    engine: culprit_core::EngineAccess,
+) -> Result<StatementWorkReport> {
+    explain_with(snapshot, read_complete, Some(engine))
+}
+
+fn explain_with(
+    snapshot: &StatementCounterSnapshot,
+    read_complete: bool,
+    engine: Option<culprit_core::EngineAccess>,
+) -> Result<StatementWorkReport> {
     if !snapshot.is_valid_read(read_complete) {
         return Err(locate_error!(invalid()));
     }
+    let id = snapshot
+        .context
+        .as_ref()
+        .map(|context| {
+            let id = context.target.engine();
+            if let Some(engine) = engine {
+                engine.require_owner(id)?;
+            }
+            Ok::<_, culprit_core::Error>(engine.map_or(id, culprit_core::EngineAccess::id))
+        })
+        .transpose()?;
     let mut entries = Vec::with_capacity(snapshot.observations.len());
     for observation in &snapshot.observations {
         let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else {
@@ -23,9 +50,8 @@ pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Resu
             })
             .collect::<Result<Vec<_>>>()?;
         let mut outcomes = sample.outcomes().map_err(|_| locate_error!(invalid()))?;
-        outcomes.retries = snapshot.context.as_ref().and_then(|context| {
-            culprit_core::native_spec(context.target.engine()).statement_retries(&observation.source, sample)
-        });
+        outcomes.retries =
+            id.and_then(|id| culprit_core::native_spec(id).statement_retries(&observation.source, sample));
         entries.push(StatementWorkEntry {
             source: observation.source.to_string(),
             observation_key: observation.key.clone(),

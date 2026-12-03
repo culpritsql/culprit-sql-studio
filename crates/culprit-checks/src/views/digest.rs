@@ -1,24 +1,66 @@
 //! The digest: one report, compared with the previous one when there is one, in the few facts a scheduled job posts.
 
 use culprit_core::{
-    CleanupKind, DeadlockPattern, Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern,
-    DigestDeadlocks, DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery, Environment,
-    Finding, Report, Severity, SubjectKind, Workload, format, t,
+    CheckPlans, CleanupKind, DeadlockPattern, Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern,
+    DigestDeadlocks, DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery,
+    EngineAccess, Environment, Finding, Profile, Report, Severity, SubjectKind, Workload, format, t,
 };
 
 /// What a report says, and what changed since `previous` (an earlier report of the same database). `top` caps every
 /// list of findings, index advice and deadlock patterns; `top_queries` is how many of the heaviest queries to list.
 pub fn digest(report: &Report, previous: Option<&Report>, top: usize, top_queries: usize) -> Digest {
+    digest_with(report, previous, top, top_queries, None).expect("legacy digests do not admit plans")
+}
+
+pub fn digest_in(
+    report: &Report,
+    previous: Option<&Report>,
+    top: usize,
+    top_queries: usize,
+    engine: EngineAccess,
+    plans: CheckPlans<'_>,
+) -> culprit_core::Result<Digest> {
+    digest_with(report, previous, top, top_queries, Some((engine, plans)))
+}
+
+fn digest_with(
+    report: &Report,
+    previous: Option<&Report>,
+    top: usize,
+    top_queries: usize,
+    admitted: Option<(EngineAccess, CheckPlans<'_>)>,
+) -> culprit_core::Result<Digest> {
     let baseline = previous.filter(|p| p.snapshot.report_comparison(&report.snapshot).allows_comparison()).map(|p| {
         let findings = p.findings.iter().filter(|f| !f.inactive).map(|f| item(f, None)).collect::<Vec<_>>();
         (culprit_core::ScanReference::of(&p.snapshot), findings)
     });
-    build(report, baseline, top, top_queries)
+    build(report, baseline, top, top_queries, admitted)
 }
 
 /// The same, compared with a previous digest instead of a report: what a scheduled job keeps between runs, since a
 /// digest holds no statement text or parameter values and a report does.
 pub fn digest_since(report: &Report, previous: &Digest, top: usize, top_queries: usize) -> Digest {
+    digest_since_with(report, previous, top, top_queries, None).expect("legacy digests do not admit plans")
+}
+
+pub fn digest_since_in(
+    report: &Report,
+    previous: &Digest,
+    top: usize,
+    top_queries: usize,
+    engine: EngineAccess,
+    plans: CheckPlans<'_>,
+) -> culprit_core::Result<Digest> {
+    digest_since_with(report, previous, top, top_queries, Some((engine, plans)))
+}
+
+fn digest_since_with(
+    report: &Report,
+    previous: &Digest,
+    top: usize,
+    top_queries: usize,
+    admitted: Option<(EngineAccess, CheckPlans<'_>)>,
+) -> culprit_core::Result<Digest> {
     let baseline = previous.comparison(&report.snapshot).allows_comparison().then(|| {
         (
             culprit_core::ScanReference {
@@ -29,7 +71,7 @@ pub fn digest_since(report: &Report, previous: &Digest, top: usize, top_queries:
             previous.findings.clone(),
         )
     });
-    build(report, baseline, top, top_queries)
+    build(report, baseline, top, top_queries, admitted)
 }
 
 fn build(
@@ -37,9 +79,13 @@ fn build(
     baseline: Option<(culprit_core::ScanReference, Vec<DigestFinding>)>,
     top: usize,
     top_queries: usize,
-) -> Digest {
+    admitted: Option<(EngineAccess, CheckPlans<'_>)>,
+) -> culprit_core::Result<Digest> {
+    let (board, profile) = match admitted {
+        Some((engine, plans)) => (crate::dashboard_in(report, engine, plans)?, engine.profile()),
+        None => (crate::dashboard(report), report.snapshot.server.engine.spec()),
+    };
     let previous_at = baseline.as_ref().map(|(reference, _)| reference.taken_at.clone());
-    let board = crate::dashboard(report);
     let day = report.snapshot.workload.as_ref().and_then(day_over_day);
     let active: Vec<&Finding> = report.findings.iter().filter(|f| f.is_actionable()).collect();
     let count = |s: Severity| active.iter().filter(|f| f.severity == s).count() as u32;
@@ -89,7 +135,7 @@ fn build(
                 .collect(),
         }
     });
-    Digest {
+    Ok(Digest {
         identity: report.snapshot.identity.clone(),
         measurement: report.snapshot.identified_measurement(),
         connection: report.snapshot.connection.clone(),
@@ -112,10 +158,10 @@ fn build(
         since,
         top: grouped(&active, top),
         findings: report.findings.iter().filter(|f| !f.inactive).map(|f| item(f, None)).collect(),
-        top_queries: heaviest_queries(report, &active, top_queries),
+        top_queries: heaviest_queries(report, &active, top_queries, profile),
         index_advice: Some(index_advice(report, &active, top)),
         deadlocks: Some(deadlocks(report, previous_at.as_deref(), top)),
-    }
+    })
 }
 
 fn absence_assessed(report: &Report, finding: &DigestFinding) -> bool {
@@ -144,12 +190,12 @@ fn one_line(text: &str) -> String {
 
 /// The `n` application queries that use the most database time, as the dashboard ranks them (over Culprit's scans where
 /// they measured them, those that run first), each with the findings about it.
-fn heaviest_queries(report: &Report, active: &[&Finding], n: usize) -> Vec<DigestTopQuery> {
+fn heaviest_queries(report: &Report, active: &[&Finding], n: usize, profile: &Profile) -> Vec<DigestTopQuery> {
     let s = &report.snapshot;
     let Some(w) = &s.workload else { return Vec::new() };
     // Each one's share as every surface states it (over Culprit's scans where they measured it), and one whose cost is
     // behind it (stopped, or ran once) never takes the place of one that runs.
-    let mut queries: Vec<_> = crate::support::app_queries(s)
+    let mut queries: Vec<_> = crate::support::app_queries_with_profile(s, profile)
         .filter(|q| q.total_time_ms > 0.0)
         .map(|q| (q, crate::query_is_history(s, q), w.statement_share(q)))
         .collect();
@@ -162,7 +208,7 @@ fn heaviest_queries(report: &Report, active: &[&Finding], n: usize) -> Vec<Diges
             id: q.id.clone(),
             label: crate::support::query_handle(q),
             statement: one_line(&q.text),
-            tables: culprit_core::sql::tables_in(&q.text, s.server.engine),
+            tables: culprit_core::sql::tables_in_for_grammar(&q.text, profile.grammar()),
             object: q.object_name.clone(),
             db_time_share: (w.total_time_ms > 0.0).then(|| w.statement_share(q).min(1.0)),
             total_ms: q.total_time_ms,

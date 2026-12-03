@@ -2,22 +2,26 @@
 
 use super::*;
 
-pub(super) fn deadlocks(report: &Report) -> Tile {
+pub(super) fn deadlocks(
+    report: &Report,
+    profile: &Profile,
+    refused: &dyn Fn(culprit_core::Ability) -> culprit_core::Error,
+) -> Tile {
     let s = &report.snapshot;
-    let family = family(&s.server);
+    let family = family_in(&s.server, profile);
     let Some(d) = &s.deadlocks else {
-        if s.server.engine.has_server() && !s.server.engine.spec().abilities().deadlocks {
+        if profile.abilities().sessions && !profile.abilities().deadlocks {
             let mut tile =
                 Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, t!("view.dashboard.deadlocks.unavailable"));
-            let refusal = s.server.engine.refused(culprit_core::Ability::Deadlocks);
+            let refusal = refused(culprit_core::Ability::Deadlocks);
             tile.detail = Some(match refusal.hint {
                 Some(hint) => [refusal.message, hint].join(" "),
                 None => refusal.message,
             });
             return tile;
         }
-        let engine = s.server.engine.to_string();
-        let headline = if s.server.engine.has_server() {
+        let engine = profile.label().to_string();
+        let headline = if profile.abilities().sessions {
             t!("view.dashboard.deadlocks.not_read")
         } else {
             t!("view.dashboard.deadlocks.serverless", engine = &engine)
@@ -25,7 +29,7 @@ pub(super) fn deadlocks(report: &Report) -> Tile {
         let mut tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, headline);
         tile.detail = Some(match collector_note(s, &[culprit_core::source_id::DEADLOCKS]) {
             Some(note) => note,
-            None if !s.server.engine.has_server() => t!("view.dashboard.deadlocks.serverless_detail", engine = &engine),
+            None if !profile.abilities().sessions => t!("view.dashboard.deadlocks.serverless_detail", engine = &engine),
             None => t!("view.dashboard.deadlocks.scan_again"),
         });
         return tile;

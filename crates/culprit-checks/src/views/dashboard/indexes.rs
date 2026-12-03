@@ -2,8 +2,7 @@
 
 use super::*;
 
-pub(super) fn indexes(report: &Report) -> Tile {
-    let advice = crate::advisor::index_advice(report);
+pub(super) fn indexes(report: &Report, advice: &culprit_core::IndexAdvice) -> Tile {
     // A query that asks for two indexes still only takes its share of time once. A foreign key's index is for deletes on
     // the parent: the queries that merely name the key wouldn't necessarily get faster, so they don't count here.
     let mut seen = HashSet::new();

@@ -46,18 +46,22 @@ use std::sync::Arc;
 
 use culprit_core::{Capability, Check, CheckInfo, LockedCheck, Report, ServerInfo, Snapshot};
 
-pub use advisor::index_advice;
+pub use advisor::{index_advice, index_advice_in};
 pub use brief::{
-    TOTAL_WAIT_METRICS, agent_brief, finding_step, finding_step_share, gone_after_rescan, metric_text, query_share,
+    TOTAL_WAIT_METRICS, agent_brief, agent_brief_in, finding_step, finding_step_in, finding_step_share,
+    finding_step_share_in, gone_after_rescan, metric_text, query_share,
 };
-pub use dashboard::dashboard;
-pub use digest::{digest, digest_since};
-pub use drift::drift;
+pub use dashboard::{dashboard, dashboard_in};
+pub use digest::{digest, digest_in, digest_since, digest_since_in};
+pub use drift::{drift, drift_in};
 pub use pipeline::{Pipeline, Prepare, Refine};
 pub(crate) use refine::{all_stopped, query_is_history, query_stopped, ran_once, without_database};
-pub use summary::summarize;
-pub use views::plan_advice::{annotate_plans, present_retained_plan, query_plan_insights};
-pub use views::sql_lint::{apply_sql_fixes, lint_sql};
+pub use summary::{summarize, summarize_in};
+pub use views::plan_advice::annotate_admitted_plans as annotate_plans_in;
+pub use views::plan_advice::{
+    annotate_plans, present_retained_plan, present_retained_plan_in, query_plan_insights, query_plan_insights_in,
+};
+pub use views::sql_lint::{apply_sql_fixes, apply_sql_fixes_in, lint_sql, lint_sql_in};
 
 /// Every built-in check: each area's own list (`checks::AREAS`), in the order they run.
 pub fn all() -> Vec<Box<dyn Check>> {

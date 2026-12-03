@@ -110,10 +110,10 @@ fn decide(
     policy: Policy,
     s: &Snapshot,
     findings: &[Finding],
+    profile: &culprit_core::Profile,
     engine: Option<culprit_core::EngineAccess>,
     plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Vec<Decision> {
-    let profile = || engine.map_or_else(|| s.server.engine.spec(), culprit_core::EngineAccess::profile);
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
         match policy {
@@ -159,7 +159,7 @@ fn decide(
                     });
                 }
             }
-            Policy::Names if profile().strips_bracketed_database_prefix() && !s.server.database.is_empty() => {
+            Policy::Names if profile.strips_bracketed_database_prefix() && !s.server.database.is_empty() => {
                 let prefix = format!("[{}].[", s.server.database.replace(']', "]]"));
                 let texts = std::iter::once(&f.title)
                     .chain(std::iter::once(&f.summary))
@@ -194,7 +194,7 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, None, None)
+        self.apply(s, findings, s.server.engine.spec(), None, None)
     }
 
     fn refine_traced_in(
@@ -204,7 +204,7 @@ impl Refine for Rule {
         engine: culprit_core::EngineAccess,
         engines: culprit_core::CheckEngines<'_>,
     ) -> Vec<RefinementDecision> {
-        self.apply(s, findings, Some(engine), Some(engines.plans()))
+        self.apply(s, findings, engine.profile(), Some(engine), Some(engines.plans()))
     }
 }
 
@@ -213,10 +213,11 @@ impl Rule {
         &self,
         s: &Snapshot,
         findings: &mut [Finding],
+        profile: &culprit_core::Profile,
         engine: Option<culprit_core::EngineAccess>,
         plans: Option<culprit_core::CheckPlans<'_>>,
     ) -> Vec<RefinementDecision> {
-        let decisions = decide(self.0, s, findings, engine, plans);
+        let decisions = decide(self.0, s, findings, profile, engine, plans);
         let trace = decisions
             .iter()
             .map(|d| RefinementDecision {

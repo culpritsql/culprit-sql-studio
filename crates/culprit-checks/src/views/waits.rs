@@ -4,10 +4,12 @@
 use std::collections::BTreeMap;
 
 use culprit_core::engines::WaitPolicyPeriod;
-use culprit_core::waits::{category_info, category_key};
+#[cfg(test)]
+use culprit_core::waits::category_info;
+use culprit_core::waits::{category_info_in, category_key};
 use culprit_core::{ActivityReport, QueryStat, Snapshot, WaitCategory, WaitQuery, WaitScope, WaitsReport, format, t};
 
-use crate::support::{app_queries, setting_change};
+use crate::support::{app_queries_with_profile, setting_change_in};
 
 /// Queries listed per category.
 const MAX_QUERIES: usize = 12;
@@ -18,8 +20,19 @@ const BIG_RESULT_ROWS: f64 = 10_000.0;
 
 /// Explain where the scan's database time went. `None` when the snapshot holds no waits at all.
 pub fn explain(snapshot: &Snapshot) -> Option<WaitsReport> {
-    let engine = snapshot.server.engine;
-    let (scope, source) = scope_and_source(snapshot);
+    explain_with(snapshot, snapshot.server.engine, snapshot.server.engine.spec())
+}
+
+pub fn explain_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Option<WaitsReport> {
+    explain_with(snapshot, engine.id(), engine.profile())
+}
+
+pub(crate) fn explain_with(
+    snapshot: &Snapshot,
+    engine: culprit_core::Engine,
+    profile: &culprit_core::Profile,
+) -> Option<WaitsReport> {
+    let (scope, source) = scope_and_source(snapshot, profile);
     let mut totals: BTreeMap<&'static str, (f64, BTreeMap<String, f64>)> = BTreeMap::new();
     for w in &snapshot.waits {
         let key = category_key(&w.category);
@@ -31,8 +44,9 @@ pub fn explain(snapshot: &Snapshot) -> Option<WaitsReport> {
     }
     let total_ms: f64 = totals.values().map(|(ms, _)| ms).sum();
     // Plans Culprit (or a person) asked for are not part of the application's workload.
-    let queries: Vec<&QueryStat> =
-        app_queries(snapshot).filter(|q| !q.text.trim_start().to_ascii_uppercase().starts_with("EXPLAIN")).collect();
+    let queries: Vec<&QueryStat> = app_queries_with_profile(snapshot, profile)
+        .filter(|q| !q.text.trim_start().to_ascii_uppercase().starts_with("EXPLAIN"))
+        .collect();
     let attributed: BTreeMap<&'static str, Vec<(&QueryStat, f64)>> = attribute(&queries);
     let activity = activity(snapshot);
     if total_ms <= 0.0 && attributed.is_empty() {
@@ -57,10 +71,10 @@ pub fn explain(snapshot: &Snapshot) -> Option<WaitsReport> {
         .iter()
         .filter(|(_, (ms, _))| *ms > 0.0)
         .map(|(key, (ms, types))| {
-            let (label, meaning) = category_info(key, engine);
+            let (label, meaning) = category_info_in(key, profile);
             let top_wait = types.iter().max_by(|a, b| a.1.total_cmp(b.1)).map(|(t, _)| t.clone());
             let contributors = attributed.get(key).map(Vec::as_slice).unwrap_or(&[]);
-            let mechanisms = mechanisms(snapshot, key);
+            let mechanisms = mechanisms(snapshot, key, engine);
             let mut category = WaitCategory {
                 mechanisms,
                 key: key.to_string(),
@@ -88,7 +102,6 @@ pub fn explain(snapshot: &Snapshot) -> Option<WaitsReport> {
                 ))
             };
             if category.queries.is_empty() {
-                let profile = engine.spec();
                 category.attribution =
                     Some(profile.wait_not_per_statement(profile.server_policy(&snapshot.server), key));
             }
@@ -111,12 +124,16 @@ pub fn explain(snapshot: &Snapshot) -> Option<WaitsReport> {
         Some(s) => !matches!(s.value.trim().to_ascii_lowercase().as_str(), "on" | "true" | "1"),
         None => !snapshot.waits.iter().any(|w| category_key(&w.category) == "io"),
     };
-    let io_timing_change = timing_off.then(|| setting_change(&snapshot.server, "track_io_timing", "on"));
+    let io_timing_change = timing_off.then(|| setting_change_in(&snapshot.server, "track_io_timing", "on", profile));
     notes.extend(culprit_core::native_spec(engine).wait_report_notes(snapshot, scope, io_timing_change.as_ref()));
     Some(WaitsReport { engine, scope, source, total_ms: Some(total_ms), categories, notes, activity })
 }
 
-fn mechanisms(snapshot: &Snapshot, category: &str) -> Vec<culprit_core::waits::WaitMechanismSummary> {
+fn mechanisms(
+    snapshot: &Snapshot,
+    category: &str,
+    engine: culprit_core::Engine,
+) -> Vec<culprit_core::waits::WaitMechanismSummary> {
     let mut summaries =
         BTreeMap::<culprit_core::telemetry::WaitMechanism, culprit_core::waits::WaitMechanismSummary>::new();
     for wait in snapshot.waits.iter().filter(|wait| category_key(&wait.category) == category) {
@@ -125,7 +142,7 @@ fn mechanisms(snapshot: &Snapshot, category: &str) -> Vec<culprit_core::waits::W
         if !wait.wait_ms.is_finite()
             || wait.wait_ms <= 0.0
             || mechanism.class().key() != category
-            || culprit_core::native_spec(snapshot.server.engine).native_wait_mechanism(native_type) != Some(mechanism)
+            || culprit_core::native_spec(engine).native_wait_mechanism(native_type) != Some(mechanism)
         {
             continue;
         }
@@ -158,9 +175,8 @@ fn activity(snapshot: &Snapshot) -> Option<ActivityReport> {
     crate::views::yugabyte::activity(snapshot)
 }
 
-fn scope_and_source(snapshot: &Snapshot) -> (WaitScope, String) {
-    let attributed = app_queries(snapshot).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
-    let profile = snapshot.server.engine.spec();
+fn scope_and_source(snapshot: &Snapshot, profile: &culprit_core::Profile) -> (WaitScope, String) {
+    let attributed = app_queries_with_profile(snapshot, profile).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
     let period = WaitPolicyPeriod {
         server: profile.server_policy(&snapshot.server),
         workload_hours: snapshot.workload.as_ref().map(|workload| workload.measurement_hours()),

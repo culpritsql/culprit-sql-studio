@@ -1,6 +1,6 @@
 //! Current execution reservations identify participants, never the statement that acquired them or a causal owner.
 use crate::support::request_memory::{
-    AdmissionShortfall, Participant, has_shared_admission_scope, qualified_participants,
+    AdmissionShortfall, Participant, has_shared_admission_scope, qualified_participants, qualified_participants_in,
 };
 use crate::views::memory_participants;
 use culprit_core::{
@@ -27,18 +27,37 @@ pub fn explain(
     evidence: RequestMemoryEvidence<'_>,
     source: Option<&SourceOutcome>,
 ) -> Result<MemoryParticipantsReport> {
+    let id = evidence.context.target.engine();
+    let cases = qualified_participants(evidence.context, evidence.observations, source)?;
+    Ok(render_report(evidence, source, id, cases))
+}
+
+pub fn explain_in(
+    evidence: RequestMemoryEvidence<'_>,
+    source: Option<&SourceOutcome>,
+    engine: culprit_core::EngineAccess,
+) -> Result<MemoryParticipantsReport> {
+    let cases = qualified_participants_in(evidence.context, evidence.observations, source, engine)?;
+    Ok(render_report(evidence, source, engine.id(), cases))
+}
+
+fn render_report(
+    evidence: RequestMemoryEvidence<'_>,
+    source: Option<&SourceOutcome>,
+    id: Engine,
+    mut cases: Vec<Participant<'_>>,
+) -> MemoryParticipantsReport {
     let observations = evidence.observations;
-    let mut cases = qualified_participants(evidence.context, evidence.observations, source)?;
     cases.sort_by(|left, right| {
         order(left.observation().state).cmp(&order(right.observation().state)).then_with(|| left.key().cmp(right.key()))
     });
     let waiting = observations.iter().filter(|row| row.state == ExecutionGrantState::Waiting).count();
-    let resources = admission_resources(&evidence, &cases, source);
+    let resources = admission_resources(&evidence, &cases, source, id);
     let mut limitations = limitations(&evidence, source);
     if resources.iter().any(|resource| resource.demand.is_some()) {
         limitations.push(t!("view.request_memory.demand.limit"));
     }
-    Ok(MemoryParticipantsReport {
+    MemoryParticipantsReport {
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
         title: t!("view.request_memory.title"),
@@ -54,12 +73,9 @@ pub fn explain(
             )
         },
         limitations,
-        entries: cases
-            .into_iter()
-            .map(|participant| render(participant, &resources, evidence.context.target.engine()))
-            .collect(),
+        entries: cases.into_iter().map(|participant| render(participant, &resources, id)).collect(),
         admission_resources: resources.into_iter().map(|resource| resource.admission).collect(),
-    })
+    }
 }
 
 struct AdmissionResource {
@@ -72,6 +88,7 @@ fn admission_resources(
     evidence: &RequestMemoryEvidence<'_>,
     participants: &[Participant<'_>],
     source: Option<&SourceOutcome>,
+    id: Engine,
 ) -> Vec<AdmissionResource> {
     if !evidence.context.has_qualified_local_owner() {
         return vec![];
@@ -86,10 +103,7 @@ fn admission_resources(
         .into_iter()
         .map(|(resource, members)| AdmissionResource {
             demand: reservation_demand::ReservationDemand::from_participants(&members, source),
-            rebuild_reservations: maintenance::RebuildReservations::from_participants(
-                &members,
-                evidence.context.target.engine(),
-            ),
+            rebuild_reservations: maintenance::RebuildReservations::from_participants(&members, id),
             admission: MemoryGrantAdmission {
                 resource,
                 participants: members

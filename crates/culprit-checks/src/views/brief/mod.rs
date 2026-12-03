@@ -1,24 +1,44 @@
 use std::fmt::Write;
 
 use culprit_core::{
-    Category, Engine, Finding, Metric, NodeKind, Plan, PlanNode, QueryRef, QueryStat, Report, Snapshot, SubjectKind,
-    Unit, Workload, format, t,
+    Category, CheckPlans, EngineAccess, Finding, Metric, NodeKind, Plan, PlanNode, Profile, QueryRef, QueryStat,
+    Report, Snapshot, SubjectKind, Unit, Workload, format, t,
 };
 
 use crate::queries::IdleKind;
-use crate::support::{first_verb, main_statement, names_table, write_targets};
+use crate::support::{first_verb, main_statement, names_table, write_targets_in};
 
 mod codebase;
 mod plan_share;
 
 pub use codebase::gone_after_rescan;
 use culprit_plans::export::finding_no_share_reason;
-pub use plan_share::{finding_step, finding_step_share};
+pub use plan_share::{finding_step, finding_step_in, finding_step_share, finding_step_share_in};
 
 use codebase::codebase;
 
 /// A self-contained markdown brief a coding agent can act on without access to the database.
 pub fn agent_brief(report: &Report, finding: &Finding) -> String {
+    brief_with_profile(report, finding, report.snapshot.server.engine.spec(), None)
+        .expect("legacy briefs do not admit plans")
+}
+
+pub fn agent_brief_in(
+    report: &Report,
+    finding: &Finding,
+    engine: EngineAccess,
+    plans: CheckPlans<'_>,
+) -> culprit_core::Result<String> {
+    engine.require_owner(report.snapshot.server.engine)?;
+    brief_with_profile(report, finding, engine.profile(), Some(plans))
+}
+
+fn brief_with_profile(
+    report: &Report,
+    finding: &Finding,
+    profile: &Profile,
+    plans: Option<CheckPlans<'_>>,
+) -> culprit_core::Result<String> {
     let s = &report.snapshot;
     let mut out = String::new();
     let _ = writeln!(out, "# {}\n", finding.title);
@@ -87,7 +107,8 @@ pub fn agent_brief(report: &Report, finding: &Finding) -> String {
             }
             let _ = writeln!(out, "```sql\n{}\n```\n", q.text.trim());
             if let Some(plan) = &q.plan {
-                plan_line(&mut out, finding, r, q, plan);
+                let input = crate::views::plan_advice::plan_input(plan, plans)?;
+                plan_line(&mut out, finding, r, q, input);
             }
         }
     }
@@ -119,8 +140,8 @@ pub fn agent_brief(report: &Report, finding: &Finding) -> String {
         }
         let _ = writeln!(out);
     }
-    let _ = writeln!(out, "{}\n\n{}", t!("view.brief.section.codebase"), codebase(report, finding));
-    out
+    let _ = writeln!(out, "{}\n\n{}", t!("view.brief.section.codebase"), codebase(report, finding, profile));
+    Ok(out)
 }
 
 /// The share of database time a finding's statement is said to take, on every surface that lists its statements (the
@@ -132,8 +153,15 @@ pub fn query_share(workload: &Workload, _finding: &Finding, q: &QueryStat) -> f6
 
 /// "Plan: the most expensive step (64% of estimated cost) is `Seq Scan` on `public.orders` …": the step the reader looks
 /// at, with its share only where the plan can state one, and why there is none where it can't.
-fn plan_line(out: &mut String, finding: &Finding, r: &QueryRef, q: &QueryStat, plan: &Plan) {
-    let Some(node) = finding_step(finding, r, plan) else { return };
+fn plan_line(
+    out: &mut String,
+    finding: &Finding,
+    r: &QueryRef,
+    q: &QueryStat,
+    input: culprit_plans::insights::PlanInput<'_>,
+) {
+    let plan = input.wire();
+    let Some(node) = plan_share::finding_step_with(finding, r, input) else { return };
     let on = node.object.as_deref().map(|o| format!(" on `{o}`")).unwrap_or_default();
     if !plan.weighed() {
         // A plan without costs (SQLite): the step the finding names, with no share it doesn't have, and what the step
@@ -150,7 +178,7 @@ fn plan_line(out: &mut String, finding: &Finding, r: &QueryRef, q: &QueryStat, p
         );
         return;
     }
-    let share = finding_step_share(plan, node);
+    let share = input.step_share(node);
     // "The most expensive" only for the plan's costliest step, and only where the plan can state its share. An exchange
     // (Gather Merge) is never it, so where one is costed higher the step is the costliest that works on the data.
     let exchange_costs_more =
@@ -176,7 +204,7 @@ fn plan_line(out: &mut String, finding: &Finding, r: &QueryRef, q: &QueryStat, p
     if let Some(why) =
         finding_no_share_reason(plan, node, Some(q)).filter(|_| finding.facts.uncosted_plan_explained != Some(true))
     {
-        let why = if plan.uncosted_steps().is_empty() { why } else { t!("view.brief.plan.uncosted") };
+        let why = if input.uncosted_steps().is_empty() { why } else { t!("view.brief.plan.uncosted") };
         let _ = write!(out, " {why}");
     }
     let _ = writeln!(out, "\n");

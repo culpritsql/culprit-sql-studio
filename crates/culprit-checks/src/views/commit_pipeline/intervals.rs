@@ -23,11 +23,11 @@ struct Frame<'a> {
     key: String,
 }
 
-pub(super) fn append<'a>(originals: &'a [Original<'a>], report: &mut CommitPipelineReport) -> Result<()> {
+pub(super) fn append<'a>(originals: &'a [Original<'a>], report: &mut CommitPipelineReport, id: EngineId) -> Result<()> {
     if report.stage.is_none() {
         return Ok(());
     }
-    let frames = points::collect(originals, report)?;
+    let frames = points::collect(originals, report, id)?;
     if report.facts_limited {
         gap(report, None, None, None, CommitPipelineIntervalIssue::PresentationLimited);
         return Ok(());

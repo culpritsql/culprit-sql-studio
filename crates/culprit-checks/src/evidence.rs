@@ -196,7 +196,7 @@ pub fn index_catalog(s: &Snapshot) -> Option<String> {
     index_catalog_in(s, culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
 }
 
-pub(crate) fn index_catalog_in(s: &Snapshot, engine: culprit_core::EngineAccess) -> Option<String> {
+pub fn index_catalog_in(s: &Snapshot, engine: culprit_core::EngineAccess) -> Option<String> {
     catalog_of(s, engine, |_| true)
 }
 
@@ -206,7 +206,7 @@ pub fn index_catalog_for_table(s: &Snapshot, schema: &str, table: &str) -> Optio
     index_catalog_for_table_in(s, schema, table, culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
 }
 
-pub(crate) fn index_catalog_for_table_in(
+pub fn index_catalog_for_table_in(
     s: &Snapshot,
     schema: &str,
     table: &str,
@@ -238,11 +238,7 @@ pub fn assess(requirements: &[Requirement<'_>], s: &Snapshot) -> CheckEvidence {
     assess_in(requirements, s, culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
 }
 
-pub(crate) fn assess_in(
-    requirements: &[Requirement<'_>],
-    s: &Snapshot,
-    engine: culprit_core::EngineAccess,
-) -> CheckEvidence {
+pub fn assess_in(requirements: &[Requirement<'_>], s: &Snapshot, engine: culprit_core::EngineAccess) -> CheckEvidence {
     if requirements.is_empty() {
         return CheckEvidence::Insufficient(t!("evidence.undeclared"));
     }
@@ -335,7 +331,7 @@ impl Requirement<'_> {
                 insufficient(t!("evidence.index_usage_week"))
             }
             Self::IndexHistory => Available,
-            Self::Query(measure) => query(*measure, s),
+            Self::Query(measure) => query(*measure, s, engine),
             Self::Tables(measure) => tables(*measure, s),
             Self::Posture(measure) => posture_evidence(*measure, s),
             Self::Statistics => {
@@ -432,7 +428,7 @@ fn assess_observed(s: &Snapshot, known: bool, sources: &[&str]) -> CheckEvidence
     Insufficient(t!("evidence.source_not_recorded"))
 }
 
-fn query(measure: QueryMeasure, s: &Snapshot) -> CheckEvidence {
+fn query(measure: QueryMeasure, s: &Snapshot, engine: culprit_core::EngineAccess) -> CheckEvidence {
     use CheckEvidence::*;
     let insufficient = |why: String| Insufficient(why);
     let Some(w) = &s.workload else {
@@ -507,7 +503,7 @@ fn query(measure: QueryMeasure, s: &Snapshot) -> CheckEvidence {
                 QueryMeasure::ParallelWorkers => {
                     costs(|c| c.parallel_workers.as_ref().and_then(|w| w.counts()).is_some())
                 }
-                QueryMeasure::InternalRetries => culprit_core::native_spec(s.server.engine)
+                QueryMeasure::InternalRetries => culprit_core::native_spec(engine.id())
                     .query_retries(q)
                     .is_some_and(|(_, retries)| retries.total.is_some()),
                 QueryMeasure::TemporaryWork => q.temporary_work.as_ref().is_some_and(|work| work.has_measurements()),

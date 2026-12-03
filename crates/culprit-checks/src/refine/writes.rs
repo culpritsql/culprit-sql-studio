@@ -38,12 +38,16 @@ struct Decision {
 
 /// A modifying plan or parsed SQL resolves to exactly one catalog table. An unqualified name shared by schemas is
 /// insufficient evidence; a formatted query handle is never an identity.
-fn written_table(s: &Snapshot, q: &QueryStat) -> Option<(&'static str, String)> {
+fn written_table(
+    s: &Snapshot,
+    q: &QueryStat,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Option<(&'static str, String)> {
     let (_, verb) = support::first_verb(support::main_statement(&q.text))?;
     if !matches!(verb, "insert" | "update" | "merge") {
         return None;
     }
-    let targets = support::write_targets(q, s.server.engine);
+    let targets = support::write_targets_in(q, grammar);
     let tables: Vec<_> = s
         .tables
         .iter()
@@ -54,7 +58,12 @@ fn written_table(s: &Snapshot, q: &QueryStat) -> Option<(&'static str, String)> 
         _ => None,
     }
 }
-fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Option<Decision> {
+fn decide(
+    policy: Policy,
+    s: &Snapshot,
+    findings: &[Finding],
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Option<Decision> {
     for (from, f) in findings.iter().enumerate() {
         let table = finding_table(f);
         let (into, evidence) = match policy {
@@ -75,7 +84,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Option<Decision
             Policy::ColdUpdates | Policy::LargeValues if f.facts.refine_role == Some(FindingRole::LogVolume) => {
                 let Some(queries) = merge::complete_queries(s, f) else { continue };
                 let [q] = queries.as_slice() else { continue };
-                let Some((verb, table)) = written_table(s, q) else { continue };
+                let Some((verb, table)) = written_table(s, q, grammar) else { continue };
                 let Some(log) = f.facts.log_write.clone() else { continue };
                 if matches!(policy, Policy::ColdUpdates) {
                     if verb != "update" {
@@ -120,9 +129,31 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
+        self.apply(s, findings, s.server.engine.spec())
+    }
+
+    fn refine_traced_in(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<RefinementDecision> {
+        self.apply(s, findings, engine.profile())
+    }
+}
+
+impl Rule {
+    fn apply(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        profile: &culprit_core::Profile,
+    ) -> Vec<RefinementDecision> {
+        let grammar = profile.grammar();
         let mut trace = Vec::new();
         let mut joined = BTreeSet::new();
-        while let Some(d) = decide(self.0, s, findings) {
+        while let Some(d) = decide(self.0, s, findings, grammar) {
             trace.push(merge::trace(self.0.id(), findings, d.from, d.into));
             let a = merge::Absorption::decide(s, findings, d.into, d.from);
             a.apply_state(findings);
@@ -181,12 +212,12 @@ impl Refine for Rule {
             let writers: Vec<_> = listed
                 .iter()
                 .filter_map(|q| {
-                    let (verb, written) = written_table(s, q)?;
+                    let (verb, written) = written_table(s, q, grammar)?;
                     let bytes = q.costs.as_ref()?.log_bytes.filter(|b| *b > 0.0)?;
                     (written == table).then_some((*q, verb, bytes))
                 })
                 .collect();
-            if let Some(said) = log_of_writers(s, &writers) {
+            if let Some(said) = log_of_writers(profile, &writers) {
                 f.summary.push(' ');
                 f.summary.push_str(&said);
             }
@@ -199,8 +230,8 @@ impl Refine for Rule {
             for (q, _, bytes) in &writers {
                 if let Some(r) = f.queries.iter_mut().find(|r| r.id == q.id && r.note.is_none()) {
                     r.note = Some(match per_row(q, *bytes) {
-                        Some(b) => t!("refine.writes.note_per_row", bytes = format::bytes(b), log = log_name(s)),
-                        None => t!("refine.writes.note", bytes = format::bytes(*bytes), log = log_name(s)),
+                        Some(b) => t!("refine.writes.note_per_row", bytes = format::bytes(b), log = log_name(profile)),
+                        None => t!("refine.writes.note", bytes = format::bytes(*bytes), log = log_name(profile)),
                     });
                 }
             }
@@ -210,8 +241,8 @@ impl Refine for Rule {
 }
 
 /// What the engine calls its log, as a sentence names it: "WAL", "transaction log".
-fn log_name(snapshot: &Snapshot) -> String {
-    let log = snapshot.server.engine.spec().statement_metrics().log;
+fn log_name(profile: &culprit_core::Profile) -> String {
+    let log = profile.statement_metrics().log;
     t!("refine.writes.log_name", log = culprit_core::wire_name(&log))
 }
 
@@ -222,8 +253,8 @@ fn per_row(q: &QueryStat, bytes: f64) -> Option<f64> {
 
 /// The log the writes of a large-rows table made, said once for all of them: one writer by its handle, several by what
 /// they are ("77.2 MB by an insert (about 412 KB a row) and 15.3 MB by 2 updates (about 90.8 KB a row)").
-fn log_of_writers(snapshot: &Snapshot, writers: &[(&QueryStat, &'static str, f64)]) -> Option<String> {
-    let log = log_name(snapshot);
+fn log_of_writers(profile: &culprit_core::Profile, writers: &[(&QueryStat, &'static str, f64)]) -> Option<String> {
+    let log = log_name(profile);
     let a_row = |bytes: f64, rows: Option<f64>| rows.filter(|r| *r > 0.0).map(|r| format::bytes(bytes / r));
     if let [(q, _, bytes)] = writers {
         let (handle, bytes, per_row) =

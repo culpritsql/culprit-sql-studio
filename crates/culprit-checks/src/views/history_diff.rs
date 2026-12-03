@@ -33,7 +33,26 @@ pub fn diff(previous: Option<&Snapshot>, current: &Snapshot, recorded: Vec<Chang
 pub fn diff_with(
     previous: Option<&Snapshot>,
     current: &Snapshot,
+    recorded: Vec<ChangeEvent>,
+    grammar: impl FnOnce() -> &'static culprit_core::dialect::GrammarProfile,
+) -> Vec<ChangeEvent> {
+    diff_using(previous, current, recorded, current.server.engine.spec(), grammar)
+}
+
+pub fn diff_in(
+    previous: Option<&Snapshot>,
+    current: &Snapshot,
+    recorded: Vec<ChangeEvent>,
+    engine: culprit_core::EngineAccess,
+) -> Vec<ChangeEvent> {
+    diff_using(previous, current, recorded, engine.profile(), || engine.grammar())
+}
+
+fn diff_using(
+    previous: Option<&Snapshot>,
+    current: &Snapshot,
     mut recorded: Vec<ChangeEvent>,
+    profile: &culprit_core::Profile,
     grammar: impl FnOnce() -> &'static culprit_core::dialect::GrammarProfile,
 ) -> Vec<ChangeEvent> {
     for event in &mut recorded {
@@ -45,13 +64,13 @@ pub fn diff_with(
     let mut out = Vec::new();
     if let Some(p) = previous {
         let at = (p.taken_at.as_str(), current.taken_at.as_str());
-        schema(p, current, at, &mut out);
+        schema(p, current, at, &mut out, profile.grammar());
         settings(p, current, at, &mut out);
         version(p, current, at, &mut out);
         usage_reset(p, current, at, &mut out);
     }
     restart(previous, current, since, &mut out);
-    stats_reset(previous, current, since, &mut out);
+    stats_reset(previous, current, since, &mut out, profile);
     statistics(previous, current, since, &mut out, grammar);
     // This existing pure jobs owner requires compatible original database scope and emits only native UTC records.
     // Native-local/unidentified records remain in JobsReport and never acquire a fabricated timeline instant.
@@ -159,7 +178,13 @@ fn scans(event: ChangeEvent, after: &str) -> ChangeEvent {
 
 /// Tables, columns and indexes. Skipped when either scan has no table data (a permission or collector problem, not a
 /// schema change), or when most tables vanished at once.
-fn schema(p: &Snapshot, c: &Snapshot, (after, at): (&str, &str), out: &mut Vec<ChangeEvent>) {
+fn schema(
+    p: &Snapshot,
+    c: &Snapshot,
+    (after, at): (&str, &str),
+    out: &mut Vec<ChangeEvent>,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) {
     if p.tables.is_empty() || c.tables.is_empty() {
         return;
     }
@@ -208,7 +233,7 @@ fn schema(p: &Snapshot, c: &Snapshot, (after, at): (&str, &str), out: &mut Vec<C
         columns(p, c, &common, (after, at), out);
     }
     if !p.indexes.is_empty() || !c.indexes.is_empty() {
-        indexes(p, c, &common, (after, at), out);
+        indexes(p, c, &common, (after, at), out, grammar);
     }
     if !p.foreign_keys.is_empty() || !c.foreign_keys.is_empty() {
         foreign_keys(p, c, &common, (after, at), out);
@@ -313,9 +338,10 @@ fn indexes(
     common: &BTreeMap<&String, &String>,
     (after, at): (&str, &str),
     out: &mut Vec<ChangeEvent>,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) {
     let (ia, ib) = (index_map(p, common), index_map(c, common));
-    let grammar = c.server.engine.grammar();
+
     let compare = |a, b| compare_index_definition(grammar, a, b, RedactedFilterComparison::History);
     let created: Vec<&IndexStat> = ib.iter().filter(|(k, _)| !ia.contains_key(*k)).map(|(_, i)| *i).collect();
     let mut dropped: Vec<&IndexStat> = ia.iter().filter(|(k, _)| !ib.contains_key(*k)).map(|(_, i)| *i).collect();
@@ -866,11 +892,14 @@ fn usage_reset(p: &Snapshot, c: &Snapshot, (after, at): (&str, &str), out: &mut 
 }
 
 /// pg_stat_statements says when it was last reset; other sources' windows are inferred and would raise false alarms.
-fn stats_reset(p: Option<&Snapshot>, c: &Snapshot, since: f64, out: &mut Vec<ChangeEvent>) {
-    let Some(w) = c
-        .workload
-        .as_ref()
-        .filter(|w| !w.is_windowed() && c.server.engine.spec().workload_window_start_is_exact_reset())
+fn stats_reset(
+    p: Option<&Snapshot>,
+    c: &Snapshot,
+    since: f64,
+    out: &mut Vec<ChangeEvent>,
+    profile: &culprit_core::Profile,
+) {
+    let Some(w) = c.workload.as_ref().filter(|w| !w.is_windowed() && profile.workload_window_start_is_exact_reset())
     else {
         return;
     };

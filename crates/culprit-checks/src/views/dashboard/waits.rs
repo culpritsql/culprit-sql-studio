@@ -13,8 +13,8 @@ fn material(s: &Snapshot, scope: WaitScope, ms: f64) -> bool {
     hours.filter(|h| *h >= culprit_core::RATE_MIN_HOURS).is_some_and(|h| ms / h * 24.0 >= 60_000.0)
 }
 
-pub(super) fn waits(s: &Snapshot) -> Tile {
-    let report = crate::waits::explain(s);
+pub(super) fn waits(s: &Snapshot, id: culprit_core::Engine, profile: &Profile) -> Tile {
+    let report = crate::waits::explain_with(s, id, profile);
     if let Some(activity) = report.as_ref().and_then(|r| r.activity.as_ref()) {
         let p = &activity.period;
         let takeaway = activity.categories.first().map_or_else(
@@ -63,7 +63,7 @@ pub(super) fn waits(s: &Snapshot) -> Tile {
         return tile;
     }
     let report = report.filter(|r| !r.categories.is_empty());
-    let Some(r) = report else { return waits_missing(s) };
+    let Some(r) = report else { return waits_missing(s, id, profile) };
     let top = &r.categories[0];
     let named = r.categories.iter().find(|c| c.key != "other");
     // The slow log's native lock timer is a recorded total, not a measured portion of query elapsed time.
@@ -73,7 +73,7 @@ pub(super) fn waits(s: &Snapshot) -> Tile {
         let total_ms = r.total_ms.unwrap_or(0.0);
         let takeaway = t!(
             "view.dashboard.waits.mysql_lock_time",
-            family = family(&s.server),
+            family = family_in(&s.server, profile),
             duration = format::duration(total_ms)
         );
         let mut tile = Tile::new(TileKey::Waits, TileStatus::Info, takeaway);
@@ -105,9 +105,9 @@ pub(super) fn waits(s: &Snapshot) -> Tile {
                 category = &c.label,
                 share = format::percent(c.share),
                 other = format::percent(top.share),
-                family = family(&s.server)
+                family = family_in(&s.server, profile)
             ),
-            None => t!("view.dashboard.waits.unnamed", family = family(&s.server)),
+            None => t!("view.dashboard.waits.unnamed", family = family_in(&s.server, profile)),
         }
     } else {
         match r.categories.get(1).filter(|c| c.share >= 0.05) {
@@ -129,7 +129,7 @@ pub(super) fn waits(s: &Snapshot) -> Tile {
     // server's (every database on it), except on Azure SQL Database where the server is the database.
     let shared = r.scope == WaitScope::SinceStartup
         && !s.server.platform().is_some_and(|p| p.is_azure_sql_database())
-        && s.server.engine.has_server();
+        && profile.abilities().sessions;
     let watch = contended >= 0.25 && !shared && r.total_ms.is_some_and(|ms| material(s, r.scope, contended * ms));
     let status = if watch { TileStatus::Watch } else { TileStatus::Info };
     let mut tile = Tile::new(TileKey::Waits, status, takeaway);
@@ -139,7 +139,7 @@ pub(super) fn waits(s: &Snapshot) -> Tile {
     tile.detail = if since_start {
         Some(format!("{}.", r.source.trim_end_matches('.')))
     } else {
-        lead.detail.clone().or_else(|| Some(culprit_core::waits::category_gist(&lead.key, s.server.engine)))
+        lead.detail.clone().or_else(|| Some(culprit_core::waits::category_gist_in(&lead.key, profile)))
     };
     let label = if since_start {
         t!("view.dashboard.waits.metric.since_start")
@@ -189,10 +189,10 @@ pub(super) fn in_sentence(key: &str) -> String {
     }
 }
 
-pub(super) fn waits_missing(s: &Snapshot) -> Tile {
-    let family = family(&s.server);
+pub(super) fn waits_missing(s: &Snapshot, id: culprit_core::Engine, profile: &Profile) -> Tile {
+    let family = family_in(&s.server, profile);
     use culprit_core::engines::MissingWaitEvidence;
-    let mut tile = match culprit_core::native_spec(s.server.engine).missing_wait_evidence() {
+    let mut tile = match culprit_core::native_spec(id).missing_wait_evidence() {
         MissingWaitEvidence::Unavailable { explanation, source } => {
             let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, culprit_core::i18n::t(explanation, &[]));
             tile.detail = source.and_then(|name| s.source_problem(&[name]));
@@ -202,7 +202,7 @@ pub(super) fn waits_missing(s: &Snapshot) -> Tile {
             let mut tile = Tile::new(TileKey::Waits, TileStatus::Unavailable, t!("view.dashboard.waits.postgres"));
             if is_off(setting(s, "track_io_timing")) {
                 // Where it is set: ALTER SYSTEM on a server of one's own, the platform's settings on a managed one.
-                let change = crate::support::setting_change(&s.server, "track_io_timing", "on");
+                let change = crate::support::setting_change_in(&s.server, "track_io_timing", "on", profile);
                 tile.detail = Some([t!("view.dashboard.waits.postgres_io_timing"), change.how].join(" "));
                 tile.fix_sql = change.sql;
             } else {
@@ -241,7 +241,7 @@ pub(super) fn waits_missing(s: &Snapshot) -> Tile {
             None => Tile::new(TileKey::Waits, TileStatus::Unavailable, t!("view.dashboard.waits.none")),
         },
     };
-    if tile.detail.is_none() && s.server.engine.has_server() {
+    if tile.detail.is_none() && profile.abilities().sessions {
         tile.detail = Some(t!("view.dashboard.waits.sample_instead"));
     }
     tile
@@ -267,7 +267,7 @@ mod tests {
                 wait_ms: 6_000.0,
                 tasks: None,
             }];
-            let tile = waits(&snapshot);
+            let tile = waits(&snapshot, snapshot.server.engine, snapshot.server.engine.spec());
             assert_eq!(tile.status, TileStatus::Info);
             assert_eq!(tile.metrics[0].value, Some(6_000.0));
             assert!(tile.takeaway.contains("6.0 s of native lock time"), "{}", tile.takeaway);
@@ -287,7 +287,7 @@ mod tests {
                 wait_ms: 6_000.0,
                 tasks: None,
             }];
-            let tile = waits(&snapshot);
+            let tile = waits(&snapshot, snapshot.server.engine, snapshot.server.engine.spec());
             assert_ne!(tile.metrics[0].label, "Statement execution time", "{engine:?}");
             assert!(
                 !tile.detail.as_deref().is_some_and(|detail| detail.contains("including CPU and unclassified time")),

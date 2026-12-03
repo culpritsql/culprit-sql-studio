@@ -1,7 +1,7 @@
 //! Keep original scope/clock/coverage per fact. Independent points never establish the current wait's cause.
 use super::*;
 use culprit_core::locate_error;
-pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineReport) -> Result<()> {
+pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineReport, id: EngineId) -> Result<()> {
     for original in originals {
         if !relevant_target(&original.source.target, &report.context) {
             continue;
@@ -53,7 +53,7 @@ pub(super) fn append(originals: &[Original<'_>], report: &mut CommitPipelineRepo
             };
             let fact = match &row.body {
                 culprit_core::ObservationBody::CounterSet(set) => {
-                    let values = counter_values(original.source.target.engine(), &row.source, set);
+                    let values = counter_values(id, &row.source, set);
                     (!values.is_empty()).then_some(CommitPipelineFact::Counters { original: origin, values })
                 }
                 culprit_core::ObservationBody::OperationalSpace(point)

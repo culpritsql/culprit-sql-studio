@@ -41,6 +41,14 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<PerformanceCounter
     explain_snapshot_for(snapshot, snapshot.server.engine)
 }
 
+pub fn explain_snapshot_in(
+    snapshot: &Snapshot,
+    engine: culprit_core::EngineAccess,
+) -> Result<Option<PerformanceCounterReport>> {
+    engine.require_owner(snapshot.server.engine)?;
+    explain_snapshot_for(snapshot, engine.id())
+}
+
 pub(crate) fn explain_snapshot_for(
     snapshot: &Snapshot,
     engine: culprit_core::EngineId,
@@ -54,8 +62,7 @@ pub(crate) fn explain_snapshot_for(
     if samples.is_empty() && source.is_none() {
         return Ok(None);
     }
-    explain(PerformanceCounterEvidence::Snapshot { engine: snapshot.server.engine, samples: &samples, source })
-        .map(Some)
+    explain(PerformanceCounterEvidence::Snapshot { engine, samples: &samples, source }).map(Some)
 }
 
 /// Both local originals and warehouse adapters supply the same original source and native rows.
@@ -64,6 +71,26 @@ pub fn explain_source(
     coverage: &StateSourceCoverage,
     observations: &[&culprit_core::Observation],
     read_complete: bool,
+) -> Result<PerformanceCounterReport> {
+    explain_source_with(source, coverage, observations, read_complete, None)
+}
+
+pub fn explain_source_in(
+    source: &CollectionDescription,
+    coverage: &StateSourceCoverage,
+    observations: &[&culprit_core::Observation],
+    read_complete: bool,
+    engine: culprit_core::EngineAccess,
+) -> Result<PerformanceCounterReport> {
+    explain_source_with(source, coverage, observations, read_complete, Some(engine))
+}
+
+fn explain_source_with(
+    source: &CollectionDescription,
+    coverage: &StateSourceCoverage,
+    observations: &[&culprit_core::Observation],
+    read_complete: bool,
+    engine: Option<culprit_core::EngineAccess>,
 ) -> Result<PerformanceCounterReport> {
     let context = NativeReadContext::from_snapshot(source).map_err(|_| locate_error!(invalid()))?;
     let evidence = match source.observation.snapshot().ok_or_else(|| locate_error!(invalid()))?.dataset {
@@ -80,10 +107,35 @@ pub fn explain_source(
         }
         _ => return Err(locate_error!(invalid())),
     };
-    explain(evidence)
+    explain_with(evidence, engine)
 }
 
 pub fn explain(evidence: PerformanceCounterEvidence<'_>) -> Result<PerformanceCounterReport> {
+    explain_with(evidence, None)
+}
+
+pub fn explain_in(
+    evidence: PerformanceCounterEvidence<'_>,
+    engine: culprit_core::EngineAccess,
+) -> Result<PerformanceCounterReport> {
+    explain_with(evidence, Some(engine))
+}
+
+fn explain_with(
+    evidence: PerformanceCounterEvidence<'_>,
+    engine: Option<culprit_core::EngineAccess>,
+) -> Result<PerformanceCounterReport> {
+    let owner = match &evidence {
+        PerformanceCounterEvidence::Pool { source, .. } | PerformanceCounterEvidence::Database { source, .. } => {
+            source.target.engine()
+        }
+        PerformanceCounterEvidence::Captured { context, .. } => context.target.engine(),
+        PerformanceCounterEvidence::Snapshot { engine, .. } => *engine,
+    };
+    if let Some(engine) = engine {
+        engine.require_owner(owner)?;
+    }
+    let id = engine.map_or(owner, culprit_core::EngineAccess::id);
     match evidence {
         PerformanceCounterEvidence::Pool { source, coverage, observations, read_complete } => {
             let Some(authority) = mssql_pool_current_authority(source)? else {
@@ -99,6 +151,7 @@ pub fn explain(evidence: PerformanceCounterEvidence<'_>) -> Result<PerformanceCo
             let context = NativeReadContext::from_snapshot(source)?;
             let mut report = captured(
                 &context,
+                id,
                 coverage,
                 observations,
                 read_complete,
@@ -108,8 +161,8 @@ pub fn explain(evidence: PerformanceCounterEvidence<'_>) -> Result<PerformanceCo
             report.limitations.push(t!("view.pool_operational.limit.scope"));
             Ok(report)
         }
-        PerformanceCounterEvidence::Snapshot { engine, samples, source } => {
-            render(engine, samples, source, None, PerformanceCounterPopulation::SharedServer)
+        PerformanceCounterEvidence::Snapshot { samples, source, .. } => {
+            render(id, samples, source, None, PerformanceCounterPopulation::SharedServer)
         }
         PerformanceCounterEvidence::Database { source, coverage, observations, read_complete } => {
             let context = database_performance_context(source).map_err(|_| locate_error!(invalid()))?;
@@ -120,6 +173,7 @@ pub fn explain(evidence: PerformanceCounterEvidence<'_>) -> Result<PerformanceCo
             }
             let mut report = captured(
                 &context,
+                id,
                 coverage,
                 observations,
                 read_complete,
@@ -141,23 +195,28 @@ pub fn explain(evidence: PerformanceCounterEvidence<'_>) -> Result<PerformanceCo
             report.database = Some(source.target.database().ok_or_else(|| locate_error!(invalid()))?.database.clone());
             Ok(report)
         }
-        PerformanceCounterEvidence::Captured { context, coverage, observations, read_complete } => {
-            captured(context, coverage, observations, read_complete, PerformanceCounterPopulation::SharedServer, None)
-        }
+        PerformanceCounterEvidence::Captured { context, coverage, observations, read_complete } => captured(
+            context,
+            id,
+            coverage,
+            observations,
+            read_complete,
+            PerformanceCounterPopulation::SharedServer,
+            None,
+        ),
     }
 }
 
 fn captured(
     context: &NativeReadContext,
+    id: culprit_core::EngineId,
     coverage: &StateSourceCoverage,
     observations: &[&culprit_core::Observation],
     read_complete: bool,
     population: PerformanceCounterPopulation,
     original: Option<&CollectionDescription>,
 ) -> Result<PerformanceCounterReport> {
-    let profile = culprit_core::native_spec(context.target.engine())
-        .performance_counters()
-        .ok_or_else(|| locate_error!(invalid()))?;
+    let profile = culprit_core::native_spec(id).performance_counters().ok_or_else(|| locate_error!(invalid()))?;
     if !context.is_valid()
         || !profile.source_is_valid(coverage)
         || observations.len() > coverage.records as usize
@@ -204,7 +263,7 @@ fn captured(
         })
         .map(culprit_core::LocalizedText::raw),
     };
-    let mut report = render(context.target.engine(), &samples, Some(&source), Some(read_complete), population)?;
+    let mut report = render(id, &samples, Some(&source), Some(read_complete), population)?;
     report.context = Some(ObservationReadContext::Native { context: Box::new(context.clone()) });
     report.native_source = Some(coverage.clone());
     report.native_observations = Some(coverage.records);

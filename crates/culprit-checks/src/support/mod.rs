@@ -332,11 +332,19 @@ pub fn query_refs(queries: &[&QueryStat]) -> Vec<QueryRef> {
 
 /// The engine's quoting (`Engine::dialect`).
 pub fn quote(engine: Engine, ident: &str) -> String {
-    engine.dialect().quote(ident)
+    quote_in(engine.dialect(), ident)
+}
+
+pub fn quote_in(dialect: &dyn culprit_core::dialect::Dialect, ident: &str) -> String {
+    dialect.quote(ident)
 }
 
 pub fn qualified(engine: Engine, schema: &str, name: &str) -> String {
-    engine.dialect().qualified(&[schema, name])
+    qualified_in(engine.dialect(), schema, name)
+}
+
+pub fn qualified_in(dialect: &dyn culprit_core::dialect::Dialect, schema: &str, name: &str) -> String {
+    dialect.qualified(&[schema, name])
 }
 
 pub fn index_name(table: &str, columns: &[String]) -> String {
@@ -349,7 +357,10 @@ pub fn index_name(table: &str, columns: &[String]) -> String {
 }
 
 pub fn supports_online_index(snapshot: &Snapshot) -> bool {
-    let profile = snapshot.server.engine.spec();
+    supports_online_index_in(snapshot, snapshot.server.engine.spec())
+}
+
+pub fn supports_online_index_in(snapshot: &Snapshot, profile: &culprit_core::Profile) -> bool {
     profile.supports_online_rebuild(profile.server_policy(&snapshot.server))
 }
 
@@ -363,7 +374,19 @@ pub fn create_filtered_index_sql(
     include: &[String],
     filter: &str,
 ) -> Option<String> {
-    index_sql(snapshot, IndexTarget::Catalog { schema, table }, keys, include, Some(filter))
+    create_filtered_index_sql_in(snapshot, schema, table, keys, include, filter, snapshot.server.engine.spec())
+}
+
+pub fn create_filtered_index_sql_in(
+    snapshot: &Snapshot,
+    schema: &str,
+    table: &str,
+    keys: &[String],
+    include: &[String],
+    filter: &str,
+    profile: &culprit_core::Profile,
+) -> Option<String> {
+    index_sql(snapshot, profile, IndexTarget::Catalog { schema, table }, keys, include, Some(filter))
 }
 
 /// A new index on `schema.table` in the engine's dialect, online where the server's edition can build it so.
@@ -374,17 +397,29 @@ pub fn create_index_sql(
     keys: &[String],
     include: &[String],
 ) -> Option<String> {
-    index_sql(snapshot, IndexTarget::Catalog { schema, table }, keys, include, None)
+    create_index_sql_in(snapshot, schema, table, keys, include, snapshot.server.engine.spec())
 }
 
-pub(crate) fn create_statement_index_sql(
+pub fn create_index_sql_in(
+    snapshot: &Snapshot,
+    schema: &str,
+    table: &str,
+    keys: &[String],
+    include: &[String],
+    profile: &culprit_core::Profile,
+) -> Option<String> {
+    index_sql(snapshot, profile, IndexTarget::Catalog { schema, table }, keys, include, None)
+}
+
+pub(crate) fn create_statement_index_sql_in(
     snapshot: &Snapshot,
     table: &culprit_core::TableStat,
     token: &str,
     columns: &[String],
     keys: &[&str],
+    profile: &culprit_core::Profile,
 ) -> Option<String> {
-    index_sql(snapshot, IndexTarget::Statement { table, token, keys }, columns, &[], None)
+    index_sql(snapshot, profile, IndexTarget::Statement { table, token, keys }, columns, &[], None)
 }
 
 enum IndexTarget<'a> {
@@ -394,6 +429,7 @@ enum IndexTarget<'a> {
 
 fn index_sql(
     snapshot: &Snapshot,
+    profile: &culprit_core::Profile,
     target: IndexTarget<'_>,
     keys: &[String],
     include: &[String],
@@ -402,15 +438,14 @@ fn index_sql(
     use culprit_core::dialect::IndexKeys;
     use std::borrow::Cow;
 
-    let engine = snapshot.server.engine;
     let (table, dialect, target, key_source) = match target {
         IndexTarget::Catalog { schema, table } => {
             let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
-            let dialect = engine.spec().table_dialect(kind);
+            let dialect = profile.table_dialect(kind);
             (table, dialect, Cow::Owned(dialect.qualified(&[schema, table])), IndexKeys::Catalog)
         }
         IndexTarget::Statement { table, token, keys } => {
-            let dialect = engine.spec().table_dialect(table.kind.as_deref());
+            let dialect = profile.table_dialect(table.kind.as_deref());
             (
                 table.name.as_str(),
                 dialect,
@@ -420,15 +455,26 @@ fn index_sql(
         }
     };
     let name = index_name(table, keys);
-    let name = if engine.spec().preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
-    let online = if supports_online_index(snapshot) { culprit_core::Online::Yes } else { culprit_core::Online::No };
+    let name = if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
+    let online =
+        if supports_online_index_in(snapshot, profile) { culprit_core::Online::Yes } else { culprit_core::Online::No };
     let index = culprit_core::NewIndex { target: &target, unique: false, name: &name, keys, include, filter, online };
     dialect.create_index_with_keys(&index, key_source)
 }
 
 pub fn drop_index_for_snapshot(snapshot: &Snapshot, schema: &str, table: &str, index: &str) -> String {
+    drop_index_for_snapshot_in(snapshot, schema, table, index, snapshot.server.engine.spec())
+}
+
+pub fn drop_index_for_snapshot_in(
+    snapshot: &Snapshot,
+    schema: &str,
+    table: &str,
+    index: &str,
+    profile: &culprit_core::Profile,
+) -> String {
     let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
-    snapshot.server.engine.spec().table_dialect(kind).drop_index(schema, table, index)
+    profile.table_dialect(kind).drop_index(schema, table, index)
 }
 
 /// Days the cumulative counters (index usage, table stats) have been accumulating, from the age their source
@@ -450,8 +496,29 @@ pub fn per_day_is_measured(days: f64) -> bool {
 /// "about 1.2K times a day" over 20 hours or more of counters, otherwise what was counted and over how long: "340 times
 /// in the 5 hours since the server last restarted". `noun` is the key of a counted noun ([`counted`]).
 pub fn how_many(snapshot: &Snapshot, total: f64, days: f64, noun: &str) -> String {
+    how_many_with(snapshot, total, days, noun, snapshot.server.engine.spec(), || since_phrase(snapshot))
+}
+
+pub fn how_many_in(
+    snapshot: &Snapshot,
+    total: f64,
+    days: f64,
+    noun: &str,
+    engine: culprit_core::EngineAccess,
+) -> String {
+    how_many_with(snapshot, total, days, noun, engine.profile(), || since_phrase_in(snapshot, engine))
+}
+
+fn how_many_with(
+    snapshot: &Snapshot,
+    total: f64,
+    days: f64,
+    noun: &str,
+    profile: &culprit_core::Profile,
+    since: impl FnOnce() -> String,
+) -> String {
     // Counters that may have started long after the server did have no length to divide by: said as counted.
-    if per_day_is_measured(days) && !counters_may_be_reset(snapshot) {
+    if counters_measure_a_day_in(snapshot, days, profile) {
         let per_day = total / days;
         culprit_core::t!(
             "common.how_many.per_day",
@@ -463,7 +530,7 @@ pub fn how_many(snapshot: &Snapshot, total: f64, days: f64, noun: &str) -> Strin
             "common.how_many.since",
             count = format::count(total),
             noun = counted(noun, total),
-            since = since_phrase(snapshot)
+            since = since()
         )
     }
 }
@@ -477,7 +544,11 @@ pub fn counted(noun: &str, n: f64) -> String {
 /// [`per_day_is_measured`] for counters of this snapshot: also never on counters that may have been reset since the
 /// server started ([`counters_may_be_reset`]), whose length is unknown.
 pub fn counters_measure_a_day(snapshot: &Snapshot, days: f64) -> bool {
-    per_day_is_measured(days) && !counters_may_be_reset(snapshot)
+    counters_measure_a_day_in(snapshot, days, snapshot.server.engine.spec())
+}
+
+pub fn counters_measure_a_day_in(snapshot: &Snapshot, days: f64, profile: &culprit_core::Profile) -> bool {
+    per_day_is_measured(days) && !counters_may_be_reset_in(snapshot, profile)
 }
 
 /// Minutes performance_schema's statement digests may begin after the server started before its counters count as
@@ -490,6 +561,10 @@ const PS_RESET_MINUTES: f64 = 10.0;
 /// before; either way the counters' length is unknown, so they are named "since the server started or its
 /// performance_schema counters were last reset", with no span and no rate a day.
 pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
+    counters_may_be_reset_in(snapshot, snapshot.server.engine.spec())
+}
+
+pub fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &culprit_core::Profile) -> bool {
     let Some(w) =
         snapshot.workload.as_ref().filter(|w| w.kind() == Some(culprit_core::WorkloadKind::PerformanceSchema))
     else {
@@ -497,7 +572,7 @@ pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
     };
     let started = snapshot.server.started_at.as_deref().and_then(parse_epoch_seconds);
     let digests = w.window_start.as_deref().and_then(parse_epoch_seconds);
-    snapshot.server.engine.spec().statement_digests_reset_with_table_counters()
+    profile.statement_digests_reset_with_table_counters()
         && started.zip(digests).is_some_and(|(started, digests)| digests - started > PS_RESET_MINUTES * 60.0)
 }
 
@@ -506,7 +581,11 @@ pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
 /// ([`counters_may_be_reset`]), the days its statement digests have counted: they start over together, so the server's
 /// uptime, which a reset leaves as it was, says nothing about how long the counters have watched.
 pub fn watched_days(snapshot: &Snapshot) -> Option<f64> {
-    if snapshot.server.engine.spec().per_node_index_usage_resets() {
+    watched_days_in(snapshot, snapshot.server.engine.spec())
+}
+
+pub fn watched_days_in(snapshot: &Snapshot, profile: &culprit_core::Profile) -> Option<f64> {
+    if profile.per_node_index_usage_resets() {
         if !snapshot
             .source_outcome(culprit_core::source_id::DOCDB_INDEX_USAGE)
             .is_some_and(|o| matches!(o.state, culprit_core::SourceState::Collected | culprit_core::SourceState::Empty))
@@ -525,7 +604,7 @@ pub fn watched_days(snapshot: &Snapshot) -> Option<f64> {
             .filter(|d| *d >= 0.0)
             .reduce(f64::min);
     }
-    if counters_may_be_reset(snapshot) {
+    if counters_may_be_reset_in(snapshot, profile) {
         return snapshot.workload.as_ref().map(|w| (w.measurement_hours() / 24.0).max(0.0));
     }
     counter_days(snapshot)
@@ -596,7 +675,7 @@ fn counted_since(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Cou
     }
     // Truncated with the statements (`sys.ps_truncate_all_tables`), the table and index counters' start is unknown:
     // named for what it may be, with no span.
-    if counters_may_be_reset(snapshot) {
+    if counters_may_be_reset_in(snapshot, profile) {
         return Counted::Since(t!("support.since.performance_schema"));
     }
     let since =
@@ -616,7 +695,7 @@ pub fn since_phrase(snapshot: &Snapshot) -> String {
     since_phrase_in(snapshot, culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine))
 }
 
-pub(crate) fn since_phrase_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> String {
+pub fn since_phrase_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> String {
     match counted_since(snapshot, engine) {
         Counted::Since(since) => since,
         Counted::Days { days, since } => t!("support.since.days", days = days, since = since),
@@ -983,8 +1062,16 @@ pub use culprit_core::SettingChange;
 /// route for every database. Every check that suggests a setting words it with this, so advice is always something the
 /// reader can run.
 pub fn setting_change(server: &culprit_core::ServerInfo, name: &str, value: &str) -> SettingChange {
+    setting_change_in(server, name, value, server.engine.spec())
+}
+
+pub fn setting_change_in(
+    server: &culprit_core::ServerInfo,
+    name: &str,
+    value: &str,
+    profile: &culprit_core::Profile,
+) -> SettingChange {
     // A managed service changes server settings in its own control, not with SQL (`Platform::settings_control`).
-    let profile = server.engine.spec();
     let policy = profile.server_policy(server);
     if let Some(control) = server.platform().and_then(|p| p.settings_control()) {
         if let Some(mut database) = profile.database_setting(policy, name, value) {

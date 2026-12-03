@@ -10,12 +10,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use culprit_core::Engine;
 use culprit_core::signals::{FileIo, FileKind, Replica, ReplicaRole};
 use culprit_core::{
-    Capability, Dashboard, DashboardSignalSlot, Finding, ItemKind, LiveState, QueryStat, Report, ServerInfo, Severity,
-    Signal, SignalStatus, SignalUnit, Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope, Workload,
-    format, t,
+    Capability, Dashboard, DashboardSignalSlot, Finding, ItemKind, LiveState, Profile, QueryStat, Report, ServerInfo,
+    Severity, Signal, SignalStatus, SignalUnit, Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope,
+    Workload, format, t,
 };
 
-use crate::support::{app_queries, query_handle, statement_handle, top_findings_share, window_phrase};
+use crate::support::{app_queries_with_profile, query_handle, statement_handle, top_findings_share, window_phrase};
 
 mod database_time;
 mod deadlocks;
@@ -63,38 +63,59 @@ const PRIORITY: [TileKey; 14] = [
 ];
 
 /// Choose the native evidence projection once, including the meaning of an empty replica list.
-fn operational_tiles(report: &Report) -> (Tile, Tile) {
+fn operational_tiles(report: &Report, id: culprit_core::Engine, profile: &Profile) -> (Tile, Tile) {
     use culprit_core::engines::OperationalDashboard;
-    match culprit_core::native_spec(report.snapshot.server.engine).operational_dashboard() {
+    match culprit_core::native_spec(id).operational_dashboard() {
         OperationalDashboard::ClickHouseSystemTables => (
             crate::views::clickhouse::dashboard::health(report),
-            crate::views::clickhouse::dashboard::replication(&report.snapshot),
+            crate::views::clickhouse::dashboard::replication(&report.snapshot, profile),
         ),
         OperationalDashboard::ReplicaLag { empty_status, empty_message } => {
-            (health(report), replication(report, empty_status, empty_message))
+            (health(report, profile), replication(report, empty_status, empty_message, profile))
         }
     }
 }
 
 /// The dashboard for one report. The `now` tile says sessions weren't read until [`with_now`] adds a live read.
 pub fn dashboard(report: &Report) -> Dashboard {
+    let id = report.snapshot.server.engine;
+    let advice = crate::advisor::index_advice(report);
+    dashboard_with(report, id, id.spec(), &advice, |ability| id.refused(ability))
+}
+
+pub fn dashboard_in(
+    report: &Report,
+    engine: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> culprit_core::Result<Dashboard> {
+    let advice = crate::advisor::index_advice_in(report, engine, plans)?;
+    Ok(dashboard_with(report, engine.id(), engine.profile(), &advice, |ability| engine.refused(ability)))
+}
+
+fn dashboard_with(
+    report: &Report,
+    id: culprit_core::Engine,
+    profile: &Profile,
+    advice: &culprit_core::IndexAdvice,
+    refusal: impl Fn(culprit_core::Ability) -> culprit_core::Error,
+) -> Dashboard {
     let s = &report.snapshot;
-    let (health, replication) = operational_tiles(report);
+    let (health, replication) = operational_tiles(report, id, profile);
     let tiles = vec![
-        db_time(s),
+        db_time(s, profile),
         findings(report),
-        top_queries(s),
-        waits(s),
-        not_read(s),
+        top_queries(s, profile),
+        waits(s, id, profile),
+        not_read(profile),
         health,
-        deadlocks(report),
-        indexes(report),
-        plans(s),
-        storage(report),
-        connections(report),
+        deadlocks(report, profile, &refusal),
+        indexes(report, advice),
+        plans(s, profile),
+        storage(report, profile),
+        connections(report, profile),
         replication,
-        failures(report),
-        statistics(report),
+        failures(report, profile),
+        statistics(report, profile),
     ];
     let mut d = Dashboard {
         connection: s.connection.clone(),
@@ -179,7 +200,11 @@ fn summarize(d: &mut Dashboard) {
 
 /// "SQL Server", "PostgreSQL", "MySQL" or "MariaDB": the name people know the server by.
 pub fn family(server: &ServerInfo) -> &'static str {
-    server.name()
+    family_in(server, server.engine.spec())
+}
+
+pub fn family_in(server: &ServerInfo, profile: &Profile) -> &'static str {
+    profile.product(&server.product).map_or_else(|| profile.label(), |product| product.label)
 }
 
 /// A stretch of time as the dashboard says it: whole days from 47 hours, whole hours from an hour and a half, minutes

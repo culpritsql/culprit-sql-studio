@@ -3,25 +3,25 @@
 use culprit_core::engines::OnlineIndexDdlKind;
 use culprit_core::{Actionability, Category, Confidence, Finding, Fix, Severity, Snapshot, SubjectKind, TableStat, t};
 
-use crate::support::{base_score, finding, subject, supports_online_index};
+use crate::support::{base_score, finding, subject};
 
 use super::lex::{compact_sql, contains_identifier, parse_paren_list, tokenize};
 use super::rewrite::{AcceptedStatement, Shape};
 use super::target::{established_index, established_table};
 use super::{
-    GB, HIGH_TABLE_ROWS, find_table, is_large_table, push_table_metrics, supports_concurrent_index, table_bytes,
-    table_rows, table_size_label, unquote_ident,
+    GB, HIGH_TABLE_ROWS, ScriptContext, find_table, is_large_table, push_table_metrics, supports_concurrent_index,
+    table_bytes, table_rows, table_size_label, unquote_ident,
 };
 
 pub(super) fn check_concurrent_in_tx(
-    snapshot: &Snapshot,
+    profile: &culprit_core::Profile,
     stmt: &str,
     tokens: &[String],
     upper: &[String],
     in_transaction: bool,
     findings: &mut Vec<Finding>,
 ) {
-    if !in_transaction || snapshot.server.engine.spec().online_index_ddl() != OnlineIndexDdlKind::PostgresConcurrently {
+    if !in_transaction || profile.online_index_ddl() != OnlineIndexDdlKind::PostgresConcurrently {
         return;
     }
     let Some(conc_pos) = upper.iter().position(|t| t == "CONCURRENTLY") else {
@@ -80,9 +80,9 @@ pub(super) fn check_drop_or_truncate(
     tokens: &[String],
     upper: &[String],
     edit: Option<&AcceptedStatement<'_>>,
-    in_transaction: bool,
+    ctx: &ScriptContext<'_>,
     findings: &mut Vec<Finding>,
-) {
+) -> culprit_core::Result<()> {
     match upper.first().map(String::as_str) {
         Some("DROP") if upper.get(1).map(String::as_str) == Some("INDEX") => {
             let mut pos = 2;
@@ -91,7 +91,7 @@ pub(super) fn check_drop_or_truncate(
             {
                 pos += 2;
             }
-            let Some(raw_idx) = tokens.get(pos) else { return };
+            let Some(raw_idx) = tokens.get(pos) else { return Ok(()) };
             let idx_clean = unquote_ident(raw_idx);
             let idx_leaf = idx_clean.rsplit('.').next().unwrap_or(&idx_clean);
             let on_pos = upper.iter().position(|t| t == "ON").map(|pos| pos + 1);
@@ -102,22 +102,21 @@ pub(super) fn check_drop_or_truncate(
                         i.schema.eq_ignore_ascii_case(&t.schema) && i.table.eq_ignore_ascii_case(&t.name)
                     })
             }) else {
-                return;
+                return Ok(());
             };
             let Some(table) = snapshot.table(&ix.schema, &ix.table).filter(|t| is_large_table(t)) else {
-                return;
+                return Ok(());
             };
-            let engine = snapshot.server.engine;
-            let online_ddl = engine.spec().online_index_ddl();
+            let online_ddl = ctx.profile.online_index_ddl();
             let is_blocking = match online_ddl {
                 OnlineIndexDdlKind::PostgresConcurrently => {
-                    supports_concurrent_index(snapshot, Some(table)) && !upper.iter().any(|t| t == "CONCURRENTLY")
+                    supports_concurrent_index(ctx.profile, Some(table)) && !upper.iter().any(|t| t == "CONCURRENTLY")
                 }
                 OnlineIndexDdlKind::MysqlInplaceLockNone => !has_mysql_online_ddl(upper),
                 OnlineIndexDdlKind::MssqlOnlineOn | OnlineIndexDdlKind::None => false,
             };
             if !is_blocking {
-                return;
+                return Ok(());
             }
             let rows = table_rows(table);
             let bytes = table_bytes(table);
@@ -149,12 +148,12 @@ pub(super) fn check_drop_or_truncate(
                     summary: t!("view.sql_lint.drop_index.mysql.fix"),
                     sql: edit.and_then(|edit| {
                         let Shape::DropTableIndex { index, table: name } = edit.shape else { return None };
-                        if !established_table(snapshot, name, table)
-                            || !established_index(snapshot, index, ix, table, true)
+                        if !established_table(ctx.profile.grammar(), snapshot, name, table)
+                            || !established_index(ctx.profile.grammar(), snapshot, index, ix, table, true)
                         {
                             return None;
                         }
-                        let replacement = engine.dialect().drop_index_from_tokens(name.text, index.text)?;
+                        let replacement = ctx.profile.dialect().drop_index_from_tokens(name.text, index.text)?;
                         Some(edit.replace(replacement.strip_suffix(';')?))
                     }),
                     cost: None,
@@ -172,9 +171,9 @@ pub(super) fn check_drop_or_truncate(
                 );
                 f.fix = Some(Fix {
                     summary: t!("view.sql_lint.drop_index.postgres.fix"),
-                    sql: edit.filter(|_| !in_transaction).and_then(|edit| {
+                    sql: edit.filter(|_| !ctx.in_transaction).and_then(|edit| {
                         let Shape::DropIndex(name) = edit.shape else { return None };
-                        established_index(snapshot, name, ix, table, false)
+                        established_index(ctx.profile.grammar(), snapshot, name, ix, table, false)
                             .then(|| edit.replace(&format!("DROP INDEX CONCURRENTLY IF EXISTS {}", name.text)))
                     }),
                     cost: Some(t!("view.sql_lint.drop_index.postgres.cost")),
@@ -194,7 +193,7 @@ pub(super) fn check_drop_or_truncate(
             if let Some(raw_table) = tokens.get(pos)
                 && let Some(table) = find_table(snapshot, raw_table)
             {
-                check_workload_references(snapshot, stmt, table, None, "DROP TABLE", findings);
+                check_workload_references(snapshot, stmt, table, None, "DROP TABLE", ctx, findings)?;
             }
         }
         Some("TRUNCATE") => {
@@ -205,9 +204,9 @@ pub(super) fn check_drop_or_truncate(
             if upper.get(pos).map(String::as_str) == Some("ONLY") {
                 pos += 1;
             }
-            let Some(raw_table) = tokens.get(pos) else { return };
+            let Some(raw_table) = tokens.get(pos) else { return Ok(()) };
             let Some(table) = find_table(snapshot, raw_table).filter(|t| is_large_table(t)) else {
-                return;
+                return Ok(());
             };
             let rows = table_rows(table);
             let bytes = table_bytes(table);
@@ -232,6 +231,7 @@ pub(super) fn check_drop_or_truncate(
         }
         _ => {}
     }
+    Ok(())
 }
 
 pub(super) fn check_workload_references(
@@ -240,18 +240,20 @@ pub(super) fn check_workload_references(
     table: &TableStat,
     column: Option<&str>,
     action: &str,
+    ctx: &ScriptContext<'_>,
     findings: &mut Vec<Finding>,
-) {
-    let active: Vec<&culprit_core::QueryStat> = crate::support::queries_touching(snapshot, &table.schema, &table.name)
-        .into_iter()
-        .filter(|q| {
-            !crate::support::is_monitoring_query(q)
-                && !crate::query_is_history(snapshot, q)
-                && column.is_none_or(|col| contains_identifier(&q.text, col, snapshot.server.engine.grammar()))
-        })
-        .collect();
+) -> culprit_core::Result<()> {
+    let mut active = Vec::new();
+    for q in crate::support::queries_touching_in(snapshot, &table.schema, &table.name, ctx.profile.grammar()) {
+        if !(ctx.monitoring)(q)?
+            && !crate::query_is_history(snapshot, q)
+            && column.is_none_or(|col| contains_identifier(&q.text, col, ctx.profile.grammar()))
+        {
+            active.push(q);
+        }
+    }
     if active.is_empty() {
-        return;
+        return Ok(());
     }
     let qual = table.qualified();
     let target = match column {
@@ -288,6 +290,7 @@ pub(super) fn check_workload_references(
     });
     f.verify = vec![t!("view.sql_lint.workload_break.verify", target = &target_short, action = action)];
     findings.push(f);
+    Ok(())
 }
 
 pub(super) fn check_maintenance(
@@ -296,10 +299,10 @@ pub(super) fn check_maintenance(
     tokens: &[String],
     upper: &[String],
     edit: Option<&AcceptedStatement<'_>>,
-    in_transaction: bool,
+    ctx: &ScriptContext<'_>,
     findings: &mut Vec<Finding>,
 ) {
-    if !snapshot.server.engine.spec().supports_vacuum_and_not_valid_constraints() {
+    if !ctx.profile.supports_vacuum_and_not_valid_constraints() {
         return;
     }
     match upper.first().map(String::as_str) {
@@ -364,7 +367,7 @@ pub(super) fn check_maintenance(
                 summary: t!("view.sql_lint.vacuum_full.fix"),
                 sql: edit.and_then(|edit| {
                     let Shape::Vacuum(name) = edit.shape else { return None };
-                    established_table(snapshot, name, table)
+                    established_table(ctx.profile.grammar(), snapshot, name, table)
                         .then(|| edit.replace(&format!("VACUUM (ANALYZE) {}", name.text)))
                 }),
                 cost: None,
@@ -432,7 +435,7 @@ pub(super) fn check_maintenance(
                     let Some(table) = find_table(snapshot, raw_target).filter(|t| is_large_table(t)) else {
                         return;
                     };
-                    if !supports_concurrent_index(snapshot, Some(table)) {
+                    if !supports_concurrent_index(ctx.profile, Some(table)) {
                         return;
                     }
                     let rows = table_rows(table);
@@ -455,9 +458,9 @@ pub(super) fn check_maintenance(
                         t!("view.sql_lint.reindex_table.summary", sql = compact_sql(stmt), table = &qual, size = size);
                     f.fix = Some(Fix {
                         summary: t!("view.sql_lint.reindex_table.fix"),
-                        sql: edit.filter(|_| !in_transaction).and_then(|edit| {
+                        sql: edit.filter(|_| !ctx.in_transaction).and_then(|edit| {
                             let Shape::ReindexTable(name) = edit.shape else { return None };
-                            established_table(snapshot, name, table)
+                            established_table(ctx.profile.grammar(), snapshot, name, table)
                                 .then(|| edit.replace(&format!("REINDEX TABLE CONCURRENTLY {}", name.text)))
                         }),
                         cost: Some(t!("view.sql_lint.reindex.cost")),
@@ -475,7 +478,7 @@ pub(super) fn check_maintenance(
                     let Some(table) = snapshot.table(&ix.schema, &ix.table).filter(|t| is_large_table(t)) else {
                         return;
                     };
-                    if !supports_concurrent_index(snapshot, Some(table)) {
+                    if !supports_concurrent_index(ctx.profile, Some(table)) {
                         return;
                     }
                     let rows = table_rows(table);
@@ -504,9 +507,9 @@ pub(super) fn check_maintenance(
                     );
                     f.fix = Some(Fix {
                         summary: t!("view.sql_lint.reindex_index.fix"),
-                        sql: edit.filter(|_| !in_transaction).and_then(|edit| {
+                        sql: edit.filter(|_| !ctx.in_transaction).and_then(|edit| {
                             let Shape::ReindexIndex(name) = edit.shape else { return None };
-                            established_index(snapshot, name, ix, table, false)
+                            established_index(ctx.profile.grammar(), snapshot, name, ix, table, false)
                                 .then(|| edit.replace(&format!("REINDEX INDEX CONCURRENTLY {}", name.text)))
                         }),
                         cost: Some(t!("view.sql_lint.reindex.cost")),
@@ -527,7 +530,7 @@ pub(super) fn check_create_index(
     stmt: &str,
     tokens: &[String],
     edit: Option<&AcceptedStatement<'_>>,
-    in_transaction: bool,
+    ctx: &ScriptContext<'_>,
     findings: &mut Vec<Finding>,
 ) {
     let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
@@ -554,12 +557,14 @@ pub(super) fn check_create_index(
     if !is_large_table(table) {
         return;
     }
-    let online_ddl = snapshot.server.engine.spec().online_index_ddl();
+    let online_ddl = ctx.profile.online_index_ddl();
     let is_blocking = match online_ddl {
         OnlineIndexDdlKind::PostgresConcurrently => {
-            supports_concurrent_index(snapshot, Some(table)) && !has_concurrently
+            supports_concurrent_index(ctx.profile, Some(table)) && !has_concurrently
         }
-        OnlineIndexDdlKind::MssqlOnlineOn => supports_online_index(snapshot) && !has_mssql_online_on(&upper),
+        OnlineIndexDdlKind::MssqlOnlineOn => {
+            crate::support::supports_online_index_in(snapshot, ctx.profile) && !has_mssql_online_on(&upper)
+        }
         OnlineIndexDdlKind::MysqlInplaceLockNone => !has_mysql_online_ddl(&upper),
         OnlineIndexDdlKind::None => false,
     };
@@ -580,7 +585,7 @@ pub(super) fn check_create_index(
     let sql = compact_sql(stmt);
     let accepted = edit.and_then(|edit| {
         let Shape::CreateIndex { table: name, index_keyword_end } = edit.shape else { return None };
-        established_table(snapshot, name, table).then_some((edit, index_keyword_end))
+        established_table(ctx.profile.grammar(), snapshot, name, table).then_some((edit, index_keyword_end))
     });
     match online_ddl {
         OnlineIndexDdlKind::PostgresConcurrently => {
@@ -588,7 +593,7 @@ pub(super) fn check_create_index(
             f.summary = t!("view.sql_lint.create_index.postgres.summary", sql = sql, table = &qual, size = size);
             f.fix = Some(Fix {
                 summary: t!("view.sql_lint.create_index.postgres.fix"),
-                sql: accepted.filter(|_| !in_transaction).map(|(edit, at)| edit.insert(at, " CONCURRENTLY")),
+                sql: accepted.filter(|_| !ctx.in_transaction).map(|(edit, at)| edit.insert(at, " CONCURRENTLY")),
                 cost: Some(t!("view.sql_lint.create_index.postgres.cost")),
             });
         }

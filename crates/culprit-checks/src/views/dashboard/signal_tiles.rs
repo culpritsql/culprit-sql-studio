@@ -28,8 +28,8 @@ pub(super) fn collector_note(s: &Snapshot, names: &[&str]) -> Option<String> {
     })
 }
 
-pub(super) fn file_name(s: &Snapshot, f: &FileIo) -> String {
-    s.server.engine.spec().storage_file_label(f.kind, f.database.as_deref(), &f.name)
+pub(super) fn file_name(f: &FileIo, profile: &Profile) -> String {
+    profile.storage_file_label(f.kind, f.database.as_deref(), &f.name)
 }
 
 /// What a file is waited on for: reads of data, writes or flushes of the log.
@@ -105,10 +105,10 @@ fn io_context(file: &FileIo) -> String {
     }
 }
 
-fn storage_item(report: &Report, file: &FileIo) -> Option<(f64, TileItem)> {
+fn storage_item(report: &Report, file: &FileIo, profile: &Profile) -> Option<(f64, TileItem)> {
     let (average, _, operation) = waited_latency(file)?;
     let snapshot = &report.snapshot;
-    let name = file_name(snapshot, file);
+    let name = file_name(file, profile);
     let label = if file.scope == Some(culprit_core::FileScope::Server) {
         t!("view.dashboard.storage.whole_server", file = name)
     } else if file.scope == Some(culprit_core::FileScope::Database)
@@ -147,15 +147,15 @@ fn storage_item(report: &Report, file: &FileIo) -> Option<(f64, TileItem)> {
 }
 
 /// Storage-operation averages remain separate from the other native I/O accounting visible in each source row.
-pub(super) fn storage(report: &Report) -> Tile {
+pub(super) fn storage(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
-    let family = family(&s.server);
+    let family = family_in(&s.server, profile);
     let recorded = s.pressure.as_ref().map_or(&[][..], |pressure| pressure.files.as_slice());
     let files: Vec<&FileIo> = recorded.iter().filter(|file| waited_latency(file).is_some()).collect();
     if files.is_empty() {
         // An engine fact only when the scan proves it; otherwise just what this scan lacks (a login that can't read
         // the views, a source that failed).
-        let why = s.server.engine.spec().missing_storage_latency_reason(
+        let why = profile.missing_storage_latency_reason(
             is_off(setting(s, "track_io_timing")),
             s.server.has(Capability::PerformanceSchema),
             family,
@@ -213,14 +213,14 @@ pub(super) fn storage(report: &Report) -> Tile {
     // The slowest files, each by what it's waited on for.
     let mut rows: Vec<_> = files
         .iter()
-        .filter_map(|file| storage_item(report, file).map(|(average, item)| (average, *file, item)))
+        .filter_map(|file| storage_item(report, file, profile).map(|(average, item)| (average, *file, item)))
         .collect();
     rows.sort_by(|a, b| b.0.total_cmp(&a.0));
     // Every row retains its own native scope, reset and operation accounting.
     t.detail = Some(
         rows.iter()
             .take(4)
-            .map(|(_, file, _)| format!("{}: {} {}", file_name(s, file), file.coverage(s), io_context(file)))
+            .map(|(_, file, _)| format!("{}: {} {}", file_name(file, profile), file.coverage(s), io_context(file)))
             .collect::<Vec<_>>()
             .join("; "),
     );
@@ -238,13 +238,13 @@ pub(super) fn signal_item(sig: &Signal) -> TileItem {
 
 /// New connections per second and connections in use: an application that connects for every request pays for it
 /// on every request.
-pub(super) fn connections(report: &Report) -> Tile {
+pub(super) fn connections(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
     let p = s.pressure.as_ref();
     let rate = p.and_then(|p| p.signal(culprit_core::signal_id::NEW_CONNECTIONS));
     let used = p.and_then(|p| p.signal(culprit_core::signal_id::CONNECTIONS));
     if rate.is_none() && used.is_none() {
-        let why = s.server.engine.spec().missing_connection_signal_reason(&s.server.version);
+        let why = profile.missing_connection_signal_reason(&s.server.version);
         let mut t = Tile::new(TileKey::Connections, TileStatus::Unavailable, why);
         t.detail = collector_note(
             s,
@@ -316,9 +316,9 @@ pub(super) fn lag_text(r: &Replica) -> String {
 }
 
 /// How far replicas and replication slots are behind, worst first.
-pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_message: &str) -> Tile {
+pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_message: &str, profile: &Profile) -> Tile {
     let s = &report.snapshot;
-    let family = family(&s.server);
+    let family = family_in(&s.server, profile);
     let replicas = s.pressure.as_ref().map(|p| p.replicas.as_slice()).unwrap_or_default();
     if replicas.is_empty() {
         if let Some(note) = collector_note(s, &[culprit_core::source_id::REPLICATION]) {
@@ -382,7 +382,7 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
 }
 
 /// Statements whose runs fail or are cancelled (timeouts), from the counts the engine keeps per statement.
-pub(super) fn failures(report: &Report) -> Tile {
+pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
     if let Some(tile) = crate::views::yugabyte::termination_history_tile(s) {
         return tile;
@@ -428,14 +428,14 @@ pub(super) fn failures(report: &Report) -> Tile {
             .collect();
         return tile;
     }
-    let family = family(&s.server);
+    let family = family_in(&s.server, profile);
     let Some(w) = &s.workload else {
         return no_workload(TileKey::Failures, t!("view.dashboard.no_workload.failures"));
     };
     let counted: Vec<(&QueryStat, f64)> =
-        app_queries(s).filter_map(|q| q.costs.as_ref()?.unfinished().map(|u| (q, u))).collect();
+        app_queries_with_profile(s, profile).filter_map(|q| q.costs.as_ref()?.unfinished().map(|u| (q, u))).collect();
     if counted.is_empty() {
-        let why = s.server.engine.spec().missing_unfinished_runs_reason(
+        let why = profile.missing_unfinished_runs_reason(
             w.kind() == Some(culprit_core::WorkloadKind::SlowLog),
             w.log.as_deref(),
             family,
@@ -506,7 +506,7 @@ pub(super) fn failures(report: &Report) -> Tile {
     t
 }
 
-pub(super) fn statistics(report: &Report) -> Tile {
+pub(super) fn statistics(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
     let locked = report.locked.len();
     let stats_findings: Vec<&Finding> = report
@@ -525,7 +525,7 @@ pub(super) fn statistics(report: &Report) -> Tile {
                 if turn_on.is_some() { TileStatus::Bad } else { TileStatus::Unavailable },
                 match missing {
                     Some(m) => t!("view.dashboard.statistics.no_history_because", reason = m.reason.clone()),
-                    None => t!("view.dashboard.statistics.no_history", family = family(&s.server)),
+                    None => t!("view.dashboard.statistics.no_history", family = family_in(&s.server, profile)),
                 },
             );
             t.detail = Some(if turn_on.is_some() {
@@ -549,7 +549,7 @@ pub(super) fn statistics(report: &Report) -> Tile {
             t
         }
         Some(w) => {
-            let planned = app_queries(s).filter(|q| q.plan.is_some()).count();
+            let planned = app_queries_with_profile(s, profile).filter(|q| q.plan.is_some()).count();
             let window = window_phrase(w);
             let mut status = TileStatus::Good;
             let (n, count, with_plans) =

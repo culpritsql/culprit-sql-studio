@@ -7,8 +7,22 @@ use culprit_core::{
 mod origin;
 
 pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<DatabasePropertiesReport>> {
+    explain_snapshot_with(snapshot, None)
+}
+
+pub fn explain_snapshot_in(
+    snapshot: &Snapshot,
+    engine: culprit_core::EngineAccess,
+) -> Result<Option<DatabasePropertiesReport>> {
+    explain_snapshot_with(snapshot, Some(engine))
+}
+
+fn explain_snapshot_with(
+    snapshot: &Snapshot,
+    engine: Option<culprit_core::EngineAccess>,
+) -> Result<Option<DatabasePropertiesReport>> {
     if let Some(read) = culprit_core::facts::mssql::database_properties(snapshot) {
-        return explain(read).map(Some);
+        return explain_with(read, engine).map(Some);
     }
     if let Some(source) = snapshot.sources.iter().find(|source| source.source == DATABASE_PROPERTIES_SOURCE) {
         let mut report = unavailable();
@@ -22,8 +36,25 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<DatabaseProperties
 }
 
 pub fn explain(read: &DatabasePropertiesRead) -> Result<DatabasePropertiesReport> {
+    explain_with(read, None)
+}
+
+pub fn explain_in(
+    read: &DatabasePropertiesRead,
+    engine: culprit_core::EngineAccess,
+) -> Result<DatabasePropertiesReport> {
+    explain_with(read, Some(engine))
+}
+
+fn explain_with(
+    read: &DatabasePropertiesRead,
+    engine: Option<culprit_core::EngineAccess>,
+) -> Result<DatabasePropertiesReport> {
     if !read.is_valid() {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
+    }
+    if let Some(engine) = engine {
+        engine.require_owner(read.target.engine())?;
     }
     let mut report = unavailable();
     report.target = Some(read.target.clone());
@@ -46,7 +77,9 @@ pub fn explain(read: &DatabasePropertiesRead) -> Result<DatabasePropertiesReport
     report.summary = t!("view.database_properties.summary.recorded");
     report.fields = fields(point);
     report.limitations.extend(origin::limitations(point));
-    if let Some(note) = read.target.engine().spec().integrity_history_note() {
+    if let Some(note) =
+        engine.map_or_else(|| read.target.engine().spec(), culprit_core::EngineAccess::profile).integrity_history_note()
+    {
         report.limitations.push(culprit_core::i18n::t(note, &[]));
     }
     Ok(report)
