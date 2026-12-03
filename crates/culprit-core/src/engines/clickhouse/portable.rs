@@ -54,7 +54,6 @@ pub(in crate::engines) static GRAMMAR: GrammarProfile = GrammarProfile {
     reject_identifier_backslashes_for_catalog_lookup: true,
     lowercase_bare_catalog_identifiers: false,
     catalog_identifier_case_may_be_ambiguous: false,
-    statement_word_extra_start: b"@",
     statement_word_extra_continue: b"@#",
     predicate_case: PredicateCase::Preserve,
     bare_predicate_keywords: &[],

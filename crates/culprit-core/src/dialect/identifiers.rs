@@ -109,11 +109,7 @@ fn bare_identifier(token: &str) -> bool {
 fn statement_word<'a>(grammar: &GrammarProfile, text: &'a str) -> Option<&'a str> {
     let bytes = text.as_bytes();
     let first = *bytes.first()?;
-    if !(first.is_ascii_alphabetic()
-        || first == b'_'
-        || first >= 0x80
-        || grammar.statement_word_extra_start.contains(&first))
-    {
+    if !(first.is_ascii_alphabetic() || first == b'_' || first >= 0x80) {
         return None;
     }
     let end = bytes

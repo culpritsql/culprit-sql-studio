@@ -33,7 +33,6 @@ pub struct GrammarProfile {
     pub reject_identifier_backslashes_for_catalog_lookup: bool,
     pub lowercase_bare_catalog_identifiers: bool,
     pub catalog_identifier_case_may_be_ambiguous: bool,
-    pub statement_word_extra_start: &'static [u8],
     pub statement_word_extra_continue: &'static [u8],
     pub predicate_case: PredicateCase,
     pub bare_predicate_keywords: &'static [&'static str],
