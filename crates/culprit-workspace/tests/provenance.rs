@@ -52,7 +52,7 @@ fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the
         serde_json::to_value(&collected).unwrap()
     );
     assert_eq!(ws.latest_report(&collected.connection, None).unwrap().unwrap().snapshot.tables.len(), expected_tables);
-    assert_eq!(reading::open(&path).unwrap().snapshot.tables.len(), expected_tables);
+    assert_eq!(reading::open_in(&path, ws.roster()).unwrap().snapshot.tables.len(), expected_tables);
     let expected = ws.index_advice_for(culprit_checks::analyze(collected));
     assert_eq!(serde_json::to_value(ws.index_advice_for(report)).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(std::fs::read(&path).unwrap(), persisted, "rereading never replaces collected evidence on disk");

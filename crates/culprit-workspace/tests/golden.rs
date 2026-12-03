@@ -36,8 +36,12 @@ pub(crate) fn demo_files() -> Vec<(String, PathBuf)> {
 }
 
 fn reading(path: &Path) -> String {
-    let report = culprit_workspace::reading::open(path).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
-    culprit_workspace::reading::text(&report)
+    let roster = culprit_core::builtin_roster();
+    let report =
+        culprit_workspace::reading::open_in(path, &roster).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+    let admitted =
+        culprit_core::ResolvedReport::resolve(&report, &roster).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+    culprit_workspace::reading::text_in(&admitted).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()))
 }
 
 /// Each fixture read on its own thread: they are independent and the reads are the slow part.

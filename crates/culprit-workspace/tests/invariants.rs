@@ -6,10 +6,12 @@ use culprit_core::Report;
 
 /// Every demo fixture's report, by name, as `culprit_workspace::reading` opens it (the same files as the golden test).
 pub(crate) fn demo_reports() -> Vec<(String, Report)> {
+    let roster = culprit_core::builtin_roster();
     crate::golden::demo_files()
         .into_iter()
         .map(|(name, path)| {
-            let report = culprit_workspace::reading::open(&path).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            let report =
+                culprit_workspace::reading::open_in(&path, &roster).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             (name, report)
         })
         .collect()
@@ -114,9 +116,10 @@ fn browser_demo_outputs_match_current_analysis() {
     let mut activity_seen = 0;
     let refresh = "refresh the browser demo with `python3 dev/refresh-demo.py`";
     assert_browser_json(&sample("checks.sample.json"), &serde_json::json!(culprit_checks::infos()), refresh);
+    let roster = culprit_core::builtin_roster();
     for (name, path) in crate::golden::demo_files().into_iter().filter(|(name, _)| name.ends_with(".report")) {
         let saved = culprit_workspace::reports::load(&path).unwrap();
-        let current = culprit_workspace::reading::open(&path).unwrap();
+        let current = culprit_workspace::reading::open_in(&path, &roster).unwrap();
         let connection = &current.snapshot.connection;
         let context = format!("{name}: {refresh}");
         assert_browser_json(

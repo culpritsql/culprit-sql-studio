@@ -321,15 +321,22 @@ fn browser_live_views_are_the_shared_backend_assessment_for_each_recorded_state(
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
     let samples: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Value>> =
         serde_json::from_slice(&std::fs::read(root.join("dashboard-live.sample.json")).unwrap()).unwrap();
+    let roster = culprit_core::builtin_roster();
     for (name, cases) in samples {
-        let report = culprit_workspace::reading::open(&root.join(format!("{name}.report.json"))).unwrap();
+        let report = culprit_workspace::reading::open_in(&root.join(format!("{name}.report.json")), &roster).unwrap();
+        let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+        let access = culprit_core::EngineAccess::admitted(admitted.snapshot().engine());
+        let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
         for (key, sample) in cases {
             let result = if key == "unavailable" {
                 Err(Error::new(ErrorCode::PermissionDenied, "Session visibility was denied"))
             } else {
                 Ok(serde_json::from_value::<LiveState>(sample["live"].clone()).unwrap())
             };
-            let current = culprit_checks::dashboard::refresh(culprit_checks::dashboard(&report), result);
+            let current = culprit_checks::dashboard::refresh(
+                culprit_checks::dashboard_in(admitted.wire(), access, plans).unwrap(),
+                result,
+            );
             crate::invariants::assert_browser_json(
                 &sample,
                 &serde_json::to_value(current).unwrap(),

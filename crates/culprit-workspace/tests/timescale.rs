@@ -3,7 +3,8 @@
 
 fn report() -> culprit_core::Report {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/timescale-demo.report.json");
-    culprit_workspace::reading::open(&path).unwrap()
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    culprit_workspace::reading::open_in(&path, &roster).unwrap()
 }
 
 #[test]
