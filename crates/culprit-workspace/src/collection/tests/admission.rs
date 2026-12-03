@@ -567,3 +567,85 @@ async fn invalid_manifest_receipt_cannot_erase_allocated_identity_or_unconfirmed
     assert!(workspace.source_gate.is_closed());
     assert!(workspace.collection_admission_status().await.unwrap().source_quiescence_required);
 }
+
+#[tokio::test(start_paused = true)]
+async fn interval_discovery_refuses_tls_hardening_before_authentication() {
+    use crate::{ConnectionSettings, connection::route_change_test};
+    use culprit_core::ConnectionSecurity;
+
+    let directory = tempfile::tempdir().unwrap();
+    let state = Arc::new(Boundaries::default());
+    let workspace = std::rc::Rc::new(configured(directory.path(), &state));
+    workspace
+        .store
+        .update("pilot", |row| {
+            row.options.insert("sslmode".into(), "verify-ca".into());
+        })
+        .unwrap();
+    let admission = admitted(&workspace);
+    let writer = workspace.clone();
+    route_change_test::change_once(move || {
+        writer
+            .set_connection_settings(
+                "pilot",
+                &ConnectionSettings {
+                    environment: Environment::Development,
+                    security: Some(ConnectionSecurity { mode: Some("verify-full".into()), ..Default::default() }),
+                },
+            )
+            .unwrap();
+    });
+
+    let request = IntervalDiscoveryRequest {
+        from: "2026-01-02T00:00:00Z".into(),
+        until: "2026-01-02T01:00:00Z".into(),
+        cursor: None,
+        limit: 1,
+        budget: CollectionBudget::default(),
+    };
+    let result = workspace.discover_intervals_admitted("pilot", &request, &admission).await;
+    assert_eq!(workspace.store.get("pilot").unwrap().options["sslmode"], "verify-full");
+    let requests = state.requests.lock().unwrap();
+    let seen: Vec<_> = requests.iter().map(|route| route.options["sslmode"].as_str()).collect();
+    assert!(seen.is_empty(), "authentication saw old TLS modes {seen:?}");
+    let error = result.unwrap_err();
+    assert_eq!(error.code, ErrorCode::QueryFailed);
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+    assert_no_source(&state);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stale_fleet_revision_preserves_a_concurrent_deletion_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = Arc::new(Boundaries::default());
+    let workspace = std::rc::Rc::new(configured(directory.path(), &state));
+    let admission = admitted(&workspace);
+    workspace
+        .store
+        .update("pilot", |row| {
+            row.options.insert("sslmode".into(), "verify-full".into());
+        })
+        .unwrap();
+    let connections = workspace.connection_service();
+
+    let Err(present) = connections.provider_admitted("pilot", &admission).await else {
+        panic!("admitted an existing route with a stale fleet revision");
+    };
+    assert_eq!(present.code, ErrorCode::QueryFailed);
+    assert_eq!(present.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::SourceChanged)));
+
+    let writer = workspace.clone();
+    crate::connection::route_change_test::change_once(move || {
+        writer.store.remove("pilot").unwrap();
+    });
+    let Err(deleted) = connections.provider_admitted("pilot", &admission).await else {
+        panic!("admitted a deleted route");
+    };
+    assert_eq!(deleted.code, ErrorCode::NotFound, "fresh lookup error must precede the stale fleet revision");
+    assert_eq!(deleted.detail, None);
+    let expected = crate::store::connection_not_found("pilot");
+    assert_eq!(deleted.message, expected.message);
+    assert_eq!(deleted.hint, expected.hint);
+    assert_eq!(state.authentication.load(Ordering::SeqCst), 0);
+    assert_no_source(&state);
+}

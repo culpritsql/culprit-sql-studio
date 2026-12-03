@@ -152,10 +152,11 @@ impl Assignments {
             if target.shard != config.shard {
                 continue;
             }
-            if workspace.store.get(&target.connection)?.engine != resource.engine {
+            let route = workspace.connection_service().saved_route(&target.connection)?;
+            if route.stored.engine != resource.engine {
                 return Err(invalid());
             }
-            let route_revision = workspace.connection_service().route_revision(&target.connection)?;
+            let route_revision = route.revision;
             let id = feed.id(resource)?;
             if file_only_route(config, &target.connection) {
                 assignments.file_only.insert(target.connection.clone());

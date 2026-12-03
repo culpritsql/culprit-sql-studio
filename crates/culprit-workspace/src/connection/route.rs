@@ -31,7 +31,7 @@ struct RouteMetadata<'a> {
     ssh: Option<&'a culprit_core::SshConfig>,
 }
 
-pub(super) fn revision(stored: &StoredConnection) -> Result<String> {
+pub(crate) fn revision(stored: &StoredConnection) -> Result<String> {
     let metadata = RouteMetadata {
         id: &stored.id,
         engine: stored.engine,

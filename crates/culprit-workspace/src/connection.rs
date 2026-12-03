@@ -18,6 +18,8 @@ use crate::{
 mod discovery;
 mod route;
 pub(crate) use route::SavedRoute;
+#[cfg(feature = "collector")]
+pub(crate) use route::revision as native_revision_for;
 
 /// Cleanup results after the connection metadata has been removed.
 #[derive(Debug)]
@@ -113,10 +115,18 @@ impl Connections<'_> {
 
     fn connection_registration(&self, name: &str) -> Result<ProviderRegistration> {
         let stored = self.store.get(name)?;
+        self.connection_registration_at(name, &stored)
+    }
+
+    pub(crate) fn connection_registration_at(
+        &self,
+        _name: &str,
+        stored: &StoredConnection,
+    ) -> Result<ProviderRegistration> {
         let registration = self.selected_registration(stored.engine)?;
         #[cfg(feature = "collector")]
         let registration =
-            registration.with_installed(self.qualification_bindings.receipts(name, &route::revision(&stored)?)?)?;
+            registration.with_installed(self.qualification_bindings.receipts(_name, &route::revision(stored)?)?)?;
         Ok(registration)
     }
 
@@ -132,15 +142,27 @@ impl Connections<'_> {
         request: &culprit_core::telemetry::CollectionRequest,
         profile: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<ProviderRegistration> {
-        if self.route_revision(name)? != profile.route_revision() {
+        let stored = self.store.get(name)?;
+        self.profile_registration_at(name, request, profile, &stored)
+    }
+
+    #[cfg(feature = "collector")]
+    fn profile_registration_at(
+        &self,
+        name: &str,
+        request: &culprit_core::telemetry::CollectionRequest,
+        profile: &culprit_core::telemetry::SourceProfileAdmission,
+        stored: &StoredConnection,
+    ) -> Result<ProviderRegistration> {
+        let native_revision = route::revision(stored)?;
+        if self.qualification_bindings.route_revision(name, &native_revision)? != profile.route_revision() {
             return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
         }
-        let stored = self.store.get(name)?;
-        let installed = self.qualification_bindings.receipts(name, &route::revision(&stored)?)?;
+        let installed = self.qualification_bindings.receipts(name, &native_revision)?;
         if profile.qualification().is_some_and(|receipt| !installed.contains(receipt)) {
             return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
         }
-        let registration = self.connection_registration(name)?;
+        let registration = self.selected_registration(stored.engine)?.with_installed(installed)?;
         registration.validate_profile(request, profile)?;
         Ok(registration)
     }
@@ -152,11 +174,17 @@ impl Connections<'_> {
         request: &culprit_core::telemetry::CollectionRequest,
         requested: &culprit_core::telemetry::SourceProfileAdmission,
     ) -> Result<culprit_core::telemetry::SourceProfileAdmission> {
-        self.profile_registration(name, request, requested)?;
+        let stored = self.store.get(name)?;
+        self.profile_registration_at(name, request, requested, &stored)?;
         let Some(receipt) = requested.qualification() else {
             return Ok(requested.clone());
         };
-        let route = self.native_route_revision(name)?;
+        #[cfg(test)]
+        route_change_test::after_snapshot();
+        let route = route::revision(&stored)?;
+        if self.native_route_revision(name)? != route {
+            return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
+        }
         let binding = self
             .qualification_bindings
             .profile_binding(name, &route, receipt)?
@@ -679,9 +707,11 @@ impl Connections<'_> {
 
     pub(crate) fn saved_route(&self, name: &str) -> Result<SavedRoute> {
         let stored = self.store.get(name)?;
+        #[cfg(test)]
+        route_change_test::after_snapshot();
         Ok(SavedRoute {
             name: name.into(),
-            revision: self.route_revision(name)?,
+            revision: self.revision_for(name, &stored)?,
             stored,
             changed: |_| culprit_core::SessionActionTarget::changed(),
         })
@@ -730,8 +760,11 @@ impl Connections<'_> {
     ) -> Result<std::sync::Arc<dyn Provider>> {
         admission.window.check_start()?;
         let stored = self.store.get(name)?;
+        #[cfg(test)]
+        route_change_test::after_snapshot();
         let current = self.route_revision(name)?;
-        if admission.route_revision.as_deref().is_some_and(|expected| expected != current) {
+        let revision = self.revision_for(name, &stored)?;
+        if admission.route_revision.as_deref().is_some_and(|expected| expected != revision) || current != revision {
             return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
         }
         admission.window.check_start()?;
@@ -742,7 +775,7 @@ impl Connections<'_> {
         .await
         .map_err(|_| culprit_core::telemetry::CollectionStop::TimedOut.error())??;
         admission.window.check_start()?;
-        self.open_or_reuse_provider(name, &current, &spec)
+        self.open_or_reuse_provider(name, &revision, &spec)
     }
 
     async fn provider_from_saved(
@@ -1106,11 +1139,103 @@ fn file_connection_name(path: &str) -> String {
 }
 
 #[cfg(test)]
+pub(crate) mod route_change_test {
+    thread_local! {
+        static AFTER_SNAPSHOT: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(crate) fn change_once(change: impl FnOnce() + 'static) {
+        assert!(AFTER_SNAPSHOT.replace(Some(Box::new(change))).is_none());
+    }
+
+    pub(crate) fn after_snapshot() {
+        if let Some(after_read) = AFTER_SNAPSHOT.take() {
+            after_read();
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     mod passwords;
 
     use super::*;
     use crate::Workspace;
+
+    #[tokio::test]
+    async fn omitted_security_probe_refuses_a_save_between_snapshot_and_revision() {
+        use culprit_core::{ConnectionSecurity, ErrorDetail, ProviderReadKind};
+        use std::{
+            cell::RefCell,
+            rc::Rc,
+            sync::{Arc, Mutex},
+        };
+
+        let home = tempfile::tempdir().unwrap();
+        let opened_modes = Arc::new(Mutex::new(Vec::new()));
+        let recorded = opened_modes.clone();
+        let ws = Rc::new(
+            Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster())).with_provider(
+                Engine::Mysql,
+                ProviderRegistration::new(
+                    Arc::new(move |spec, _| {
+                        recorded.lock().unwrap().push(spec.option("ssl-mode").map(str::to_owned));
+                        Err(Error::new(ErrorCode::ConnectionFailed, "test factory"))
+                    }),
+                    crate::ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            ),
+        );
+        ws.add_connection(NewConnection {
+            name: "saved".into(),
+            input: "mysql://reader@orders.example/orders?sslmode=DISABLED".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        // Pin one writable mode key so the assertion detects the exact stale policy sent to the factory.
+        ws.set_connection_settings(
+            "saved",
+            &ConnectionSettings {
+                environment: Environment::Development,
+                security: Some(ConnectionSecurity { mode: Some("DISABLED".into()), ..Default::default() }),
+            },
+        )
+        .unwrap();
+
+        let writer = ws.clone();
+        let saved = Rc::new(RefCell::new(false));
+        let hardened = saved.clone();
+        route_change_test::change_once(move || {
+            writer
+                .set_connection_settings(
+                    "saved",
+                    &ConnectionSettings {
+                        environment: Environment::Development,
+                        security: Some(ConnectionSecurity {
+                            mode: Some("VERIFY_IDENTITY".into()),
+                            ..Default::default()
+                        }),
+                    },
+                )
+                .unwrap();
+            *hardened.borrow_mut() = true;
+        });
+        let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+        let result = ws
+            .test_connection_settings(
+                "saved",
+                &ConnectionSettings { environment: Environment::Staging, security: None },
+                owner.operation().unwrap(),
+            )
+            .await;
+        let error = owner.finish_call(result).into_result().unwrap_err();
+        assert!(*saved.borrow());
+        assert_eq!(ws.store.get("saved").unwrap().options["ssl-mode"], "VERIFY_IDENTITY");
+        assert_eq!(*opened_modes.lock().unwrap(), Vec::<Option<String>>::new());
+        assert_eq!(error.detail, Some(ErrorDetail::SessionActionChanged));
+    }
 
     #[cfg(feature = "auth-aws")]
     #[tokio::test]

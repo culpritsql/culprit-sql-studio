@@ -71,13 +71,15 @@ impl SourceFactory for AuthenticatedSource<'_> {
             .transpose()?;
         let builtin = if let Some(intent) = admitted.and_then(|admitted| admitted.investigation.as_ref()) {
             if let RecipeExecutionAdmission::BuiltinSafety { policy, scope, .. } = &intent.qualification {
-                if !DiagnosticInvestigationLineage::from_intent(intent)?.matches_request(request)
-                    || !connections.verify_builtin_safety(self.name, policy)?
-                {
+                if !DiagnosticInvestigationLineage::from_intent(intent)?.matches_request(request) {
+                    return Err(CollectionStop::SourceChanged.error());
+                }
+                let route = connections.saved_route(self.name)?;
+                if !connections.connection_registration_at(self.name, &route.stored)?.verify_builtin_safety(policy)? {
                     return Err(CollectionStop::SourceChanged.error());
                 }
                 Some(SourceProfileAdmission::for_builtin(
-                    connections.route_revision(self.name)?,
+                    route.revision,
                     policy.as_ref().clone(),
                     Some(scope.as_ref().clone()),
                     request.budget.clone(),

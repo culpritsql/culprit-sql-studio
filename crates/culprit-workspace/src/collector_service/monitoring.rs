@@ -85,8 +85,10 @@ impl Enrollment {
         candidates: &mut Vec<Candidate>,
     ) -> Result<()> {
         let connections = workspace.connection_service();
-        let recipes = workspace.telemetry_recipes(&target.connection)?;
-        let eligible = recipes
+        let saved = connections.saved_route(&target.connection)?;
+        let registration = connections.connection_registration_at(&target.connection, &saved.stored)?;
+        let eligible = registration
+            .telemetry_recipes()
             .iter()
             .filter(|recipe| {
                 recipe.purpose == RecipePurpose::Baseline
@@ -97,9 +99,8 @@ impl Enrollment {
             self.gap(&target.id, None, MonitoringGapReason::Undeclared);
             return Ok(());
         }
-        let route = connections.native_route_revision(&target.connection)?;
+        let route = crate::connection::native_revision_for(&saved.stored)?;
         let installed = workspace.qualification_bindings.receipts(&target.connection, &route)?;
-        let registration = connections.selected_registration(workspace.store.get(&target.connection)?.engine)?;
         for recipe in eligible {
             if target
                 .schedules
@@ -129,7 +130,7 @@ impl Enrollment {
                         continue;
                     }
                     SourceProfileAdmission::for_builtin(
-                        connections.route_revision(&target.connection)?,
+                        saved.revision.clone(),
                         policy.as_ref().clone(),
                         None,
                         budget.clone(),
@@ -151,7 +152,7 @@ impl Enrollment {
                         continue;
                     };
                     SourceProfileAdmission::new(
-                        connections.route_revision(&target.connection)?,
+                        saved.revision.clone(),
                         receipt.as_ref().clone(),
                         budget.intersection(&receipt.tested_budget),
                         move || binding.is_active(),

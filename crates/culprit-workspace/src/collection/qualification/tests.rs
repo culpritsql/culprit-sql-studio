@@ -2,7 +2,7 @@ use super::*;
 use crate::NewConnection;
 use culprit_collector::analytical::test_support::QualificationFixture;
 use culprit_collector::analytical::test_support::QualificationFixtureCase;
-use culprit_core::{AuthKind, Engine, Error, RecipeQualificationState};
+use culprit_core::{AuthKind, Engine, Error, ErrorCode, RecipeQualificationState};
 use std::{path::Path, sync::Arc};
 
 fn registration(fixture: &QualificationFixture, verifier: bool) -> ProviderRegistration {
@@ -290,4 +290,91 @@ async fn corrupted_original_or_cancelled_restore_withholds_the_complete_cache_wi
     assert!(!measured(&ws, "measured"));
     assert_eq!(fixture.opens(), 1);
     assert_eq!(outbox.status(10, None).await.unwrap().entries[0].state, OutboxCaptureState::Quarantined);
+}
+
+fn with_explicit_optional_tls(ws: &Workspace) {
+    saved(ws, "measured");
+    ws.store
+        .update("measured", |row| {
+            row.options.insert("encrypt".into(), "false".into());
+        })
+        .unwrap();
+}
+
+fn harden_tls_on_next_snapshot(ws: &std::rc::Rc<Workspace>) {
+    let writer = ws.clone();
+    crate::connection::route_change_test::change_once(move || {
+        writer
+            .set_connection_settings(
+                "measured",
+                &crate::ConnectionSettings {
+                    environment: culprit_core::Environment::Development,
+                    security: Some(culprit_core::ConnectionSecurity {
+                        mode: Some("strict".into()),
+                        ..Default::default()
+                    }),
+                },
+            )
+            .unwrap();
+    });
+}
+
+#[tokio::test]
+async fn measured_profile_refuses_tls_hardening_after_profile_validation() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = QualificationFixture::baseline(QualificationFixtureCase::Approve);
+    let registration = registration(&fixture, true)
+        .with_profile_source(
+            vec![fixture.recipe.selector.clone()],
+            Arc::new(|_, _, _| panic!("the binding check must not open a source")),
+        )
+        .unwrap();
+    let ws = std::rc::Rc::new(
+        Workspace::open_in(root.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
+            .with_provider(Engine::Mssql, registration),
+    );
+    with_explicit_optional_tls(&ws);
+    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    install(&ws, &mut outbox, &fixture).await;
+    let connections = ws.connection_service();
+    let RecipeAdmission::Measured(receipt) = &ws.telemetry_recipes("measured").unwrap()[0].admission else {
+        panic!("the original route must have an active measured receipt");
+    };
+    let request = fixture.request();
+    let profile = SourceProfileAdmission::new(
+        connections.route_revision("measured").unwrap(),
+        receipt.as_ref().clone(),
+        request.budget.clone(),
+        || true,
+    )
+    .unwrap();
+    assert!(connections.bound_profile("measured", &request, &profile).is_ok());
+
+    harden_tls_on_next_snapshot(&ws);
+    let result = connections.bound_profile("measured", &request, &profile);
+    assert_eq!(ws.store.get("measured").unwrap().options["encrypt"], "strict");
+    let Err(error) = result else { panic!("bound an old measured receipt after the saved TLS policy changed") };
+    assert_eq!(error.code, ErrorCode::QueryFailed);
+    assert_eq!(CollectionStop::from_error(&error), CollectionStop::SourceChanged);
+}
+
+#[tokio::test]
+async fn qualification_restore_skips_a_receipt_when_tls_hardens_after_the_route_read() {
+    let root = tempfile::tempdir().unwrap();
+    let fixture = QualificationFixture::new(QualificationFixtureCase::Approve);
+    let ws = std::rc::Rc::new(workspace(root.path(), &fixture, true));
+    with_explicit_optional_tls(&ws);
+    let mut outbox = Outbox::create(&root.path().join("outbox"), Default::default()).unwrap();
+    install(&ws, &mut outbox, &fixture).await;
+    ws.qualification_bindings.replace(vec![]).unwrap();
+    harden_tls_on_next_snapshot(&ws);
+
+    let restored = ws
+        .read_qualification_bindings(&outbox.delivery(), Default::default(), &CollectionCancellation::default())
+        .await
+        .unwrap();
+    assert_eq!(ws.store.get("measured").unwrap().options["encrypt"], "strict");
+    assert_eq!(restored.len(), 0, "restored a receipt for the superseded TLS policy");
+    assert!(!measured(&ws, "measured"));
+    assert_eq!(fixture.opens(), 1);
 }

@@ -21,9 +21,9 @@ impl Workspace {
     ) -> Result<RecipeQualificationSummary> {
         request.validate()?;
         let connections = self.connection_service();
-        let route_revision = connections.native_route_revision(name)?;
         let route = connections.saved_route(name)?;
-        let registration = connections.selected_registration(self.store.get(name)?.engine)?;
+        let route_revision = crate::connection::native_revision_for(&route.stored)?;
+        let registration = connections.selected_registration(route.stored.engine)?;
         let recipe = registration
             .telemetry_recipes()
             .iter()
@@ -96,8 +96,12 @@ impl Workspace {
             let Ok(stored) = self.store.get(binding.connection()) else {
                 continue;
             };
+            #[cfg(test)]
+            crate::connection::route_change_test::after_snapshot();
             let connections = self.connection_service();
-            if connections.native_route_revision(binding.connection())? != binding.route_revision() {
+            let saved = crate::connection::native_revision_for(&stored)?;
+            let current = connections.native_route_revision(binding.connection())?;
+            if saved != binding.route_revision() || current != saved {
                 continue;
             }
             let registration = connections.selected_registration(stored.engine)?;
