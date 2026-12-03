@@ -227,7 +227,7 @@ fn report_page(
             let _ = write!(
                 body,
                 r#"<li><span class="tag">{}</span><div><div class="t"><span class="sev {}"></span>{}</div></div></li>"#,
-                escape(&f.impact.label),
+                escape(&finding.impact.label),
                 severity(f),
                 escape(&finding.title)
             );

@@ -420,7 +420,7 @@ fn scoped_finding_exports_use_catalog_corroboration_for_plugin_display_names() {
 }
 
 #[test]
-fn scoped_markdown_summary_uses_the_masked_impact_of_a_finding_outside_the_detail_limit() {
+fn scoped_report_summaries_use_the_masked_impact_beyond_the_detail_limits() {
     culprit_core::i18n::scope("en", || {
         let mut report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
@@ -443,8 +443,8 @@ fn scoped_markdown_summary_uses_the_masked_impact_of_a_finding_outside_the_detai
             culprit_core::QueryRef { id: row.id.clone(), plan_node: None, note: None },
             culprit_core::QueryRef { id: "missing-order-query".into(), plan_node: None, note: None },
         ];
-        report.findings.truncate(5);
-        assert_eq!(report.findings.len(), 5);
+        report.findings = report.findings.into_iter().cycle().take(10).collect();
+        assert_eq!(report.findings.len(), 10);
         report.findings.push(finding.clone());
 
         let roster = culprit_core::builtin_roster();
@@ -452,14 +452,20 @@ fn scoped_markdown_summary_uses_the_masked_impact_of_a_finding_outside_the_detai
         let redacted = ExportOptions { redact: true, ..Default::default() };
         let summary = report_markdown_in(&admitted, &redacted).unwrap();
         let summary_row = summary.lines().find(|line| line.starts_with('|') && line.contains(&finding.title)).unwrap();
-        assert!(summary_row.contains("Rows for "), "{summary_row}");
+        assert!(summary_row.ends_with("| … |"), "{summary_row}");
         assert!(!summary_row.contains("impact-sample"), "{summary_row}");
 
         let detail = finding_markdown_in(&admitted, &finding, &redacted).unwrap();
-        assert!(detail.contains(&finding.title) && detail.contains("Rows from "));
+        assert!(detail.contains(&finding.title) && detail.contains("- …: **"));
         assert!(!detail.contains("impact-sample") && !detail.contains("metric-sample"));
+        let html = report_html_in(&admitted, &redacted).unwrap();
+        let html_summary = html.split_once(&format!(">{}</div>", finding.title)).unwrap().0;
+        assert!(html_summary.rsplit("<li>").next().unwrap().contains(r#"<span class="tag">…</span>"#));
+        assert_eq!(html.matches(&finding.title).count(), 1, "the finding is outside the HTML detail limit");
+        assert!(!html.contains("impact-sample") && !html.contains("metric-sample"));
         let raw = ExportOptions { redact: false, ..Default::default() };
         assert!(report_markdown_in(&admitted, &raw).unwrap().contains("impact-sample"));
+        assert!(report_html_in(&admitted, &raw).unwrap().contains("impact-sample"));
         assert!(finding_markdown_in(&admitted, &finding, &raw).unwrap().contains("metric-sample"));
     });
 }
