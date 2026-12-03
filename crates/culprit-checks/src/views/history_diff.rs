@@ -26,7 +26,16 @@ const MAX_STATISTICS: usize = 200;
 const MAX_SETTINGS: usize = 12;
 
 /// What changed from `previous` to `current` (the same database), plus what the database dated itself (`recorded`).
-pub fn diff(previous: Option<&Snapshot>, current: &Snapshot, mut recorded: Vec<ChangeEvent>) -> Vec<ChangeEvent> {
+pub fn diff(previous: Option<&Snapshot>, current: &Snapshot, recorded: Vec<ChangeEvent>) -> Vec<ChangeEvent> {
+    diff_with(previous, current, recorded, || current.server.engine.grammar())
+}
+
+pub fn diff_with(
+    previous: Option<&Snapshot>,
+    current: &Snapshot,
+    mut recorded: Vec<ChangeEvent>,
+    grammar: impl FnOnce() -> &'static culprit_core::dialect::GrammarProfile,
+) -> Vec<ChangeEvent> {
     for event in &mut recorded {
         event.refresh_language();
     }
@@ -43,7 +52,7 @@ pub fn diff(previous: Option<&Snapshot>, current: &Snapshot, mut recorded: Vec<C
     }
     restart(previous, current, since, &mut out);
     stats_reset(previous, current, since, &mut out);
-    statistics(previous, current, since, &mut out);
+    statistics(previous, current, since, &mut out, grammar);
     // This existing pure jobs owner requires compatible original database scope and emits only native UTC records.
     // Native-local/unidentified records remain in JobsReport and never acquire a fabricated timeline instant.
     if let Ok(events) = crate::jobs::execution_events_snapshot(current) {
@@ -888,13 +897,22 @@ fn stats_reset(p: Option<&Snapshot>, c: &Snapshot, since: f64, out: &mut Vec<Cha
 }
 
 /// Fresh optimizer statistics on the tables the heaviest queries use: routine, but the usual reason a plan changes.
-fn statistics(p: Option<&Snapshot>, c: &Snapshot, since: f64, out: &mut Vec<ChangeEvent>) {
-    let engine = c.server.engine;
+fn statistics(
+    p: Option<&Snapshot>,
+    c: &Snapshot,
+    since: f64,
+    out: &mut Vec<ChangeEvent>,
+    grammar: impl FnOnce() -> &'static culprit_core::dialect::GrammarProfile,
+) {
+    if c.queries().is_empty() {
+        return;
+    }
+    let grammar = grammar();
     let mut used: BTreeSet<String> = BTreeSet::new();
     let mut queries: Vec<_> = c.queries().iter().collect();
     queries.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
     for q in queries.iter().take(100) {
-        for t in sql::tables_in(&q.text, engine) {
+        for t in sql::tables_in_for_grammar(&q.text, grammar) {
             used.insert(t.rsplit('.').next().unwrap_or(&t).to_ascii_lowercase());
         }
     }

@@ -320,3 +320,4 @@ pub(crate) fn native_filter_grammar() -> &'static GrammarProfile {
 
 #[cfg(all(test, feature = "telemetry"))]
 pub(crate) use mssql::portable::mssql_statement_keywords;
+pub use mssql::portable::mssql_statistics_target;

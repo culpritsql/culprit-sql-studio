@@ -151,7 +151,12 @@ impl Check for Marker {
         }
     }
 
-    fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+    fn run_in(
+        &self,
+        snapshot: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<Finding> {
         let report = culprit_checks::analyze(snapshot.clone());
         let mut f = report.findings.into_iter().next().expect("the demo has findings");
         f.id = "acme.marker:demo".into();

@@ -140,9 +140,9 @@ pub(crate) fn index_counting(snapshot: &Snapshot, engine: culprit_core::EngineAc
 
 /// Whether an index can serve each foreign key, as the unindexed-foreign-key check decides it; unknown where the
 /// catalog of the key's table can't establish absence.
-pub(crate) fn foreign_key_indexes(snapshot: &Snapshot) -> Vec<ForeignKeyIndex> {
+pub(crate) fn foreign_key_indexes(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<ForeignKeyIndex> {
     let catalog_complete = |fk: &culprit_core::ForeignKey| {
-        crate::evidence::index_catalog_for_table(snapshot, &fk.schema, &fk.table).is_none()
+        crate::evidence::index_catalog_for_table_in(snapshot, &fk.schema, &fk.table, engine).is_none()
     };
     snapshot
         .foreign_keys
@@ -165,6 +165,11 @@ pub(crate) fn foreign_key_indexes(snapshot: &Snapshot) -> Vec<ForeignKeyIndex> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn access(snapshot: &Snapshot) -> culprit_core::EngineAccess {
+        let engine = culprit_core::builtin_roster().resolve(&snapshot.server.engine).unwrap();
+        culprit_core::EngineAccess::admitted(engine)
+    }
 
     /// The SQL Server demo with its indexes and keys cleared, and counters started `days` before the scan.
     fn snapshot(days: u32) -> Snapshot {
@@ -288,7 +293,7 @@ mod tests {
             "{}",
             notes[0].1
         );
-        assert_eq!(foreign_key_indexes(&s)[0].indexed, Some(true));
+        assert_eq!(foreign_key_indexes(&s, access(&s))[0].indexed, Some(true));
 
         // Large enough to be unused: the check flags it, and the note says what else relies on it.
         s.indexes[0].size_bytes = Some(8.0 * 1024.0 * 1024.0);
@@ -469,18 +474,22 @@ unknown ix_orders_status Low: No reads recorded over a period the counters don't
             "{}",
             notes[0].text
         );
-        assert_eq!(foreign_key_indexes(&s)[0].indexed, None, "no sharding metadata: absence isn't established");
+        assert_eq!(
+            foreign_key_indexes(&s, access(&s))[0].indexed,
+            None,
+            "no sharding metadata: absence isn't established"
+        );
         s.indexes[0].docdb =
             Some(culprit_core::signals::DocdbIndex { hash_columns: vec!["status".into()], tablets: Some(3) });
         let mut elsewhere = index("ix_customers_email", &["email"]);
         elsewhere.table = "customers".into();
         s.indexes.push(elsewhere);
         assert_eq!(
-            foreign_key_indexes(&s)[0].indexed,
+            foreign_key_indexes(&s, access(&s))[0].indexed,
             Some(false),
             "another table's missing metadata says nothing here"
         );
         s.server.engine = Engine::Postgres;
-        assert_eq!(foreign_key_indexes(&s)[0].indexed, Some(false), "a complete catalog establishes it");
+        assert_eq!(foreign_key_indexes(&s, access(&s))[0].indexed, Some(false), "a complete catalog establishes it");
     }
 }

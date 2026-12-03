@@ -32,7 +32,7 @@ pub fn parameter_sensitive_info() -> CheckInfo {
 }
 check!(
     ParameterSensitiveCheck: parameter_sensitive_info,
-    decide = parameter_sensitive_cases,
+    decide = parameter_sensitive_cases_in, policy = admitted,
     render = parameter_sensitive_finding,
     case<'s> = ParameterSensitive<'s>,
     evidence = &[Evidence::Query(QueryMeasure::ParameterSpread)],
@@ -130,9 +130,12 @@ pub struct ParameterSensitive<'s> {
     impact: Option<QueryImpact>,
     score: f64,
 }
-fn parameter_sensitive_cases(snapshot: &Snapshot) -> Vec<ParameterSensitive<'_>> {
+fn parameter_sensitive_cases_in(
+    snapshot: &Snapshot,
+    engine: culprit_core::EngineAccess,
+) -> Vec<ParameterSensitive<'_>> {
     let Some(workload) = &snapshot.workload else { return Vec::new() };
-    let mut cases: Vec<_> = app_queries(snapshot)
+    let mut cases: Vec<_> = app_queries_in(snapshot, engine)
         .filter_map(|query| {
             let shape = plans_shape(query).or_else(|| tail_shape(query))?;
             let share = workload.statement_share(query);

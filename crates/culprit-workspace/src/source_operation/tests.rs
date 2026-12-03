@@ -432,7 +432,12 @@ impl culprit_core::Check for BlockingAnalysis {
             requires: vec![],
         }
     }
-    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<culprit_core::Finding> {
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<culprit_core::Finding> {
         self.entered.notify_one();
         let release = self.released.lock().unwrap();
         let _ =

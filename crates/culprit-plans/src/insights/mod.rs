@@ -157,7 +157,7 @@ fn statistics_note() -> String {
 
 /// A checked plan for resolved callers, or the explicitly saved input of a caller still using the raw API.
 #[derive(Clone, Copy)]
-pub(crate) enum PlanInput<'a> {
+pub enum PlanInput<'a> {
     Saved(&'a Plan),
     Resolved(PlanView<'a>),
 }
@@ -184,6 +184,13 @@ impl<'a> PlanInput<'a> {
         }
     }
 
+    pub fn grammar(self) -> &'static culprit_core::dialect::GrammarProfile {
+        match self {
+            Self::Saved(plan) => plan.engine.grammar(),
+            Self::Resolved(view) => view.policy().grammar(),
+        }
+    }
+
     pub fn does_real_work(self) -> bool {
         culprit_core::plan::does_real_work_for(self.wire(), || self.estimated_work_threshold())
     }
@@ -206,7 +213,7 @@ impl<'a> PlanInput<'a> {
         (self.states_shares() && node.self_cost > 0.0 && plan.guess(node).is_none()).then(|| plan.cost_share(node))
     }
 
-    fn is_system_object(self, object: &str) -> bool {
+    pub fn is_system_object(self, object: &str) -> bool {
         match self {
             Self::Saved(plan) => is_engine_system_object(plan.engine, object),
             Self::Resolved(view) => in_system_databases(object, || view.policy().system_databases()),
@@ -265,7 +272,7 @@ pub fn coverage_note(plan: &Plan) -> Option<String> {
     coverage_note_in(PlanInput::Saved(plan))
 }
 
-fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
+pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
     let plan = input.wire();
     if plan.kind != PlanKind::Actual && (plan.kind == PlanKind::Generic || plan.facts().generic_plan_reason.is_some()) {
         if input.engine() == Engine::Sqlite {
@@ -311,7 +318,7 @@ pub fn insights(plan: &Plan) -> Vec<PlanInsight> {
     insights_in(PlanInput::Saved(plan))
 }
 
-fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
+pub fn insights_in(input: PlanInput<'_>) -> Vec<PlanInsight> {
     let plan = input.wire();
     if changes_schema(plan) || updates_statistics(plan) {
         return Vec::new();
@@ -428,7 +435,7 @@ pub fn whole_read_matters(plan: &Plan, n: &PlanNode) -> bool {
     whole_read_matters_in(PlanInput::Saved(plan), n)
 }
 
-fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
+pub fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
     if !n.reads_table_whole() {
         return false;
     }
@@ -777,7 +784,14 @@ const LOOKUP_PAGES_PER_ROW: f64 = 32.0;
 /// ([`cheap_plan_runs`]) leaves out one that can't matter yet ([`whole_read_matters`]).
 #[cfg(feature = "telemetry")]
 pub fn runs_cheaply(plan: &Plan, q: &culprit_core::model::QueryStat) -> bool {
-    runs_cheaply_with(plan, &PlanRunContext::from_query(plan, q))
+    runs_cheaply_in(PlanInput::Saved(plan), q)
+}
+
+#[cfg(feature = "telemetry")]
+pub fn runs_cheaply_in(input: PlanInput<'_>, q: &culprit_core::QueryStat) -> bool {
+    let runs = PlanRunContext::for_input(input, q);
+    cheap_plan_runs_in(input, Some(&runs)) == CheapPlanRuns::Cheap
+        && !input.wire().nodes().iter().any(|n| n.reads_table_whole())
 }
 
 pub fn runs_cheaply_with(plan: &Plan, runs: &PlanRunContext) -> bool {
@@ -804,7 +818,11 @@ pub fn spills_are_minor(plan: &Plan) -> bool {
 /// cheap plan: half of a point lookup's cost isn't where a statement's time goes, and naming it as such sends the
 /// reader after a step there's nothing to gain from.
 pub fn working_step(plan: &Plan) -> Option<&PlanNode> {
-    plan.hottest().filter(|_| does_real_work(plan))
+    working_step_in(PlanInput::Saved(plan))
+}
+
+pub fn working_step_in(input: PlanInput<'_>) -> Option<&PlanNode> {
+    input.wire().hottest().filter(|_| input.does_real_work())
 }
 
 /// The statement's measured run time, when the plan has one.

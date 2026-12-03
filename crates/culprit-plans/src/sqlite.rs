@@ -103,12 +103,20 @@ fn list_row(line: &str) -> Option<(i64, i64, String)> {
 /// The plan for `EXPLAIN QUERY PLAN` rows (`id`, `parent`, `detail`), under a root that stands for the statement.
 /// Rejects malformed graphs and oversized trees before constructing recursively inspected nodes.
 pub fn plan_from_rows(statement: &str, rows: &[(i64, i64, String)]) -> Result<Plan> {
+    plan_from_rows_for_grammar(statement, rows, Engine::Sqlite.grammar())
+}
+
+pub fn plan_from_rows_for_grammar(
+    statement: &str,
+    rows: &[(i64, i64, String)],
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<Plan> {
     let children_by_parent = validate_rows(rows)?;
     let raw = rows.iter().map(|(_, _, d)| d.as_str()).collect::<Vec<_>>().join("\n");
     let mut root = node(0, "QUERY PLAN", NodeKind::Other);
     root.children = children(0, rows, &children_by_parent);
     // SQLite names a table by the alias the statement gave it (`SCAN o`): put the table back, keep the alias.
-    let aliases = culprit_core::sql::table_aliases(statement, Engine::Sqlite);
+    let aliases = culprit_core::sql::table_aliases_for_grammar(statement, grammar);
     resolve_aliases(&mut root, &aliases);
     Ok(Plan {
         facts: culprit_core::PlanFacts { estimated_cost_unavailable: true, ..Default::default() },

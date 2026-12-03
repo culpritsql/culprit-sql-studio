@@ -1,23 +1,58 @@
 //! A plan's structural observations, checked against the scan's catalog and measured workload. The shape remains
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
-use culprit_core::{Plan, QueryStat, Severity, Snapshot, t};
-use culprit_plans::insights::{PlanInsight, PlanInsights};
+use culprit_core::engines::PlanView;
+use culprit_core::{EngineAccess, Plan, QueryStat, Severity, Snapshot, t};
+use culprit_plans::insights::{PlanInput, PlanInsight, PlanInsights};
 
 use crate::{indexes::*, support::*};
 
 pub fn annotate_plans(snapshot: &mut Snapshot) {
+    annotate(snapshot, None).expect("legacy plans have no admission");
+}
+
+pub(crate) fn annotate_admitted_plans(
+    snapshot: &mut Snapshot,
+    engine: EngineAccess,
+    roster: &culprit_core::Roster,
+) -> culprit_core::Result<()> {
+    annotate(snapshot, Some((engine, roster)))
+}
+
+pub(crate) fn plan_input<'a>(
+    plan: &'a Plan,
+    roster: Option<&culprit_core::Roster>,
+) -> culprit_core::Result<PlanInput<'a>> {
+    match roster {
+        Some(roster) => {
+            let engine = roster.require(&plan.engine)?;
+            Ok(PlanInput::Resolved(PlanView::open(plan, engine.plan_policy())?))
+        }
+        None => Ok(PlanInput::Saved(plan)),
+    }
+}
+
+fn annotate(
+    snapshot: &mut Snapshot,
+    admitted: Option<(EngineAccess, &culprit_core::Roster)>,
+) -> culprit_core::Result<()> {
+    let roster = admitted.map(|(_, roster)| roster);
+    let engine = admitted.map(|(engine, _)| engine);
     let readings: Vec<_> = snapshot
         .queries()
         .iter()
         .map(|q| {
-            q.plan.as_ref().map(|p| {
-                let insights = query_plan_insights(snapshot, q, p);
-                let view = culprit_plans::view::with_insights(p, Some(q), Some(&insights));
-                (insights, view)
-            })
+            q.plan
+                .as_ref()
+                .map(|p| {
+                    let plan = plan_input(p, roster)?;
+                    let insights = query_plan_insights_in(snapshot, q, plan, engine);
+                    let view = culprit_plans::view::with_insights_in(plan, Some(q), Some(&insights));
+                    Ok((insights, view))
+                })
+                .transpose()
         })
-        .collect();
+        .collect::<culprit_core::Result<_>>()?;
     if let Some(w) = &mut snapshot.workload {
         for (q, reading) in w.queries.iter_mut().zip(readings) {
             if let (Some(p), Some((insights, view))) = (&mut q.plan, reading) {
@@ -27,31 +62,50 @@ pub fn annotate_plans(snapshot: &mut Snapshot) {
             if let Some(history) = &mut q.plan_history
                 && let Some(plan) = &mut history.captured_plan
             {
-                present_retained_plan(plan, history.note.text());
+                let input = plan_input(plan, roster)?;
+                let insights = retained_insights(input, history.note.text());
+                let view = culprit_plans::view::with_insights_in(input, None, Some(&insights));
+                plan.insights = Some(insights);
+                plan.view = Some(view);
             }
         }
     }
+    Ok(())
 }
 
 /// A retained cache plan has no operator measurements from the statement's selected workload period.
 pub fn present_retained_plan(plan: &mut Plan, note: &str) {
-    let mut items = culprit_plans::insights::insights(plan);
+    plan.insights = Some(retained_insights(PlanInput::Saved(plan), note));
+    culprit_plans::view::present_plan(plan, None);
+}
+
+fn retained_insights(plan: PlanInput<'_>, note: &str) -> PlanInsights {
+    let mut items = culprit_plans::insights::insights_in(plan);
     for item in &mut items {
         item.severity = Severity::Low;
         item.fix_sql = None;
     }
-    plan.insights = Some(PlanInsights { scan_context: Some(true), items, note: Some(note.into()) });
-    culprit_plans::view::present_plan(plan, None);
+    PlanInsights { scan_context: Some(true), items, note: Some(note.into()) }
 }
 
 /// Read a captured or fetched plan in the context of the selected scan. Structural concerns remain useful for
 /// growing tables even when the selected workload does not justify treating them as current incidents.
 pub fn query_plan_insights(snapshot: &Snapshot, query: &QueryStat, plan: &Plan) -> PlanInsights {
+    query_plan_insights_in(snapshot, query, PlanInput::Saved(plan), None)
+}
+
+fn query_plan_insights_in(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    input: PlanInput<'_>,
+    engine: Option<EngineAccess>,
+) -> PlanInsights {
+    let plan = input.wire();
     if let Some(note) = culprit_plans::insights::statistics_maintenance_note(plan.engine, &query.text) {
         return PlanInsights { scan_context: Some(true), items: Vec::new(), note: Some(note) };
     }
-    let mut items = catalog_insights(snapshot, query, plan);
-    if let Some(rewrite) = crate::queries::late_filter_rewrite(snapshot, query, plan) {
+    let mut items = catalog_insights_in(snapshot, query, input, engine);
+    if let Some(rewrite) = crate::queries::late_filter_rewrite_in(snapshot, query, input) {
         items.push(rewrite);
     }
     let history = crate::query_is_history(snapshot, query);
@@ -85,22 +139,38 @@ pub fn query_plan_insights(snapshot: &Snapshot, query: &QueryStat, plan: &Plan) 
                 && !n.facts().partition_pruning.is_some()
         })
         .then(|| t!("view.plan_advice.growth"));
-    let notes: Vec<_> = [culprit_plans::insights::coverage_note(plan), context, growth].into_iter().flatten().collect();
+    let notes: Vec<_> =
+        [culprit_plans::insights::coverage_note_in(input), context, growth].into_iter().flatten().collect();
     let note = (!notes.is_empty()).then(|| notes.join(" "));
     PlanInsights { scan_context: Some(true), items, note }
 }
 
 /// Catalog safety is also used during detection, before the pipeline decides whether a finding is history.
 pub(crate) fn catalog_insights(snapshot: &Snapshot, query: &QueryStat, plan: &Plan) -> Vec<PlanInsight> {
+    catalog_insights_in(snapshot, query, PlanInput::Saved(plan), None)
+}
+
+pub(crate) fn catalog_insights_in(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    input: PlanInput<'_>,
+    engine: Option<EngineAccess>,
+) -> Vec<PlanInsight> {
+    let plan = input.wire();
     if culprit_plans::insights::statistics_maintenance_note(plan.engine, &query.text).is_some() {
         return Vec::new();
     }
-    let mut found = culprit_plans::insights::insights(plan);
+    let mut found = culprit_plans::insights::insights_in(input);
     for i in &mut found {
         if i.area == culprit_plans::insights::InsightArea::Index {
             i.scan_context = Some(true);
         }
-        if i.area == culprit_plans::insights::InsightArea::Index && crate::evidence::index_catalog(snapshot).is_some() {
+        if i.area == culprit_plans::insights::InsightArea::Index
+            && match engine {
+                Some(engine) => crate::evidence::index_catalog_in(snapshot, engine).is_some(),
+                None => crate::evidence::index_catalog(snapshot).is_some(),
+            }
+        {
             i.severity = Severity::Low;
             i.fix_sql = None;
             i.fix = t!("view.plan_advice.index.definitions_unavailable");

@@ -867,12 +867,15 @@ pub fn window_phrase(workload: &culprit_core::Workload) -> String {
 /// The window a summary names: the one the scan asked for. Query Store keeps whole intervals (an hour by default), so
 /// `--window 6h` reads up to an interval more, and the rounding is said when it shows: "the last 6 hours (Query Store
 /// keeps whole intervals, so this covers 7)". Data that covers less than asked for is named as it is.
-pub fn summary_window_message(snapshot: &Snapshot) -> Option<Message> {
+pub(crate) fn summary_window_with(
+    snapshot: &Snapshot,
+    profile: impl FnOnce() -> &'static culprit_core::Profile,
+) -> Option<Message> {
     let w = snapshot.workload.as_ref()?;
     let asked = snapshot.options.as_ref().map(|o| f64::from(o.window_in_minutes()) / 60.0);
     let Some(asked) = asked.filter(|a| {
         w.is_windowed()
-            && snapshot.server.engine.spec().rounds_windowed_workload_to_intervals()
+            && profile().rounds_windowed_workload_to_intervals()
             && w.measurement_hours() > *a
             && w.measurement_hours() <= a + 1.5
     }) else {

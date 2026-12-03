@@ -76,8 +76,13 @@ impl Check for Registered {
         self.0.version()
     }
 
-    fn run_in(&self, snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<culprit_core::Finding> {
-        self.0.run_in(snapshot, engine)
+    fn run_in(
+        &self,
+        snapshot: &Snapshot,
+        engine: culprit_core::EngineAccess,
+        engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<culprit_core::Finding> {
+        self.0.run_in(snapshot, engine, engines)
     }
 
     fn evidence_in(&self, snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> culprit_core::CheckEvidence {
@@ -141,6 +146,12 @@ pub fn analyze_admitted(
     let pipeline =
         extra.iter().fold(Pipeline::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
     pipeline.run_admitted(snapshot, roster, engine)
+}
+
+#[cfg(test)]
+fn test_engine_access(snapshot: &Snapshot) -> culprit_core::EngineAccess {
+    let engine = culprit_core::builtin_roster().resolve(&snapshot.server.engine).unwrap();
+    culprit_core::EngineAccess::admitted(engine)
 }
 
 pub use views::group_replication;

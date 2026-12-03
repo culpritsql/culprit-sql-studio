@@ -1,12 +1,13 @@
 //! Native EXPLAIN ownership remains in the provider; supplied rows use the shared source-free parser.
 use crate::map_error;
+use culprit_core::dialect::GrammarProfile;
 use culprit_core::{Plan, Result, t};
-use culprit_plans::sqlite::plan_from_rows;
+use culprit_plans::sqlite::plan_from_rows_for_grammar;
 use rusqlite::Connection;
 
 /// The plan of a statement, never run. A statement with placeholders (`?`, as logs and fingerprints write it) is planned
 /// with NULL in each: EXPLAIN QUERY PLAN still runs nothing, and the plan says it had no values.
-pub fn explain(conn: &Connection, statement: &str) -> Result<Plan> {
+pub fn explain(conn: &Connection, statement: &str, grammar: &GrammarProfile) -> Result<Plan> {
     let mut stmt = conn.prepare(&format!("/* culprit */ EXPLAIN QUERY PLAN {statement}")).map_err(|e| map_error(&e))?;
     let parameters = stmt.parameter_count();
     let nulls = std::iter::repeat_n(rusqlite::types::Null, parameters);
@@ -15,7 +16,7 @@ pub fn explain(conn: &Connection, statement: &str) -> Result<Plan> {
         .map_err(|e| map_error(&e))?
         .collect::<rusqlite::Result<_>>()
         .map_err(|e| map_error(&e))?;
-    let mut plan = plan_from_rows(statement, &rows)?;
+    let mut plan = plan_from_rows_for_grammar(statement, &rows, grammar)?;
     if parameters > 0 {
         let reason = t!("provider.sqlite.plan.without_values");
         plan.facts_mut().generic_plan_reason = Some(reason.clone());

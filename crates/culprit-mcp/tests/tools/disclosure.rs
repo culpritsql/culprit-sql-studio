@@ -218,7 +218,12 @@ impl culprit_core::Check for ReadGate {
         }
     }
 
-    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<culprit_core::Finding> {
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<culprit_core::Finding> {
         self.pause();
         vec![]
     }

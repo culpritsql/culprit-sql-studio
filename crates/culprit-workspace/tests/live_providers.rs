@@ -246,7 +246,13 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("shop.sqlite");
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TABLE orders (id INTEGER PRIMARY KEY)").unwrap();
+    db.execute_batch(
+        "CREATE TABLE orders (id INTEGER PRIMARY KEY);
+         CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id));",
+    )
+    .unwrap();
+    let log = root.path().join("shop.jsonl");
+    std::fs::write(&log, "{\"sql\":\"SELECT * FROM orders\",\"ms\":12}\n").unwrap();
     drop(db);
     let roster = std::sync::Arc::new(culprit_core::builtin_roster());
     let live_witness = std::sync::Arc::new(AnalysisWitness { roster: roster.clone(), calls: Default::default() });
@@ -263,7 +269,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
         })
         .unwrap();
 
-    let options = SnapshotOptions::default();
+    let options = SnapshotOptions { plans: 1, ..SnapshotOptions::default() };
     let report = tokio::time::timeout(
         COLLECTION_BUDGET,
         crate::observed::run(&workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
@@ -277,6 +283,12 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     assert_eq!(posture.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
     assert_eq!(report.snapshot.server.engine, Engine::Sqlite);
     assert!(report.snapshot.tables.iter().any(|table| table.name == "orders"));
+    assert_eq!(report.snapshot.foreign_keys.len(), 1);
+    assert_eq!(report.summary.foreign_key_indexes[0].indexed, Some(false));
+    let query = &report.snapshot.queries()[0];
+    assert_eq!(report.snapshot.queries().len(), 1);
+    assert_eq!(query.text, "SELECT * FROM orders");
+    assert!(query.plan.as_ref().and_then(|plan| plan.view.as_ref()).is_some());
     assert!(report.provenance.as_ref().unwrap().collection.is_some());
     let file = workspace.connection_reports_dir("opt-ins").join(format!("{}.json", report.snapshot.id));
     let bytes = std::fs::read(&file).unwrap();
@@ -291,6 +303,32 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
     assert_eq!(serde_json::to_value(&analyzed.findings).unwrap(), serde_json::to_value(&report.findings).unwrap());
     let allowed = std::sync::Arc::new(culprit_core::Roster::new([Engine::Sqlite]).unwrap());
     let witness = std::sync::Arc::new(AnalysisWitness { roster: allowed.clone(), calls: Default::default() });
+    let sqlite_root = tempfile::tempdir().unwrap();
+    let sqlite_workspace = Workspace::open_in(sqlite_root.path(), allowed.clone()).with_check(witness.clone());
+    sqlite_workspace
+        .add_connection(NewConnection {
+            name: "opt-ins".into(),
+            input: format!("sqlite://{}", path.display()).into(),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+    let sqlite_report =
+        crate::observed::run(&sqlite_workspace, culprit_core::ProviderReadKind::Scan, async |operation| {
+            sqlite_workspace.scan("opt-ins", &options, operation).await
+        })
+        .await
+        .unwrap();
+    let projections = |r: &culprit_core::Report| {
+        serde_json::json!({
+            "server_engine": r.snapshot.server.engine,
+            "queries": r.snapshot.queries(),
+            "foreign_key_indexes": r.summary.foreign_key_indexes,
+            "findings": r.findings
+        })
+    };
+    assert_eq!(projections(&report), projections(&sqlite_report));
+    assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
     let never_open = culprit_workspace::ProviderRegistration::new(
         std::sync::Arc::new(|_, _| panic!("the saved-report reader must never open a driver")),
         culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -302,7 +340,7 @@ async fn sqlite_scan_and_replay_preserve_the_saved_report() {
         .with_check(witness.clone());
     assert_eq!(scoped_replay.analyze_file(&file).unwrap().snapshot.id, report.snapshot.id);
     assert_eq!(scoped_replay.report_at("opt-ins", &report.snapshot.id).unwrap().snapshot.id, report.snapshot.id);
-    assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+    assert_eq!(witness.calls.load(std::sync::atomic::Ordering::Relaxed), 3);
 
     let excluded = std::sync::Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap());
     let excluded_replay = Workspace::open_in(root.path(), excluded)
@@ -380,7 +418,12 @@ impl culprit_core::Check for AnalysisWitness {
         }
     }
 
-    fn run_in(&self, snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<culprit_core::Finding> {
+    fn run_in(
+        &self,
+        snapshot: &Snapshot,
+        engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<culprit_core::Finding> {
         let engine = engine.resolved().expect("admitted analysis used the raw engine id");
         let expected = self.roster.resolve(&Engine::Sqlite).unwrap();
         assert_eq!(snapshot.server.engine, engine.id());

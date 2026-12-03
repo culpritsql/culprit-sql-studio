@@ -106,7 +106,13 @@ impl Change {
     }
 }
 
-fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
+fn decide(
+    policy: Policy,
+    s: &Snapshot,
+    findings: &[Finding],
+    profile: impl Fn() -> &'static culprit_core::Profile,
+    roster: Option<&culprit_core::Roster>,
+) -> Vec<Decision> {
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
         match policy {
@@ -130,7 +136,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                         .db_time_share
                         .filter(|_| f.facts.refine_role == Some(FindingRole::HeavyQuery))
                         .zip(queries.iter().find(|q| q.id == f.subject.name))
-                        .and_then(|(share, q)| crate::queries::title_with_cost(s, q, share, &cost));
+                        .and_then(|(share, q)| crate::queries::title_with_cost(s, q, share, &cost, profile(), roster));
                     let direct = matches!(
                         f.facts.refine_role,
                         Some(
@@ -152,9 +158,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                     });
                 }
             }
-            Policy::Names
-                if s.server.engine.spec().strips_bracketed_database_prefix() && !s.server.database.is_empty() =>
-            {
+            Policy::Names if profile().strips_bracketed_database_prefix() && !s.server.database.is_empty() => {
                 let prefix = format!("[{}].[", s.server.database.replace(']', "]]"));
                 let texts = std::iter::once(&f.title)
                     .chain(std::iter::once(&f.summary))
@@ -189,7 +193,29 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        let decisions = decide(self.0, s, findings);
+        self.apply(s, findings, || s.server.engine.spec(), None)
+    }
+
+    fn refine_traced_in(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        engine: culprit_core::EngineAccess,
+        engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<RefinementDecision> {
+        self.apply(s, findings, || engine.profile(), engines.roster())
+    }
+}
+
+impl Rule {
+    fn apply(
+        &self,
+        s: &Snapshot,
+        findings: &mut [Finding],
+        profile: impl Fn() -> &'static culprit_core::Profile,
+        roster: Option<&culprit_core::Roster>,
+    ) -> Vec<RefinementDecision> {
+        let decisions = decide(self.0, s, findings, profile, roster);
         let trace = decisions
             .iter()
             .map(|d| RefinementDecision {

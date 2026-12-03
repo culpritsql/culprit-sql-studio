@@ -48,7 +48,14 @@ pub enum CheckEngines<'a> {
     Admitted(&'a Roster),
 }
 
-impl CheckEngines<'_> {
+impl<'a> CheckEngines<'a> {
+    pub fn roster(self) -> Option<&'a Roster> {
+        match self {
+            Self::Admitted(roster) => Some(roster),
+            Self::Saved => None,
+        }
+    }
+
     pub fn where_supported(self, predicate: impl Fn(CheckSupport) -> bool) -> Vec<Engine> {
         match self {
             Self::Saved => Engine::engines_where(predicate),
@@ -68,12 +75,12 @@ impl CheckEngines<'_> {
 /// [`Diagnosis`], which is a `Check`; an embedder can implement either.
 pub trait Check: Send + Sync {
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo;
-    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess) -> Vec<Finding>;
+    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess, engines: CheckEngines<'_>) -> Vec<Finding>;
     fn info(&self) -> CheckInfo {
         self.info_in(CheckEngines::Saved)
     }
     fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
-        self.run_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine))
+        self.run_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine), CheckEngines::Saved)
     }
     /// The extension's version, when its author records one. It never inherits Culprit's own package version.
     fn version(&self) -> Option<&str> {
@@ -102,9 +109,14 @@ pub trait Diagnosis: Send + Sync {
         self.info_in(CheckEngines::Saved)
     }
     /// The cases the snapshot establishes, in the order their findings are listed.
-    fn decide_in<'s>(&self, snapshot: &'s Snapshot, engine: EngineAccess) -> Vec<Self::Case<'s>>;
+    fn decide_in<'s>(
+        &self,
+        snapshot: &'s Snapshot,
+        engine: EngineAccess,
+        engines: CheckEngines<'_>,
+    ) -> Vec<Self::Case<'s>>;
     fn decide<'s>(&self, snapshot: &'s Snapshot) -> Vec<Self::Case<'s>> {
-        self.decide_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine))
+        self.decide_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine), CheckEngines::Saved)
     }
     /// One case, worded as a finding.
     fn render<'s>(&self, snapshot: &'s Snapshot, case: Self::Case<'s>) -> Finding;
@@ -122,8 +134,8 @@ impl<D: Diagnosis> Check for D {
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
         Diagnosis::info_in(self, engines)
     }
-    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess) -> Vec<Finding> {
-        self.decide_in(snapshot, engine).into_iter().map(|case| self.render(snapshot, case)).collect()
+    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess, engines: CheckEngines<'_>) -> Vec<Finding> {
+        self.decide_in(snapshot, engine, engines).into_iter().map(|case| self.render(snapshot, case)).collect()
     }
     fn version(&self) -> Option<&str> {
         Diagnosis::version(self)

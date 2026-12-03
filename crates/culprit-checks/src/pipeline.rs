@@ -60,6 +60,16 @@ pub trait Refine: Send + Sync {
 
     /// Apply the rule and expose its decisions. Existing extensions keep their original implementation; the default
     /// records invocation without pretending to know their policy. A structured rule decides before rendering prose.
+    fn refine_traced_in(
+        &self,
+        snapshot: &Snapshot,
+        findings: &mut Vec<Finding>,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<culprit_core::RefinementDecision> {
+        self.refine_traced(snapshot, findings)
+    }
+
     fn refine_traced(&self, snapshot: &Snapshot, findings: &mut Vec<Finding>) -> Vec<culprit_core::RefinementDecision> {
         self.refine(snapshot, findings);
         vec![culprit_core::RefinementDecision {
@@ -118,7 +128,11 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
                 }
             }
         }),
-        step("CTE writes named for their base table", |snapshot, _| culprit_core::sql::resolve_write_targets(snapshot)),
+        step("CTE writes named for their base table", |snapshot, engine| {
+            if snapshot.workload.is_some() {
+                culprit_core::sql::resolve_write_targets_for_grammar(snapshot, engine.grammar());
+            }
+        }),
         step("plans captured before a column changed type", |snapshot, _| {
             culprit_plans::insights::mark_snapshot(snapshot)
         }),
@@ -129,8 +143,8 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
             culprit_plans::insights::mark_snapshot_index_kinds(snapshot)
         }),
         step("health counters graded only on the evidence", |snapshot, _| crate::pressure::grade_on_evidence(snapshot)),
-        step("MariaDB's lock time unknown where it counts the whole run", |snapshot, _| {
-            lock_time_that_counts_the_run(snapshot)
+        step("MariaDB's lock time unknown where it counts the whole run", |snapshot, engine| {
+            lock_time_that_counts_the_run(snapshot, engine)
         }),
         step("a scan's filter judged by what its runs measured", crate::indexes::mark_measured_kept),
     ]
@@ -167,13 +181,13 @@ fn measurement_context(snapshot: &mut Snapshot) {
 /// ([`crate::signals::lock_time_counts_the_run`]): 49,963.3 ms of lock in a run of 49,963.9 ms. The real lock time isn't
 /// kept, so it is unknown (`None`, and no lock wait), never read as waiting by any check (what a heavy query waited
 /// on, how long reads waited on writes). The slow log's own total of lock time is made of such runs too. A note says so.
-fn lock_time_that_counts_the_run(snapshot: &mut Snapshot) {
+fn lock_time_that_counts_the_run(snapshot: &mut Snapshot, engine: culprit_core::EngineAccess) {
     let Some(workload) = snapshot.workload.as_ref() else { return };
     let logged_runs = workload.kind() == Some(culprit_core::WorkloadKind::SlowLog);
     let inflated: Vec<String> = workload
         .queries
         .iter()
-        .filter(|q| crate::signals::lock_time_counts_the_run(snapshot, q))
+        .filter(|q| crate::signals::lock_time_counts_the_run_in(snapshot, q, engine))
         .filter(|q| q.observed_wait_ms(culprit_core::telemetry::WaitClass::Lock).is_some())
         .map(|q| q.id.clone())
         .collect();
@@ -292,6 +306,17 @@ impl Pipeline {
         mut engine: culprit_core::EngineAccess,
         engines: culprit_core::CheckEngines<'_>,
     ) -> culprit_core::Result<Report> {
+        if let culprit_core::CheckEngines::Admitted(roster) = engines {
+            for query in snapshot.queries() {
+                for plan in query
+                    .plan
+                    .iter()
+                    .chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
+                {
+                    roster.require(&plan.engine)?;
+                }
+            }
+        }
         let evidence = Some(culprit_core::ReportEvidence {
             input: Box::new(snapshot.clone()),
             collected: None,
@@ -384,11 +409,11 @@ impl Pipeline {
             if !run {
                 continue;
             }
-            findings.extend(check.run_in(&snapshot, engine));
+            findings.extend(check.run_in(&snapshot, engine, engines));
         }
         let mut refinement = Vec::new();
         for rule in &self.refine {
-            refinement.extend(rule.refine_traced(&snapshot, &mut findings));
+            refinement.extend(rule.refine_traced_in(&snapshot, &mut findings, engine, engines));
         }
         for f in &mut findings {
             f.actionability = if f.inactive {
@@ -406,7 +431,12 @@ impl Pipeline {
         rank(&mut findings);
         crate::pressure::grade_findings(&mut snapshot, &findings);
         let summary = crate::summary::summarize_in(&snapshot, &findings, engine);
-        crate::annotate_plans(&mut snapshot);
+        match engines {
+            culprit_core::CheckEngines::Admitted(roster) => {
+                crate::views::plan_advice::annotate_admitted_plans(&mut snapshot, engine, roster)?
+            }
+            _ => crate::annotate_plans(&mut snapshot),
+        }
         for assessment in &mut assessments {
             if findings.iter().any(|f| f.check == assessment.check) {
                 assessment.status = culprit_core::CheckStatus::Findings;

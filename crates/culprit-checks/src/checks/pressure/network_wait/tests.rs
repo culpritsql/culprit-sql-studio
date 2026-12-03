@@ -57,7 +57,7 @@ fn positive_network_classes_do_not_depend_on_an_engine_name_or_full_capture() {
             snapshot.server.engine = engine;
             snapshot.workload.as_mut().unwrap().queries[0].waits_coverage =
                 Some(QueryWaitCoverage { classes: vec![WaitClass::Network], complete });
-            let cases = network_waits(&snapshot);
+            let cases = network_waits_in(&snapshot, crate::test_engine_access(&snapshot));
             assert_eq!(cases.len(), 1);
             assert_eq!(cases[0].recorded_ms, 40_000.0);
             assert_eq!(cases[0].complete, complete);
@@ -67,7 +67,10 @@ fn positive_network_classes_do_not_depend_on_an_engine_name_or_full_capture() {
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     query.waits.clear();
     query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Network], complete: false });
-    assert!(network_waits(&snapshot).is_empty(), "an unobserved class does not become a measured zero");
+    assert!(
+        network_waits_in(&snapshot, crate::test_engine_access(&snapshot)).is_empty(),
+        "an unobserved class does not become a measured zero"
+    );
 }
 
 #[test]
@@ -75,24 +78,25 @@ fn invalid_rows_or_execution_counts_do_not_invent_result_size_context() {
     for invalid in [f64::NAN, f64::INFINITY, -1.0] {
         let mut snapshot = capture(40_000.0);
         snapshot.workload.as_mut().unwrap().queries[0].rows = Some(invalid);
-        assert!(network_waits(&snapshot)[0].rows_per_execution.is_none());
+        assert!(network_waits_in(&snapshot, crate::test_engine_access(&snapshot))[0].rows_per_execution.is_none());
     }
     for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         let mut snapshot = capture(40_000.0);
         snapshot.workload.as_mut().unwrap().queries[0].executions = invalid;
-        assert!(network_waits(&snapshot)[0].rows_per_execution.is_none());
+        assert!(network_waits_in(&snapshot, crate::test_engine_access(&snapshot))[0].rows_per_execution.is_none());
     }
 }
 
 #[test]
 fn invalid_and_overflowing_network_totals_are_unknown() {
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 0.0] {
-        assert!(network_waits(&capture(invalid)).is_empty(), "{invalid}");
+        let snapshot = capture(invalid);
+        assert!(network_waits_in(&snapshot, crate::test_engine_access(&snapshot)).is_empty(), "{invalid}");
     }
     let mut snapshot = capture(f64::MAX);
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     query.waits.push(query.waits[0].clone());
-    assert!(network_waits(&snapshot).is_empty());
+    assert!(network_waits_in(&snapshot, crate::test_engine_access(&snapshot)).is_empty());
 }
 
 #[test]
@@ -103,7 +107,7 @@ fn unknown_or_short_native_period_does_not_turn_a_large_network_total_into_a_hig
         workload.window_start = None;
         workload.window_end = None;
         workload.window_hours = hours;
-        assert_eq!(network_waits(&snapshot)[0].severity, Severity::Low);
+        assert_eq!(network_waits_in(&snapshot, crate::test_engine_access(&snapshot))[0].severity, Severity::Low);
     }
 }
 

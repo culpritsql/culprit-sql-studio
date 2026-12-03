@@ -19,16 +19,17 @@ pub(crate) mod scanner;
 mod tests;
 
 pub use culprit_model::error_detail::StatementProblem;
-#[cfg(feature = "telemetry")]
-pub use inspect::resolve_write_targets;
 pub use inspect::{
-    creates_index, creates_unfiltered_index, cte_write_target, extract_call_site, has_compilation_directive, has_limit,
-    isolated_counter_update, limit_count, offset_count, table_aliases, table_aliases_for_grammar, tables_in,
+    creates_index, creates_unfiltered_index, cte_write_target, cte_write_target_for_grammar, extract_call_site,
+    has_compilation_directive, has_limit, isolated_counter_update, limit_count, offset_count, offset_count_for_grammar,
+    table_aliases, table_aliases_for_grammar, tables_in, tables_in_for_grammar,
 };
-pub(crate) use lexer::{DoubleQuote, invisible, strip_outer_parens};
+#[cfg(feature = "telemetry")]
+pub use inspect::{resolve_write_targets, resolve_write_targets_for_grammar};
+pub(crate) use lexer::{DoubleQuote, invisible, readings_for_grammar, strip_outer_parens};
 pub use lexer::{
-    LexError, balanced_parens, block_comment_end, block_comments, block_comments_in_prefix, clean_identifier,
-    dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end, identifier_parts, line_end,
+    LexError, balanced_parens, block_comment_end, block_comments, block_comments_for_grammar, block_comments_in_prefix,
+    clean_identifier, dollar_quote_end, dollar_quoted_end, dollar_tag, escape_string_end, identifier_parts, line_end,
     opaque_identifier_spans, quoted_end, skip_quoted_bytes, split_top_level_and, unquote_identifier,
 };
 #[cfg(feature = "telemetry")]
@@ -37,8 +38,8 @@ pub use mssql::*;
 pub use predicate::same_predicate;
 pub use preview::{ColumnSort, SortDirection, TablePreview, TablePreviewOptions, table_preview_sql};
 pub use safety::{
-    check, is_session_statement, read_only_statement, reads_only, single_statement, statement_spans,
-    without_parameter_list,
+    check, is_session_statement, read_only_statement, reads_only, single_statement, single_statement_for_grammar,
+    statement_spans, without_parameter_list,
 };
 
 /// What a statement does, for the question asked before it changes data on production.

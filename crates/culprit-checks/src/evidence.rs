@@ -193,15 +193,26 @@ fn storage_evidence(snapshot: &Snapshot, files: &[culprit_core::FileIo]) -> Chec
 }
 
 pub fn index_catalog(s: &Snapshot) -> Option<String> {
-    catalog_of(s, culprit_core::EngineAccess::for_legacy_entry(s.server.engine), |_| true)
+    index_catalog_in(s, culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
+}
+
+pub(crate) fn index_catalog_in(s: &Snapshot, engine: culprit_core::EngineAccess) -> Option<String> {
+    catalog_of(s, engine, |_| true)
 }
 
 /// [`index_catalog`] for what one table's indexes can serve: a YugabyteDB index elsewhere without sharding metadata
 /// says nothing about this table's, while a failed source still does.
 pub fn index_catalog_for_table(s: &Snapshot, schema: &str, table: &str) -> Option<String> {
-    catalog_of(s, culprit_core::EngineAccess::for_legacy_entry(s.server.engine), |i| {
-        i.schema.eq_ignore_ascii_case(schema) && i.table.eq_ignore_ascii_case(table)
-    })
+    index_catalog_for_table_in(s, schema, table, culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
+}
+
+pub(crate) fn index_catalog_for_table_in(
+    s: &Snapshot,
+    schema: &str,
+    table: &str,
+    engine: culprit_core::EngineAccess,
+) -> Option<String> {
+    catalog_of(s, engine, |i| i.schema.eq_ignore_ascii_case(schema) && i.table.eq_ignore_ascii_case(table))
 }
 
 fn catalog_of(

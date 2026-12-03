@@ -17,7 +17,7 @@ pub fn unindexed_fk_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     UnindexedFkCheck: unindexed_fk_info, select = roster,
-    decide = unindexed_fk_cases,
+    decide = unindexed_fk_cases, policy = admitted,
     render = unindexed_fk_finding,
     case<'s> = UnindexedFk<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::ForeignKeys],
@@ -41,8 +41,10 @@ pub enum UnindexedFk<'s> {
     UuidText(UuidText<'s>),
 }
 
-fn unindexed_fk_cases(snapshot: &Snapshot) -> Vec<UnindexedFk<'_>> {
-    let unindexed = unindexed_foreign_keys(snapshot);
+fn unindexed_fk_cases(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<UnindexedFk<'_>> {
+    let unindexed = unindexed_foreign_keys_with(snapshot, |fk| {
+        crate::evidence::index_catalog_for_table_in(snapshot, &fk.schema, &fk.table, engine).is_none()
+    });
     let mut out: Vec<UnindexedFk> = unindexed
         .iter()
         .filter_map(|(fk, rows)| {
@@ -50,8 +52,8 @@ fn unindexed_fk_cases(snapshot: &Snapshot) -> Vec<UnindexedFk<'_>> {
         })
         .collect();
     out.extend(unindexed_fk_pattern(snapshot, &unindexed).map(UnindexedFk::Pattern));
-    out.extend(fk_type_mismatches(snapshot).into_iter().map(UnindexedFk::TypeMismatch));
-    out.extend(uuid_text_indexed_columns(snapshot).into_iter().map(UnindexedFk::UuidText));
+    out.extend(fk_type_mismatches(snapshot, engine).into_iter().map(UnindexedFk::TypeMismatch));
+    out.extend(uuid_text_indexed_columns(snapshot, engine).into_iter().map(UnindexedFk::UuidText));
     out
 }
 
@@ -216,9 +218,15 @@ pub(crate) fn plan_reads_whole(snapshot: &Snapshot, q: &QueryStat, table: &str, 
 pub(crate) fn unindexed_foreign_keys(snapshot: &Snapshot) -> Vec<(&culprit_core::ForeignKey, Option<f64>)> {
     // Absence needs the catalog of the key's own table: a source that failed, or (on YugabyteDB) one of its indexes
     // without sharding metadata, leaves the key unjudged.
-    let catalog_known = |fk: &culprit_core::ForeignKey| {
+    unindexed_foreign_keys_with(snapshot, |fk| {
         crate::evidence::index_catalog_for_table(snapshot, &fk.schema, &fk.table).is_none()
-    };
+    })
+}
+
+fn unindexed_foreign_keys_with(
+    snapshot: &Snapshot,
+    catalog_known: impl Fn(&culprit_core::ForeignKey) -> bool,
+) -> Vec<(&culprit_core::ForeignKey, Option<f64>)> {
     let keys = |fk: &culprit_core::ForeignKey| fk.columns.iter().map(|c| c.to_ascii_lowercase()).collect::<Vec<_>>();
     let same_table = |a: &culprit_core::ForeignKey, b: &culprit_core::ForeignKey| {
         a.schema.eq_ignore_ascii_case(&b.schema) && a.table.eq_ignore_ascii_case(&b.table)
@@ -252,13 +260,13 @@ pub(crate) fn unindexed_foreign_keys(snapshot: &Snapshot) -> Vec<(&culprit_core:
 /// Width-only string differences (`varchar(50)` vs `varchar(100)`) and engine aliases (`int4` vs `integer` vs
 /// `serial`, `int(11)` vs `int`) map to the same canonical family so only genuine cross-type mismatches (`int` vs
 /// `bigint`, `int unsigned` vs `int`, `varchar` vs `nvarchar`, `text` vs `integer`) are reported.
-fn canonical_fk_type(engine: Engine, raw: &str) -> Option<String> {
+fn canonical_fk_type(profile: &culprit_core::Profile, raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if let Some(affinity) = engine.spec().fk_type_affinity(&lower) {
+    if let Some(affinity) = profile.fk_type_affinity(&lower) {
         return Some(affinity.into());
     }
     let mut stripped = String::with_capacity(lower.len());
@@ -319,7 +327,7 @@ fn canonical_fk_type(engine: Engine, raw: &str) -> Option<String> {
         "float8" | "double precision" | "double" | "float" => "float",
         "bool" | "boolean" => "boolean",
         "character varying" | "varchar" | "character" | "char" | "bpchar" | "text" | "citext"
-            if engine.character_types_share_fk_text_family() =>
+            if profile.character_types_share_fk_text_family() =>
         {
             "text"
         }
@@ -349,11 +357,11 @@ pub struct TypeMismatch<'s> {
 
 /// Foreign keys whose child and parent columns have incompatible data types (`int` vs `bigint`, `int unsigned` vs
 /// `int`, `varchar` vs `nvarchar`).
-fn fk_type_mismatches(snapshot: &Snapshot) -> Vec<TypeMismatch<'_>> {
-    if crate::evidence::index_catalog(snapshot).is_some() || snapshot.columns.is_empty() {
+fn fk_type_mismatches(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<TypeMismatch<'_>> {
+    if crate::evidence::index_catalog_in(snapshot, engine).is_some() || snapshot.columns.is_empty() {
         return Vec::new();
     }
-    let engine = snapshot.server.engine;
+    let profile = engine.profile();
     let is_partition =
         |fk: &ForeignKey| snapshot.table(&fk.schema, &fk.table).is_some_and(|t| t.partition_of.is_some());
     let find_col = |schema: &str, table: &str, col: &str| {
@@ -372,7 +380,7 @@ fn fk_type_mismatches(snapshot: &Snapshot) -> Vec<TypeMismatch<'_>> {
                 continue;
             };
             let (Some(c_canon), Some(p_canon)) =
-                (canonical_fk_type(engine, &c_col.data_type), canonical_fk_type(engine, &p_col.data_type))
+                (canonical_fk_type(profile, &c_col.data_type), canonical_fk_type(profile, &p_col.data_type))
             else {
                 continue;
             };
@@ -488,15 +496,15 @@ pub struct UuidText<'s> {
 /// Indexed or foreign-key columns on large tables (`>= 100k` rows) that store UUIDs/GUIDs in character/text types
 /// (`varchar(36)`, `char(36)`, `text`) instead of the engine's native 16-byte representation (`uuid`,
 /// `uniqueidentifier`, `binary(16)`).
-fn uuid_text_indexed_columns(snapshot: &Snapshot) -> Vec<UuidText<'_>> {
-    let engine = snapshot.server.engine;
-    if !engine.spec().enforces_integer_column_bounds()
-        || crate::evidence::index_catalog(snapshot).is_some()
+fn uuid_text_indexed_columns(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<UuidText<'_>> {
+    let profile = engine.profile();
+    if !profile.enforces_integer_column_bounds()
+        || crate::evidence::index_catalog_in(snapshot, engine).is_some()
         || snapshot.columns.is_empty()
     {
         return Vec::new();
     }
-    let Some(native) = engine.spec().uuid_storage() else { return Vec::new() };
+    let Some(native) = profile.uuid_storage() else { return Vec::new() };
     let mut out = Vec::new();
     for table in &snapshot.tables {
         if table.partition_of.is_some() {

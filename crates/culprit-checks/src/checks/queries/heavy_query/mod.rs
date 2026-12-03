@@ -13,8 +13,8 @@ use fix::*;
 pub(super) use idle::idle_time;
 use idle::{DominantWait, Idle, NOTHING_READS, WaitOn, dominant_wait};
 pub(crate) use idle::{IdleKind, idle_kind};
-pub(crate) use rewrite::late_filter_rewrite;
 use rewrite::{Narrowing, narrowed_later_fix, narrowing_above};
+pub(crate) use rewrite::{late_filter_rewrite, late_filter_rewrite_in};
 
 pub fn heavy_query_info() -> CheckInfo {
     CheckInfo {
@@ -29,7 +29,7 @@ pub fn heavy_query_info() -> CheckInfo {
 
 check!(
     HeavyQueryCheck: heavy_query_info,
-    decide = heavy_queries,
+    decide = heavy_queries, policy = plans,
     render = heavy_query_case,
     case<'s> = HeavyQuery<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Work)],
@@ -52,14 +52,24 @@ fn heavy_query_case<'s>(snapshot: &'s Snapshot, heavy: HeavyQuery<'s>) -> Findin
 }
 
 /// The statements heavy enough for a finding of their own, each with what it concludes.
-fn heavy_queries(snapshot: &Snapshot) -> Vec<HeavyQuery<'_>> {
+fn heavy_queries<'a>(
+    snapshot: &'a Snapshot,
+    engine: culprit_core::EngineAccess,
+    engines: culprit_core::CheckEngines<'_>,
+) -> Vec<HeavyQuery<'a>> {
     let Some(workload) = &snapshot.workload else {
         return Vec::new();
     };
     let mut queries: Vec<&QueryStat> = workload
         .queries
         .iter()
-        .filter(|q| !is_monitoring_query(q) && heavy_share(snapshot, q) >= HEAVY_SHARE)
+        .filter(|q| {
+            let monitoring = match query_plan_input(q, engines.roster()) {
+                Some(plan) => is_monitoring_query_in(q, plan),
+                None => is_monitoring_text(&q.text),
+            };
+            !monitoring && heavy_share(snapshot, q) >= HEAVY_SHARE
+        })
         .collect();
     queries.sort_by(|a, b| heavy_share(snapshot, b).total_cmp(&heavy_share(snapshot, a)));
     // A statement whose cost is behind it (it stopped running, or ran once) never takes the place of one that runs:
@@ -70,7 +80,7 @@ fn heavy_queries(snapshot: &Snapshot) -> Vec<HeavyQuery<'_>> {
         .into_iter()
         .take(HEAVY_QUERIES)
         .chain(history.into_iter().take(HEAVY_QUERIES))
-        .map(|query| HeavyQuery { query, case: decide(snapshot, query) })
+        .map(|query| HeavyQuery { query, case: decide_in(snapshot, query, engine.profile(), engines.roster()) })
         .collect()
 }
 
@@ -81,6 +91,7 @@ const HEAVY_QUERIES: usize = 6;
 /// What a heavy statement's finding concludes ([`decide`]), before a word of it is written ([`render`]): what explains
 /// its time, how it is graded, the advice the evidence permits, what a later scan shows of it, and the step it is about.
 pub struct HeavyCase<'a> {
+    read_unit: ReadUnit,
     /// Weighed, rated and graded on what Culprit's scans measured of it where they did (`query_impact`), the same
     /// figures the title, the summary and every list of statements state.
     impact: QueryImpact,
@@ -193,7 +204,24 @@ enum Verify {
 }
 
 /// What a heavy statement's finding concludes, from the evidence alone: nothing here is worded.
+#[cfg(test)]
 fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
+    decide_in(snapshot, q, snapshot.server.engine.spec(), None)
+}
+
+fn query_plan_input<'a>(
+    q: &'a QueryStat,
+    roster: Option<&culprit_core::Roster>,
+) -> Option<culprit_plans::insights::PlanInput<'a>> {
+    crate::views::plan_advice::plan_input(q.plan.as_ref()?, roster).ok()
+}
+
+fn decide_in<'a>(
+    snapshot: &'a Snapshot,
+    q: &'a QueryStat,
+    profile: &'static culprit_core::Profile,
+    roster: Option<&culprit_core::Roster>,
+) -> HeavyCase<'a> {
     let impact = query_impact(snapshot, &[q]).expect("workload present");
     let scans = snapshot.workload.as_ref().and_then(|w| w.scans_of(q));
     // Runs a day at the pace it ran: over Culprit's scans where they measured it, a burst's own total, never
@@ -215,10 +243,11 @@ fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
         _ => None,
     };
     let idle = idle_time(snapshot, q);
+    let input = query_plan_input(q, roster);
     let hot =
-        q.plan.as_ref().and_then(|p| Some((p, culprit_plans::insights::working_step(p)?))).filter(|_| idle.is_none());
+        input.and_then(|p| Some((p.wire(), culprit_plans::insights::working_step_in(p)?))).filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.
-    let cheap_plan = q.plan.as_ref().is_some_and(|p| culprit_plans::insights::runs_cheaply(p, q));
+    let cheap_plan = input.is_some_and(|p| culprit_plans::insights::runs_cheaply_in(p, q));
     // A residual filter may explain the reads, but only an actual plan can establish its row counts.
     let lookups = reads_for_nothing
         .filter(|_| hot.is_none() && idle.is_none())
@@ -292,7 +321,7 @@ fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
         (remedy, verify) = (Remedy::StatisticsMaintenance, Verify::StatisticsRefreshes);
     }
     let mut actionability = culprit_core::Actionability::default();
-    if let Some(rewrite) = q.plan.as_ref().and_then(|p| late_filter_rewrite(snapshot, q, p)) {
+    if let Some(rewrite) = input.and_then(|p| late_filter_rewrite_in(snapshot, q, p)) {
         plan_node = rewrite.nodes.first().copied();
         verify = Verify::Quoted(rewrite.verify.clone());
         remedy = Remedy::Rewrite(rewrite);
@@ -302,7 +331,9 @@ fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
     }
     let lead = match (idle, hot, lookups) {
         (Some(idle), _, _) => Lead::Idle(idle),
-        (None, Some((plan, node)), _) => Lead::Step { plan, node, share: plan.step_share(node) },
+        (None, Some((plan, node)), _) => {
+            Lead::Step { plan, node, share: input.and_then(|input| input.step_share(node)) }
+        }
         (None, None, Some(lookups)) => Lead::Lookups(lookups),
         _ if cheap_plan && kind == StatementKind::Write => Lead::CheapWrite,
         _ if cheap_plan => Lead::CheapPlan {
@@ -314,6 +345,7 @@ fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
         },
     };
     HeavyCase {
+        read_unit: profile.statement_metrics().reads,
         impact,
         severity,
         ranked_low,
@@ -337,8 +369,15 @@ fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
 /// A heavy statement's title with what it cost (`cost`, "4.1 s of database time over the last 2 hours (9%)") where its
 /// title states its `share` of the time: the presentation stage leads with the absolute cost once it knows one.
 /// `None` where its title says something else (the pages it reads), or another share.
-pub(crate) fn title_with_cost(snapshot: &Snapshot, q: &QueryStat, share: f64, cost: &str) -> Option<String> {
-    let case = decide(snapshot, q);
+pub(crate) fn title_with_cost(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    share: f64,
+    cost: &str,
+    profile: &'static culprit_core::Profile,
+    roster: Option<&culprit_core::Roster>,
+) -> Option<String> {
+    let case = decide_in(snapshot, q, profile, roster);
     if case.title != TitleForm::Share || (case.impact.share - share).abs() >= 1e-9 {
         return None;
     }
@@ -372,7 +411,7 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
     f.confidence = case.confidence;
     f.actionability = case.actionability;
     let share = format::percent(case.impact.share);
-    let read_unit = snapshot.server.engine.spec().statement_metrics().reads;
+    let read_unit = case.read_unit;
     let rows_examined = matches!(read_unit, ReadUnit::RowsExamined | ReadUnit::RowsRead);
     // A statement that stopped running is told in the past: it took its share until it stopped, whatever it spent the
     // time on.
@@ -613,7 +652,7 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
         matches!(case.verify, Verify::Scan(_)) && running_totals(snapshot).is_some();
     f.fix = Some(case.remedy.fix(snapshot, q));
     f.verify = vec![match &case.verify {
-        Verify::Scan(expect) => verify_line(snapshot, q, *expect),
+        Verify::Scan(expect) => verify_line_for(snapshot, q, *expect, case.read_unit),
         Verify::Quoted(line) => line.clone(),
         Verify::StatisticsRefreshes => t!("check.heavy_query.verify.statistics_refreshes"),
     }];
@@ -648,8 +687,12 @@ pub(super) enum Expect {
 /// How a later scan shows the change. A windowed source (Query Store, a log) covers the runs since, so its share,
 /// reads and averages move; on a source of running totals two of Culprit's scans show it, in What changed, which
 /// carries runs and time and no reads ([`verify_between_scans`]).
+#[cfg(test)]
 fn verify_line(snapshot: &Snapshot, q: &QueryStat, expect: Expect) -> String {
-    let read_unit = snapshot.server.engine.spec().statement_metrics().reads;
+    verify_line_for(snapshot, q, expect, snapshot.server.engine.spec().statement_metrics().reads)
+}
+
+fn verify_line_for(snapshot: &Snapshot, q: &QueryStat, expect: Expect, read_unit: ReadUnit) -> String {
     if matches!(expect, Expect::Measure) {
         return match read_unit {
             ReadUnit::RowsRead => t!("check.heavy_query.verify.measure_rows_read"),

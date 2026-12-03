@@ -18,7 +18,10 @@ pub struct Fingerprint {
 }
 
 pub fn fingerprint(sql: &str, engine: Engine) -> Fingerprint {
-    let grammar = engine.grammar();
+    fingerprint_for_grammar(sql, engine.grammar())
+}
+
+pub fn fingerprint_for_grammar(sql: &str, grammar: &crate::dialect::GrammarProfile) -> Fingerprint {
     let mut tokens: Vec<String> = Vec::new();
     let mut display = String::with_capacity(sql.len());
     let space = |display: &mut String| {

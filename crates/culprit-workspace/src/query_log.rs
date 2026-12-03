@@ -9,6 +9,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use culprit_core::dialect::GrammarProfile;
 use culprit_core::i18n::{Message, MessageValue};
 use culprit_core::{
     Capability, CollectorNote, Error, ErrorCode, Provider, Result, Snapshot, SnapshotOptions, Source, message, t,
@@ -104,22 +105,24 @@ pub async fn attach(
     path: &Path,
     options: &SnapshotOptions,
     found: bool,
+    engine: culprit_core::ResolvedEngine,
 ) -> Result<()> {
+    let server = culprit_core::ResolvedServer::open(&snapshot.server, engine)?;
+    let grammar = server.engine().grammar();
     let name: Message = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned().into())
         .unwrap_or_else(|| message!("engine.query_log.the_log"));
     if snapshot.workload.is_some() {
+        let said = message!("engine.query_log.not_read", engine = server.name(), log = &name);
         let mut coverage = culprit_core::Coverage::default();
         coverage.not_applicable(&Source::QUERY_LOG, t!("engine.query_log.has_history"));
         coverage.append_to(snapshot);
-        let said = message!("engine.query_log.not_read", engine = snapshot.server.name(), log = &name);
         snapshot.notes.push(note(said));
         return Ok(());
     }
-    let engine = snapshot.server.engine;
     let file = path.to_path_buf();
-    let read = tokio::task::spawn_blocking(move || read_file(&file, engine))
+    let read = tokio::task::spawn_blocking(move || read_file(&file, grammar))
         .await
         .map_err(|e| Error::internal(t!("engine.query_log.stopped", why = e.to_string())))
         .and_then(|result| result);
@@ -135,7 +138,7 @@ pub async fn attach(
         0
     } else {
         aggregator.retain(|text| {
-            let named = culprit_core::sql::tables_in(text, engine);
+            let named = culprit_core::sql::tables_in_for_grammar(text, grammar);
             named.is_empty() || named.iter().any(|n| here.contains(n.rsplit('.').next().unwrap_or(n)))
         })
     };
@@ -310,21 +313,21 @@ impl LogLines {
     }
 }
 
-fn read_file(path: &Path, engine: culprit_core::Engine) -> Result<(&'static str, Aggregator, Option<Message>)> {
-    read_file_with_limits(path, engine, LogLimits::default())
+fn read_file(path: &Path, grammar: &'static GrammarProfile) -> Result<(&'static str, Aggregator, Option<Message>)> {
+    read_file_with_limits(path, grammar, LogLimits::default())
 }
 
 fn read_file_with_limits(
     path: &Path,
-    engine: culprit_core::Engine,
+    grammar: &'static GrammarProfile,
     limits: LogLimits,
 ) -> Result<(&'static str, Aggregator, Option<Message>)> {
-    read_lines(path, engine, LogLines::open(path, limits)?)
+    read_lines(path, grammar, LogLines::open(path, limits)?)
 }
 
 fn read_lines(
     path: &Path,
-    engine: culprit_core::Engine,
+    grammar: &'static GrammarProfile,
     mut lines: LogLines,
 ) -> Result<(&'static str, Aggregator, Option<Message>)> {
     let mut sample = Vec::new();
@@ -338,7 +341,7 @@ fn read_lines(
             None => break,
         }
     }
-    let mut reader = Reader::detect(sample.iter().map(String::as_str), engine).ok_or_else(|| {
+    let mut reader = Reader::detect_with_grammar(sample.iter().map(String::as_str), grammar).ok_or_else(|| {
         lines.limitation.as_ref().map_or_else(|| no_statements(path), |reason| Error::invalid(reason.render()))
     })?;
     let format = reader.format();
@@ -363,6 +366,10 @@ fn read_lines(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sqlite_grammar() -> &'static GrammarProfile {
+        culprit_core::builtin_roster().resolve(&culprit_core::Engine::Sqlite).unwrap().grammar()
+    }
 
     const RAILS: &str = "Started GET \"/\" for 127.0.0.1 at 2026-10-15 12:00:01 +0000\n  Order Load (12.4ms)  SELECT \"orders\".* FROM \"orders\" WHERE \"orders\".\"customer_id\" = ? LIMIT ?  [[\"customer_id\", 3], [\"LIMIT\", 20]]\n";
 
@@ -393,11 +400,13 @@ mod tests {
         let path = root.join("log/production.log");
         std::fs::write(&path, format!("{{\"sql\":\"SELECT * FROM items\",\"ms\":1}}\n{}", "x".repeat(300 * 1024)))
             .unwrap();
-        attach(&provider, &mut snapshot, &path, &options, false).await.unwrap();
+        let roster = culprit_core::builtin_roster();
+        let engine = roster.resolve(&culprit_core::Engine::Sqlite).unwrap();
+        attach(&provider, &mut snapshot, &path, &options, false, engine).await.unwrap();
         assert_eq!(snapshot.source_outcome("query log").unwrap().state, culprit_core::SourceState::Partial);
         assert_eq!(snapshot.workload.as_ref().unwrap().total_executions, 1.0);
         let mut snapshot = provider.snapshot("test", &options).await.unwrap();
-        attach(&provider, &mut snapshot, &root.join("missing.log"), &options, false).await.unwrap();
+        attach(&provider, &mut snapshot, &root.join("missing.log"), &options, false, engine).await.unwrap();
         let listed = culprit_sqlite_provider::sources::QUERY_LOG;
         let outcome = snapshot.source_outcome(listed.name).unwrap();
         assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);
@@ -421,19 +430,16 @@ mod tests {
         let first = "{\"sql\":\"SELECT 1\",\"ms\":1}\n";
         std::fs::write(&path, format!("{first}{{\"sql\":\"SELECT 999\",\"ms\":999}}\n")).unwrap();
         let limits = LogLimits { bytes: first.len() as u64 + 12, line: 1024, time: Duration::from_secs(1) };
-        let (_, a, reason) = read_file_with_limits(&path, culprit_core::Engine::Sqlite, limits).unwrap();
+        let (_, a, reason) = read_file_with_limits(&path, sqlite_grammar(), limits).unwrap();
         assert_eq!(a.entries(), 1);
         assert!(reason.is_some());
         std::fs::write(&path, format!("{first}{}\n", "x".repeat(200))).unwrap();
         let (_, a, reason) =
-            read_file_with_limits(&path, culprit_core::Engine::Sqlite, LogLimits { bytes: 1024, line: 100, ..limits })
-                .unwrap();
+            read_file_with_limits(&path, sqlite_grammar(), LogLimits { bytes: 1024, line: 100, ..limits }).unwrap();
         assert_eq!(a.entries(), 1);
         assert!(reason.unwrap().render().contains("oversized"));
         let error =
-            read_file_with_limits(&path, culprit_core::Engine::Sqlite, LogLimits { time: Duration::ZERO, ..limits })
-                .err()
-                .unwrap();
+            read_file_with_limits(&path, sqlite_grammar(), LogLimits { time: Duration::ZERO, ..limits }).err().unwrap();
         assert!(error.message.contains("deadline"));
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -454,12 +460,12 @@ mod tests {
             let mut writer = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
             writer.write_all(b"    WHERE id = 1\ninfo: ready\n").unwrap();
             drop(writer);
-            let (_, a, reason) = read_lines(&path, culprit_core::Engine::Sqlite, lines).unwrap();
+            let (_, a, reason) = read_lines(&path, sqlite_grammar(), lines).unwrap();
             assert_eq!(a.entries(), 1, "a cut statement must not count: {ending:?}");
             assert!(reason.unwrap().render().contains("changed"));
             // A static EOF still completes a final statement, including one without a trailing newline.
             std::fs::write(&path, text).unwrap();
-            let (_, a, reason) = read_file(&path, culprit_core::Engine::Sqlite).unwrap();
+            let (_, a, reason) = read_file(&path, sqlite_grammar()).unwrap();
             assert_eq!(a.entries(), 2);
             assert!(reason.is_none());
         }
@@ -476,7 +482,7 @@ mod tests {
             std::fs::write(&path, format!("{prefix}\n    WHERE id = 1\ninfo: ready\n")).unwrap();
             let lines = LogLines::open(&path, LogLimits::default()).unwrap();
             std::fs::write(&path, format!("{prefix}{ending}")).unwrap();
-            let (_, a, reason) = read_lines(&path, culprit_core::Engine::Sqlite, lines).unwrap();
+            let (_, a, reason) = read_lines(&path, sqlite_grammar(), lines).unwrap();
             assert_eq!(a.entries(), 1, "a cut statement must not count: {ending:?}");
             assert!(reason.unwrap().render().contains("changed"));
         }

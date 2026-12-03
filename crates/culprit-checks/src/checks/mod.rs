@@ -37,9 +37,9 @@ macro_rules! check {
             }
 
             fn decide_in<$l>(
-                &self, snapshot: &$l culprit_core::Snapshot, engine: culprit_core::EngineAccess,
+                &self, snapshot: &$l culprit_core::Snapshot, engine: culprit_core::EngineAccess, engines: culprit_core::CheckEngines<'_>,
             ) -> Vec<Self::Case<$l>> {
-                check!(@decide $decide, snapshot, engine $(, $policy)?)
+                check!(@decide $decide, snapshot, engine, engines $(, $policy)?)
             }
 
             fn render<$l>(&self, snapshot: &$l culprit_core::Snapshot, case: Self::Case<$l>) -> culprit_core::Finding {
@@ -55,9 +55,12 @@ macro_rules! check {
     };
     (@info $info:ident, $engines:ident, roster) => { $info($engines) };
     (@info $info:ident, $engines:ident) => { $info() };
-    (@decide $decide:path, $snapshot:ident, $engine:ident, admitted) => { $decide($snapshot, $engine) };
-    (@decide $decide:path, $snapshot:ident, $engine:ident) => {
-        { let _ = $engine; $decide($snapshot) }
+    (@decide $decide:path, $snapshot:ident, $engine:ident, $engines:ident, plans) => { $decide($snapshot, $engine, $engines) };
+    (@decide $decide:path, $snapshot:ident, $engine:ident, $engines:ident, admitted) => {
+        { let _ = $engines; $decide($snapshot, $engine) }
+    };
+    (@decide $decide:path, $snapshot:ident, $engine:ident, $engines:ident) => {
+        { let _ = ($engine, $engines); $decide($snapshot) }
     };
     (@requirements) => {
         &[]

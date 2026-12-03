@@ -111,7 +111,12 @@ impl Check for OwnerCheck {
     fn evidence_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> CheckEvidence {
         CheckEvidence::Available
     }
-    fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+    fn run_in(
+        &self,
+        snapshot: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<Finding> {
         assert_eq!(self.0.active.load(Ordering::SeqCst), 0, "analysis must not retain a provider");
         self.0
             .analyzed

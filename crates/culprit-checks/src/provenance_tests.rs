@@ -42,7 +42,12 @@ impl Check for Extra {
     fn version(&self) -> Option<&str> {
         self.version
     }
-    fn run_in(&self, _snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+    fn run_in(
+        &self,
+        _snapshot: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<Finding> {
         Vec::new()
     }
 }

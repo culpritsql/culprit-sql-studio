@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::sql::lexer::{Token, lex_with_spans, readings};
+use crate::sql::lexer::{Token, lex_with_spans, readings, readings_for_grammar};
 use crate::{
     Engine, Error, ErrorCode, ErrorDetail, Result,
     dialect::{GrammarProfile, ReadSafetyProfile},
@@ -19,8 +19,12 @@ fn too_many() -> Error {
 /// The one statement in `text`, without trailing semicolons or trailing comments. Errors when the text holds more than
 /// one statement, an executable comment, or quoting this can't follow — under every server setting that changes lexing.
 pub fn single_statement(text: &str, engine: Engine) -> Result<&str> {
+    single_statement_for_grammar(text, engine.grammar())
+}
+
+pub fn single_statement_for_grammar<'a>(text: &'a str, grammar: &GrammarProfile) -> Result<&'a str> {
     let mut cut: Option<usize> = None;
-    for (n, tokens) in readings(text, engine)?.into_iter().enumerate() {
+    for (n, tokens) in readings_for_grammar(text, grammar)?.into_iter().enumerate() {
         let first_semicolon = tokens.iter().position(|t| matches!(t, Token::Semicolon(_)));
         let end = match first_semicolon {
             Some(at) => {
@@ -38,14 +42,14 @@ pub fn single_statement(text: &str, engine: Engine) -> Result<&str> {
         cut = Some(end);
     }
     let statement = text[..cut.unwrap_or(text.len())].trim();
-    let readings = readings(statement, engine)?;
+    let readings = readings_for_grammar(statement, grammar)?;
     if statement.is_empty() || readings.iter().any(|tokens| tokens.is_empty()) {
         return Err(
             Error::invalid(t!("core.sql.no_statement")).with_detail(ErrorDetail::Statement(StatementProblem::Empty))
         );
     }
     // T-SQL runs consecutive statements without a semicolon between them: `SELECT 1 COMMIT CREATE TABLE …` is three.
-    if let Some(boundary) = &engine.grammar().implicit_statement_boundary
+    if let Some(boundary) = &grammar.implicit_statement_boundary
         && let Some(word) = readings.iter().find_map(|tokens| (boundary.second_statement)(tokens))
     {
         return Err(

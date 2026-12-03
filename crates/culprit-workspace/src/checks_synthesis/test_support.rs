@@ -15,7 +15,12 @@ impl Check for CaptureFinding {
             description: "Controlled source-free pipeline assertion".into(),
         }
     }
-    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<Finding> {
         (0..if self.many { 150 } else { 1 })
             .map(|number| Finding {
                 id: format!("controlled-capture:{number}"),

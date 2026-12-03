@@ -17,7 +17,7 @@ pub fn lock_time_info() -> CheckInfo {
 
 check!(
     LockTimeCheck: lock_time_info,
-    decide = lock_waits,
+    decide = lock_waits_in, policy = admitted,
     render = lock_time_finding,
     case<'s> = LockWait<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Waits(WaitClass::Lock))],
@@ -41,12 +41,26 @@ pub(super) fn times_out_on_locks(q: &QueryStat) -> bool {
 /// slow log off. Where long_query_time was lower for part of the window, the same shows as a statement that examines
 /// thousands of rows a run in almost no time besides its lock wait. Its lock time says nothing then.
 pub(crate) fn lock_time_counts_the_run(snapshot: &Snapshot, q: &QueryStat) -> bool {
+    lock_time_counts_the_run_for(snapshot, q, snapshot.server.product_descriptor())
+}
+
+pub(crate) fn lock_time_counts_the_run_in(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    engine: culprit_core::EngineAccess,
+) -> bool {
+    lock_time_counts_the_run_for(snapshot, q, engine.profile().product(&snapshot.server.product))
+}
+
+fn lock_time_counts_the_run_for(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    product: Option<&culprit_core::engines::ProductDescriptor>,
+) -> bool {
     let setting = |name: &str| snapshot.setting(name).map(|s| s.value.trim().to_ascii_uppercase());
     let slow_log_to_table = setting("log_output").is_some_and(|v| v.contains("TABLE"))
         && ["slow_query_log", "log_slow_query"].iter().any(|n| setting(n).is_some_and(|v| crate::config::is_on(&v)));
-    if !snapshot.server.product_descriptor().is_some_and(|product| product.slow_log_table_lock_time_counts_run)
-        || !slow_log_to_table
-    {
+    if !product.is_some_and(|product| product.slow_log_table_lock_time_counts_run) || !slow_log_to_table {
         return false;
     }
     let logged = setting("long_query_time")
@@ -73,16 +87,16 @@ const MIN_RECORDED_LOCK_MS: f64 = 10_000.0;
 const MATERIAL_LOCK_RUNTIME_RATIO: f64 = 0.25;
 const MAX_LOCK_FINDINGS: usize = 5;
 
-fn lock_waits(snapshot: &Snapshot) -> Vec<LockWait<'_>> {
+fn lock_waits_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<LockWait<'_>> {
     let total_runtime = snapshot
         .workload
         .as_ref()
         .map(|workload| workload.total_time_ms)
         .filter(|total| total.is_finite() && *total > 0.0);
-    let mut cases: Vec<_> = app_queries(snapshot)
+    let mut cases: Vec<_> = app_queries_in(snapshot, engine)
         // Lock timeouts already have the failing-query finding.
         .filter(|query| !times_out_on_locks(query))
-        .filter(|query| !lock_time_counts_the_run(snapshot, query))
+        .filter(|query| !lock_time_counts_the_run_in(snapshot, query, engine))
         .filter_map(|query| {
             let recorded_ms = query.observed_wait_ms(WaitClass::Lock)?;
             if recorded_ms < MIN_RECORDED_LOCK_MS

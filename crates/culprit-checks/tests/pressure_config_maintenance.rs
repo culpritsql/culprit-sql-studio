@@ -45,7 +45,12 @@ impl Check for MaintenanceExtension {
         }
     }
 
-    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<Finding> {
         vec![self.0.clone()]
     }
 }

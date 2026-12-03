@@ -20,7 +20,7 @@ pub fn unstable_query_info() -> CheckInfo {
 
 check!(
     UnstableQueryCheck: unstable_query_info,
-    decide = unstable_queries,
+    decide = unstable_queries_in, policy = admitted,
     render = unstable_query_finding,
     case<'s> = UnstableQuery<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Variance)],
@@ -80,9 +80,9 @@ pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
     culprit_core::Check::run(&UnstableQueryCheck, snapshot)
 }
 
-fn unstable_queries(snapshot: &Snapshot) -> Vec<UnstableQuery<'_>> {
+fn unstable_queries_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<UnstableQuery<'_>> {
     let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
-    app_queries(snapshot)
+    app_queries_in(snapshot, engine)
         .filter_map(|q| {
             if q.workload_plans().len() > 1 {
                 return None;
@@ -631,8 +631,10 @@ mod tests {
         for (engine, key_share) in [(Engine::Postgres, true), (Engine::Yugabyte, true), (Engine::Mssql, false)] {
             let mut snapshot = unstable_insert(SKIPS_EXISTING);
             snapshot.server.engine = engine;
-            let evidence =
-                unstable_queries(&snapshot).into_iter().find(|case| case.query.id == "3432126458605143571").unwrap();
+            let evidence = unstable_queries_in(&snapshot, crate::test_engine_access(&snapshot))
+                .into_iter()
+                .find(|case| case.query.id == "3432126458605143571")
+                .unwrap();
             let finding = culprit_core::i18n::scope("en", || unstable_query_finding(&snapshot, evidence));
             assert!(finding.summary.contains("the referenced row is looked up and share-locked"), "{engine:?}");
             assert_eq!(finding.summary.contains("share-locked (FOR KEY SHARE)"), key_share, "{engine:?}");
@@ -828,7 +830,10 @@ mod tests {
                 wait_ms: 1000.0,
                 tasks: None,
             }];
-            let case = unstable_queries(&snapshot).into_iter().find(|case| case.query.id == "10").unwrap();
+            let case = unstable_queries_in(&snapshot, crate::test_engine_access(&snapshot))
+                .into_iter()
+                .find(|case| case.query.id == "10")
+                .unwrap();
             assert!(matches!(&case.recorded, Recorded::Incomplete));
             let finding = unstable_query_finding(&snapshot, case);
             assert!(finding.summary.contains("Wait coverage is incomplete"), "{}", finding.summary);
@@ -857,7 +862,10 @@ mod tests {
                 wait_ms: 10_000.0,
                 tasks: None,
             }];
-            let case = unstable_queries(&snapshot).into_iter().find(|case| case.query.id == "10").unwrap();
+            let case = unstable_queries_in(&snapshot, crate::test_engine_access(&snapshot))
+                .into_iter()
+                .find(|case| case.query.id == "10")
+                .unwrap();
             assert!(matches!(&case.recorded, Recorded::ObservedLocks { lock_ms, .. } if *lock_ms == 10_000.0));
             let finding = unstable_query_finding(&snapshot, case);
             assert!(

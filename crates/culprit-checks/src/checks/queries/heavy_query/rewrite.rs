@@ -139,7 +139,17 @@ pub(crate) fn late_filter_rewrite(
     q: &QueryStat,
     plan: &Plan,
 ) -> Option<culprit_plans::insights::PlanInsight> {
-    if is_monitoring_query(q)
+    late_filter_rewrite_in(snapshot, q, culprit_plans::insights::PlanInput::Saved(plan))
+}
+
+pub(crate) fn late_filter_rewrite_in(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    input: culprit_plans::insights::PlanInput<'_>,
+) -> Option<culprit_plans::insights::PlanInsight> {
+    let plan = input.wire();
+    let monitoring = crate::support::is_monitoring_query_in(q, input);
+    if monitoring
         || !matches!(kind_of(q), StatementKind::Read | StatementKind::Aggregate)
         || plan.nodes().iter().any(|n| n.kind == NodeKind::Modify)
     {
@@ -152,9 +162,7 @@ pub(crate) fn late_filter_rewrite(
         .filter(|n| {
             n.kind == NodeKind::Scan
                 && n.reads_table_whole()
-                && n.object
-                    .as_deref()
-                    .is_some_and(|o| !culprit_plans::insights::is_engine_system_object(plan.engine, o))
+                && n.object.as_deref().is_some_and(|o| !input.is_system_object(o))
         })
         .collect();
     scans.sort_by(|a, b| b.table_rows.unwrap_or(0.0).total_cmp(&a.table_rows.unwrap_or(0.0)));

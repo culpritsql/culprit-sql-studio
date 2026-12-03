@@ -32,7 +32,12 @@ impl Check for PopulationDependentFinding {
     fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
         super::test_support::CaptureFinding { many: false }.info()
     }
-    fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+    fn run_in(
+        &self,
+        snapshot: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<Finding> {
         let mut findings = super::test_support::CaptureFinding { many: false }.run(snapshot);
         findings[0].summary = format!(
             "Independent native population: {:?}",

@@ -920,3 +920,32 @@ fn second_statement_at<'a>(tokens: &[Token<'a>], nesting: u8) -> Option<&'a str>
     }
     None
 }
+
+/// The table whose optimizer statistics T-SQL refreshes. Comments and literals cannot name the operation, and
+/// `UPDATE statistics SET …` (including an alias) is an ordinary row update. Ambiguous quoted text stays unknown.
+pub fn mssql_statistics_target(text: &str) -> Option<String> {
+    let readings = crate::sql::readings_for_grammar(crate::sql::without_parameter_list(text), &GRAMMAR).ok()?;
+    let target = |tokens: &[Token<'_>]| -> Option<String> {
+        if !matches!(tokens.first(), Some(Token::Word(w)) if w.eq_ignore_ascii_case("update"))
+            || !matches!(tokens.get(1), Some(Token::Word(w)) if w.eq_ignore_ascii_case("statistics"))
+            || tokens.iter().any(|t| matches!(t, Token::Word(w) if w.eq_ignore_ascii_case("set")))
+        {
+            return None;
+        }
+        let mut at = 2;
+        loop {
+            let name = match tokens.get(at)? {
+                Token::Word(w) if !w.starts_with('@') => (*w).to_string(),
+                Token::Quoted(w, b']') => w.replace("]]", "]"),
+                Token::Quoted(w, b'"') => w.replace("\"\"", "\""),
+                _ => return None,
+            };
+            if tokens.get(at + 1) != Some(&Token::Punct('.')) {
+                return (!name.is_empty()).then_some(name);
+            }
+            at += 2;
+        }
+    };
+    let first = target(readings.first()?)?;
+    readings.iter().all(|tokens| target(tokens).as_deref() == Some(first.as_str())).then_some(first)
+}

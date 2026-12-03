@@ -82,7 +82,12 @@ impl Check for Policy {
     fn evidence_in(&self, s: &Snapshot, _engine: culprit_core::EngineAccess) -> CheckEvidence {
         assess(&[Requirement::Source("team.policy")], s)
     }
-    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<Finding> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Vec::new()
     }

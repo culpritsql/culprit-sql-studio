@@ -193,6 +193,7 @@ pub struct PlanPolicy {
     system_databases: &'static [&'static str],
     products: &'static [ProductDescriptor],
     read_unit: ReadUnit,
+    monitoring_relations: &'static [&'static str],
 }
 
 impl ResolvedEngine {
@@ -205,6 +206,7 @@ impl ResolvedEngine {
             system_databases: profile.system_databases(),
             products: profile.products(),
             read_unit: profile.reporting.statement_metrics.reads,
+            monitoring_relations: profile.unqualified_monitoring_relations(),
         }
     }
 }
@@ -244,6 +246,10 @@ impl PlanPolicy {
 
     pub fn products(self) -> &'static [ProductDescriptor] {
         self.products
+    }
+
+    pub fn monitoring_relations(self) -> &'static [&'static str] {
+        self.monitoring_relations
     }
 
     pub fn read_unit(self) -> ReadUnit {

@@ -20,7 +20,7 @@ pub fn plan_warnings_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo 
 
 check!(
     PlanWarningsCheck: plan_warnings_info, select = roster,
-    decide = plan_warning_cases,
+    decide = plan_warning_cases, policy = admitted,
     render = plan_warning_finding,
     case<'s> = PlanWarningCase<'s>,
     evidence = &[Evidence::Query(QueryMeasure::CapturedPlans)],
@@ -130,9 +130,9 @@ struct IndexStatistics {
 }
 
 /// Every plan warning worth a finding, one case per cause.
-fn plan_warning_cases(snapshot: &Snapshot) -> Vec<PlanWarningCase<'_>> {
+fn plan_warning_cases(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<PlanWarningCase<'_>> {
     let mut out = Vec::new();
-    for q in app_queries(snapshot) {
+    for q in app_queries_in(snapshot, engine) {
         let Some(plan) = &q.plan else { continue };
         let Some(impact) = query_impact(snapshot, &[q]) else {
             continue;

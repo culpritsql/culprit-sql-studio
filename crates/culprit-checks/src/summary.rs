@@ -36,7 +36,7 @@ pub(crate) fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: cu
 
     let cost = support::top_findings_cost_message(snapshot, findings.iter());
     let n = findings.iter().filter(|f| f.is_actionable()).count();
-    let window = support::summary_window_message(snapshot);
+    let window = support::summary_window_with(snapshot, || engine.profile());
     // The headline's sentences, joined.
     let mut headline = Vec::new();
     let opportunities =
@@ -99,7 +99,7 @@ pub(crate) fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: cu
         over_scans: over_scans(snapshot),
         index_notes: crate::indexes::notes::index_notes(snapshot, findings, engine),
         index_counting: crate::indexes::notes::index_counting(snapshot, engine),
-        foreign_key_indexes: crate::indexes::notes::foreign_key_indexes(snapshot),
+        foreign_key_indexes: crate::indexes::notes::foreign_key_indexes(snapshot, engine),
         table_ddls: culprit_core::snapshot_table_ddls_for(snapshot, engine),
         index_usage: culprit_core::snapshot_index_usage(snapshot),
         no_workload_capability: snapshot.missing_workload().map(|missing| missing.capability),

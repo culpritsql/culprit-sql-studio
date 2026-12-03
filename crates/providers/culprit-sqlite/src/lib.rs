@@ -180,8 +180,11 @@ impl Provider for SqliteProvider {
         if mode == ExplainMode::Analyze {
             return Err(Engine::Sqlite.refused(Ability::MeasuresRuns));
         }
-        let statement = culprit_core::sql::single_statement(sql, Engine::Sqlite)?.to_string();
-        self.reader.execute(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, _| plan::explain(conn, &statement)).await
+        let grammar = self.reader.template_grammar().unwrap_or_else(|| Engine::Sqlite.grammar());
+        let statement = culprit_core::sql::single_statement_for_grammar(sql, grammar)?.to_string();
+        self.reader
+            .execute(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, _| plan::explain(conn, &statement, grammar))
+            .await
     }
 
     async fn live(&self) -> Result<LiveState> {

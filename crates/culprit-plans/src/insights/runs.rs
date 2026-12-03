@@ -23,6 +23,17 @@ pub struct PlanRunTimes {
 #[cfg(feature = "telemetry")]
 impl PlanRunContext {
     pub fn from_query(plan: &Plan, query: &QueryStat) -> Self {
+        Self::from_query_with_read_unit(query, plan.engine.spec().statement_metrics().reads)
+    }
+
+    pub(crate) fn for_input(input: super::PlanInput<'_>, query: &QueryStat) -> Self {
+        match input {
+            super::PlanInput::Saved(plan) => Self::from_query(plan, query),
+            super::PlanInput::Resolved(view) => Self::from_query_with_read_unit(query, view.policy().read_unit()),
+        }
+    }
+
+    fn from_query_with_read_unit(query: &QueryStat, read_unit: ReadUnit) -> Self {
         let variant = query.captured_plan_variant();
         let multiple = query.workload_plans().len() > 1;
         let ambiguous = variant.is_none() && multiple;
@@ -48,13 +59,7 @@ impl PlanRunContext {
                 max_time_ms: query.max_time_ms,
             }),
         };
-        Self {
-            reads_per_execution,
-            rows_handled_per_execution,
-            times,
-            writes_rows: query.writes_rows(),
-            read_unit: plan.engine.spec().statement_metrics().reads,
-        }
+        Self { reads_per_execution, rows_handled_per_execution, times, writes_rows: query.writes_rows(), read_unit }
     }
 }
 

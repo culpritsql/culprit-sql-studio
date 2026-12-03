@@ -6,7 +6,7 @@ pub(super) fn deep_pagination(cx: &Cx) -> Vec<Draft> {
         .plan
         .statement
         .as_deref()
-        .and_then(|s| culprit_core::sql::offset_count(s, cx.engine()))
+        .and_then(|s| culprit_core::sql::offset_count_for_grammar(s, cx.input.grammar()))
         .filter(|v| *v >= 10_000.0)
     else {
         return vec![];

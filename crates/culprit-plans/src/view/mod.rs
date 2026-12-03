@@ -66,10 +66,15 @@ pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> PlanView {
 
 #[cfg(feature = "telemetry")]
 pub fn with_insights(plan: &Plan, query: Option<&QueryStat>, insights: Option<&PlanInsights>) -> PlanView {
+    with_insights_in(PlanInput::Saved(plan), query, insights)
+}
+
+#[cfg(feature = "telemetry")]
+pub fn with_insights_in(input: PlanInput<'_>, query: Option<&QueryStat>, insights: Option<&PlanInsights>) -> PlanView {
     let measurement = query
         .map(|q| culprit_core::plan_view::PlanMeasurementRef { query_id: q.id.clone(), plan_id: q.plan_id.clone() });
-    let runs = query.map(|q| PlanRunContext::from_query(plan, q));
-    plan_view_with(plan, PlanViewContext { measurement, runs: runs.as_ref(), insights })
+    let runs = query.map(|q| PlanRunContext::for_input(input, q));
+    plan_view_in(input, PlanViewContext { measurement, runs: runs.as_ref(), insights })
 }
 
 pub fn plan_view_with(plan: &Plan, context: PlanViewContext<'_>) -> PlanView {

@@ -18,7 +18,7 @@ pub fn network_wait_info() -> CheckInfo {
 
 check!(
     NetworkWaitCheck: network_wait_info,
-    decide = network_waits,
+    decide = network_waits_in, policy = admitted,
     render = network_wait_finding,
     case<'s> = NetworkWait<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Waits(WaitClass::Network))],
@@ -47,10 +47,10 @@ const MIN_QUERY_WORKLOAD_SHARE: f64 = 0.01;
 const LARGE_RECORDED_ROWS: f64 = 1_000.0;
 const MAX_NETWORK_FINDINGS: usize = 5;
 
-fn network_waits(snapshot: &Snapshot) -> Vec<NetworkWait<'_>> {
+fn network_waits_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<NetworkWait<'_>> {
     let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
     let total_runtime = workload.total_time_ms;
-    let mut cases: Vec<_> = app_queries(snapshot)
+    let mut cases: Vec<_> = app_queries_in(snapshot, engine)
         .filter_map(|query| {
             let recorded_ms = query.observed_wait_ms(WaitClass::Network).filter(|ms| *ms > 0.0)?;
             if !query.total_time_ms.is_finite()

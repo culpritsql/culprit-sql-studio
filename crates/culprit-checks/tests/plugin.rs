@@ -21,7 +21,12 @@ impl Check for BigTables {
         }
     }
 
-    fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+    fn run_in(
+        &self,
+        snapshot: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<Finding> {
         snapshot
             .tables
             .iter()
@@ -65,7 +70,12 @@ impl Check for NeedsQueryStore {
         }
     }
 
-    fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<Finding> {
         panic!("a locked check must never run");
     }
 }
@@ -102,7 +112,12 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
                 description: String::new(),
             }
         }
-        fn run_in(&self, _: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+        fn run_in(
+            &self,
+            _: &Snapshot,
+            _engine: culprit_core::EngineAccess,
+            _engines: culprit_core::CheckEngines<'_>,
+        ) -> Vec<Finding> {
             panic!("an impostor must never run");
         }
     }
@@ -160,7 +175,12 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
         fn version(&self) -> Option<&str> {
             Some("2.4.1")
         }
-        fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<Finding> {
+        fn run_in(
+            &self,
+            snapshot: &Snapshot,
+            _engine: culprit_core::EngineAccess,
+            _engines: culprit_core::CheckEngines<'_>,
+        ) -> Vec<Finding> {
             snapshot
                 .queries()
                 .iter()

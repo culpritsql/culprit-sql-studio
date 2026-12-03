@@ -20,7 +20,12 @@ impl culprit_core::Check for PausedAnalysis {
         }
     }
 
-    fn run_in(&self, snapshot: &Snapshot, _engine: culprit_core::EngineAccess) -> Vec<culprit_core::Finding> {
+    fn run_in(
+        &self,
+        snapshot: &Snapshot,
+        _engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<culprit_core::Finding> {
         if snapshot.id != self.original {
             self.entered.notify_one();
             let _ = self.release.lock().unwrap().recv_timeout(Duration::from_secs(5));

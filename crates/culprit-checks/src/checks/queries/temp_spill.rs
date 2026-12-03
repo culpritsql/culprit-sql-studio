@@ -22,7 +22,7 @@ pub fn temp_spill_info() -> CheckInfo {
 
 check!(
     TempSpillCheck: temp_spill_info,
-    decide = temporary_work,
+    decide = temporary_work_in, policy = admitted,
     render = render,
     case<'s> = TemporaryWork<'s>,
     evidence = &[Evidence::Query(QueryMeasure::TemporaryWork)],
@@ -35,8 +35,8 @@ pub struct TemporaryWork<'a> {
     stopped: bool,
 }
 
-fn temporary_work(snapshot: &Snapshot) -> Vec<TemporaryWork<'_>> {
-    app_queries(snapshot)
+fn temporary_work_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<TemporaryWork<'_>> {
+    app_queries_in(snapshot, engine)
         .filter_map(|query| {
             let work = query.temporary_work.as_ref()?;
             if !relevant_work(work) || query_impact(snapshot, &[query])?.share < MIN_QUERY_CONTEXT_SHARE {

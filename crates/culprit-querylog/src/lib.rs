@@ -16,7 +16,8 @@ mod formats;
 
 use std::collections::HashMap;
 
-use culprit_core::fingerprint::{fingerprint, id};
+use culprit_core::dialect::GrammarProfile;
+use culprit_core::fingerprint::{fingerprint_for_grammar, id};
 use culprit_core::telemetry::StatementOrigin;
 use culprit_core::{Engine, QueryStat, Workload};
 
@@ -99,7 +100,7 @@ pub fn detect<'a>(sample: impl IntoIterator<Item = &'a str>) -> Option<Box<dyn F
 
 /// Statements grouped by shape as they arrive.
 pub struct Aggregator {
-    engine: Engine,
+    grammar: &'static GrammarProfile,
     shapes: HashMap<String, Shape>,
     retained_bytes: usize,
     request_ids: usize,
@@ -125,8 +126,12 @@ struct Shape {
 
 impl Aggregator {
     pub fn new(engine: Engine) -> Self {
+        Self::with_grammar(engine.grammar())
+    }
+
+    pub fn with_grammar(grammar: &'static GrammarProfile) -> Self {
         Aggregator {
-            engine,
+            grammar,
             shapes: HashMap::new(),
             retained_bytes: 0,
             request_ids: 0,
@@ -147,7 +152,7 @@ impl Aggregator {
             self.limited = true;
             return;
         }
-        let print = fingerprint(&entry.sql, self.engine);
+        let print = fingerprint_for_grammar(&entry.sql, self.grammar);
         if print.key.is_empty() {
             return;
         }
@@ -403,7 +408,14 @@ impl Reader {
     /// A reader for the format `sample` (the log's first lines) is in; `None` when no line is a format Culprit reads.
     /// The sample isn't consumed: feed it with the rest.
     pub fn detect<'a>(sample: impl IntoIterator<Item = &'a str>, engine: Engine) -> Option<Reader> {
-        Some(Reader { format: detect(sample)?, aggregator: Aggregator::new(engine), out: Vec::new() })
+        Self::detect_with_grammar(sample, engine.grammar())
+    }
+
+    pub fn detect_with_grammar<'a>(
+        sample: impl IntoIterator<Item = &'a str>,
+        grammar: &'static GrammarProfile,
+    ) -> Option<Self> {
+        Some(Self { format: detect(sample)?, aggregator: Aggregator::with_grammar(grammar), out: Vec::new() })
     }
 
     /// The format's name: "Rails".
@@ -437,10 +449,10 @@ impl Reader {
     }
 
     fn aggregate_entries(&mut self) {
-        let engine = self.aggregator.engine;
+        let grammar = self.aggregator.grammar;
         for entry in self.out.drain(..) {
             // The reader uses the shared classifier unchanged, so a marker comment at any position is Culprit's.
-            if !StatementOrigin::from_sql(Some(&entry.sql), engine).0.is_culprit() {
+            if !StatementOrigin::from_sql_for_grammar(&entry.sql, grammar).0.is_culprit() {
                 self.aggregator.add(&entry);
             }
         }

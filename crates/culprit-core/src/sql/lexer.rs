@@ -120,7 +120,14 @@ pub fn opaque_identifier_spans(text: &str, grammar: &GrammarProfile) -> Result<V
 
 /// Actual block comments, excluding strings and quoted identifiers. Ambiguous server modes return None.
 pub fn block_comments(text: &str, engine: Engine) -> std::result::Result<Option<Vec<&str>>, LexError> {
-    let readings = scan_readings(text, engine.grammar())?;
+    block_comments_for_grammar(text, engine.grammar())
+}
+
+pub fn block_comments_for_grammar<'a>(
+    text: &'a str,
+    grammar: &GrammarProfile,
+) -> Result<Option<Vec<&'a str>>, LexError> {
+    let readings = scan_readings(text, grammar)?;
     let Some(first) = readings.first() else { return Ok(None) };
     if readings.iter().any(|reading| reading.comments != first.comments) {
         return Ok(None);

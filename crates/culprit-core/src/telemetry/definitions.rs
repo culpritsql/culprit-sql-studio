@@ -152,8 +152,13 @@ impl StatementOrigin {
     }
     /// Only SQL comments establish a marker. A literal containing the same words is application data.
     pub fn from_sql(text: Option<&str>, engine: Engine) -> (Self, Option<String>) {
-        let Some(text) = text else { return (Self::Unknown, None) };
-        let Ok(Some(comments)) = crate::sql::block_comments(text, engine) else { return (Self::Unknown, None) };
+        text.map_or((Self::Unknown, None), |text| Self::from_sql_for_grammar(text, engine.grammar()))
+    }
+
+    pub fn from_sql_for_grammar(text: &str, grammar: &crate::dialect::GrammarProfile) -> (Self, Option<String>) {
+        let Ok(Some(comments)) = crate::sql::block_comments_for_grammar(text, grammar) else {
+            return (Self::Unknown, None);
+        };
         let origin = if comments.contains(&"/* culprit:monitor */") {
             Self::CulpritMonitoring
         } else if comments.contains(&"/* culprit */") {

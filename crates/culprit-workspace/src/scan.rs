@@ -90,7 +90,7 @@ impl<'a> Scan<'a> {
         // An application log has no native execution-group identity. It can supply the default view, while an
         // explicit native selection must retain its own unavailable evidence instead of borrowing log timings.
         if let Some(log) = log.filter(|_| options.workload_population.is_none() || snapshot.workload.is_some()) {
-            query_log::attach(provider, snapshot, log.path, options, log.discovered).await?;
+            query_log::attach(provider, snapshot, log.path, options, log.discovered, self.engine).await?;
         }
         self.stamp(snapshot, name)?;
         let dir = self.dir.clone();
@@ -375,7 +375,8 @@ impl CollectedScan {
             }
             // This scan's changes come before the checks: an index the scans saw appear this week isn't unused yet, nor
             // one whose usage counters started over.
-            let changes = history::diff(previous.as_ref(), &snapshot, recorded);
+            let changes =
+                culprit_checks::history_diff::diff_with(previous.as_ref(), &snapshot, recorded, || engine.grammar());
             let age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine)?;
             // Lock escalations, index contention and operational counters are counted since startup with no time for each:
             // compare against the earliest compatible scan covering the selected window.

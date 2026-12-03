@@ -46,7 +46,28 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        let decisions = decide(self.0, s, findings);
+        self.apply(s, findings, || s.server.engine.spec())
+    }
+
+    fn refine_traced_in(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<RefinementDecision> {
+        self.apply(s, findings, || engine.profile())
+    }
+}
+
+impl Rule {
+    fn apply(
+        &self,
+        s: &Snapshot,
+        findings: &mut [Finding],
+        profile: impl Fn() -> &'static culprit_core::Profile,
+    ) -> Vec<RefinementDecision> {
+        let decisions = decide(self.0, s, findings, profile);
         let trace = decisions.iter().map(|d| d.record(self.0, &findings[d.at])).collect();
         // All policy state is settled before rendering. Prose never chooses whether a finding is current or actionable.
         for decision in &decisions {
@@ -99,7 +120,12 @@ pub(super) fn recommends_unfiltered_index(s: &Snapshot, f: &Finding) -> bool {
             .is_some_and(|sql| culprit_core::sql::creates_unfiltered_index(sql, s.server.engine))
 }
 
-fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
+fn decide(
+    policy: Policy,
+    s: &Snapshot,
+    findings: &[Finding],
+    profile: impl Fn() -> &'static culprit_core::Profile,
+) -> Vec<Decision> {
     let mut decisions = Vec::new();
     let mut push = |at: usize, change, tables| {
         decisions.push(Decision {
@@ -164,7 +190,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                 let tables: BTreeSet<String> = statements
                     .iter()
                     .flat_map(|q| {
-                        let targets = support::write_targets(q, s.server.engine);
+                        let targets = support::write_targets_with(q, || profile().grammar());
                         if !targets.is_empty() {
                             return targets;
                         }
@@ -445,7 +471,7 @@ mod tests {
     fn history_is_decided_and_applied_before_any_words_change() {
         let (s, f) = scenario();
         let mut findings = vec![f.clone()];
-        let decisions = decide(Policy::Stopped, &s, &findings);
+        let decisions = decide(Policy::Stopped, &s, &findings, || s.server.engine.spec());
         assert!(decisions.iter().any(|d| matches!(d.change, Change::Stopped { seconds: 172800.0, .. })));
         for d in &decisions {
             d.apply_state(&mut findings[d.at]);
@@ -470,14 +496,14 @@ mod tests {
             f.inactive = matches!(policy, Policy::Creation | Policy::Verification);
             s.workload.as_mut().unwrap().queries[0].executions =
                 if matches!(policy, Policy::Once) { 1.0 } else { 100.0 };
-            let expected = decide(policy, &s, &[f.clone()]);
+            let expected = decide(policy, &s, &[f.clone()], || s.server.engine.spec());
             let mut rewritten = f.clone();
             rewritten.title = "Completely different title".into();
             rewritten.summary = "Until nobody knows. It also did something.".into();
             rewritten.caveats = vec!["A translated caveat".into()];
             rewritten.verify = vec!["Some other verification wording".into()];
             rewritten.fix.as_mut().unwrap().summary = "Another explanation of the same SQL".into();
-            assert_eq!(expected, decide(policy, &s, &[rewritten]));
+            assert_eq!(expected, decide(policy, &s, &[rewritten], || s.server.engine.spec()));
         }
     }
 
@@ -567,7 +593,7 @@ mod tests {
         ));
         assert!(findings[0].fix.as_ref().unwrap().sql.is_none());
         findings[0].fix.as_mut().unwrap().sql = Some("SET lock_timeout = '2s'".into());
-        assert!(decide(Policy::Creation, &s, &findings).is_empty());
+        assert!(decide(Policy::Creation, &s, &findings, || s.server.engine.spec()).is_empty());
         Rule(Policy::Creation).refine(&s, &mut findings);
         assert!(findings[0].fix.as_ref().unwrap().sql.is_some());
     }

@@ -67,8 +67,12 @@ fn identifier_without_escapes<'a>(token: &Token<'a>, grammar: &GrammarProfile) -
 /// Tables a statement reads or writes, as written (`schema.table` or `table`), lower-cased and unquoted. Best effort, for
 /// tying changes (a dropped index, fresh statistics) to the queries they touch; never used to decide what is safe.
 pub fn tables_in(text: &str, engine: Engine) -> Vec<String> {
+    tables_in_for_grammar(text, engine.grammar())
+}
+
+pub fn tables_in_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    for (name, _) in table_refs(text, engine) {
+    for (name, _) in table_refs_for_grammar(text, grammar) {
         if !out.contains(&name) {
             out.push(name);
         }
@@ -201,6 +205,10 @@ pub fn isolated_counter_update(text: &str, engine: Engine, column: &str) -> bool
 /// The base table of a write through a simple CTE, where every lexical reading agrees. Joins, unions, nested
 /// sources and otherwise ambiguous CTEs stay unresolved; a display must not invent a table for them.
 pub fn cte_write_target(text: &str, engine: Engine) -> Option<String> {
+    cte_write_target_for_grammar(text, engine.grammar())
+}
+
+pub fn cte_write_target_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<String> {
     fn name(tokens: &[Token<'_>], at: &mut usize, grammar: &GrammarProfile) -> Option<String> {
         let mut parts = Vec::new();
         loop {
@@ -330,8 +338,7 @@ pub fn cte_write_target(text: &str, engine: Engine) -> Option<String> {
         let target = name(tokens, &mut at, grammar)?;
         ctes.into_iter().find(|(c, _)| c.eq_ignore_ascii_case(&target))?.1
     }
-    let readings = readings(without_parameter_list(text), engine).ok()?;
-    let grammar = engine.grammar();
+    let readings = readings_for_grammar(without_parameter_list(text), grammar).ok()?;
     let first = read(readings.first()?, grammar)?;
     readings.iter().all(|t| read(t, grammar).as_deref() == Some(first.as_str())).then_some(first)
 }
@@ -339,16 +346,16 @@ pub fn cte_write_target(text: &str, engine: Engine) -> Option<String> {
 /// Resolve display targets centrally for every provider, including saved reports and injected snapshots.
 #[cfg(feature = "telemetry")]
 pub fn resolve_write_targets(snapshot: &mut crate::Snapshot) {
-    let engine = snapshot.server.engine;
-    if let Some(w) = &mut snapshot.workload {
-        for q in &mut w.queries {
-            q.resolved_write_target = cte_write_target(&q.text, engine);
-        }
-    }
+    resolve_write_targets_for_grammar(snapshot, snapshot.server.engine.grammar());
 }
 
-fn table_refs(text: &str, engine: Engine) -> Vec<(String, Option<String>)> {
-    table_refs_for_grammar(text, engine.grammar())
+#[cfg(feature = "telemetry")]
+pub fn resolve_write_targets_for_grammar(snapshot: &mut crate::Snapshot, grammar: &GrammarProfile) {
+    if let Some(w) = &mut snapshot.workload {
+        for q in &mut w.queries {
+            q.resolved_write_target = cte_write_target_for_grammar(&q.text, grammar);
+        }
+    }
 }
 
 fn table_refs_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, Option<String>)> {
@@ -441,9 +448,9 @@ const MAX_LIMIT_ROWS: u64 = 1_000_000_000;
 /// The text right after the statement's own LIMIT: the last one outside strings, comments and parentheses (a
 /// subquery's LIMIT isn't the statement's), the same in every reading of the text (see [`readings`]). `None` without
 /// one, or for text the lexer can't read.
-fn after_limit(text: &str, engine: Engine) -> Option<&str> {
+fn after_limit<'a>(text: &'a str, grammar: &GrammarProfile) -> Option<&'a str> {
     let mut at = None;
-    for tokens in readings(text, engine).ok()? {
+    for tokens in readings_for_grammar(text, grammar).ok()? {
         let mut depth = 0i32;
         let mut last = None;
         for t in &tokens {
@@ -466,12 +473,16 @@ fn after_limit(text: &str, engine: Engine) -> Option<&str> {
 
 /// Whether the statement has a LIMIT of its own, whatever its count.
 pub fn has_limit(text: &str, engine: Engine) -> bool {
-    after_limit(text, engine).is_some()
+    after_limit(text, engine.grammar()).is_some()
 }
 
 /// A literal top-level pagination offset, agreed by every SQL lexing mode. Parameter values and expressions remain
 /// unknown. Keywords in comments, strings, quoted names and nested subqueries cannot produce an offset.
 pub fn offset_count(text: &str, engine: Engine) -> Option<f64> {
+    offset_count_for_grammar(text, engine.grammar())
+}
+
+pub fn offset_count_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<f64> {
     fn literal(rest: &str) -> Option<f64> {
         let rest = rest.trim_start();
         let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -489,7 +500,7 @@ pub fn offset_count(text: &str, engine: Engine) -> Option<f64> {
         (n <= 1_000_000_000).then_some(n as f64)
     }
     let mut agreed = None;
-    for tokens in readings(text, engine).ok()? {
+    for tokens in readings_for_grammar(text, grammar).ok()? {
         let mut depth = 0;
         let mut value = None;
         for token in tokens {
@@ -504,8 +515,8 @@ pub fn offset_count(text: &str, engine: Engine) -> Option<f64> {
             }
         }
         if value.is_none()
-            && engine.grammar().limit_offset_comma
-            && let Some(rest) = after_limit(text, engine)
+            && grammar.limit_offset_comma
+            && let Some(rest) = after_limit(text, grammar)
         {
             let rest = rest.trim_start();
             let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -528,7 +539,7 @@ pub fn offset_count(text: &str, engine: Engine) -> Option<f64> {
 /// MySQL's `LIMIT 10, 50`, `LIMIT 50 OFFSET 10`); `None` without a LIMIT, for a placeholder (`LIMIT ?`, `LIMIT $1`), for
 /// anything else between the keyword and the count, and for a count past [`MAX_LIMIT_ROWS`].
 pub fn limit_count(text: &str, engine: Engine) -> Option<f64> {
-    let rest = after_limit(text, engine)?;
+    let rest = after_limit(text, engine.grammar())?;
     let number = |s: &str| -> Option<(u64, usize)> {
         let s = s.trim_start_matches([' ', '\t', '\n', '\r']);
         let digits = s.bytes().take_while(u8::is_ascii_digit).count();

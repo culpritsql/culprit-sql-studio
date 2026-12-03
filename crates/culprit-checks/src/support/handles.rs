@@ -1,10 +1,19 @@
+use culprit_core::dialect::GrammarProfile;
 use culprit_core::i18n::LabelPosition;
-use culprit_core::sql::{opaque_identifier_spans, tables_in};
+use culprit_core::sql::{opaque_identifier_spans, tables_in_for_grammar};
 use culprit_core::{Engine, QueryStat, Snapshot, t};
 
 /// Queries that touch a table: by plan objects when a plan exists, otherwise by statement text.
 /// With an opaque name, only a relation the lexer can identify supplies evidence.
 pub fn queries_touching<'a>(snapshot: &'a Snapshot, schema: &str, table: &str) -> Vec<&'a QueryStat> {
+    queries_touching_in(snapshot, schema, table, snapshot.server.engine.grammar())
+}
+pub fn queries_touching_in<'a>(
+    snapshot: &'a Snapshot,
+    schema: &str,
+    table: &str,
+    grammar: &GrammarProfile,
+) -> Vec<&'a QueryStat> {
     let qualified = format!("{schema}.{table}").to_ascii_lowercase();
     let table_lower = table.to_ascii_lowercase();
     snapshot
@@ -18,13 +27,14 @@ pub fn queries_touching<'a>(snapshot: &'a Snapshot, schema: &str, table: &str) -
                 })
             }),
             None => {
-                let engine = snapshot.server.engine;
                 if !mentions_word(&q.text, &table_lower) {
                     return false;
                 }
-                let Ok(opaque) = opaque_identifier_spans(&q.text, engine.grammar()) else { return false };
+                let Ok(opaque) = opaque_identifier_spans(&q.text, grammar) else { return false };
                 opaque.is_empty()
-                    || tables_in(&q.text, engine).iter().any(|name| name == &qualified || name == &table_lower)
+                    || tables_in_for_grammar(&q.text, grammar)
+                        .iter()
+                        .any(|name| name == &qualified || name == &table_lower)
             }
         })
         .collect()
@@ -62,7 +72,11 @@ pub fn first_verb(text: &str) -> Option<(usize, &'static str)> {
 /// lower-cased: past a `WITH` list, `TOP (n)`, INTO, FROM and ONLY, and an alias (T-SQL's `UPDATE o … FROM orders o`)
 /// resolved to its table. `None` for a read, a table variable, or anything else.
 pub fn write_target(text: &str, engine: Engine) -> Option<String> {
-    if let Some(base) = culprit_core::sql::cte_write_target(text, engine) {
+    write_target_in(text, engine.grammar())
+}
+
+pub fn write_target_in(text: &str, grammar: &GrammarProfile) -> Option<String> {
+    if let Some(base) = culprit_core::sql::cte_write_target_for_grammar(text, grammar) {
         return Some(base.to_ascii_lowercase());
     }
     // MySQL's digest text spaces the dot of a qualified name: `shop` . `orders`.
@@ -95,7 +109,7 @@ pub fn write_target(text: &str, engine: Engine) -> Option<String> {
             _ => break,
         }
     }
-    if opaque_identifier_spans(rest, engine.grammar()).ok()?.first().is_some_and(|span| span.start == 0) {
+    if opaque_identifier_spans(rest, grammar).ok()?.first().is_some_and(|span| span.start == 0) {
         return None;
     }
     let token: String = rest
@@ -112,7 +126,8 @@ pub fn write_target(text: &str, engine: Engine) -> Option<String> {
         return None;
     }
     if !name.contains('.')
-        && let Some((_, table)) = culprit_core::sql::table_aliases(main, engine).into_iter().find(|(a, _)| *a == name)
+        && let Some((_, table)) =
+            culprit_core::sql::table_aliases_for_grammar(main, grammar).into_iter().find(|(a, _)| *a == name)
     {
         return Some(table);
     }
@@ -123,6 +138,10 @@ pub fn write_target(text: &str, engine: Engine) -> Option<String> {
 /// captured plan, the target its INSERT, UPDATE, DELETE or MERGE names ([`write_target`]). A table it only reads (in a
 /// join, a subquery, an EXISTS) isn't one.
 pub fn write_targets(q: &QueryStat, engine: Engine) -> Vec<String> {
+    write_targets_with(q, || engine.grammar())
+}
+
+pub(crate) fn write_targets_with(q: &QueryStat, grammar: impl FnOnce() -> &'static GrammarProfile) -> Vec<String> {
     let modified: Vec<String> = q
         .plan
         .iter()
@@ -133,7 +152,7 @@ pub fn write_targets(q: &QueryStat, engine: Engine) -> Vec<String> {
     if !modified.is_empty() {
         return modified;
     }
-    write_target(&q.text, engine).into_iter().collect()
+    write_target_in(&q.text, grammar()).into_iter().collect()
 }
 
 /// Whether `q` changes rows of `schema.table` ([`write_targets`]), rather than only reading it.
@@ -146,16 +165,30 @@ pub fn is_monitoring_query(q: &QueryStat) -> bool {
     q.plan.as_ref().map_or_else(|| is_monitoring_text(&q.text), |plan| is_monitoring_statement(&q.text, plan.engine))
 }
 
+pub(crate) fn is_monitoring_query_in(q: &QueryStat, plan: culprit_plans::insights::PlanInput<'_>) -> bool {
+    match plan {
+        culprit_plans::insights::PlanInput::Saved(plan) => is_monitoring_statement(&q.text, plan.engine),
+        culprit_plans::insights::PlanInput::Resolved(view) => {
+            let policy = view.policy();
+            is_monitoring_with(&q.text, || (policy.monitoring_relations(), policy.grammar()))
+        }
+    }
+}
+
 /// Native YSQL size functions can record their internal, unqualified catalog reads without the caller's query tag.
 /// Resolve relation tokens rather than treating a catalog name in a string or an application column as monitoring.
 fn is_monitoring_statement(text: &str, engine: Engine) -> bool {
+    is_monitoring_with(text, || (engine.unqualified_monitoring_relations(), engine.grammar()))
+}
+
+fn is_monitoring_with(text: &str, policy: impl FnOnce() -> (&'static [&'static str], &'static GrammarProfile)) -> bool {
     is_monitoring_text(text) || {
-        let relations = engine.unqualified_monitoring_relations();
+        let (relations, grammar) = policy();
         !relations.is_empty()
                 // tables_in folds identifiers; quoted, case-sensitive application names stay unclassified here.
                 && !text.contains('"')
                 && text.to_ascii_lowercase().contains("pg_")
-                && culprit_core::sql::tables_in(text, engine).iter().any(|table| relations.contains(&table.as_str()))
+                && tables_in_for_grammar(text, grammar).iter().any(|table| relations.contains(&table.as_str()))
     }
 }
 
@@ -194,6 +227,15 @@ pub fn is_monitoring_text(text: &str) -> bool {
 }
 
 /// The application's queries in the snapshot, without monitoring and catalog statements.
+pub fn app_queries_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> impl Iterator<Item = &QueryStat> {
+    snapshot.queries().iter().filter(move |q| {
+        !is_monitoring_with(&q.text, || {
+            let profile = engine.profile();
+            (profile.unqualified_monitoring_relations(), profile.grammar())
+        })
+    })
+}
+
 pub fn app_queries(snapshot: &Snapshot) -> impl Iterator<Item = &QueryStat> {
     snapshot.queries().iter().filter(|q| !is_monitoring_statement(&q.text, snapshot.server.engine))
 }
