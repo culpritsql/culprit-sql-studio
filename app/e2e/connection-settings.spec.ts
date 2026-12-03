@@ -44,17 +44,40 @@ async function openSettings(page: Page, name = "mysql-demo") {
   return page.getByRole("dialog", { name: "Edit connection", exact: true });
 }
 
-test("The CA field discloses additive trust only when the engine extends the root store", async ({ page }) => {
-  const disclosure = "Trusted in addition to the system’s certificate authorities.";
+const additiveTrustDescription = "Trusted in addition to the system’s certificate authorities.";
+
+async function expectCaDescription(scope: Page | ReturnType<Page["getByRole"]>, additive: boolean) {
+  await scope.getByText("Certificate options", { exact: true }).click();
+  const certificate = scope.getByLabel("CA certificate", { exact: true });
+  await expect(certificate).toBeVisible();
+  await expect(certificate).toHaveAccessibleDescription(additive ? additiveTrustDescription : "");
+  const note = scope.getByText(additiveTrustDescription, { exact: true });
+  if (additive) await expect(note).toBeVisible();
+  else await expect(note).toHaveCount(0);
+}
+
+test("Settings describes additive trust on the CA input", async ({ page }) => {
   for (const [connection, mode, additive] of [["mssql-demo", "strict", true], ["pg-demo", "verify-full", false]] as const) {
     await page.goto("/");
     const dialog = await openSettings(page, connection);
     await dialog.getByLabel("TLS mode", { exact: true }).selectOption(mode);
-    await dialog.getByText("Certificate options", { exact: true }).click();
-    await expect(dialog.getByLabel("CA certificate", { exact: true })).toBeVisible();
-    const note = dialog.getByText(disclosure, { exact: true });
-    if (additive) await expect(note).toBeVisible();
-    else await expect(note).toHaveCount(0);
+    await expectCaDescription(dialog, additive);
+  }
+});
+
+test("Add describes additive trust on the CA input", async ({ page }) => {
+  for (const [label, scheme, mode, additive] of [
+    ["SQL Server", "mssql", "strict", true],
+    ["PostgreSQL", "postgres", "verify-full", false],
+  ] as const) {
+    await page.goto("/");
+    await installTestApi(page);
+    await page.getByRole("button", { name: "New connection", exact: true }).click();
+    await page.getByRole("button", { name: "Database type", exact: true }).click();
+    await page.getByRole("listbox").getByRole("option").filter({ hasText: label }).click();
+    await page.getByLabel("Connection string", { exact: true }).fill(`${scheme}://reader@orders.example.test/orders`);
+    await page.getByLabel("TLS mode", { exact: true }).selectOption(mode);
+    await expectCaDescription(page, additive);
   }
 });
 
