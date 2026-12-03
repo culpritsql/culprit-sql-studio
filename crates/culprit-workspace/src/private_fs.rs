@@ -60,6 +60,13 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_with(path, bytes, |source, target| fs::rename(source, target))
 }
 
+pub(crate) fn write_checked(path: &Path, bytes: &[u8], validate: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    write_with(path, bytes, |source, target| {
+        validate()?;
+        fs::rename(source, target)
+    })
+}
+
 pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     write_with(path, bytes, |source, target| match link_new(source, target) {
         Ok(()) => Ok(()),

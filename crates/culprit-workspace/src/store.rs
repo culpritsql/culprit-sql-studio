@@ -80,6 +80,9 @@ impl StoredConnection {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct ConnectionsFile {
+    // The local bytes this write would replace. The declaration itself never carries the witness.
+    #[serde(skip)]
+    observed: Option<String>,
     #[serde(default)]
     connections: BTreeMap<String, StoredConnection>,
     /// Only the password-edit lock holder can reserve or consume a staged new connection.
@@ -192,6 +195,8 @@ pub fn new_connection_id() -> Result<String> {
 #[cfg(test)]
 thread_local! {
     pub(crate) static DENY_ID_RANDOMNESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BEFORE_DECLARATION_PUBLISH: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 pub fn validate_name(name: &str) -> Result<()> {
@@ -272,7 +277,9 @@ impl Store {
             }
         }
         self.validate_bindings(&parsed)?;
-        Ok((parsed, culprit_core::telemetry::digest(text.as_bytes())))
+        let digest = culprit_core::telemetry::digest(text.as_bytes());
+        parsed.observed = Some(digest.clone());
+        Ok((parsed, digest))
     }
 
     fn save(&self, file: &mut ConnectionsFile, written: BTreeSet<&str>) -> Result<()> {
@@ -283,7 +290,25 @@ impl Store {
         let text = toml::to_string_pretty(file).map_err(|e| Error::internal(e.to_string()))?;
         let digest = culprit_core::telemetry::digest(text.as_bytes());
         Generations::beside(&self.file).reconcile(&mut file.connections, &digest, &written)?;
-        private_fs::write_atomic(&self.file, text.as_bytes()).map_err(|e| io_error(&self.file, e))
+        #[cfg(test)]
+        BEFORE_DECLARATION_PUBLISH.with(|hook| {
+            if let Some(hook) = hook.take() {
+                hook();
+            }
+        });
+        let result = match &file.observed {
+            None => private_fs::write_new(&self.file, text.as_bytes()),
+            Some(expected) => private_fs::write_checked(&self.file, text.as_bytes(), || {
+                let current = fs::read(&self.file)?;
+                if culprit_core::telemetry::digest(&current) != *expected {
+                    return Err(std::io::ErrorKind::AlreadyExists.into());
+                }
+                Ok(())
+            }),
+        };
+        result.map_err(|error| io_error(&self.file, error))?;
+        file.observed = Some(digest);
+        Ok(())
     }
 
     fn validate_bindings(&self, file: &ConnectionsFile) -> Result<()> {
@@ -593,6 +618,7 @@ impl Store {
         // Never reinterpret a missing declaration next to registered accounts as an empty one.
         if fs::symlink_metadata(&self.file).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) {
             private_fs::create_empty_file(&self.file).map_err(|error| io_error(&self.file, error))?;
+            file.observed = Some(culprit_core::telemetry::digest(b""));
         }
         passwords.write(self)?;
         if reserve_new_id {
@@ -741,6 +767,43 @@ mod identity_tests {
         assert_eq!(store.put("first", toml::from_str(ROW).unwrap()).unwrap_err().message, expected);
         assert_eq!(fs::read_link(&store.file).unwrap(), missing);
         assert!(!missing.exists());
+    }
+
+    #[test]
+    fn first_declaration_save_works_without_hard_links() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store { file: directory.path().join("connections.toml") };
+        private_fs::WITHOUT_HARD_LINKS.set(true);
+        let made = store.put("fixture", toml::from_str(ROW).unwrap());
+        private_fs::WITHOUT_HARD_LINKS.set(false);
+        made.unwrap();
+        assert_eq!(store.get("fixture").unwrap().id, "shared-id");
+    }
+
+    #[test]
+    fn a_declaration_created_or_changed_before_publication_is_preserved() {
+        for already_exists in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store { file: directory.path().join("connections.toml") };
+            if already_exists {
+                store.put("prior", toml::from_str(ROW).unwrap()).unwrap();
+            }
+            let edit = format!("[connections.external]\n{ROW}");
+            BEFORE_DECLARATION_PUBLISH.set(Some(Box::new({
+                let path = store.file.clone();
+                let edit = edit.clone();
+                move || fs::write(path, edit).unwrap()
+            })));
+            let attempted = toml::from_str(&ROW.replace("shared-id", "other-id")).unwrap();
+            private_fs::WITHOUT_HARD_LINKS.set(true);
+            let result = store.put("fixture", attempted);
+            private_fs::WITHOUT_HARD_LINKS.set(false);
+            assert!(result.is_err());
+            assert_eq!(fs::read_to_string(&store.file).unwrap(), edit);
+            let rows = store.list().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].0, "external");
+        }
     }
 
     #[test]
