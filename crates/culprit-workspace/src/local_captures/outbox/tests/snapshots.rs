@@ -20,6 +20,7 @@ async fn analyze_selected(
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: id,
             analysis: kind,

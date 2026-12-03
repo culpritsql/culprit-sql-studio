@@ -105,12 +105,11 @@ pub(crate) async fn acknowledge_collection_quiescence(
 pub(crate) async fn brief(ws: Ws<'_>, name: String, report_id: String, finding_id: String) -> Result<String> {
     blocking_workspace(ws.inner().clone(), move |ws| {
         culprit_core::i18n::scope("en", || {
-            let (report, index) =
-                ws.select_from_report_at(&name, &report_id, |report| {
-                    report.findings.iter().position(|f| f.id == finding_id).ok_or_else(|| {
-                        Error::not_found(culprit_core::message!("engine.brief.no_finding", id = finding_id))
-                    })
-                })?;
+            let (report, index) = ws.select_from_report_at(&name, &report_id, |report| {
+                report
+                    .finding_index(&finding_id)
+                    .ok_or_else(|| Error::not_found(culprit_core::message!("engine.brief.no_finding", id = finding_id)))
+            })?;
             let admitted = culprit_workspace::resolve_report(&report, ws.roster())?;
             culprit_workspace::agent_brief_in(&admitted, &report.findings[index])
         })

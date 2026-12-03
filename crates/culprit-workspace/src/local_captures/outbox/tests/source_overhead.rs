@@ -6,6 +6,7 @@ async fn analyze(reader: &OutboxCaptureReader, connection: &str, id: &str) -> Re
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection,
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::SourceOverhead,
@@ -107,6 +108,7 @@ async fn cancellation_at_projection_withdraws_publication_and_keeps_the_same_gat
     }));
     let result = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::SourceOverhead,

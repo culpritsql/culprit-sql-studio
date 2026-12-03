@@ -167,6 +167,7 @@ async fn read(
     let reading = workspace.analyze_local_capture(
         reader,
         LocalCaptureRequest {
+            route: None,
             connection,
             observation_id: original.observation_id,
             analysis: original.analysis,

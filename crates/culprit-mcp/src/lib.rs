@@ -94,6 +94,8 @@ pub struct CulpritMcp {
     #[cfg(test)]
     mark_probe: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     #[cfg(test)]
+    saved_report_probe: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
     completed_result: Option<fn() -> culprit_core::Result<Value>>,
 }
 
@@ -106,6 +108,8 @@ impl CulpritMcp {
             warehouse: None,
             #[cfg(test)]
             mark_probe: None,
+            #[cfg(test)]
+            saved_report_probe: None,
             #[cfg(test)]
             completed_result: None,
         }

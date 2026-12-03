@@ -256,17 +256,19 @@ pub fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit
     })
 }
 
-pub(super) fn select_query<'a>(report: &'a Report, id: &str) -> Result<(&'a Workload, &'a QueryStat)> {
-    let w = report
-        .snapshot
-        .workload
-        .as_ref()
-        .ok_or_else(|| Error::not_found(culprit_core::t!("mcp.error.no_query_history")))?;
-    let q = w.query(id).ok_or_else(|| {
-        Error::not_found(culprit_core::t!("mcp.error.no_query", id = id))
-            .with_hint(culprit_core::t!("mcp.error.no_query_hint"))
-    })?;
-    Ok((w, q))
+pub(super) fn no_query_history() -> Error {
+    Error::not_found(culprit_core::t!("mcp.error.no_query_history"))
+}
+
+pub(super) fn missing_query(id: &str) -> Error {
+    Error::not_found(culprit_core::t!("mcp.error.no_query", id = id))
+        .with_hint(culprit_core::t!("mcp.error.no_query_hint"))
+}
+
+fn select_query<'a>(report: &'a Report, id: &str) -> Result<(&'a Workload, &'a QueryStat)> {
+    let workload = report.snapshot.workload.as_ref().ok_or_else(no_query_history)?;
+    let query = workload.query(id).ok_or_else(|| missing_query(id))?;
+    Ok((workload, query))
 }
 
 fn query_with(

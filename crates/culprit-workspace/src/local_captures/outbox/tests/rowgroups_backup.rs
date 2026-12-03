@@ -12,7 +12,13 @@ async fn snapshot(
 ) -> Result<LocalSnapshotAnalysis> {
     let operation = OperationGuard::new(reader.timeout()).unwrap();
     let value = reader
-        .analyze(LocalCaptureRequest { connection, observation_id: id, analysis: kind, operation: operation.handle() })
+        .analyze(LocalCaptureRequest {
+            route: None,
+            connection,
+            observation_id: id,
+            analysis: kind,
+            operation: operation.handle(),
+        })
         .await?;
     let LocalCapturedAnalysis::Snapshot(value) = value else { panic!("typed canonical snapshot report") };
     Ok(value)

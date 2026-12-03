@@ -71,8 +71,8 @@ pub(super) fn show(
     report: Option<PathBuf>,
     out: &Out,
 ) -> Result<u8> {
-    let select = |report: &culprit_core::Report| {
-        report.findings.iter().position(|f| f.id == finding).ok_or_else(|| {
+    let select = |report: culprit_workspace::ReportSelection<'_>| {
+        report.finding_index(&finding).ok_or_else(|| {
             Error::not_found(t!("engine.share.no_finding", id = &finding, name = &connection))
                 .with_hint(t!("cli.list_findings", connection = &connection))
         })

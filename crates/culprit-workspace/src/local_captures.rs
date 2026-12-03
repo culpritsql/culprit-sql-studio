@@ -29,10 +29,17 @@ pub use source_overhead::LocalSourceOverhead;
 mod session_census;
 pub use session_census::LocalSessionCensus;
 
+/// The saved row supplying the grant for a scoped local capture request.
+pub struct LocalCaptureRoute<'a> {
+    pub id: &'a str,
+    pub revision: &'a str,
+}
+
 /// The host delegates one saved connection; the reader independently checks the original journal association.
 /// The operation begins before lookup/queueing and is never replaced after work starts.
 pub struct LocalCaptureRequest<'a> {
     pub connection: &'a str,
+    pub route: Option<LocalCaptureRoute<'a>>,
     pub observation_id: &'a str,
     pub analysis: LocalCaptureAnalysisKind,
     pub operation: OperationHandle,

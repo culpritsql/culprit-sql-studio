@@ -6,6 +6,7 @@ async fn census(reader: &OutboxCaptureReader, id: &str) -> Result<LocalSessionCe
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let value = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::SessionCensus,
@@ -69,6 +70,7 @@ async fn cold_census_reads_same_capture_once_and_refuses_foreign_journal_connect
         }
         let error = reader
             .analyze(LocalCaptureRequest {
+                route: None,
                 connection: if cancelled { "local-evidence" } else { "another-connection" },
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::SessionCensus,

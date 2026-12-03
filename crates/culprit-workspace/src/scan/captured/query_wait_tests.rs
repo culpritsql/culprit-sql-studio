@@ -15,6 +15,7 @@ async fn original() -> Box<CapturedQueryHistoryRead> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::QueryWaitFragments,
@@ -89,6 +90,7 @@ async fn runtime_original() -> Box<CapturedQueryHistoryRead> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let value = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::RuntimeFragments,

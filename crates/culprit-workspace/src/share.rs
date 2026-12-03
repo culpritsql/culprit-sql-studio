@@ -188,14 +188,14 @@ impl Workspace {
     }
 }
 
-fn finding_index(report: &culprit_core::Report, name: &str, id: &str) -> Result<usize> {
-    report.findings.iter().position(|finding| finding.id == id).ok_or_else(|| {
+pub(crate) fn finding_index(report: crate::ReportSelection<'_>, name: &str, id: &str) -> Result<usize> {
+    report.finding_index(id).ok_or_else(|| {
         Error::not_found(t!("engine.share.no_finding", id = id, name = name))
             .with_hint(t!("engine.share.no_finding_hint", name = name))
     })
 }
 
-fn finding_export(
+pub(crate) fn finding_export(
     report: &culprit_core::Report,
     roster: &culprit_core::Roster,
     index: usize,
@@ -220,7 +220,7 @@ fn finding_export(
 }
 
 /// `name` has no saved scan to export.
-fn not_scanned(name: &str) -> Error {
+pub(crate) fn not_scanned(name: &str) -> Error {
     Error::not_found(t!("engine.share.not_scanned", name = name)).with_hint(t!("engine.scan_first", name = name))
 }
 

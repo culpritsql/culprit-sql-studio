@@ -9,7 +9,13 @@ async fn analyze(
 ) -> Result<LocalSnapshotAnalysis> {
     let operation = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
-        .analyze(LocalCaptureRequest { connection, observation_id: id, analysis: kind, operation: operation.handle() })
+        .analyze(LocalCaptureRequest {
+            route: None,
+            connection,
+            observation_id: id,
+            analysis: kind,
+            operation: operation.handle(),
+        })
         .await?;
     let LocalCapturedAnalysis::Snapshot(result) = result else { panic!("canonical selected-table analysis") };
     Ok(result)

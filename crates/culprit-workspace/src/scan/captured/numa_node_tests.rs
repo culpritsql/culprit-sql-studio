@@ -17,6 +17,7 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let local = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(

@@ -540,7 +540,7 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
         let grant = server.start_agent_read(alias).unwrap();
         store.put(alias, replacement.clone()).unwrap();
 
-        let error = server.probe_progress(&grant, "42").await.unwrap_err();
+        let error = server.probe_progress(&grant, alias, "42").await.unwrap_err();
         outcomes.push((error.code, error.hint, opens.load(Ordering::SeqCst)));
         let tool = server
             .handle(
@@ -552,7 +552,7 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
         assert_eq!(body(&tool)["error"], json!(hidden_connection(alias)));
         assert_eq!(opens.load(Ordering::SeqCst), outcomes.last().unwrap().2);
     }
-    let missing = (culprit_core::ErrorCode::NotFound, Some(culprit_core::t!("engine.store.not_found_hint")), 0);
+    let missing = (culprit_core::ErrorCode::NotFound, hidden_connection(alias).hint, 0);
     assert_eq!(outcomes, [missing.clone(), missing]);
     host.assert_source_free();
 }
@@ -761,6 +761,135 @@ async fn round_three_schema_shapes_precede_serde_coercions() {
         }
     }
     assert!(accepted.is_empty(), "{accepted:?}");
+}
+
+#[tokio::test]
+async fn saved_tools_refuse_a_same_engine_replacement_after_the_grant() {
+    use culprit_workspace::{reports, store::Store};
+
+    let mut replies = Vec::new();
+    for tool in ["findings", "mark"] {
+        let host = Host::new();
+        let mut server = host.standard_server_with_warehouse();
+        add_shop(&server);
+        let original_id = Store::new(server.ws.paths()).get("shop").unwrap().id;
+        let mut replacement = Store::new(server.ws.paths()).get("shop").unwrap();
+        replacement.id = "replacement".into();
+        replacement.agent = Some(AgentAccess::Off);
+        let replacement_path = server.ws.paths().reports_dir(&replacement.id);
+        let original_path = server.ws.paths().reports_dir(&original_id);
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
+        let report = server.ws.analyze_file(&fixture).unwrap();
+        reports::save(&replacement_path, &report).unwrap();
+
+        let workspace = server.ws.clone();
+        let replace = move || Store::new(workspace.paths()).put("shop", replacement.clone()).unwrap();
+        if tool == "mark" {
+            server.mark_probe = Some(std::sync::Arc::new(move |after_write| {
+                if !after_write {
+                    replace();
+                }
+            }));
+        } else {
+            server.saved_report_probe = Some(std::sync::Arc::new(replace));
+        }
+        let args =
+            if tool == "mark" { json!({"connection":"shop","text":"deploy"}) } else { json!({"connection":"shop"}) };
+        let result = server.handle("contract", tool, args.as_object().unwrap().clone()).await;
+        replies.push((
+            body(&result)["error"].clone(),
+            culprit_workspace::marks::list(&original_path).len(),
+            culprit_workspace::marks::list(&replacement_path).len(),
+        ));
+        host.assert_source_free();
+    }
+    let hidden = json!(hidden_connection("shop"));
+    assert_eq!(replies, [(hidden.clone(), 0, 0), (hidden, 0, 0)]);
+}
+
+#[tokio::test]
+async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() {
+    use culprit_core::{Engine, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, Snapshot, WaitSample};
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace, store::Store};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct WaitReader {
+        store: Store,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for WaitReader {
+        fn engine(&self) -> Engine {
+            Engine::Mssql
+        }
+        async fn probe(&self) -> Result<ServerInfo> {
+            unreachable!()
+        }
+        async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+            unreachable!()
+        }
+        async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+            unreachable!()
+        }
+        async fn live(&self) -> Result<LiveState> {
+            unreachable!()
+        }
+        async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+            unreachable!()
+        }
+        async fn wait_sample(&self, _: u32) -> Result<WaitSample> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let mut row = self.store.get("shop")?;
+            row.id = "replacement".into();
+            row.agent = Some(AgentAccess::Off);
+            self.store.put("shop", row)?;
+            Ok(WaitSample {
+                engine: Engine::Mssql,
+                taken_at: "2026-01-01T00:00:00Z".into(),
+                seconds: 1.0,
+                method: "native sample marker".into(),
+                total_ms: 0.0,
+                categories: vec![],
+                signals: vec![],
+                active_sessions: None,
+                notes: vec![],
+            })
+        }
+    }
+
+    let host = Host::new();
+    add_shop(&host.server);
+    let directory = host.server.ws.paths().config.clone();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let factory_calls = calls.clone();
+    let store_path = directory.clone();
+    let ws = Workspace::open_in(&directory, Arc::new(culprit_core::builtin_roster())).with_provider(
+        Engine::Mssql,
+        ProviderRegistration::new(
+            Arc::new(move |_, _| {
+                Ok(Box::new(WaitReader {
+                    store: Store::new(&culprit_workspace::store::Paths {
+                        config: store_path.clone(),
+                        data: store_path.clone(),
+                    }),
+                    calls: factory_calls.clone(),
+                }))
+            }),
+            ProviderConstructionPolicy::DeferredNativeWork,
+            vec![],
+        )
+        .unwrap(),
+    );
+    let server = CulpritMcp::new(Arc::new(ws), Default::default());
+    let args = json!({"connection":"shop","now":true,"seconds":1}).as_object().unwrap().clone();
+    let reply = server.handle("contract", "waits", args).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(body(&reply)["error"], json!(hidden_connection("shop")));
+    assert!(!body(&reply).to_string().contains("native sample marker"));
 }
 
 #[tokio::test]

@@ -15,6 +15,7 @@ async fn local_shared_instance_points_keep_the_same_original_owner_all_rows_and_
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let value = reader
             .analyze(LocalCaptureRequest {
+                route: None,
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(
@@ -64,6 +65,7 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
         }
         let error = reader
             .analyze(LocalCaptureRequest {
+                route: None,
                 connection: if cancelled { "local-evidence" } else { "foreign" },
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(
@@ -90,6 +92,7 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
     let guard = OperationGuard::new(tiny.timeout()).unwrap();
     let error = tiny
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -109,6 +112,7 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
     assert!(
         reader
             .analyze(LocalCaptureRequest {
+                route: None,
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(
@@ -133,6 +137,7 @@ async fn cold_scheduler_originals_keep_the_native_row_counts_and_typed_detail_on
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let analysis = reader
             .analyze(LocalCaptureRequest {
+                route: None,
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(
@@ -189,6 +194,7 @@ async fn cold_scheduler_analysis_refuses_changed_original_state_without_any_live
     assert!(
         reader
             .analyze(LocalCaptureRequest {
+                route: None,
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(
@@ -215,6 +221,7 @@ async fn cold_cpu_profile_uses_the_existing_local_instance_resource_interpreter_
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let value = reader
             .analyze(LocalCaptureRequest {
+                route: None,
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(

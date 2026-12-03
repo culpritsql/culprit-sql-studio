@@ -58,22 +58,21 @@ impl CulpritMcp {
         let operation = operation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check_operation(&operation)?;
         receipt.admit()?;
-        self.allowed(&args.connection)?;
-        let analysis = self
-            .ws
-            .analyze_local_capture(
-                reader.as_ref(),
-                LocalCaptureRequest {
-                    connection: &args.connection,
-                    observation_id: &args.observation_id,
-                    operation: operation.clone(),
-                    analysis: args.analysis,
-                },
-            )
-            .await?;
+        let source = self.start_agent_read(&args.connection)?;
+        let result = reader
+            .analyze(LocalCaptureRequest {
+                connection: &args.connection,
+                route: Some(source.local_capture_route()),
+                observation_id: &args.observation_id,
+                operation: operation.clone(),
+                analysis: args.analysis,
+            })
+            .await;
+        let analysis = self.authorized_result(&source, &args.connection, result)?;
+        if analysis.kind() != args.analysis {
+            return Err(DeliveryProblem::InvalidContract.error().into());
+        }
         check_operation(&operation)?;
-        // A delegation revoked while a queued read ran cannot publish its result.
-        self.allowed(&args.connection)?;
         let value = match analysis {
             LocalCapturedAnalysis::IncidentHistory(analysis) => incident_history::captured(&analysis)?,
             LocalCapturedAnalysis::SourceOverhead(analysis) => json!({

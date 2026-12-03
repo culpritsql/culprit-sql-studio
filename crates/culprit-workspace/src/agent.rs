@@ -335,22 +335,60 @@ impl AgentRead<'_> {
         self.admission.route().stored.agent.unwrap_or_default()
     }
 
+    pub fn environment(&self) -> Environment {
+        self.admission.route().stored.environment
+    }
+
+    pub fn local_capture_route(&self) -> crate::LocalCaptureRoute<'_> {
+        let route = self.admission.route();
+        crate::LocalCaptureRoute { id: &route.stored.id, revision: &route.revision }
+    }
+
+    fn reports_directory(&self) -> PathBuf {
+        self.workspace.paths.reports_dir(&self.admission.route().stored.id)
+    }
+
     /// The current owner metadata and grant come from the same store snapshot, even after a rename.
     pub fn current_connection(&self) -> Result<Option<crate::ConnectionInfo>> {
         self.workspace.connection_service().connection_by_id(&self.admission.route().stored.id)
     }
 
-    /// Recheck the grant by durable identity so a reused alias cannot publish another connection's data.
+    /// Recheck the grant and exact route of the original connection before publishing.
     pub fn current_grant(&self) -> Result<Option<AgentConnectionMetadata>> {
-        let id = &self.admission.route().stored.id;
-        let mut owners = self.workspace.store.list()?.into_iter().filter(|(_, row)| row.id == *id);
-        let Some((name, row)) = owners.next() else { return Ok(None) };
-        Ok(owners.next().is_none().then(|| AgentConnectionMetadata::new(name, row)))
+        let _lock = private_fs::lock(&self.workspace.paths.connections_file())
+            .map_err(|error| Error::internal(error.to_string()))?;
+        self.grant_on_current_route()
+    }
+
+    fn grant_on_current_route(&self) -> Result<Option<AgentConnectionMetadata>> {
+        let route = self.admission.route();
+        let owner = self.workspace.store.list()?.into_iter().find(|(_, row)| row.id == route.stored.id);
+        let Some((name, row)) = owner else { return Ok(None) };
+        if name != route.name || self.workspace.connection_service().require_current_route(route).is_err() {
+            return Ok(None);
+        }
+        Ok(Some(AgentConnectionMetadata::new(name, row)))
+    }
+
+    fn require_visible_grant(&self) -> Result<()> {
+        self.current_grant()?
+            .filter(|row| row.agent_access != AgentAccess::Off)
+            .map(|_| ())
+            .ok_or_else(|| crate::store::connection_not_found(&self.admission.route().name))
+    }
+
+    pub fn mark(&self, text: &str, at: Option<&str>, by: &str) -> Result<crate::marks::Mark> {
+        let _lock = private_fs::lock(&self.workspace.paths.connections_file())
+            .map_err(|error| Error::internal(error.to_string()))?;
+        if self.grant_on_current_route()?.is_none_or(|row| row.agent_access == AgentAccess::Off) {
+            return Err(crate::store::connection_not_found(&self.admission.route().name));
+        }
+        crate::marks::add(&self.reports_directory(), text, at, by)
     }
 
     pub fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Option<Report>> {
         let route = self.admission.route();
-        let directory = self.workspace.paths.reports_dir(&route.stored.id);
+        let directory = self.reports_directory();
         let reports = self.workspace.report_service();
         match report_id {
             Some(id) => reports.report_at_in(&directory, &route.name, id).map(Some),
@@ -363,10 +401,10 @@ impl AgentRead<'_> {
         &self,
         window_minutes: Option<u32>,
         report_id: Option<&str>,
-        select: impl FnOnce(&Report) -> Result<T>,
+        select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
         let route = self.admission.route();
-        let directory = self.workspace.paths.reports_dir(&route.stored.id);
+        let directory = self.reports_directory();
         let reports = self.workspace.report_service();
         match report_id {
             Some(id) => reports.select_from_report_at(&directory, &route.name, id, select).map(Some),
@@ -374,8 +412,30 @@ impl AgentRead<'_> {
         }
     }
 
+    pub fn index_advice(&self) -> Result<culprit_core::IndexAdvice> {
+        let report =
+            self.report(None, None)?.ok_or_else(|| crate::reporting::no_saved_report(&self.admission.route().name))?;
+        let roster = self.workspace.roster();
+        let (engine, plans) = crate::reporting::scope(roster.require(&report.snapshot.server.engine)?, roster);
+        culprit_checks::index_advice_in(&report, engine, plans)
+    }
+
+    pub fn export_finding(
+        &self,
+        id: &str,
+        format: culprit_core::export::ExportFormat,
+        options: &culprit_core::export::ExportOptions,
+    ) -> Result<culprit_core::export::ExportFile> {
+        let name = &self.admission.route().name;
+        let (report, index) = self
+            .select_from_report(None, None, |report| crate::share::finding_index(report, name, id))?
+            .ok_or_else(|| crate::share::not_scanned(name))?;
+        crate::share::finding_export(&report, self.workspace.roster(), index, format, options)
+    }
+
     /// Sample progress on the exact row that supplied the agent grant.
     pub async fn query_progress(&self, session: &str) -> Result<culprit_core::QueryProgress> {
+        self.require_visible_grant()?;
         self.workspace.execution_service().query_progress_on(self.admission.route().clone(), session, true).await
     }
 
@@ -397,6 +457,19 @@ impl AgentRead<'_> {
                     execution.explain_hypothetical_on(&route.name, Some(route), sql, indexes).await
                 }
             })
+            .await
+    }
+
+    pub async fn request_approval(
+        &self,
+        tool: &str,
+        sql: &str,
+        client: &str,
+        timeout: Duration,
+    ) -> Result<ApprovalOutcome> {
+        self.require_visible_grant()?;
+        self.workspace
+            .request_approval_for(&self.admission.route().name, self.environment(), tool, sql, client, timeout)
             .await
     }
 
@@ -480,6 +553,18 @@ impl Workspace {
         timeout: Duration,
     ) -> Result<ApprovalOutcome> {
         let info = self.connection(connection)?;
+        self.request_approval_for(connection, info.environment, tool, sql, client, timeout).await
+    }
+
+    async fn request_approval_for(
+        &self,
+        connection: &str,
+        environment: Environment,
+        tool: &str,
+        sql: &str,
+        client: &str,
+        timeout: Duration,
+    ) -> Result<ApprovalOutcome> {
         let queue = self.queue();
         queue.ensure()?;
         queue.sweep();
@@ -493,7 +578,7 @@ impl Workspace {
         let request = ApprovalRequest {
             id: id.clone(),
             connection: connection.to_string(),
-            environment: info.environment,
+            environment,
             tool: tool.to_string(),
             sql: sql.to_string(),
             hash: hash.clone(),

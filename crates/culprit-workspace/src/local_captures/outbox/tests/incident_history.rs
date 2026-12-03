@@ -4,6 +4,7 @@ async fn history(reader: &OutboxCaptureReader, fixture: &LocalCaptureFixture) ->
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     match reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::IncidentHistory,
@@ -54,6 +55,7 @@ async fn history_keeps_original_connection_tamper_rows_bytes_and_cancellation_ad
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let error = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "foreign",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::IncidentHistory,
@@ -68,6 +70,7 @@ async fn history_keeps_original_connection_tamper_rows_bytes_and_cancellation_ad
     assert_eq!(
         reader
             .analyze(LocalCaptureRequest {
+                route: None,
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::IncidentHistory,

@@ -17,6 +17,7 @@ async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(

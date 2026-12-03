@@ -233,3 +233,42 @@ fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let actual = service.digest(None, Some(&path), Some(&prior_digest_path), top, top_queries).unwrap();
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&legacy).unwrap());
 }
+
+#[test]
+fn report_selection_never_returns_unadmitted_provenance_after_selecting() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(Roster::new([culprit_core::Engine::Sqlite]).unwrap());
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
+    let mut report: Report =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
+    report.provenance.as_mut().unwrap().baselines.push(culprit_core::BaselineReference {
+        purpose: culprit_core::BaselinePurpose::IndexAge,
+        scan: culprit_core::ScanReference {
+            id: Some("previous".into()),
+            taken_at: "2026-11-01T10:00:00Z".into(),
+            database: Some(culprit_core::DatabaseIdentity::server(
+                culprit_core::Engine::Mysql,
+                "shop",
+                "fixture.invalid",
+                3306,
+                None,
+            )),
+        },
+        measurement: None,
+    });
+    let directory = paths.reports_dir("shop");
+    reports::save(&directory, &report).unwrap();
+    let path = directory.join(format!("{}.json", report.snapshot.id));
+    let selected = std::cell::Cell::new(false);
+    let error = service
+        .select_from_file(&path, |selection| {
+            assert!(selection.finding_index("missing").is_none());
+            selected.set(true);
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(selected.get());
+    assert_eq!(error.hint.as_deref(), Some("mysql"));
+}

@@ -8,6 +8,20 @@ use culprit_core::{
 };
 use std::sync::Arc;
 
+/// The identifiers needed to select an item before the complete replayed report is admitted.
+pub struct ReportSelection<'a>(&'a Report);
+
+impl ReportSelection<'_> {
+    pub fn finding_index(&self, id: &str) -> Option<usize> {
+        self.0.findings.iter().position(|finding| finding.id == id)
+    }
+
+    /// `None` means there is no query history. Otherwise, whether that history contains the id.
+    pub fn contains_query(&self, id: &str) -> Option<bool> {
+        self.0.snapshot.workload.as_ref().map(|workload| workload.query(id).is_some())
+    }
+}
+
 pub(crate) struct Reports<'a> {
     pub paths: &'a Paths,
     pub store: &'a crate::store::Store,
@@ -84,7 +98,7 @@ impl Reports<'_> {
         &self,
         directory: &std::path::Path,
         window_minutes: Option<u32>,
-        select: impl FnOnce(&Report) -> Result<T>,
+        select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
         let Some(summary) = reports::latest_selected_summary(directory, window_minutes, None)? else {
             return Ok(None);
@@ -95,19 +109,17 @@ impl Reports<'_> {
     pub(crate) fn select_from_file<T>(
         &self,
         path: &std::path::Path,
-        select: impl FnOnce(&Report) -> Result<T>,
+        select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let (mut input, engine) = load_rebased_input(path, self.roster)?;
         // The collected copy is carried as evidence. Only the replay input can affect selection.
         let collected = input.collected.take();
         let mut report = analysis::admitted(input, self.checks, self.roster, engine)?;
-        let selected = select(&report)?;
+        let selected = select(ReportSelection(&report))?;
         if let Some(evidence) = &mut report.evidence {
-            if let Some(collected) = &collected {
-                self.roster.admit_value(collected)?;
-            }
             evidence.collected = collected;
         }
+        resolve_report(&report, self.roster)?;
         Ok((report, selected))
     }
 
@@ -116,7 +128,7 @@ impl Reports<'_> {
         directory: &std::path::Path,
         name: &str,
         report_id: &str,
-        select: impl FnOnce(&Report) -> Result<T>,
+        select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         self.select_from_file(&report_path_at(directory, name, report_id)?, select)
     }

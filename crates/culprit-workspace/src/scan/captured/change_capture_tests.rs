@@ -31,6 +31,7 @@ async fn original(family: MssqlChangeCaptureFamily) -> LocalSnapshotAnalysis {
     };
     let result = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: kind,

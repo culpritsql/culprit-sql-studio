@@ -52,10 +52,10 @@ mod local_captures;
 pub use local_captures::OutboxCaptureReader;
 pub use local_captures::{
     LocalActivityRead, LocalBlockingAnalysis, LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest,
-    LocalCaptureTask, LocalCapturedAnalysis, LocalHyperscaleLogComponents, LocalMemoryClerks, LocalOperationalCapture,
-    LocalPageServerReads, LocalPoolSettings, LocalQueryWaitFragments, LocalReplication, LocalRuntimeFragments,
-    LocalSessionCensus, LocalSnapshotAnalysis, LocalSnapshotReport, LocalSourceOverhead, LocalWaitCounters,
-    MssqlCapturedAnalysis,
+    LocalCaptureRoute, LocalCaptureTask, LocalCapturedAnalysis, LocalHyperscaleLogComponents, LocalMemoryClerks,
+    LocalOperationalCapture, LocalPageServerReads, LocalPoolSettings, LocalQueryWaitFragments, LocalReplication,
+    LocalRuntimeFragments, LocalSessionCensus, LocalSnapshotAnalysis, LocalSnapshotReport, LocalSourceOverhead,
+    LocalWaitCounters, MssqlCapturedAnalysis,
 };
 pub mod marks;
 pub mod native_logs;
@@ -109,7 +109,7 @@ pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
 pub use reply_admission::{admit_progress_reply, admit_window_reply};
-pub use reporting::{resolve_report, resolve_snapshot};
+pub use reporting::{ReportSelection, resolve_report, resolve_snapshot};
 pub use reports::ReportSummary;
 pub use scan::PopulationReports;
 #[cfg(feature = "collector")]
@@ -715,7 +715,7 @@ impl Workspace {
     pub fn select_from_file<T>(
         &self,
         path: &std::path::Path,
-        select: impl FnOnce(&Report) -> Result<T>,
+        select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         self.report_service().select_from_file(path, select)
     }
@@ -725,7 +725,7 @@ impl Workspace {
         &self,
         name: &str,
         window_minutes: Option<u32>,
-        select: impl FnOnce(&Report) -> Result<T>,
+        select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
         let reports = self.report_service();
         reports.select_from_latest(&reports.reports_dir(name), window_minutes, select)
@@ -736,7 +736,7 @@ impl Workspace {
         &self,
         name: &str,
         report_id: &str,
-        select: impl FnOnce(&Report) -> Result<T>,
+        select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let reports = self.report_service();
         reports.select_from_report_at(&reports.reports_dir(name), name, report_id, select)

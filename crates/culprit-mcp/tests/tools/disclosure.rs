@@ -341,22 +341,23 @@ async fn assert_alias_reassignment(tool: &str) {
     })
     .await;
     assert_no_literals(&value);
-    assert!(!error, "{tool}: {value}");
-    assert_statement(tool, &value, MASKED);
+    assert!(error, "{tool}: {value}");
+    assert_eq!(value["error"]["code"], "not_found");
+    assert_eq!(value["error"]["message"], format!("No connection named '{CONNECTION}'"));
 }
 
 #[tokio::test]
-async fn query_alias_reassignment_keeps_the_original_grant() {
+async fn query_alias_reassignment_hides_the_reply() {
     assert_alias_reassignment("query").await;
 }
 
 #[tokio::test]
-async fn live_alias_reassignment_keeps_the_original_grant() {
+async fn live_alias_reassignment_hides_the_reply() {
     assert_alias_reassignment("live").await;
 }
 
 #[tokio::test]
-async fn blocking_alias_reassignment_keeps_the_original_grant() {
+async fn blocking_alias_reassignment_hides_the_reply() {
     assert_alias_reassignment("blocking").await;
 }
 

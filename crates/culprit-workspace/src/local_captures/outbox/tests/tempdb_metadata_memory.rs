@@ -8,6 +8,7 @@ async fn analyze(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) 
     let guard = OperationGuard::new(reader.timeout())?;
     let result = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(

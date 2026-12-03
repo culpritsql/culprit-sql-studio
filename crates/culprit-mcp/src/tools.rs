@@ -771,18 +771,22 @@ impl CulpritMcp {
             NATIVE_EVENTS_XEL_TOOL => tool_task(move || self.analyze_event_xel(input.value, operation)),
             "scan" => provider_task(move || async move {
                 let (a, window) = input.checked(with_window!(ScanArgs))?;
-                self.allowed(&a.connection)?;
+                let source = self.start_agent_read(&a.connection)?;
                 let defaults = SnapshotOptions::default();
                 let options = defaults.clone().with_window_minutes(window.unwrap_or(defaults.window_in_minutes()));
                 let observation =
                     provider_observation.ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
-                let call = self.ws.scan(&a.connection, &options, observation).await?;
+                // By name until `scan` takes a captured route.
+                let result = self.ws.scan(&a.connection, &options, observation).await;
+                let call = self.authorized_result(&source, &a.connection, result)?;
                 Ok(call.map(|report| view::findings(&report, None, Severity::Low, 30)))
             }),
             "dashboard" => tool_task(move || async move {
                 let (a, window) = input.checked(with_window!(DashboardArgs))?;
-                self.allowed(&a.connection)?;
-                let mut dashboard = self.ws.dashboard(&a.connection, window, a.live.unwrap_or(true)).await?;
+                let source = self.start_agent_read(&a.connection)?;
+                // By name until `dashboard` takes a captured route.
+                let result = self.ws.dashboard(&a.connection, window, a.live.unwrap_or(true)).await;
+                let mut dashboard = self.authorized_result(&source, &a.connection, result)?;
                 let engine = self.roster().require(&dashboard.engine)?;
                 for tile in &mut dashboard.tiles {
                     tile.next = view::next_tool_in(tile.key, engine.spec()).map(str::to_string);
@@ -791,8 +795,10 @@ impl CulpritMcp {
             }),
             "query_plan" => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
-                self.allowed(&a.connection)?;
-                let plan = self.ws.query_plan(&a.connection, &a.query_id, a.plan_id.as_deref()).await?;
+                let source = self.start_agent_read(&a.connection)?;
+                // By name until `query_plan` takes a captured route.
+                let result = self.ws.query_plan(&a.connection, &a.query_id, a.plan_id.as_deref()).await;
+                let plan = self.authorized_result(&source, &a.connection, result)?;
                 Ok(view::plan_in(self.ws.plan_view(&plan)?))
             }),
             "plan_insights" => tool_task(move || async move {
@@ -812,21 +818,27 @@ impl CulpritMcp {
                 let admitted = receipt.admit()?;
                 let plan = match selector {
                     PlanSelector::Saved { id, plan } => {
-                        self.allowed(&connection)?;
-                        self.ws.query_plan(&connection, &id, plan.as_deref()).await?
+                        let source = self.start_agent_read(&connection)?;
+                        // By name until `query_plan` takes a captured route.
+                        let plan = self.ws.query_plan(&connection, &id, plan.as_deref()).await;
+                        self.authorized_result(&source, &connection, plan)?
                     }
                     PlanSelector::Sql(text) => {
                         let source = self.start_agent_read(&connection)?;
                         let (statement, ()) = admitted.statement(source.engine(), &text, &[], |_, _| ())?;
-                        source.explain_admitted(statement, &[]).await?
+                        let plan = source.explain_admitted(statement, &[]).await;
+                        self.publication_connection(&source, &connection)?;
+                        plan?
                     }
                 };
                 Ok(view::plan_insights_in(self.ws.plan_view(&plan)?))
             }),
             "last_actual_plan" => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
-                self.allowed(&a.connection)?;
-                let plan = self.ws.last_actual_plan(&a.connection, &a.query_id, a.plan_id.as_deref()).await?;
+                let source = self.start_agent_read(&a.connection)?;
+                // By name until `last_actual_plan` takes a captured route.
+                let result = self.ws.last_actual_plan(&a.connection, &a.query_id, a.plan_id.as_deref()).await;
+                let plan = self.authorized_result(&source, &a.connection, result)?;
                 Ok(view::plan_in(self.ws.plan_view(&plan)?))
             }),
             "query_progress" => tool_task(move || async move {
@@ -835,7 +847,7 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&a.connection)?;
                 let engine = self.roster().require(&source.engine())?;
                 admitted.session_in(engine.spec(), &a.session)?;
-                Ok(self.probe_progress(&source, &a.session).await?)
+                Ok(self.probe_progress(&source, &a.connection, &a.session).await?)
             }),
             "what_changed" => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: WhatChangedArgs| {
@@ -850,8 +862,10 @@ impl CulpritMcp {
                     validate_timestamp(request.since.as_deref())?;
                     Ok((a.connection, request))
                 })?;
-                self.allowed(&connection)?;
-                Ok(view::changes(&self.ws.changes(&connection, &request).await?))
+                let source = self.start_agent_read(&connection)?;
+                // By name until `changes` takes a captured route.
+                let result = self.ws.changes(&connection, &request).await;
+                Ok(view::changes(&self.authorized_result(&source, &connection, result)?))
             }),
             "events" => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: EventsArgs| {
@@ -864,8 +878,10 @@ impl CulpritMcp {
                     validate_argument(request.range())?;
                     Ok((a.connection, request))
                 })?;
-                self.allowed(&connection)?;
-                Ok(view::events(&self.ws.events(&connection, &request).await?))
+                let source = self.start_agent_read(&connection)?;
+                // By name until `events` takes a captured route.
+                let result = self.ws.events(&connection, &request).await;
+                Ok(view::events(&self.authorized_result(&source, &connection, result)?))
             }),
             "cloud_metrics" => tool_task(move || async move {
                 let (connection, request) = input.checked(|a: EventsArgs| {
@@ -878,8 +894,10 @@ impl CulpritMcp {
                     validate_argument(request.range())?;
                     Ok((a.connection, request))
                 })?;
-                self.allowed(&connection)?;
-                Ok(view::cloud(&self.ws.cloud(&connection, &request).await?))
+                let source = self.start_agent_read(&connection)?;
+                // By name until `cloud` takes a captured route.
+                let result = self.ws.cloud(&connection, &request).await;
+                Ok(view::cloud(&self.authorized_result(&source, &connection, result)?))
             }),
             "explain" => tool_task(move || async move {
                 let (a, receipt) = input.prepare::<ExplainArgs, _>(Ok)?;
@@ -887,8 +905,9 @@ impl CulpritMcp {
                 let source = self.start_agent_read(&a.connection)?;
                 let indexes = a.with_indexes.unwrap_or_default();
                 let (statement, ()) = admitted.statement(source.engine(), &a.sql, &indexes, |_, _| ())?;
-                let plan = source.explain_admitted(statement, &indexes).await?;
-                Ok(view::plan_in(self.ws.plan_view(&plan)?))
+                let plan = source.explain_admitted(statement, &indexes).await;
+                self.publication_connection(&source, &a.connection)?;
+                Ok(view::plan_in(self.ws.plan_view(&plan?)?))
             }),
             "live" => tool_task(move || async move {
                 let a: ConnectionArgs = input.decode()?;
@@ -900,23 +919,28 @@ impl CulpritMcp {
             }),
             "deadlocks" => tool_task(move || async move {
                 let a: DeadlocksArgs = input.decode()?;
-                self.allowed(&a.connection)?;
-                Ok(crate::locks::deadlocks(&self.ws.deadlocks(&a.connection, a.since_hours.unwrap_or(24.0)).await?))
+                let source = self.start_agent_read(&a.connection)?;
+                // By name until `deadlocks` takes a captured route.
+                let result = self.ws.deadlocks(&a.connection, a.since_hours.unwrap_or(24.0)).await;
+                Ok(crate::locks::deadlocks(&self.authorized_result(&source, &a.connection, result)?))
             }),
             "waits" => tool_task(move || async move {
                 let ((a, window), receipt) = input.prepare(with_window!(WaitsArgs))?;
                 if a.now.unwrap_or(false) {
                     receipt.admit()?;
-                    self.allowed(&a.connection)?;
-                    let sample = self.ws.wait_sample(&a.connection, a.seconds.unwrap_or(10).clamp(1, 30)).await?;
-                    let engine = self.roster().require(&sample.engine)?;
+                    let source = self.start_agent_read(&a.connection)?;
+                    // By name until `wait_sample` takes a captured route.
+                    let sample = self.ws.wait_sample(&a.connection, a.seconds.unwrap_or(10).clamp(1, 30)).await;
+                    let sample = self.authorized_result(&source, &a.connection, sample)?;
+                    let engine = self.roster().require(&source.engine())?;
+                    culprit_core::EngineAccess::admitted(engine).require_owner(sample.engine)?;
                     return Ok(crate::waits_view::sample_in(&sample, engine.spec()));
                 }
                 let server = self.clone();
                 culprit_workspace::run_blocking(move || {
                     receipt.admit().map_err(ToolFailure::into_error)?;
-                    server.allowed(&a.connection)?;
-                    let report = server.report_for(&a.connection, window, a.report_id.as_deref())?;
+                    let source = server.start_agent_read(&a.connection)?;
+                    let report = server.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                     crate::waits_view::report_in(&culprit_workspace::resolve_report(&report, server.roster())?)
                 })
                 .await
@@ -924,8 +948,10 @@ impl CulpritMcp {
             }),
             "verify" => tool_task(move || async move {
                 let a: VerifyArgs = input.decode()?;
-                self.allowed(&a.connection)?;
-                let v = self.ws.verify(&a.connection, &a.finding_ids.unwrap_or_default()).await?;
+                let source = self.start_agent_read(&a.connection)?;
+                // By name until `verify` takes a captured route.
+                let result = self.ws.verify(&a.connection, &a.finding_ids.unwrap_or_default()).await;
+                let v = self.authorized_result(&source, &a.connection, result)?;
                 Ok(response::value(&v)?)
             }),
             "run_query" => tool_task(move || async move {
@@ -947,7 +973,7 @@ impl CulpritMcp {
             #[cfg(test)]
             contract_tests::BROKEN_TOOL => {
                 let args: SqlArgs = input.decode()?;
-                self.allowed(&args.connection)?;
+                self.start_agent_read(&args.connection)?;
                 Ok(Value::Null)
             }
             "list_connections" => {
@@ -956,8 +982,12 @@ impl CulpritMcp {
             }
             "findings" => {
                 let (a, window) = input.checked(with_window!(FindingsArgs))?;
-                self.allowed(&a.connection)?;
-                let report = self.report_for(&a.connection, window, a.report_id.as_deref())?;
+                let source = self.start_agent_read(&a.connection)?;
+                #[cfg(test)]
+                if let Some(probe) = &self.saved_report_probe {
+                    probe();
+                }
+                let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 let category = a.category.map(|c| match c {
                     CategoryArg::Indexes => Category::Indexes,
                     CategoryArg::Queries => Category::Queries,
@@ -974,9 +1004,9 @@ impl CulpritMcp {
             }
             "finding" => {
                 let (a, window) = input.checked(with_window!(FindingArgs))?;
-                self.allowed(&a.connection)?;
-                let select = |report: &Report| {
-                    report.findings.iter().position(|f| f.id == a.id).ok_or_else(|| {
+                let source = self.start_agent_read(&a.connection)?;
+                let select = |report: culprit_workspace::ReportSelection<'_>| {
+                    report.finding_index(&a.id).ok_or_else(|| {
                         Error::not_found(culprit_core::t!(
                             "mcp.error.no_finding",
                             id = &a.id,
@@ -985,32 +1015,32 @@ impl CulpritMcp {
                         .with_hint(culprit_core::t!("mcp.error.no_finding_hint"))
                     })
                 };
-                let (mut report, index) = match a.report_id.as_deref() {
-                    Some(id) => self.ws.select_from_report_at(&a.connection, id, select)?,
-                    None => self
-                        .ws
-                        .select_from_latest(&a.connection, window, select)?
-                        .ok_or_else(|| not_scanned(&a.connection))?,
-                };
-                self.refresh_report_environment(&a.connection, &mut report);
+                let result = source.select_from_report(window, a.report_id.as_deref(), select);
+                self.publication_connection(&source, &a.connection)?;
+                let (mut report, index) = result?.ok_or_else(|| not_scanned(&a.connection))?;
+                report.snapshot.environment = source.environment();
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 Ok(view::finding_in(&admitted, &report.findings[index])?)
             }
             "top_queries" => {
                 let (a, window) = input.checked(with_window!(TopArgs))?;
-                self.allowed(&a.connection)?;
-                let report = self.report_for(&a.connection, window, a.report_id.as_deref())?;
+                let source = self.start_agent_read(&a.connection)?;
+                let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 Ok(view::top_queries(&report, a.by.unwrap_or_default(), a.limit.unwrap_or(15).clamp(1, 50)))
             }
             "query" => {
                 let (a, window) = input.checked(with_window!(QueryArgs))?;
                 let source = self.start_agent_read(&a.connection)?;
                 let result = source.select_from_report(window, a.report_id.as_deref(), |report| {
-                    view::select_query(report, &a.query_id).map(drop)
+                    match report.contains_query(&a.query_id) {
+                        Some(true) => Ok(()),
+                        Some(false) => Err(view::missing_query(&a.query_id)),
+                        None => Err(view::no_query_history()),
+                    }
                 });
                 let current = self.publication_connection(&source, &a.connection)?;
                 let (mut report, ()) = result?.ok_or_else(|| not_scanned(&a.connection))?;
-                report.snapshot.environment = current.environment;
+                report.snapshot.environment = source.environment();
                 Ok(view::query_in(&report, &a.query_id, current.agent_access, self.roster())?)
             }
             "mark" => {
@@ -1018,23 +1048,24 @@ impl CulpritMcp {
                     validate_argument(culprit_workspace::marks::validate(&a.text, a.at.as_deref()))?;
                     Ok(a)
                 })?;
-                self.allowed(&a.connection)?;
+                let source = self.start_agent_read(&a.connection)?;
                 #[cfg(test)]
                 if let Some(probe) = &self.mark_probe {
                     probe(false);
                 }
-                let mark = self.ws.mark(&a.connection, &a.text, a.at.as_deref(), client);
+                let mark = source.mark(&a.text, a.at.as_deref(), client);
                 #[cfg(test)]
                 if let Some(probe) = &self.mark_probe {
                     probe(true);
                 }
+                self.publication_connection(&source, &a.connection)?;
                 let mark = mark?;
                 Ok(json!({ "marked": mark, "compare_since": mark.at }))
             }
             "schema" => {
                 let (a, window) = input.checked(with_window!(SchemaArgs))?;
-                self.allowed(&a.connection)?;
-                let report = self.report_for(&a.connection, window, a.report_id.as_deref())?;
+                let source = self.start_agent_read(&a.connection)?;
+                let report = self.report_for(&source, &a.connection, window, a.report_id.as_deref())?;
                 match a.table.as_deref() {
                     Some(table) => Ok(view::table(&report, table)?),
                     None => Ok(view::tables(&report)),
@@ -1042,26 +1073,25 @@ impl CulpritMcp {
             }
             "index_advice" => {
                 let a: ConnectionArgs = input.decode()?;
-                self.allowed(&a.connection)?;
-                Ok(response::value(self.ws.index_advice(&a.connection)?)?)
+                let source = self.start_agent_read(&a.connection)?;
+                let advice = source.index_advice();
+                self.publication_connection(&source, &a.connection)?;
+                Ok(response::value(advice?)?)
             }
             "export_finding" => {
                 let a: ExportFindingArgs = input.decode()?;
-                self.allowed(&a.connection)?;
+                let source = self.start_agent_read(&a.connection)?;
                 let options =
                     culprit_workspace::export::ExportOptions { redact: a.redact.unwrap_or(true), notes: Vec::new() };
-                let file = self.ws.export_finding(
-                    &a.connection,
-                    &a.finding_id,
-                    culprit_workspace::export::ExportFormat::Markdown,
-                    &options,
-                )?;
-                Ok(json!({ "markdown": file.contents, "redacted": options.redact }))
+                let file =
+                    source.export_finding(&a.finding_id, culprit_workspace::export::ExportFormat::Markdown, &options);
+                self.publication_connection(&source, &a.connection)?;
+                Ok(json!({ "markdown": file?.contents, "redacted": options.redact }))
             }
             "lint_sql" => {
                 let a: SqlArgs = input.decode()?;
-                self.allowed(&a.connection)?;
-                let report = self.report(&a.connection)?;
+                let source = self.start_agent_read(&a.connection)?;
+                let report = self.report_for(&source, &a.connection, None, None)?;
                 let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, self.roster())?;
                 let findings = culprit_workspace::lint_sql_in(&snapshot, &a.sql)?;
                 Ok(view::lint_sql(&report, &findings))
@@ -1072,20 +1102,28 @@ impl CulpritMcp {
                     validate_argument(culprit_workspace::store::validate_name(&a.b))?;
                     Ok(a)
                 })?;
-                self.allowed(&a.a)?;
-                self.allowed(&a.b)?;
-                let ra = self.report(&a.a)?;
-                let rb = self.report(&a.b)?;
+                let left = self.start_agent_read(&a.a)?;
+                let right = self.start_agent_read(&a.b)?;
+                let ra = self.report_for(&left, &a.a, None, None)?;
+                let rb = self.report_for(&right, &a.b, None, None)?;
                 let d = culprit_workspace::drift_reports_in(&ra, &rb, self.roster())?;
+                self.publication_connection(&left, &a.a)?;
+                self.publication_connection(&right, &a.b)?;
                 Ok(response::value(&d)?)
             }
             other => Err(unknown_tool(other).into()),
         }
     }
 
-    async fn probe_progress(&self, source: &AgentRead<'_>, session: &str) -> Result<Value> {
-        let progress = source.query_progress(session).await?;
-        self.progress_reply(source.engine(), &progress)
+    fn authorized_result<T>(&self, source: &AgentRead<'_>, name: &str, result: Result<T>) -> Result<T> {
+        self.publication_connection(source, name)?;
+        result
+    }
+
+    async fn probe_progress(&self, source: &AgentRead<'_>, name: &str, session: &str) -> Result<Value> {
+        let progress = source.query_progress(session).await;
+        self.publication_connection(source, name)?;
+        self.progress_reply(source.engine(), &progress?)
     }
 
     fn progress_reply(&self, expected: culprit_core::Engine, progress: &culprit_core::QueryProgress) -> Result<Value> {
@@ -1126,16 +1164,6 @@ impl CulpritMcp {
             && (self.options.connections.is_empty() || self.options.connections.iter().any(|n| n == name))
     }
 
-    /// The connection, when agents may see it. Hidden connections answer like unknown names.
-    fn allowed(&self, name: &str) -> Result<()> {
-        self.ws
-            .agent_access(name)
-            .ok()
-            .filter(|access| self.grant_visible(name, *access))
-            .map(|_| ())
-            .ok_or_else(|| hidden_connection(name))
-    }
-
     fn start_agent_read<'a>(&'a self, name: &'a str) -> Result<AgentRead<'a>> {
         self.ws
             .agent_read(name)
@@ -1159,32 +1187,27 @@ impl CulpritMcp {
 
     async fn agent_live(&self, name: &str) -> ToolResult<culprit_core::LiveState> {
         let source = self.start_agent_read(name)?;
-        let mut live = source.live_admitted().await?;
+        let live = source.live_admitted().await;
         let current = self.publication_connection(&source, name)?;
+        let mut live = live?;
         if current.agent_access != AgentAccess::Query {
             view::redact_live_statements(&mut live, source.engine());
         }
         Ok(live)
     }
 
-    fn report(&self, name: &str) -> Result<Report> {
-        self.report_for(name, None, None)
-    }
-
-    fn report_for(&self, name: &str, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Report> {
-        let mut report = match report_id {
-            Some(id) => self.ws.report_at(name, id)?,
-            None => self.ws.latest_report(name, window_minutes)?.ok_or_else(|| not_scanned(name))?,
-        };
-        self.refresh_report_environment(name, &mut report);
+    fn report_for(
+        &self,
+        source: &AgentRead<'_>,
+        name: &str,
+        window_minutes: Option<u32>,
+        report_id: Option<&str>,
+    ) -> Result<Report> {
+        let report = source.report(window_minutes, report_id);
+        self.publication_connection(source, name)?;
+        let mut report = report?.ok_or_else(|| not_scanned(name))?;
+        report.snapshot.environment = source.environment();
         Ok(report)
-    }
-
-    fn refresh_report_environment(&self, name: &str, report: &mut Report) {
-        // The environment is the connection's now, not when it was scanned: it decides what agents may do.
-        if let Ok(info) = self.ws.agent_connection_metadata(name) {
-            report.snapshot.environment = info.environment;
-        }
     }
 
     async fn run_query(
@@ -1210,18 +1233,19 @@ impl CulpritMcp {
                 .with_hint(culprit_core::t!("mcp.error.read_only_hint"))
                 .into());
         }
-        let outcome =
-            self.ws.request_approval(name, "run_query", statement, client, self.options.approval_timeout).await?;
+        let outcome = source.request_approval("run_query", statement, client, self.options.approval_timeout).await;
+        self.publication_connection(&source, name)?;
+        let outcome = outcome?;
         if outcome != ApprovalOutcome::Approved {
             return Err(outcome.error(name).into());
         }
-        let result = tokio::time::timeout(RUN_TIMEOUT, source.run_read_admitted(statement, RUN_ROWS)).await.map_err(
-            |_| {
+        let result =
+            tokio::time::timeout(RUN_TIMEOUT, source.run_read_admitted(statement, RUN_ROWS)).await.map_err(|_| {
                 Error::new(ErrorCode::Timeout, culprit_core::t!("mcp.error.timeout"))
                     .with_hint(culprit_core::t!("mcp.error.timeout_hint"))
-            },
-        )??;
-        Ok(view::result_set(&result))
+            });
+        self.publication_connection(&source, name)?;
+        Ok(view::result_set(&result??))
     }
 }
 

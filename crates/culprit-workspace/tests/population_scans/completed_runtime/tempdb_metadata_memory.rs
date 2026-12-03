@@ -14,6 +14,7 @@ async fn analyze(workspace: &Workspace, captured: &Captured, kind: LocalCaptureA
         .analyze_local_capture(
             &reader,
             LocalCaptureRequest {
+                route: None,
                 connection: "shop",
                 observation_id: &captured.manifest.capture.observation_id,
                 analysis: kind,

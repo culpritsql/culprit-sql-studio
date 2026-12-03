@@ -14,6 +14,7 @@ async fn original_suspect_history_analysis_preserves_nullable_and_unavailable_st
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let result = reader
             .analyze(LocalCaptureRequest {
+                route: None,
                 connection: "local-evidence",
                 observation_id: &fixture.manifest.capture.observation_id,
                 analysis: LocalCaptureAnalysisKind::Mssql(

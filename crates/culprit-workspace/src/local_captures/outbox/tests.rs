@@ -17,6 +17,7 @@ async fn read(reader: &OutboxCaptureReader, id: &str) -> Result<LocalPageServerR
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -186,6 +187,7 @@ async fn journal_scope_and_queued_cancellation_cannot_return_another_connections
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let error = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "different-connection",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -201,6 +203,7 @@ async fn journal_scope_and_queued_cancellation_cannot_return_another_connections
     drop(guard);
     let error = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(

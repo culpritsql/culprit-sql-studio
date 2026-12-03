@@ -7,6 +7,7 @@ async fn clerks(reader: &OutboxCaptureReader, id: &str) -> Result<LocalMemoryCle
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -154,6 +155,7 @@ async fn both_analysis_kinds_share_the_original_filesystem_lock_and_saved_connec
     let guard = OperationGuard::new(directory_reader.timeout()).unwrap();
     let error = directory_reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "another-connection",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -177,6 +179,7 @@ async fn one_semaphore_preserves_cancelled_and_expired_operations_without_poison
     drop(guard);
     let error = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(
@@ -191,6 +194,7 @@ async fn one_semaphore_preserves_cancelled_and_expired_operations_without_poison
     let guard = OperationGuard::new(Duration::from_millis(1)).unwrap();
     let error = reader
         .analyze(LocalCaptureRequest {
+            route: None,
             connection: "local-evidence",
             observation_id: &fixture.manifest.capture.observation_id,
             analysis: LocalCaptureAnalysisKind::Mssql(
