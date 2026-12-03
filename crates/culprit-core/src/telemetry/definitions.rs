@@ -213,6 +213,7 @@ impl StatementOrigin {
 #[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryDefinition {
     pub id: String,
     pub origin: StatementOrigin,
@@ -251,6 +252,7 @@ impl QueryDefinition {
 #[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanDefinition {
     pub id: String,
     pub identity: NativePlanIdentity,

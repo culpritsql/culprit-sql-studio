@@ -1252,6 +1252,7 @@ impl DiagnosticCheckpoint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DiagnosticCheckpointPart {
     pub id: String,
     pub controller_version: u32,

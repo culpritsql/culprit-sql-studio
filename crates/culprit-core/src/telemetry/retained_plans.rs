@@ -2,6 +2,7 @@
 use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeRetainedPlan {
     pub definition: PlanDefinition,
     pub counters: NativeCounterSet,

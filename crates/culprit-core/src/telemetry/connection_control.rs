@@ -8,6 +8,7 @@ pub const MAX_CONNECTION_CONTROL_BYTES: usize = 64 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CollectorCaptureOutcome {
     /// The API returned a manifest; its original status is retained independently.
     Returned,
@@ -31,6 +32,7 @@ pub enum CollectorConnectionOutcome {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectorConnectionNativeLink {
     pub resource_id: String,
     pub source_scope_id: String,
@@ -88,6 +90,7 @@ impl CollectorConnectionDescription {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CollectorConnectionOriginalEvidence {
     NoNativeEvidence,
     MayContainNativeEvidence,
@@ -97,6 +100,7 @@ pub enum CollectorConnectionOriginalEvidence {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectorConnectionObservation {
     /// Original allocated attempt. A missing digest explicitly means no terminal native manifest was sealed.
     pub original: DiagnosticAttemptReceipt,

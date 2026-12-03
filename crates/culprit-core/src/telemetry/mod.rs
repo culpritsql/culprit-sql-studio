@@ -531,6 +531,7 @@ pub enum SourceContinuity {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "stream", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TelemetryRecord {
     QueryRuntime(RuntimeMeasurement),
     QueryWaits(WaitMeasurement),

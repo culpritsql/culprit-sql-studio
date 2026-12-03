@@ -40,6 +40,7 @@ impl EventHistoryDescription {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DeadlockEvent {
     /// Native file/buffer/event digest, established before redaction. Separate graphs have separate ordinals.
     pub position: String,

@@ -128,6 +128,7 @@ impl NativeCatalogCounters {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ObjectDefinitionFact {
     Statement(Box<QueryDefinition>),
     RetainedPlan(Box<NativeRetainedPlan>),
@@ -171,6 +172,7 @@ impl ObjectDefinitionFact {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ObjectDefinitionRecord {
     pub source: String,
     pub key: String,
