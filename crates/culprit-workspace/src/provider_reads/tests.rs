@@ -23,6 +23,7 @@ struct State {
     progress: std::sync::Mutex<Option<culprit_core::QueryProgress>>,
     live: std::sync::Mutex<Option<LiveState>>,
     live_database: Option<culprit_core::DatabaseIdentity>,
+    after_live: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     hold_progress: bool,
     release_progress: tokio::sync::Notify,
     fail_finalization: std::sync::Mutex<Option<std::path::PathBuf>>,
@@ -42,6 +43,10 @@ impl Provider for FixtureProvider {
         self.engine
     }
     fn source_shutdown(&self) -> SourceShutdown {
+        let callback = self.state.after_live.lock().unwrap().take();
+        if let Some(callback) = callback {
+            callback();
+        }
         if self.state.unconfirmed_probe || matches!(self.state.mode.load(Ordering::Acquire), 2 | 6) {
             SourceShutdown::Unconfirmed
         } else {
@@ -653,8 +658,6 @@ async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_end
     }))
     .unwrap();
     let report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
-    let mut dashboard = crate::dashboard_report(&report);
-    dashboard.connection = "pilot".into();
 
     for (endpoint, matches_route) in [
         ("fixture.invalid:5432/db", true),
@@ -663,7 +666,7 @@ async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_end
         ("elsewhere.invalid:5432/db", false),
     ] {
         let mut connection = input();
-        connection.name = dashboard.connection.clone();
+        connection.name = "pilot".into();
         connection.input = format!("postgres://reader@{endpoint}").into();
         ws.replace_connection(connection).unwrap();
         *state.live.lock().unwrap() = Some(LiveState {
@@ -678,7 +681,8 @@ async fn dashboard_census_can_qualify_a_session_only_from_the_saved_database_end
             session_action_route: None,
             blocking: None,
         });
-        let result = ws.dashboard_live("pilot", dashboard.clone()).await.unwrap();
+        let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
+        let result = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
         if matches_route {
             assert_eq!(result.live.unwrap().sessions[0].progress_eligible, Some(true));
         } else {
@@ -742,6 +746,43 @@ async fn live_census_uses_the_native_database_identity_for_sql_server() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn dashboard_rechecks_the_route_after_live_provider_finalization() {
+    let state = Arc::new(State::default());
+    let home = tempfile::tempdir().unwrap();
+    let ws = Arc::new(saved(home.path(), &state));
+    let report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let (dashboard, binding) = saved_dashboard_fixture(&ws, "pilot", &report);
+    *state.live.lock().unwrap() = Some(LiveState {
+        taken_at: "2020-01-01T12:00:01Z".into(),
+        activity_census: None,
+        session_census: None,
+        sessions: vec![],
+        waits: vec![],
+        notes: vec!["original live receipt".into()],
+        session_actions: vec![],
+        session_actions_note: None,
+        session_action_route: None,
+        blocking: None,
+    });
+    let control = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap();
+    assert_eq!(control.live.unwrap().notes, ["original live receipt"]);
+    let writer = ws.clone();
+    *state.after_live.lock().unwrap() = Some(Box::new(move || {
+        let mut replacement = input();
+        replacement.name = "pilot".into();
+        replacement.input = "postgres://reader@replacement.invalid/demo".into();
+        writer.replace_connection(replacement).unwrap();
+    }));
+    let error = ws.dashboard_live("pilot", &dashboard.report_id, &binding).await.unwrap_err();
+    assert_eq!(
+        serde_json::to_value(error).unwrap(),
+        serde_json::to_value(culprit_core::SessionActionTarget::changed()).unwrap(),
+    );
+    assert!(state.after_live.lock().unwrap().is_none());
+    assert_eq!(state.factories.load(Ordering::SeqCst), 2);
 }
 
 fn original_failure(original: OriginalProbeResult) -> Option<String> {
