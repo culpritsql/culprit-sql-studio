@@ -465,10 +465,15 @@ fn filtered_scans<'s>(
     access: culprit_core::EngineAccess,
     plans: culprit_core::CheckPlans<'_>,
 ) -> Vec<FilteredScan<'s>> {
-    scan_groups_in(snapshot, access, Some(plans)).into_iter().map(|g| decide(snapshot, g, access)).collect()
+    scan_groups_in(snapshot, access, Some(plans)).into_iter().map(|g| decide(snapshot, g, access, plans)).collect()
 }
 
-fn decide<'s>(snapshot: &'s Snapshot, g: ScanGroup<'s>, access: culprit_core::EngineAccess) -> FilteredScan<'s> {
+fn decide<'s>(
+    snapshot: &'s Snapshot,
+    g: ScanGroup<'s>,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> FilteredScan<'s> {
     let queries: Vec<&QueryStat> = g.queries.iter().map(|(q, _)| *q).collect();
     let impact = query_impact(snapshot, &queries).expect("queries have workload");
     // Graded on the scan's part of each statement, by its share of the plan's cost: a 12K-row lookup table scanned by
@@ -477,7 +482,7 @@ fn decide<'s>(snapshot: &'s Snapshot, g: ScanGroup<'s>, access: culprit_core::En
         .queries
         .iter()
         .map(|(q, node)| {
-            let part = q.plan.as_ref().filter(|p| p.weighed()).and_then(|p| {
+            let part = check_query_plan(q, Some(plans)).map(|p| p.wire()).filter(|p| p.weighed()).and_then(|p| {
                 let total = p.total_cost.max(p.root.subtree_cost);
                 let n = p.nodes().into_iter().find(|n| n.id == *node)?;
                 (total > 0.0).then(|| (n.subtree_cost.max(n.self_cost) / total).clamp(0.0, 1.0))
@@ -505,7 +510,7 @@ fn decide<'s>(snapshot: &'s Snapshot, g: ScanGroup<'s>, access: culprit_core::En
     // A scan's own index request also says which returned columns the index must carry to avoid lookups. Keep those
     // columns when the filtered-scan finding absorbs the plan's request.
     let mut include = Vec::new();
-    for hint in queries.iter().filter_map(|q| q.plan.as_ref()).flat_map(|p| &p.index_hints) {
+    for hint in queries.iter().filter_map(|q| check_query_plan(q, Some(plans))).flat_map(|p| &p.wire().index_hints) {
         let keys: Vec<_> = hint.equality.iter().chain(&hint.inequality).cloned().collect();
         if names_table(&hint.table, &g.schema, &g.table) && lower_set(&keys) == lower_set(&g.keys) {
             for column in &hint.include {

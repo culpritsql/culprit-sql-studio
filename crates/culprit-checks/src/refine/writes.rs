@@ -42,12 +42,14 @@ fn written_table(
     s: &Snapshot,
     q: &QueryStat,
     grammar: &culprit_core::dialect::GrammarProfile,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Option<(&'static str, String)> {
     let (_, verb) = support::first_verb(support::main_statement(&q.text))?;
     if !matches!(verb, "insert" | "update" | "merge") {
         return None;
     }
-    let targets = support::write_targets_in(q, grammar);
+    let plan = support::check_query_plan(q, plans).map(|p| p.wire());
+    let targets = support::write_targets_with(q, plan, || grammar);
     let tables: Vec<_> = s
         .tables
         .iter()
@@ -63,6 +65,7 @@ fn decide(
     s: &Snapshot,
     findings: &[Finding],
     grammar: &culprit_core::dialect::GrammarProfile,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Option<Decision> {
     for (from, f) in findings.iter().enumerate() {
         let table = finding_table(f);
@@ -84,7 +87,7 @@ fn decide(
             Policy::ColdUpdates | Policy::LargeValues if f.facts.refine_role == Some(FindingRole::LogVolume) => {
                 let Some(queries) = merge::complete_queries(s, f) else { continue };
                 let [q] = queries.as_slice() else { continue };
-                let Some((verb, table)) = written_table(s, q, grammar) else { continue };
+                let Some((verb, table)) = written_table(s, q, grammar, plans) else { continue };
                 let Some(log) = f.facts.log_write.clone() else { continue };
                 if matches!(policy, Policy::ColdUpdates) {
                     if verb != "update" {
@@ -129,7 +132,7 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, None)
+        self.apply(s, findings, None, None)
     }
 
     fn refine_traced_in(
@@ -137,9 +140,9 @@ impl Refine for Rule {
         s: &Snapshot,
         findings: &mut Vec<Finding>,
         engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        engines: culprit_core::CheckEngines<'_>,
     ) -> Vec<RefinementDecision> {
-        self.apply(s, findings, Some(engine))
+        self.apply(s, findings, Some(engine), Some(engines.plans()))
     }
 }
 
@@ -149,12 +152,13 @@ impl Rule {
         s: &Snapshot,
         findings: &mut Vec<Finding>,
         access: Option<culprit_core::EngineAccess>,
+        plans: Option<culprit_core::CheckPlans<'_>>,
     ) -> Vec<RefinementDecision> {
         let profile = access.map_or_else(|| s.server.engine.spec(), culprit_core::EngineAccess::profile);
         let grammar = profile.grammar();
         let mut trace = Vec::new();
         let mut joined = BTreeSet::new();
-        while let Some(d) = decide(self.0, s, findings, grammar) {
+        while let Some(d) = decide(self.0, s, findings, grammar, plans) {
             trace.push(merge::trace(self.0.id(), findings, d.from, d.into));
             let a = merge::Absorption::decide(s, findings, d.into, d.from);
             a.apply_state(findings);
@@ -218,7 +222,7 @@ impl Rule {
             let writers: Vec<_> = listed
                 .iter()
                 .filter_map(|q| {
-                    let (verb, written) = written_table(s, q, grammar)?;
+                    let (verb, written) = written_table(s, q, grammar, plans)?;
                     let bytes = q.costs.as_ref()?.log_bytes.filter(|b| *b > 0.0)?;
                     (written == table).then_some((*q, verb, bytes))
                 })

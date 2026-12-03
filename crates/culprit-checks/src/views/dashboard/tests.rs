@@ -171,3 +171,42 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
     let admitted = crate::digest_in(&report, None, 5, 5, access, plans).unwrap();
     assert_eq!(serde_json::to_string(&admitted).unwrap(), serde_json::to_string(&legacy).unwrap());
 }
+
+#[test]
+fn refused_plan_dashboard_tile_matches_missing_plan() {
+    let mut r = crate::analyze(crate::waits::snapshot_with(Engine::Mssql));
+    let s = &mut r.snapshot;
+    let queries = &mut s.workload.as_mut().unwrap().queries;
+    let mut admitted = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
+    admitted.last_seen = None;
+    admitted.executions = admitted.executions.max(2.0);
+    let mut excluded = admitted.clone();
+    excluded.id = "excluded".into();
+    excluded.plan.as_mut().unwrap().engine = Engine::Postgres;
+    *queries = vec![admitted, excluded];
+    s.sources.retain(|s| s.source != culprit_core::source_id::INDEXES);
+    s.sources.push(culprit_core::SourceOutcome {
+        source: culprit_core::source_id::INDEXES.into(),
+        state: culprit_core::SourceState::Unavailable,
+        reason: Some(culprit_core::LocalizedText::raw("Catalog unavailable")),
+    });
+    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&Engine::Mssql).unwrap());
+    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+    let queries = r.snapshot.queries();
+    assert!(matches!(
+        crate::support::check_query_plan(&queries[0], Some(plans)),
+        Some(culprit_plans::insights::PlanInput::Resolved(_))
+    ));
+    assert!(crate::support::check_query_plan(&queries[1], Some(plans)).is_none());
+    let tile = |r: &Report| {
+        let d = dashboard_in(r, access, plans).unwrap();
+        let plans = d.tiles.iter().find(|tile| tile.key == TileKey::Plans).unwrap();
+        serde_json::to_value(plans).unwrap()
+    };
+    let refused = tile(&r);
+    r.snapshot.workload.as_mut().unwrap().queries[1].plan = None;
+    let absent = tile(&r);
+    assert_eq!(absent["metrics"][0]["value"], 1.0);
+    assert_eq!(refused, absent);
+}

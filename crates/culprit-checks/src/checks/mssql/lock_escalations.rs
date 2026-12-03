@@ -2,7 +2,7 @@
 
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
-use crate::support::{check_monitoring_query, check_queries_touching, check_query_plan};
+use crate::support::{check_monitoring_query, check_queries_touching};
 use culprit_core::Actionability;
 use culprit_core::signals::EscalationBaseline;
 
@@ -247,11 +247,7 @@ fn escalated_tables<'s>(
             // per run are the likely ones. Writes to it, not statements that only read it (an INSERT elsewhere that
             // checks it in an EXISTS takes no locks on it to escalate).
             let writes_table = |q: &QueryStat, schema: &str, table: &str| {
-                if q.plan.is_some() && check_query_plan(q, Some(plans)).is_none() {
-                    return write_target_in(&q.text, access.grammar())
-                        .is_some_and(|target| names_table(&target, schema, table));
-                }
-                writes_table_in(q, access.grammar(), schema, table)
+                writes_table_in(q, Some(plans), access.grammar(), schema, table)
             };
             let mut writes: Vec<&QueryStat> =
                 app_queries_in(snapshot, access).filter(|q| writes_table(q, &schema, &table)).collect();

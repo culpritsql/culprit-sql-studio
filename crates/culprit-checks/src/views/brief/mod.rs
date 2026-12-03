@@ -6,7 +6,7 @@ use culprit_core::{
 };
 
 use crate::queries::IdleKind;
-use crate::support::{first_verb, main_statement, names_table, write_targets_in};
+use crate::support::{check_query_plan, first_verb, main_statement, names_table, write_targets_with};
 
 mod codebase;
 mod plan_share;
@@ -106,8 +106,7 @@ fn brief_with_profile(
                 let _ = writeln!(out, "{}\n", t!("view.brief.query.call_site", site = site));
             }
             let _ = writeln!(out, "```sql\n{}\n```\n", q.text.trim());
-            if let Some(plan) = &q.plan {
-                let input = crate::views::plan_advice::plan_input(plan, plans)?;
+            if let Some(input) = crate::support::check_query_plan(q, plans) {
                 plan_line(&mut out, finding, r, q, input);
             }
         }
@@ -140,7 +139,7 @@ fn brief_with_profile(
         }
         let _ = writeln!(out);
     }
-    let _ = writeln!(out, "{}\n\n{}", t!("view.brief.section.codebase"), codebase(report, finding, profile));
+    let _ = writeln!(out, "{}\n\n{}", t!("view.brief.section.codebase"), codebase(report, finding, profile, plans));
     Ok(out)
 }
 

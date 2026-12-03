@@ -23,13 +23,18 @@ pub(super) struct SeekableScan<'a> {
 /// for a filter far narrower than an index's usual bar.
 const LOOKUPS_KEEP_AT_MOST: f64 = 0.01;
 
-pub(super) fn seekable_scan<'a>(snapshot: &'a Snapshot, q: &QueryStat, plan_id: &str) -> Option<SeekableScan<'a>> {
+pub(super) fn seekable_scan<'a>(
+    snapshot: &'a Snapshot,
+    q: &QueryStat,
+    plan_id: &str,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Option<SeekableScan<'a>> {
     // The captured plan is the one that took the most time: the forced one, once the forcing has taken hold.
     let dominant = q.workload_plans().iter().max_by(|a, b| a.total_time_ms.total_cmp(&b.total_time_ms))?;
     if dominant.id != plan_id {
         return None;
     }
-    q.plan.as_ref()?.nodes().into_iter().find_map(|node| {
+    check_query_plan(q, Some(plans))?.wire().nodes().into_iter().find_map(|node| {
         if node.kind != NodeKind::Scan {
             return None;
         }

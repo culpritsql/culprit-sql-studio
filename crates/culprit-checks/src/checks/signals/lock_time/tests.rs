@@ -54,7 +54,8 @@ fn partial_positive_lock_evidence_never_becomes_a_measured_absence() {
         let mut snapshot = capture(40_000.0);
         snapshot.workload.as_mut().unwrap().queries[0].waits_coverage =
             Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete });
-        let cases = lock_waits_in(&snapshot, crate::test_engine_access(&snapshot));
+        let cases =
+            lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans());
         assert_eq!(cases.len(), 1);
         assert_eq!(cases[0].recorded_ms, 40_000.0);
         assert_eq!(cases[0].complete, complete);
@@ -63,10 +64,14 @@ fn partial_positive_lock_evidence_never_becomes_a_measured_absence() {
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     query.waits.clear();
     query.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: false });
-    assert!(lock_waits_in(&snapshot, crate::test_engine_access(&snapshot)).is_empty());
+    assert!(
+        lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans())
+            .is_empty()
+    );
     query_mut(&mut snapshot).waits_coverage.as_mut().unwrap().complete = true;
     assert!(
-        lock_waits_in(&snapshot, crate::test_engine_access(&snapshot)).is_empty(),
+        lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans())
+            .is_empty(),
         "qualified zero is not a positive lock-wait finding"
     );
 }
@@ -79,13 +84,18 @@ fn query_mut(snapshot: &mut Snapshot) -> &mut QueryStat {
 fn invalid_and_overflowing_lock_totals_are_not_reported() {
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0, 0.0] {
         let snapshot = capture(invalid);
-        assert!(lock_waits_in(&snapshot, crate::test_engine_access(&snapshot)).is_empty(), "{invalid}");
+        assert!(
+            lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans())
+                .is_empty(),
+            "{invalid}"
+        );
     }
     let mut snapshot = capture(f64::MAX);
     let query = query_mut(&mut snapshot);
     query.waits.push(query.waits[0].clone());
     assert!(
-        lock_waits_in(&snapshot, crate::test_engine_access(&snapshot)).is_empty(),
+        lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans())
+            .is_empty(),
         "sum overflow is unknown, not a maximum-sized finding"
     );
 }
@@ -97,13 +107,17 @@ fn native_scalar_lock_evidence_is_not_selected_by_engine_identity_or_counted_twi
         snapshot.server.engine = engine;
         query_mut(&mut snapshot).spread = Some(Spread { lock_ms: Some(80_000.0), ..Default::default() });
         assert_eq!(
-            lock_waits_in(&snapshot, crate::test_engine_access(&snapshot))[0].recorded_ms,
+            lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans())
+                [0]
+            .recorded_ms,
             40_000.0,
             "native class and scalar are not added"
         );
         query_mut(&mut snapshot).waits.clear();
         assert_eq!(
-            lock_waits_in(&snapshot, crate::test_engine_access(&snapshot))[0].recorded_ms,
+            lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans())
+                [0]
+            .recorded_ms,
             80_000.0,
             "explicit timer remains native positive evidence"
         );
@@ -115,7 +129,8 @@ fn invalid_execution_counts_do_not_invent_a_mean_or_erase_the_recorded_total() {
     for executions in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         let mut snapshot = capture(40_000.0);
         query_mut(&mut snapshot).executions = executions;
-        let cases = lock_waits_in(&snapshot, crate::test_engine_access(&snapshot));
+        let cases =
+            lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans());
         assert_eq!(cases.len(), 1);
         assert_eq!(cases[0].recorded_ms, 40_000.0);
         assert_eq!(cases[0].per_execution_ms, None);
@@ -130,8 +145,17 @@ fn unknown_or_short_native_period_cannot_promote_a_large_wait_total() {
         workload.window_start = None;
         workload.window_end = None;
         workload.window_hours = hours;
-        assert_eq!(lock_waits_in(&snapshot, crate::test_engine_access(&snapshot))[0].severity, Severity::Low);
-        assert!(lock_waits_in(&snapshot, crate::test_engine_access(&snapshot))[0].no_rate);
+        assert_eq!(
+            lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans())
+                [0]
+            .severity,
+            Severity::Low
+        );
+        assert!(
+            lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans())
+                [0]
+            .no_rate
+        );
     }
 }
 
@@ -163,7 +187,8 @@ fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_r
         workload.rate_per_day_of(query, 600_000.0).unwrap() >= LOCK_MEDIUM_MS_PER_DAY,
         "rescaling historical waits by recent calls would cross the promotion threshold"
     );
-    let cases = lock_waits_in(&snapshot, crate::test_engine_access(&snapshot));
+    let cases =
+        lock_waits_in(&snapshot, crate::test_engine_access(&snapshot), culprit_core::CheckEngines::Saved.plans());
     assert_eq!(cases[0].severity, Severity::Low, "ten native minutes over ten days are one minute a day");
     let finding = <dyn culprit_core::Check>::run(&LockTimeCheck, &snapshot).pop().unwrap();
     assert!(finding.summary.contains("10 days"), "{}", finding.summary);

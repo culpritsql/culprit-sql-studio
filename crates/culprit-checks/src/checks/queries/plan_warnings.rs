@@ -4,7 +4,8 @@ use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::t;
 use culprit_plans::insights::{
-    ConversionEffect, ConversionEvidence, MismatchAdvice, PlanInsight, StaleIndexStatistics, conversion_evidence,
+    ConversionEffect, ConversionEvidence, MismatchAdvice, PlanInput, PlanInsight, StaleIndexStatistics,
+    conversion_evidence_in,
 };
 
 pub fn plan_warnings_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
@@ -20,7 +21,7 @@ pub fn plan_warnings_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo 
 
 check!(
     PlanWarningsCheck: plan_warnings_info, select = roster,
-    decide = plan_warning_cases, policy = admitted,
+    decide = plan_warning_cases, policy = plans,
     render = plan_warning_finding,
     case<'s> = PlanWarningCase<'s>,
     evidence = &[Evidence::Query(QueryMeasure::CapturedPlans)],
@@ -29,6 +30,7 @@ check!(
 /// A warning in the plans of one or more statements, and what it establishes: one cause (a type mismatch on one
 /// column) is one case, however many statements' plans show it.
 pub struct PlanWarningCase<'s> {
+    input: PlanInput<'s>,
     /// The representative statement, selected with its strongest supported native verdict.
     query: &'s QueryStat,
     impact: QueryImpact,
@@ -130,17 +132,22 @@ struct IndexStatistics {
 }
 
 /// Every plan warning worth a finding, one case per cause.
-fn plan_warning_cases(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<PlanWarningCase<'_>> {
+fn plan_warning_cases<'s>(
+    snapshot: &'s Snapshot,
+    engine: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<PlanWarningCase<'s>> {
     let mut out = Vec::new();
     for q in app_queries_in(snapshot, engine) {
-        let Some(plan) = &q.plan else { continue };
+        let Some(input) = check_query_plan(q, Some(plans)) else { continue };
+        let plan = input.wire();
         let Some(impact) = query_impact(snapshot, &[q]) else {
             continue;
         };
         if impact.share < 0.005 {
             continue;
         }
-        let mut conversion = conversion_evidence(plan);
+        let mut conversion = conversion_evidence_in(input);
         for warning in [
             PlanWarning::ImplicitConversion,
             PlanWarning::Spill,
@@ -155,7 +162,9 @@ fn plan_warning_cases(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -
             {
                 continue;
             }
-            if let Some(case) = plan_warning_case(snapshot, q, &impact, warning, nodes.first().copied(), conversion) {
+            if let Some(case) =
+                plan_warning_case(snapshot, q, &impact, warning, nodes.first().copied(), conversion, input)
+            {
                 out.push(case);
             }
         }
@@ -228,6 +237,7 @@ fn plan_warning_case<'s>(
     warning: PlanWarning,
     mut node: Option<&'s PlanNode>,
     conversion: Option<ConversionEvidence<'s>>,
+    input: PlanInput<'s>,
 ) -> Option<PlanWarningCase<'s>> {
     let mut informational = false;
     let (warned, severity, confidence) = match warning {
@@ -258,7 +268,7 @@ fn plan_warning_case<'s>(
         }
         PlanWarning::Spill => {
             // A spill too small to matter stays Low, as the plan's own `spill` insight rates it.
-            let severity = if q.plan.as_ref().is_some_and(culprit_plans::insights::spills_are_minor) {
+            let severity = if culprit_plans::insights::spills_are_minor(input.wire()) {
                 Severity::Low
             } else {
                 severity_for_impact(snapshot, &[q], impact)
@@ -270,7 +280,7 @@ fn plan_warning_case<'s>(
             let severity = match join {
                 JoinCondition::Missing => severity_for_impact(snapshot, &[q], impact),
                 JoinCondition::Present => {
-                    informational = q.plan.as_ref().is_some_and(|p| culprit_plans::insights::runs_cheaply(p, q));
+                    informational = culprit_plans::insights::runs_cheaply_in(input, q);
                     Severity::Low
                 }
                 JoinCondition::CrossJoin => Severity::Low,
@@ -280,11 +290,10 @@ fn plan_warning_case<'s>(
         PlanWarning::MissingStatistics => {
             informational = true;
             // The plan viewer and finding use the same compilation-time evidence and diagnostic guidance.
-            let insight = q.plan.as_ref().and_then(|p| {
-                culprit_plans::insights::insights(p).into_iter().find(|i| i.rule == "missing-statistics")
-            });
+            let insight =
+                culprit_plans::insights::insights_in(input).into_iter().find(|i| i.rule == "missing-statistics");
             // The catalog is current context; a saved compilation warning cannot establish staleness now.
-            let stale = insight.as_ref().and(q.plan.as_ref()).and_then(culprit_plans::insights::stale_index_statistics);
+            let stale = insight.as_ref().and_then(|_| culprit_plans::insights::stale_index_statistics(input.wire()));
             let now = stale.as_ref().and_then(|stale| statistics_now(snapshot, stale));
             (
                 Warned::MissingStatistics(Box::new(StatisticsWarning { insight, stale, now })),
@@ -295,6 +304,7 @@ fn plan_warning_case<'s>(
         _ => return None,
     };
     Some(PlanWarningCase {
+        input,
         query: q,
         impact: query_impact(snapshot, &[q])?,
         warned,
@@ -363,7 +373,7 @@ fn plan_warning_finding(snapshot: &Snapshot, case: PlanWarningCase<'_>) -> Findi
         }
         Warned::Spill { node } => {
             f.facts.cause = Some(culprit_core::FindingCause::Spill);
-            let native_insights = q.plan.as_ref().map(culprit_plans::insights::insights).unwrap_or_default();
+            let native_insights = culprit_plans::insights::insights_in(case.input);
             let insight = node.and_then(|node| {
                 native_insights.iter().find(|insight| insight.rule == "spill" && insight.nodes.contains(&node))
             });

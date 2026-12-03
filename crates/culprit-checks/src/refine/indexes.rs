@@ -62,6 +62,7 @@ fn decide_in(
     s: &Snapshot,
     findings: &[Finding],
     grammar: &culprit_core::dialect::GrammarProfile,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Vec<Decision> {
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
@@ -82,7 +83,7 @@ fn decide_in(
                     .queries
                     .iter()
                     .map(|r| {
-                        let plan = w.query(&r.id)?.plan.as_ref()?;
+                        let plan = support::check_query_plan(w.query(&r.id)?, plans)?.wire();
                         let hint = plan.index_hints.iter().find(|h| same_table(s, &h.table, &f.subject.name))?;
                         hint.equality.iter().chain(&hint.inequality).next().map(|k| normal(k))
                     })
@@ -113,7 +114,7 @@ fn decide_in(
                     .queries
                     .iter()
                     .filter_map(|r| {
-                        let plan = w.query(&r.id)?.plan.as_ref()?;
+                        let plan = support::check_query_plan(w.query(&r.id)?, plans)?.wire();
                         let b = culprit_plans::insights::engine_built_indexes(plan)
                             .into_iter()
                             .find(|b| Some(b.node) == r.plan_node)?;
@@ -214,7 +215,7 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, s.server.engine.grammar())
+        self.apply(s, findings, s.server.engine.grammar(), None)
     }
 
     fn refine_traced_in(
@@ -222,9 +223,9 @@ impl Refine for Rule {
         s: &Snapshot,
         findings: &mut Vec<Finding>,
         engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        engines: culprit_core::CheckEngines<'_>,
     ) -> Vec<RefinementDecision> {
-        self.apply(s, findings, engine.grammar())
+        self.apply(s, findings, engine.grammar(), Some(engines.plans()))
     }
 }
 
@@ -234,8 +235,9 @@ impl Rule {
         s: &Snapshot,
         findings: &mut Vec<Finding>,
         grammar: &culprit_core::dialect::GrammarProfile,
+        plans: Option<culprit_core::CheckPlans<'_>>,
     ) -> Vec<RefinementDecision> {
-        let decisions = decide_in(self.0, s, findings, grammar);
+        let decisions = decide_in(self.0, s, findings, grammar, plans);
         let trace = decisions
             .iter()
             .map(|d| {

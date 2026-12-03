@@ -10,7 +10,12 @@ use culprit_core::{AdviceDisposition, ApplicationAdvice, FindingRole, FixActionK
 /// a finding about what the database holds now (a setting, an index, statistics) does it say the next scan should no
 /// longer have it: a count kept since a reset, a forced plan that helps or a statistic no query reads stays on the list
 /// after the right change, so the check is the finding's own "How to verify", or what a later scan can show.
-pub(super) fn codebase(report: &Report, finding: &Finding, profile: &Profile) -> String {
+pub(super) fn codebase(
+    report: &Report,
+    finding: &Finding,
+    profile: &Profile,
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) -> String {
     let s = &report.snapshot;
     let statements: Vec<&QueryStat> =
         finding.queries.iter().filter_map(|r| s.workload.as_ref()?.query(&r.id)).collect();
@@ -66,7 +71,7 @@ pub(super) fn codebase(report: &Report, finding: &Finding, profile: &Profile) ->
             s.workload.as_ref().map(|w| w.window_phrase()).unwrap_or_else(|| "the scan's window".into())
         ));
     } else {
-        where_the_change_is(s, finding, &sql, &statements, &app, &mut said, profile);
+        where_the_change_is(s, finding, &sql, &statements, &app, &mut said, (profile, plans));
     }
     // A fix that asks for no change has none to wait for: the next scan shows where the finding stands.
     let declines = !finding.inactive && !once && advises_no_change(finding);
@@ -83,7 +88,7 @@ fn where_the_change_is(
     statements: &[&QueryStat],
     app: &[&QueryStat],
     said: &mut Vec<String>,
-    profile: &Profile,
+    (profile, plans): (&Profile, Option<culprit_core::CheckPlans<'_>>),
 ) {
     let declines = advises_no_change(finding);
     // Reaching a cloud cap has two routes: reduce the workload first, then change capacity if needed. Its
@@ -127,7 +132,7 @@ fn where_the_change_is(
                 .into(),
         );
     } else if let Some(waited) = wait_investigation(s, finding, app, profile).filter(|_| !app.is_empty()) {
-        said.push(waited.sentence(s, app, profile));
+        said.push(waited.sentence(s, app, profile, plans));
     } else if sql.fallback {
         said.push(format!(
             "The change the fix prefers is in the application's code: find where it sends {these} (search for {their} \
@@ -731,19 +736,25 @@ fn wait_investigation(s: &Snapshot, finding: &Finding, app: &[&QueryStat], profi
 
 impl Waited {
     /// Where the work is, in the code around the statements rather than in them.
-    fn sentence(self, s: &Snapshot, app: &[&QueryStat], profile: &Profile) -> String {
+    fn sentence(
+        self,
+        s: &Snapshot,
+        app: &[&QueryStat],
+        profile: &Profile,
+        plans: Option<culprit_core::CheckPlans<'_>>,
+    ) -> String {
         let short = "keep those transactions short: commit right after the write, with no network calls or other slow \
                      work before the commit";
         match self {
             Waited::SlowRuns => {
                 // The rows an insert's foreign keys check are share-locked: what holds them holds the insert, in
                 // the fix's own words for this engine.
-                let referenced = referenced_tables(s, app, profile);
+                let referenced = referenced_tables(s, app, profile, plans);
                 format!(
                     "The fix changes no statement: the slow runs may have waited rather than worked (the summary says \
                      for what). Where they waited for another transaction, it is one of those the fix names: find the \
                      code that writes to {}{} inside a transaction, and {short}.",
-                    written_tables(app, profile),
+                    written_tables(app, profile, plans),
                     if referenced.is_empty() {
                         String::new()
                     } else {
@@ -792,10 +803,15 @@ fn quotes_its_statement(finding: &Finding) -> bool {
 }
 
 /// "`public.apps`": the tables an insert's foreign keys reference, whose rows it checks and share-locks.
-fn referenced_tables(s: &Snapshot, app: &[&QueryStat], profile: &Profile) -> String {
+fn referenced_tables(
+    s: &Snapshot,
+    app: &[&QueryStat],
+    profile: &Profile,
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) -> String {
     let mut names: Vec<String> = Vec::new();
     for q in app.iter().filter(|q| first_verb(main_statement(&q.text)).is_some_and(|(_, v)| v == "insert")) {
-        for target in write_targets_in(q, profile.grammar()) {
+        for target in write_targets_with(q, check_query_plan(q, plans).map(|p| p.wire()), || profile.grammar()) {
             for k in s.foreign_keys.iter().filter(|k| names_table(&target, &k.schema, &k.table)) {
                 let name = format!("`{}.{}`", k.ref_schema, k.ref_table);
                 if !names.contains(&name) {
@@ -809,12 +825,15 @@ fn referenced_tables(s: &Snapshot, app: &[&QueryStat], profile: &Profile) -> Str
 
 /// "`public.app_salts`": the tables the statements write (`write_targets`: their plans' modifications, else their
 /// text's target), else the tables their plans read; "the same tables" when nothing names one.
-fn written_tables(app: &[&QueryStat], profile: &Profile) -> String {
-    let mut found: Vec<String> = app.iter().flat_map(|q| write_targets_in(q, profile.grammar())).collect();
+fn written_tables(app: &[&QueryStat], profile: &Profile, plans: Option<culprit_core::CheckPlans<'_>>) -> String {
+    let mut found: Vec<String> = app
+        .iter()
+        .flat_map(|q| write_targets_with(q, check_query_plan(q, plans).map(|p| p.wire()), || profile.grammar()))
+        .collect();
     if found.is_empty() {
         found = app
             .iter()
-            .filter_map(|q| q.plan.as_ref())
+            .filter_map(|q| check_query_plan(q, plans).map(|p| p.wire()))
             .flat_map(|p| p.nodes())
             .filter_map(|n| n.object.clone())
             .collect();

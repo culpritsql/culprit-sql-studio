@@ -4,18 +4,6 @@ use culprit_core::sql::{opaque_identifier_spans, tables_in_for_grammar};
 use culprit_core::{CheckPlans, Engine, Plan, QueryStat, Snapshot, t};
 use culprit_plans::insights::PlanInput;
 
-/// Queries that touch a table: by plan objects when a plan exists, otherwise by statement text.
-pub fn queries_touching_in<'a>(
-    snapshot: &'a Snapshot,
-    schema: &str,
-    table: &str,
-    grammar: &GrammarProfile,
-) -> Vec<&'a QueryStat> {
-    let qualified = format!("{schema}.{table}").to_ascii_lowercase();
-    let table = table.to_ascii_lowercase();
-    snapshot.queries().iter().filter(|q| touches_table(q, q.plan.as_ref(), &qualified, &table, grammar)).collect()
-}
-
 /// Like the saved table relation lookup, with excluded plans following its text branch.
 pub(crate) fn check_queries_touching<'a, 'g, 'p>(
     snapshot: &'a Snapshot,
@@ -146,14 +134,13 @@ pub fn write_target_in(text: &str, grammar: &GrammarProfile) -> Option<String> {
 /// The tables `q` changes rows of, as named: those its plan's modifying steps write, or, with no such step in a
 /// captured plan, the target its INSERT, UPDATE, DELETE or MERGE names ([`write_target`]). A table it only reads (in a
 /// join, a subquery, an EXISTS) isn't one.
-pub fn write_targets_in(q: &QueryStat, grammar: &GrammarProfile) -> Vec<String> {
-    write_targets_with(q, || grammar)
-}
-
-pub(crate) fn write_targets_with<'g>(q: &QueryStat, grammar: impl FnOnce() -> &'g GrammarProfile) -> Vec<String> {
-    let modified: Vec<String> = q
-        .plan
-        .iter()
+pub(crate) fn write_targets_with<'g>(
+    q: &QueryStat,
+    plan: Option<&Plan>,
+    grammar: impl FnOnce() -> &'g GrammarProfile,
+) -> Vec<String> {
+    let modified: Vec<String> = plan
+        .into_iter()
         .flat_map(|p| p.nodes())
         .filter(|n| n.kind == culprit_core::NodeKind::Modify)
         .filter_map(|n| n.object.clone())
@@ -164,9 +151,16 @@ pub(crate) fn write_targets_with<'g>(q: &QueryStat, grammar: impl FnOnce() -> &'
     write_target_in(&q.text, grammar()).into_iter().collect()
 }
 
-/// Whether `q` changes rows of `schema.table` ([`write_targets_in`]), rather than only reading it.
-pub fn writes_table_in(q: &QueryStat, grammar: &GrammarProfile, schema: &str, table: &str) -> bool {
-    write_targets_in(q, grammar).iter().any(|o| names_table(o, schema, table))
+/// Whether `q` changes rows of `schema.table`, rather than only reading it.
+pub fn writes_table_in(
+    q: &QueryStat,
+    plans: Option<CheckPlans<'_>>,
+    grammar: &GrammarProfile,
+    schema: &str,
+    table: &str,
+) -> bool {
+    let plan = check_query_plan(q, plans).map(PlanInput::wire);
+    write_targets_with(q, plan, || grammar).iter().any(|o| names_table(o, schema, table))
 }
 
 /// A preparation step can replace a plan after pipeline admission, and a public check can be

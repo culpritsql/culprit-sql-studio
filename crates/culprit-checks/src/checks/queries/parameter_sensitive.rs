@@ -32,7 +32,7 @@ pub fn parameter_sensitive_info(engines: culprit_core::CheckEngines<'_>) -> Chec
 }
 check!(
     ParameterSensitiveCheck: parameter_sensitive_info, select = roster,
-    decide = parameter_sensitive_cases_in, policy = admitted,
+    decide = parameter_sensitive_cases_in, policy = plans,
     render = parameter_sensitive_finding,
     case<'s> = ParameterSensitive<'s>,
     evidence = &[Evidence::Query(QueryMeasure::ParameterSpread)],
@@ -125,21 +125,24 @@ fn tail_shape(query: &QueryStat) -> Option<Shape<'_>> {
 }
 
 pub struct ParameterSensitive<'s> {
+    captured: Option<&'s culprit_core::Plan>,
     query: &'s QueryStat,
     shape: Shape<'s>,
     impact: Option<QueryImpact>,
     score: f64,
 }
-fn parameter_sensitive_cases_in(
-    snapshot: &Snapshot,
+fn parameter_sensitive_cases_in<'s>(
+    snapshot: &'s Snapshot,
     engine: culprit_core::EngineAccess,
-) -> Vec<ParameterSensitive<'_>> {
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<ParameterSensitive<'s>> {
     let Some(workload) = &snapshot.workload else { return Vec::new() };
     let mut cases: Vec<_> = app_queries_in(snapshot, engine)
         .filter_map(|query| {
             let shape = plans_shape(query).or_else(|| tail_shape(query))?;
             let share = workload.statement_share(query);
             (share.is_finite() && share >= 0.01).then(|| ParameterSensitive {
+                captured: check_query_plan(query, Some(plans)).map(|p| p.wire()),
                 query,
                 shape,
                 impact: query_impact(snapshot, &[query]),
@@ -152,14 +155,18 @@ fn parameter_sensitive_cases_in(
     cases
 }
 
-fn compiled_context(plan: &PlanVariant, query: &QueryStat) -> Option<String> {
+fn compiled_context(plan: &PlanVariant, query: &QueryStat, captured: Option<&culprit_core::Plan>) -> Option<String> {
     plan.compiled.clone().or_else(|| {
-        (query.captured_plan_variant()?.id == plan.id)
-            .then(|| query.plan.as_ref()?.facts().compiled_parameters.clone())?
+        (query.captured_plan_variant()?.id == plan.id).then(|| captured?.facts().compiled_parameters.clone())?
     })
 }
-fn append_compilation_context(finding: &mut Finding, plan: &PlanVariant, query: &QueryStat) {
-    if let Some(context) = compiled_context(plan, query).filter(|context| !context.trim().is_empty()) {
+fn append_compilation_context(
+    finding: &mut Finding,
+    plan: &PlanVariant,
+    query: &QueryStat,
+    captured: Option<&culprit_core::Plan>,
+) {
+    if let Some(context) = compiled_context(plan, query, captured).filter(|context| !context.trim().is_empty()) {
         finding.caveats.push(t!("check.parameter_sensitive.compilation_context", plan = &plan.id, context = context));
     }
 }
@@ -183,7 +190,13 @@ fn tail_source(snapshot: &Snapshot, distribution: &RuntimeDistribution) -> Strin
     }
     t!("check.parameter_sensitive.source.samples")
 }
-fn plan_observation(finding: &mut Finding, query: &QueryStat, faster: &PlanVariant, slower: &PlanVariant) {
+fn plan_observation(
+    finding: &mut Finding,
+    query: &QueryStat,
+    faster: &PlanVariant,
+    slower: &PlanVariant,
+    captured: Option<&culprit_core::Plan>,
+) {
     finding.title = t!(
         "check.parameter_sensitive.title.plans",
         query = query_handle(query),
@@ -216,7 +229,7 @@ fn plan_observation(finding: &mut Finding, query: &QueryStat, faster: &PlanVaria
         ),
     ]);
     for plan in [faster, slower] {
-        append_compilation_context(finding, plan, query);
+        append_compilation_context(finding, plan, query, captured);
     }
     if query.workload_plans().iter().any(|plan| plan.is_forced == Some(true)) {
         finding.caveats.push(t!("check.parameter_sensitive.caveat.forcing"));
@@ -336,7 +349,7 @@ fn parameter_sensitive_finding(snapshot: &Snapshot, case: ParameterSensitive<'_>
         Unit::Ms,
     ));
     match case.shape {
-        Shape::Plans { faster, slower } => plan_observation(&mut finding, query, faster, slower),
+        Shape::Plans { faster, slower } => plan_observation(&mut finding, query, faster, slower, case.captured),
         Shape::Tail { distribution, counted } => tail_observation(&mut finding, snapshot, query, distribution, counted),
     }
     finding.caveats.push(t!("check.parameter_sensitive.caveat.alternatives"));

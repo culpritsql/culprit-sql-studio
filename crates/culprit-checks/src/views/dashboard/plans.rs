@@ -1,15 +1,22 @@
 //! The dashboard's plans tile.
 
 use super::*;
+use crate::support::check_query_plan;
 
-pub(super) fn plans(s: &Snapshot, profile: &Profile) -> Tile {
+pub(super) fn plans(
+    s: &Snapshot,
+    profile: &Profile,
+    admitted: Option<(culprit_core::EngineAccess, culprit_core::CheckPlans<'_>)>,
+) -> Tile {
     let Some(w) = &s.workload else { return no_workload(TileKey::Plans, t!("view.dashboard.no_workload.plans")) };
     // Plans of queries that stopped running (most likely changed by a deploy) would describe code that is gone, and a
     // statement that ran once isn't what the application runs.
-    let with_plans: Vec<&QueryStat> =
-        app_queries_with_profile(s, profile).filter(|q| q.plan.is_some() && !crate::query_is_history(s, q)).collect();
+    let (access, plans) = admitted.unzip();
+    let captured: Vec<_> =
+        app_queries_with_profile(s, profile).filter_map(|q| Some((q, check_query_plan(q, plans)?))).collect();
+    let total = captured.len();
+    let with_plans: Vec<_> = captured.into_iter().filter(|(q, _)| !crate::query_is_history(s, q)).collect();
     if with_plans.is_empty() {
-        let total = app_queries_with_profile(s, profile).filter(|q| q.plan.is_some()).count();
         if total > 0 {
             let mut tile = Tile::new(
                 TileKey::Plans,
@@ -47,10 +54,9 @@ pub(super) fn plans(s: &Snapshot, profile: &Profile) -> Tile {
     let mut groups: HashMap<String, Group> = HashMap::new();
     let mut flagged = 0;
     let mut observations = 0;
-    for q in &with_plans {
-        let Some(plan) = &q.plan else { continue };
+    for &(q, input) in &with_plans {
         // What the plan-insights check reports: an insight capped at Low (a cheap plan, a small spill) isn't a fix.
-        let reading = crate::query_plan_insights(s, q, plan);
+        let reading = crate::query_plan_insights_in(s, q, input, access);
         if !reading.items.is_empty() {
             observations += 1;
         }
@@ -122,7 +128,6 @@ pub(super) fn plans(s: &Snapshot, profile: &Profile) -> Tile {
         }
     };
     let mut tile = Tile::new(TileKey::Plans, status, takeaway);
-    let total = app_queries_with_profile(s, profile).filter(|q| q.plan.is_some()).count();
     let excluded = total - captured;
     let mut coverage = t!("view.dashboard.plans.coverage", n = captured, captured = captured.to_string(),);
     if excluded > 0 {

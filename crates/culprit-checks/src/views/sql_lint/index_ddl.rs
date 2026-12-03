@@ -82,7 +82,7 @@ pub(super) fn check_drop_or_truncate(
     edit: Option<&AcceptedStatement<'_>>,
     ctx: &ScriptContext<'_>,
     findings: &mut Vec<Finding>,
-) -> culprit_core::Result<()> {
+) {
     match upper.first().map(String::as_str) {
         Some("DROP") if upper.get(1).map(String::as_str) == Some("INDEX") => {
             let mut pos = 2;
@@ -91,7 +91,7 @@ pub(super) fn check_drop_or_truncate(
             {
                 pos += 2;
             }
-            let Some(raw_idx) = tokens.get(pos) else { return Ok(()) };
+            let Some(raw_idx) = tokens.get(pos) else { return };
             let idx_clean = unquote_ident(raw_idx);
             let idx_leaf = idx_clean.rsplit('.').next().unwrap_or(&idx_clean);
             let on_pos = upper.iter().position(|t| t == "ON").map(|pos| pos + 1);
@@ -102,10 +102,10 @@ pub(super) fn check_drop_or_truncate(
                         i.schema.eq_ignore_ascii_case(&t.schema) && i.table.eq_ignore_ascii_case(&t.name)
                     })
             }) else {
-                return Ok(());
+                return;
             };
             let Some(table) = snapshot.table(&ix.schema, &ix.table).filter(|t| is_large_table(t)) else {
-                return Ok(());
+                return;
             };
             let online_ddl = ctx.profile.online_index_ddl();
             let is_blocking = match online_ddl {
@@ -116,7 +116,7 @@ pub(super) fn check_drop_or_truncate(
                 OnlineIndexDdlKind::MssqlOnlineOn | OnlineIndexDdlKind::None => false,
             };
             if !is_blocking {
-                return Ok(());
+                return;
             }
             let rows = table_rows(table);
             let bytes = table_bytes(table);
@@ -193,7 +193,7 @@ pub(super) fn check_drop_or_truncate(
             if let Some(raw_table) = tokens.get(pos)
                 && let Some(table) = find_table(snapshot, raw_table)
             {
-                check_workload_references(snapshot, stmt, table, None, "DROP TABLE", ctx, findings)?;
+                check_workload_references(snapshot, stmt, table, None, "DROP TABLE", ctx, findings);
             }
         }
         Some("TRUNCATE") => {
@@ -204,9 +204,9 @@ pub(super) fn check_drop_or_truncate(
             if upper.get(pos).map(String::as_str) == Some("ONLY") {
                 pos += 1;
             }
-            let Some(raw_table) = tokens.get(pos) else { return Ok(()) };
+            let Some(raw_table) = tokens.get(pos) else { return };
             let Some(table) = find_table(snapshot, raw_table).filter(|t| is_large_table(t)) else {
-                return Ok(());
+                return;
             };
             let rows = table_rows(table);
             let bytes = table_bytes(table);
@@ -231,7 +231,6 @@ pub(super) fn check_drop_or_truncate(
         }
         _ => {}
     }
-    Ok(())
 }
 
 pub(super) fn check_workload_references(
@@ -242,10 +241,12 @@ pub(super) fn check_workload_references(
     action: &str,
     ctx: &ScriptContext<'_>,
     findings: &mut Vec<Finding>,
-) -> culprit_core::Result<()> {
+) {
     let mut active = Vec::new();
-    for q in crate::support::queries_touching_in(snapshot, &table.schema, &table.name, ctx.profile.grammar()) {
-        if !(ctx.monitoring)(q)?
+    for (q, plan) in
+        crate::support::check_queries_touching(snapshot, &table.schema, &table.name, ctx.profile.grammar(), ctx.plans)
+    {
+        if !crate::support::check_monitoring_query(q, plan)
             && !crate::query_is_history(snapshot, q)
             && column.is_none_or(|col| contains_identifier(&q.text, col, ctx.profile.grammar()))
         {
@@ -253,7 +254,7 @@ pub(super) fn check_workload_references(
         }
     }
     if active.is_empty() {
-        return Ok(());
+        return;
     }
     let qual = table.qualified();
     let target = match column {
@@ -290,7 +291,6 @@ pub(super) fn check_workload_references(
     });
     f.verify = vec![t!("view.sql_lint.workload_break.verify", target = &target_short, action = action)];
     findings.push(f);
-    Ok(())
 }
 
 pub(super) fn check_maintenance(

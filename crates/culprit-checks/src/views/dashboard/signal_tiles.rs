@@ -1,6 +1,7 @@
 //! The dashboard's storage, connections, replication and failing-queries tiles: one sentence each from the server's signals.
 
 use super::*;
+use crate::support::check_query_plan;
 use culprit_core::IoAccounting;
 
 #[cfg(test)]
@@ -506,7 +507,7 @@ pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
     t
 }
 
-pub(super) fn statistics(report: &Report, profile: &Profile) -> Tile {
+pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<culprit_core::CheckPlans<'_>>) -> Tile {
     let s = &report.snapshot;
     let locked = report.locked.len();
     let stats_findings: Vec<&Finding> = report
@@ -549,7 +550,7 @@ pub(super) fn statistics(report: &Report, profile: &Profile) -> Tile {
             t
         }
         Some(w) => {
-            let planned = app_queries_with_profile(s, profile).filter(|q| q.plan.is_some()).count();
+            let planned = app_queries_with_profile(s, profile).filter(|q| check_query_plan(q, plans).is_some()).count();
             let window = window_phrase(w);
             let mut status = TileStatus::Good;
             let (n, count, with_plans) =

@@ -17,7 +17,7 @@ pub fn missing_histogram_info() -> CheckInfo {
 
 check!(
     MissingHistogramCheck: missing_histogram_info,
-    decide = guessed_filters, policy = admitted,
+    decide = guessed_filters, policy = plans,
     render = missing_histogram_finding,
     case<'s> = GuessedFilter<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Histograms)],
@@ -69,7 +69,11 @@ fn no_choice(snapshot: &Snapshot, q: &QueryStat, plan: &culprit_core::Plan, node
     tables.len() == 1 && node.kind == culprit_core::NodeKind::Scan && !possible_keys && !ordered
 }
 
-fn guessed_filters(snapshot: &Snapshot, access: EngineAccess) -> Vec<GuessedFilter<'_>> {
+fn guessed_filters<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<GuessedFilter<'s>> {
     let Some(histograms) = snapshot.histograms.as_ref() else { return Vec::new() };
     let histogram_strategy = access
         .profile()
@@ -85,10 +89,10 @@ fn guessed_filters(snapshot: &Snapshot, access: EngineAccess) -> Vec<GuessedFilt
         })
     };
     let mut by_table: BTreeMap<(String, String), Guessed> = BTreeMap::new();
-    let mut heavy: Vec<&QueryStat> = app_queries_in(snapshot, access).filter(|q| q.plan.is_some()).collect();
-    heavy.sort_by(|a, b| b.total_time_ms.total_cmp(&a.total_time_ms));
-    for q in heavy.into_iter().take(20) {
-        let Some(plan) = q.plan.as_ref() else { continue };
+    let mut heavy: Vec<_> =
+        app_queries_in(snapshot, access).filter_map(|q| Some((q, check_query_plan(q, Some(plans))?.wire()))).collect();
+    heavy.sort_by(|(a, _), (b, _)| b.total_time_ms.total_cmp(&a.total_time_ms));
+    for (q, plan) in heavy.into_iter().take(20) {
         for node in plan.nodes() {
             let (Some(object), Some(predicate)) = (node.object.as_deref(), node.predicate.as_deref()) else { continue };
             let table = node_table(object);
@@ -236,4 +240,44 @@ fn missing_histogram_finding(snapshot: &Snapshot, guessed: GuessedFilter<'_>) ->
     });
     f.verify = vec![t!("check.missing_histogram.verify")];
     f
+}
+
+#[cfg(test)]
+#[test]
+fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
+    let mut snapshot = crate::waits::snapshot_with(Engine::Mysql);
+    snapshot.histograms = Some(Vec::new());
+    let table = snapshot.tables.iter().find(|t| t.rows.unwrap_or_default() >= 1_000.0).unwrap().qualified();
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    let mut query = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
+    query.text = format!("SELECT * FROM {table} WHERE shipped = ?");
+    let plan = query.plan.as_mut().unwrap();
+    plan.root.object = Some(table);
+    plan.root.kind = culprit_core::NodeKind::Seek;
+    plan.root.children.clear();
+    plan.root.predicate = Some("shipped = 1".into());
+    plan.root.facts_mut().estimated_filtered_percent = Some(10.0);
+    plan.root.facts_mut().used_key_parts.clear();
+    let mut excluded = query.clone();
+    excluded.id = "excluded".into();
+    excluded.total_time_ms = 100_000.0;
+    let foreign = excluded.plan.as_mut().unwrap();
+    foreign.engine = Engine::Postgres;
+    foreign.root.predicate = Some("refunded = 1".into());
+
+    let mut filler = query.clone();
+    filler.plan.as_mut().unwrap().root.predicate = None;
+    filler.total_time_ms = 50_000.0;
+    query.id = "last-admitted".into();
+    query.total_time_ms = 10_000.0;
+    *queries = vec![excluded];
+    queries.extend((0..19).map(|i| {
+        let mut filler = filler.clone();
+        filler.id = format!("filler-{i}");
+        filler
+    }));
+    queries.push(query);
+    let findings = crate::assert_refused_plan_is_absent(&mut snapshot, &MissingHistogramCheck, 0);
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].queries[0].id, "last-admitted");
 }

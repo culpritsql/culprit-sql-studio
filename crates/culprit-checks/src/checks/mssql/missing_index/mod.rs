@@ -39,7 +39,7 @@ pub fn missing_index_info() -> CheckInfo {
 
 check!(
     MissingIndexCheck: missing_index_info,
-    decide = missing_indexes, policy = admitted,
+    decide = missing_indexes, policy = plans,
     render = missing_index_finding,
     case<'s> = IndexRequest<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::Source(culprit_core::source_id::MISSING_INDEXES)],
@@ -91,9 +91,16 @@ enum Shape<'s> {
     Advice { large: Option<LargeIncludes>, wide: Option<usize>, remedy: Remedy<'s> },
 }
 
-fn missing_indexes(snapshot: &Snapshot, access: EngineAccess) -> Vec<IndexRequest<'_>> {
+fn missing_indexes<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<IndexRequest<'s>> {
     let queries = snapshot.queries();
-    merge_candidates_in(snapshot, access.id()).into_iter().map(|c| decide(snapshot, access, queries, c)).collect()
+    merge_candidates_in(snapshot, access.id())
+        .into_iter()
+        .map(|c| decide(snapshot, access, queries, c, plans))
+        .collect()
 }
 
 fn decide<'s>(
@@ -101,9 +108,10 @@ fn decide<'s>(
     access: EngineAccess,
     queries: &'s [QueryStat],
     mut c: Candidate,
+    plans: culprit_core::CheckPlans<'_>,
 ) -> IndexRequest<'s> {
     let keys = c.keys();
-    let linked = asking_queries(queries, &c);
+    let linked = asking_queries(queries, &c, Some(plans));
     if let Some(miss) = parameterized_filter(snapshot, &c, &linked) {
         return IndexRequest::Literal(literal_filter(snapshot, access, c, linked, miss));
     }

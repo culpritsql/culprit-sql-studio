@@ -3191,3 +3191,20 @@ time-or-stops: performance_schema keeps running totals, so a later scan's runs, 
 description: Single queries that take a large share of database time, with what their plan spends it on."#,
     ),
 ];
+
+#[test]
+fn refused_plan_whole_scan_matches_missing_plan() {
+    let mut snapshot = postgres_demo();
+    snapshot.indexes.push(index(&snapshot, "apps", "idx_apps_owner", &["owner_id"]));
+    let mut plan = apps_plan();
+    (plan.total_cost, plan.root.subtree_cost) = (177.44, 177.44);
+    plan.engine = Engine::Mysql;
+    let q = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    q.text = APPS_QUERY.into();
+    (q.mean_time_ms, q.executions) = (1.44, q.total_time_ms / 1.44);
+    (q.rows, q.logical_reads) = (Some(2.5 * q.executions), Some(60.0 * q.executions));
+    q.plan = Some(plan);
+    let id = q.id.clone();
+    let findings = crate::assert_refused_plan_is_absent(&mut snapshot, &HeavyQueryCheck, 0);
+    assert!(findings.iter().any(|f| f.queries.iter().any(|q| q.id == id)));
+}

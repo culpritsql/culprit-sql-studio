@@ -30,10 +30,14 @@ struct EngineBuiltGroup<'a> {
 }
 
 /// Every index the application's statements make the engine build for itself, by table and keys.
-fn engine_built<'a>(s: &'a Snapshot, profile: &Profile) -> Vec<EngineBuiltGroup<'a>> {
+fn engine_built<'a>(
+    s: &'a Snapshot,
+    profile: &Profile,
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) -> Vec<EngineBuiltGroup<'a>> {
     let mut out: Vec<EngineBuiltGroup> = Vec::new();
     for q in app_queries_with_profile(s, profile) {
-        let Some(plan) = &q.plan else { continue };
+        let Some(plan) = check_query_plan(q, plans).map(|p| p.wire()) else { continue };
         for built in culprit_plans::insights::engine_built_indexes(plan) {
             let table = if let Some((schema, leaf)) = built.table.rsplit_once('.') {
                 let schema = culprit_core::sql::unquote_identifier(schema);
@@ -132,7 +136,6 @@ impl<'a> AdvisorScope<'a> {
 
 pub fn index_advice(report: &Report) -> IndexAdvice {
     index_advice_with(report, report.snapshot.server.engine.spec(), None)
-        .expect("legacy index advice does not admit plans")
 }
 
 pub fn index_advice_in(
@@ -141,20 +144,20 @@ pub fn index_advice_in(
     plans: culprit_core::CheckPlans<'_>,
 ) -> culprit_core::Result<IndexAdvice> {
     engine.require_owner(report.snapshot.server.engine)?;
-    index_advice_with(report, engine.profile(), Some((engine, plans)))
+    Ok(index_advice_with(report, engine.profile(), Some((engine, plans))))
 }
 
 fn index_advice_with(
     report: &Report,
     profile: &Profile,
     admitted: Option<(EngineAccess, culprit_core::CheckPlans<'_>)>,
-) -> culprit_core::Result<IndexAdvice> {
+) -> IndexAdvice {
     let (engine, plans) = admitted.unzip();
     let s = &report.snapshot;
     let catalog =
         engine.map_or_else(|| crate::evidence::index_catalog(s), |engine| crate::evidence::index_catalog_in(s, engine));
     if let Some(reason) = catalog {
-        return Ok(IndexAdvice {
+        return IndexAdvice {
             connection: s.connection.clone(),
             engine: Some(s.server.engine),
             taken_at: s.taken_at.clone(),
@@ -163,20 +166,20 @@ fn index_advice_with(
             cleanups: vec![],
             tables: vec![],
             notes: vec![t!("view.advisor.note.catalog_incomplete", reason = reason)],
-        });
+        };
     }
     let scope = AdvisorScope::new(report, profile, engine);
     let mut candidates = Vec::new();
-    collect_optimizer_candidates(&scope, &mut candidates);
+    collect_optimizer_candidates(&scope, &mut candidates, plans);
     collect_plan_scan_candidates(&scope, &mut candidates, plans);
-    collect_engine_built_candidates(&scope, &mut candidates);
+    collect_engine_built_candidates(&scope, &mut candidates, plans);
     collect_foreign_key_candidates(&scope, &mut candidates, plans);
     let skipped = prune_and_rank_candidates(&scope, &mut candidates);
     let cleanups = collect_cleanups(&scope, &candidates);
     let tables = collect_table_advice(&scope);
-    let notes = collect_advisor_notes(&scope, skipped, plans)?;
+    let notes = collect_advisor_notes(&scope, skipped, plans);
 
-    Ok(IndexAdvice {
+    IndexAdvice {
         connection: s.connection.clone(),
         engine: Some(s.server.engine),
         taken_at: s.taken_at.clone(),
@@ -185,11 +188,15 @@ fn index_advice_with(
         cleanups,
         tables,
         notes,
-    })
+    }
 }
 
 /// What SQL Server's optimizer asked for, merged.
-fn collect_optimizer_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<IndexCandidate>) {
+fn collect_optimizer_candidates(
+    scope: &AdvisorScope<'_>,
+    candidates: &mut Vec<IndexCandidate>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) {
     let s = scope.snapshot;
     let queries = s.queries();
     let requests =
@@ -197,7 +204,7 @@ fn collect_optimizer_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<I
     for mut c in requests {
         let keys = c.keys();
         let table_name = format!("{}.{}", c.schema, c.table);
-        let asking = asking_queries(queries, &c);
+        let asking = asking_queries(queries, &c, plans);
         // An index the table has would serve these queries if they wrote its filter as a literal: only what it can't do
         // then is left to create, filtered like it.
         let parameterized = crate::indexes::parameterized_filter(s, &c, &asking);
@@ -450,9 +457,13 @@ fn collect_plan_scan_candidates(
 /// Indexes the engine builds for itself on every run because none fits (SQLite's automatic index): its own verdict,
 /// like the optimizer's requests, weighed by the statements that make it build one. Never one an index already leads
 /// with (the engine had another reason), and merged into a candidate with the same keys.
-fn collect_engine_built_candidates(scope: &AdvisorScope<'_>, candidates: &mut Vec<IndexCandidate>) {
+fn collect_engine_built_candidates(
+    scope: &AdvisorScope<'_>,
+    candidates: &mut Vec<IndexCandidate>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) {
     let s = scope.snapshot;
-    for g in engine_built(s, scope.profile) {
+    for g in engine_built(s, scope.profile, plans) {
         let table_name = format!("{}.{}", g.schema, g.table);
         if g.keys.is_empty() || crate::indexes::leading_index(s, &g.schema, &g.table, &g.keys, &g.keys).is_some() {
             continue;
@@ -967,7 +978,7 @@ fn collect_advisor_notes(
     scope: &AdvisorScope<'_>,
     skipped: usize,
     plans: Option<culprit_core::CheckPlans<'_>>,
-) -> culprit_core::Result<Vec<String>> {
+) -> Vec<String> {
     let s = scope.snapshot;
     let report = scope.report;
     let mut notes = Vec::new();
@@ -976,12 +987,11 @@ fn collect_advisor_notes(
     notes.extend(profile.index_advice_sources(profile.server_policy(&s.server), s.workload.is_some()));
     let mut rewrites = Vec::new();
     for q in app_queries_with_profile(s, scope.profile).filter(|q| !crate::query_is_history(s, q)) {
-        let Some(plan) = &q.plan else { continue };
-        let rewrite = if let Some(plans) = plans {
-            let input = crate::views::plan_advice::plan_input(plan, Some(plans))?;
+        let Some(input) = check_query_plan(q, plans) else { continue };
+        let rewrite = if plans.is_some() {
             crate::queries::late_filter_rewrite_in(s, q, input, scope.engine)
         } else {
-            crate::queries::late_filter_rewrite(s, q, plan)
+            crate::queries::late_filter_rewrite(s, q, input.wire())
         };
         if rewrite.is_some() {
             rewrites.push(q.id.as_str());
@@ -1038,7 +1048,7 @@ fn collect_advisor_notes(
     if skipped > 0 {
         notes.push(t!("view.advisor.note.skipped", n = skipped, count = skipped.to_string()));
     }
-    Ok(notes)
+    notes
 }
 
 /// Whether a statement on the child table goes through the foreign key: it names a key column, deletes from or
@@ -1122,6 +1132,28 @@ fn has_word(text: &str, word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use culprit_core::Engine;
+
+    #[test]
+    fn refused_plan_advisor_matches_missing_plan() {
+        let mut r = report("mssql-demo.report.json");
+        let s = &mut r.snapshot;
+        let queries = &mut s.workload.as_mut().unwrap().queries;
+        let mut q = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
+        q.last_seen = None;
+        q.executions = q.executions.max(2.0);
+        q.plan.as_mut().unwrap().engine = Engine::Sqlite;
+        *queries = vec![q];
+
+        let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+        let access = EngineAccess::admitted(roster.require(&Engine::Mssql).unwrap());
+        let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+        assert!(crate::evidence::index_catalog_in(s, access).is_none());
+        let refused = index_advice_in(&r, access, plans).unwrap();
+        r.snapshot.workload.as_mut().unwrap().queries[0].plan = None;
+        let absent = index_advice_in(&r, access, plans).unwrap();
+        assert!(!absent.cleanups.is_empty() || !absent.candidates.is_empty());
+        assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(absent).unwrap());
+    }
 
     #[test]
     fn foreign_key_candidates_list_statements_that_use_the_key() {
@@ -1268,7 +1300,7 @@ mod tests {
             Some(culprit_core::PlanAutomaticIndex { table: "orders".into(), columns: vec!["customer_id".into()] });
         q.plan = Some(plan.clone());
         assert!(
-            engine_built(&ambiguous, ambiguous.server.engine.spec()).is_empty(),
+            engine_built(&ambiguous, ambiguous.server.engine.spec(), None).is_empty(),
             "ambiguous unqualified table names across schemas must not guess the first schema"
         );
         // Qualifying the object selects the exact schema.
@@ -1278,7 +1310,7 @@ mod tests {
             columns: vec!["customer_id".into()],
         });
         q.plan = Some(plan);
-        let resolved = engine_built(&ambiguous, ambiguous.server.engine.spec());
+        let resolved = engine_built(&ambiguous, ambiguous.server.engine.spec(), None);
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].schema, "archive");
     }

@@ -184,7 +184,7 @@ fn tuning_cases<'s>(
             false if p.forcing.as_deref().is_some_and(|f| f.eq_ignore_ascii_case("MANUAL")) => Forcing::Hand,
             false => Forcing::Unknown,
         };
-        match q.and_then(|q| forced_plans::seekable_scan(snapshot, q, &p.plan_id).map(|scan| (q, scan))) {
+        match q.and_then(|q| forced_plans::seekable_scan(snapshot, q, &p.plan_id, plans).map(|scan| (q, scan))) {
             Some((q, scan)) => {
                 out.push(TuningFinding::ForcedScan(ForcedScan::of(snapshot, p, q, how, forced_at, scan)))
             }

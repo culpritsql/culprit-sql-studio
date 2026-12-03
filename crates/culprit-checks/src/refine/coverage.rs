@@ -43,7 +43,7 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, s.server.engine.grammar())
+        self.apply(s, findings, s.server.engine.grammar(), None)
     }
 
     fn refine_traced_in(
@@ -51,9 +51,9 @@ impl Refine for Rule {
         s: &Snapshot,
         findings: &mut Vec<Finding>,
         engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        engines: culprit_core::CheckEngines<'_>,
     ) -> Vec<RefinementDecision> {
-        self.apply(s, findings, engine.grammar())
+        self.apply(s, findings, engine.grammar(), Some(engines.plans()))
     }
 }
 
@@ -63,8 +63,9 @@ impl Rule {
         s: &Snapshot,
         findings: &mut Vec<Finding>,
         grammar: &culprit_core::dialect::GrammarProfile,
+        plans: Option<culprit_core::CheckPlans<'_>>,
     ) -> Vec<RefinementDecision> {
-        let decisions = decide_in(self.0, s, findings, grammar);
+        let decisions = decide_in(self.0, s, findings, grammar, plans);
         let trace = decisions
             .iter()
             .map(|d| RefinementDecision {
@@ -100,13 +101,18 @@ fn shares_query(a: &Finding, b: &Finding) -> bool {
     a.queries.iter().any(|a| b.queries.iter().any(|b| a.id == b.id))
 }
 
-fn spill_covering_sort(s: &Snapshot, sort: &Finding, findings: &[Finding]) -> Vec<usize> {
+fn spill_covering_sort(
+    s: &Snapshot,
+    sort: &Finding,
+    findings: &[Finding],
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) -> Vec<usize> {
     if sort.queries.is_empty() {
         return Vec::new();
     }
     let mut covering = BTreeSet::new();
     for reference in &sort.queries {
-        if !selected_spilling_sort(s, reference) {
+        if !selected_spilling_sort(s, reference, plans) {
             return Vec::new();
         }
         let matching = findings
@@ -130,10 +136,14 @@ fn spill_covering_sort(s: &Snapshot, sort: &Finding, findings: &[Finding]) -> Ve
 }
 
 /// Native node IDs are local to the selected plan; a query-wide spill or an estimated operator is not this proof.
-fn selected_spilling_sort(s: &Snapshot, reference: &QueryRef) -> bool {
+fn selected_spilling_sort(s: &Snapshot, reference: &QueryRef, plans: Option<culprit_core::CheckPlans<'_>>) -> bool {
     let Some(node_id) = reference.plan_node else { return false };
-    let Some(plan) =
-        s.workload.as_ref().and_then(|workload| workload.query(&reference.id)).and_then(|query| query.plan.as_ref())
+    let Some(plan) = s
+        .workload
+        .as_ref()
+        .and_then(|workload| workload.query(&reference.id))
+        .and_then(|query| support::check_query_plan(query, plans))
+        .map(|p| p.wire())
     else {
         return false;
     };
@@ -148,7 +158,7 @@ fn selected_spilling_sort(s: &Snapshot, reference: &QueryRef) -> bool {
 
 #[cfg(test)]
 fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
-    decide_in(policy, s, findings, s.server.engine.grammar())
+    decide_in(policy, s, findings, s.server.engine.grammar(), None)
 }
 
 fn decide_in(
@@ -156,6 +166,7 @@ fn decide_in(
     s: &Snapshot,
     findings: &[Finding],
     grammar: &culprit_core::dialect::GrammarProfile,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Vec<Decision> {
     let heavy = if matches!(policy, Policy::Heavy) { heavy_causes(s, findings) } else { BTreeMap::new() };
     let mut out = Vec::new();
@@ -171,7 +182,9 @@ fn decide_in(
                 })
                 .map(|(at, _)| at)
                 .collect(),
-            Policy::SpillSort if f.facts.cause == Some(FindingCause::Sort) => spill_covering_sort(s, f, findings),
+            Policy::SpillSort if f.facts.cause == Some(FindingCause::Sort) => {
+                spill_covering_sort(s, f, findings, plans)
+            }
             Policy::ForeignKey if f.facts.refine_role == Some(FindingRole::UnindexedForeignKey) => {
                 let cols = &f.facts.index_keys;
                 if cols.is_empty() {

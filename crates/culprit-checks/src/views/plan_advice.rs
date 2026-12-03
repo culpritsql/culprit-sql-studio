@@ -7,7 +7,7 @@ use culprit_plans::insights::{PlanInput, PlanInsight, PlanInsights};
 use crate::{indexes::*, support::*};
 
 pub fn annotate_plans(snapshot: &mut Snapshot) {
-    annotate(snapshot, None).expect("legacy plans have no admission");
+    annotate(snapshot, None);
 }
 
 pub fn annotate_admitted_plans(
@@ -15,7 +15,8 @@ pub fn annotate_admitted_plans(
     engine: EngineAccess,
     plans: CheckPlans<'_>,
 ) -> culprit_core::Result<()> {
-    annotate(snapshot, Some((engine, plans)))
+    annotate(snapshot, Some((engine, plans)));
+    Ok(())
 }
 
 pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> culprit_core::Result<PlanInput<'a>> {
@@ -23,24 +24,20 @@ pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> c
     Ok(view.map_or_else(|| PlanInput::Saved(plan), PlanInput::Resolved))
 }
 
-fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<'_>)>) -> culprit_core::Result<()> {
+fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<'_>)>) {
     let plans = admitted.map(|(_, plans)| plans);
     let engine = admitted.map(|(engine, _)| engine);
     let readings: Vec<_> = snapshot
         .queries()
         .iter()
         .map(|q| {
-            q.plan
-                .as_ref()
-                .map(|p| {
-                    let plan = plan_input(p, plans)?;
-                    let insights = query_plan_insights_in(snapshot, q, plan, engine);
-                    let view = culprit_plans::view::with_insights_in(plan, Some(q), Some(&insights));
-                    Ok((insights, view))
-                })
-                .transpose()
+            check_query_plan(q, plans).map(|plan| {
+                let insights = query_plan_insights_in(snapshot, q, plan, engine);
+                let view = culprit_plans::view::with_insights_in(plan, Some(q), Some(&insights));
+                (insights, view)
+            })
         })
-        .collect::<culprit_core::Result<_>>()?;
+        .collect();
     if let Some(w) = &mut snapshot.workload {
         for (q, reading) in w.queries.iter_mut().zip(readings) {
             if let (Some(p), Some((insights, view))) = (&mut q.plan, reading) {
@@ -49,8 +46,8 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
             }
             if let Some(history) = &mut q.plan_history
                 && let Some(plan) = &mut history.captured_plan
+                && let Ok(input) = plan_input(plan, plans)
             {
-                let input = plan_input(plan, plans)?;
                 let insights = retained_insights(input, history.note.text());
                 let view = culprit_plans::view::with_insights_in(input, None, Some(&insights));
                 plan.insights = Some(insights);
@@ -58,7 +55,6 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
             }
         }
     }
-    Ok(())
 }
 
 /// A retained cache plan has no operator measurements from the statement's selected workload period.

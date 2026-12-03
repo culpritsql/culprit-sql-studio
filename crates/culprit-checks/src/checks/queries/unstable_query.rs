@@ -20,7 +20,7 @@ pub fn unstable_query_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo
 
 check!(
     UnstableQueryCheck: unstable_query_info, select = roster,
-    decide = unstable_queries_in, policy = admitted,
+    decide = unstable_queries_in, policy = plans,
     render = unstable_query_finding,
     case<'s> = UnstableQuery<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Variance)],
@@ -81,7 +81,11 @@ pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
     <dyn culprit_core::Check>::run(&UnstableQueryCheck, snapshot)
 }
 
-fn unstable_queries_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<UnstableQuery<'_>> {
+fn unstable_queries_in<'s>(
+    snapshot: &'s Snapshot,
+    engine: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<UnstableQuery<'s>> {
     let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
     app_queries_in(snapshot, engine)
         .filter_map(|q| {
@@ -97,8 +101,10 @@ fn unstable_queries_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) 
             }
             // A visible values-only write narrows the diagnostic possibilities. Waits, triggers and constraints
             // can do work absent from this plan, so it does not prove that every slow run was waiting.
-            let waited = (engine.profile().abilities().sessions && q.plan.as_ref().is_some_and(writes_without_reading))
-                .then(|| WriteWaits::read(snapshot, q, excess, engine));
+            let plan = check_query_plan(q, Some(plans)).map(|input| input.wire());
+            let waited = plan
+                .filter(|plan| engine.profile().abilities().sessions && writes_without_reading(plan))
+                .map(|plan| WriteWaits::read(snapshot, q, excess, engine, plan, plans));
             Some(UnstableQuery {
                 access: engine,
                 query: q,
@@ -311,8 +317,15 @@ struct WriteWaits<'a> {
 const SMALL_RECORDED_IO: f64 = 0.1;
 
 impl<'a> WriteWaits<'a> {
-    fn read(snapshot: &'a Snapshot, q: &QueryStat, excess: f64, access: culprit_core::EngineAccess) -> Self {
-        let table = crate::support::write_targets_with(q, || access.grammar())
+    fn read(
+        snapshot: &'a Snapshot,
+        q: &QueryStat,
+        excess: f64,
+        access: culprit_core::EngineAccess,
+        plan: &Plan,
+        plans: culprit_core::CheckPlans<'_>,
+    ) -> Self {
+        let table = crate::support::write_targets_with(q, Some(plan), || access.grammar())
             .into_iter()
             .find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));
         let verb = first_verb(main_statement(&q.text)).map(|(_, v)| v);
@@ -350,7 +363,8 @@ impl<'a> WriteWaits<'a> {
             .reduce(|a, b| a + b)
             .filter(|io| *io < excess * SMALL_RECORDED_IO);
         let stopped = crate::query_stopped(snapshot, q).is_some();
-        let successor = stopped.then(|| crate::refine::query_successor_in(snapshot, q, access.profile())).flatten();
+        let successor =
+            stopped.then(|| crate::refine::query_successor_in(snapshot, q, access.profile(), Some(plans))).flatten();
         WriteWaits {
             keys,
             key_index,
@@ -573,6 +587,16 @@ mod tests {
         serde_json::from_str(&text).expect("snapshot")
     }
 
+    #[test]
+    fn refused_plan_values_write_matches_missing_plan() {
+        let mut snapshot = unstable_insert("INSERT INTO public.order_items VALUES ($1, $2)");
+        let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+        queries.retain(|q| q.id == "3432126458605143571");
+        queries[0].plan.as_mut().unwrap().engine = Engine::Mysql;
+        let findings = crate::assert_refused_plan_is_absent(&mut snapshot, &UnstableQueryCheck, 0);
+        assert_eq!(findings.len(), 1);
+    }
+
     /// The PostgreSQL demo with its query 3432126458605143571 made `text`, an insert of its values into
     /// order_items whose runs swing: 9,900 at 2 ms and 100 at 5 s. order_items gets a unique key on the order and
     /// the product, which the insert sets.
@@ -636,10 +660,14 @@ mod tests {
         for (engine, key_share) in [(Engine::Postgres, true), (Engine::Yugabyte, true), (Engine::Mssql, false)] {
             let mut snapshot = unstable_insert(SKIPS_EXISTING);
             snapshot.server.engine = engine;
-            let evidence = unstable_queries_in(&snapshot, crate::test_engine_access(&snapshot))
-                .into_iter()
-                .find(|case| case.query.id == "3432126458605143571")
-                .unwrap();
+            let evidence = unstable_queries_in(
+                &snapshot,
+                crate::test_engine_access(&snapshot),
+                culprit_core::CheckEngines::Saved.plans(),
+            )
+            .into_iter()
+            .find(|case| case.query.id == "3432126458605143571")
+            .unwrap();
             let finding = culprit_core::i18n::scope("en", || unstable_query_finding(&snapshot, evidence));
             assert!(finding.summary.contains("the referenced row is looked up and share-locked"), "{engine:?}");
             assert_eq!(finding.summary.contains("share-locked (FOR KEY SHARE)"), key_share, "{engine:?}");
@@ -835,10 +863,14 @@ mod tests {
                 wait_ms: 1000.0,
                 tasks: None,
             }];
-            let case = unstable_queries_in(&snapshot, crate::test_engine_access(&snapshot))
-                .into_iter()
-                .find(|case| case.query.id == "10")
-                .unwrap();
+            let case = unstable_queries_in(
+                &snapshot,
+                crate::test_engine_access(&snapshot),
+                culprit_core::CheckEngines::Saved.plans(),
+            )
+            .into_iter()
+            .find(|case| case.query.id == "10")
+            .unwrap();
             assert!(matches!(&case.recorded, Recorded::Incomplete));
             let finding = unstable_query_finding(&snapshot, case);
             assert!(finding.summary.contains("Wait coverage is incomplete"), "{}", finding.summary);
@@ -867,10 +899,14 @@ mod tests {
                 wait_ms: 10_000.0,
                 tasks: None,
             }];
-            let case = unstable_queries_in(&snapshot, crate::test_engine_access(&snapshot))
-                .into_iter()
-                .find(|case| case.query.id == "10")
-                .unwrap();
+            let case = unstable_queries_in(
+                &snapshot,
+                crate::test_engine_access(&snapshot),
+                culprit_core::CheckEngines::Saved.plans(),
+            )
+            .into_iter()
+            .find(|case| case.query.id == "10")
+            .unwrap();
             assert!(matches!(&case.recorded, Recorded::ObservedLocks { lock_ms, .. } if *lock_ms == 10_000.0));
             let finding = unstable_query_finding(&snapshot, case);
             assert!(

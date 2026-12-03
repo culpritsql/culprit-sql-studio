@@ -1302,3 +1302,29 @@ fn admitted_lint_and_rewrite_match_saved_entry_output() {
     assert_eq!(legacy.1, 1);
     assert_eq!(super::apply_sql_fixes_in(&snapshot, &sql, engine, plans).unwrap(), legacy);
 }
+
+#[test]
+fn refused_plan_lint_references_match_missing_plan() {
+    let mut snapshot = lint_target_snapshot("shop", "orders");
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    let mut q = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
+    q.text = "SELECT * FROM shop.orders".into();
+    q.last_seen = None;
+    q.executions = q.executions.max(2.0);
+    let mut plan = q.plan.take().unwrap();
+    plan.engine = Engine::Mysql;
+    plan.root.children.clear();
+    *queries = vec![q];
+    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&Engine::Postgres).unwrap());
+    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+    let sql = "DROP TABLE shop.orders";
+    let expected = super::lint_sql_in(&snapshot, sql, access, plans).unwrap();
+    assert!(expected.iter().any(|f| f.id == "sql-lint:workload-break:shop.orders"));
+    for object in ["shop.other", "shop.orders"] {
+        plan.root.object = Some(object.into());
+        snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
+        let actual = super::lint_sql_in(&snapshot, sql, access, plans).unwrap();
+        assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(&expected).unwrap(), "{object}");
+    }
+}

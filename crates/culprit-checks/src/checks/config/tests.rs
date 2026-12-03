@@ -95,7 +95,7 @@ fn schema_and_unknown_aggregate_lock_waits_require_resource_investigation_before
     for native_type in [Some("LCK_M_SCH_S"), Some("LCK_M_S"), None] {
         let mut s = fixture("mssql-demo.json");
         let w = s.workload.as_mut().unwrap();
-        let read = w.queries.iter_mut().find(|query| mssql::row_versioning_candidate(query)).unwrap();
+        let read = w.queries.iter_mut().find(|query| mssql::row_versioning_candidate(query, None)).unwrap();
         read.waits = vec![WaitStat {
             mechanism: None,
             category: "Lock".into(),
@@ -142,7 +142,7 @@ fn rcsi_absence_requires_qualified_lock_measurements_for_every_captured_read() {
     use culprit_core::{QueryWaitCoverage, telemetry::WaitClass};
     let mut s = fixture("mssql-demo.json");
     let workload = s.workload.as_mut().unwrap();
-    let mut read = workload.queries.iter().find(|q| mssql::row_versioning_candidate(q)).unwrap().clone();
+    let mut read = workload.queries.iter().find(|q| mssql::row_versioning_candidate(q, None)).unwrap().clone();
     read.waits =
         vec![WaitStat { mechanism: None, category: "IO".into(), wait_type: None, wait_ms: 100.0, tasks: None }];
     read.waits_coverage = Some(QueryWaitCoverage { classes: vec![WaitClass::Lock], complete: true });

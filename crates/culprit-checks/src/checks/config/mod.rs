@@ -35,7 +35,7 @@ pub fn config_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     ConfigCheck: config_info, select = roster,
-    decide = config_cases, policy = admitted,
+    decide = config_cases, policy = plans,
     render = config_finding,
     case<'s> = (EngineAccess, ConfigCase<'s>),
     evidence = &[Evidence::Settings, Evidence::ConfigurationApplicability],
@@ -49,9 +49,13 @@ pub enum ConfigCase<'s> {
     Sqlite(sqlite::Case<'s>),
 }
 
-fn config_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<(EngineAccess, ConfigCase<'_>)> {
+fn config_cases<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<(EngineAccess, ConfigCase<'s>)> {
     [
-        crate::checks::mssql::config_cases(snapshot, access),
+        crate::checks::mssql::config_cases(snapshot, access, plans),
         crate::checks::postgres::config_cases(snapshot, access),
         crate::checks::mysql::config_cases(snapshot, access),
         crate::checks::sqlite::config_cases(snapshot, access),

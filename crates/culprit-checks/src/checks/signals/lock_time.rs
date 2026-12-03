@@ -17,7 +17,7 @@ pub fn lock_time_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     LockTimeCheck: lock_time_info, select = roster,
-    decide = lock_waits_in, policy = admitted,
+    decide = lock_waits_in, policy = plans,
     render = lock_time_finding,
     case<'s> = LockWait<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Waits(WaitClass::Lock))],
@@ -84,7 +84,11 @@ const MIN_RECORDED_LOCK_MS: f64 = 10_000.0;
 const MATERIAL_LOCK_RUNTIME_RATIO: f64 = 0.25;
 const MAX_LOCK_FINDINGS: usize = 5;
 
-fn lock_waits_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<LockWait<'_>> {
+fn lock_waits_in<'s>(
+    snapshot: &'s Snapshot,
+    engine: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<LockWait<'s>> {
     let total_runtime = snapshot
         .workload
         .as_ref()
@@ -122,7 +126,7 @@ fn lock_waits_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec
                 no_rate: daily_ms.is_none(),
                 complete: query.measured_wait_ms(WaitClass::Lock).is_some(),
                 versioning_candidate: crate::config::read_committed_snapshot_off(snapshot, engine.id())
-                    && crate::config::row_versioning_candidate(query),
+                    && crate::config::row_versioning_candidate(query, Some(plans)),
             })
         })
         .collect();

@@ -252,7 +252,10 @@ fn invalid_plan_counters_and_duplicate_ids_do_not_authorize_plan_comparison() {
 fn recorded_compilation_context_preserves_null_values_without_pretending_they_were_runtime_inputs() {
     let mut query = query();
     query.plans[0].compiled = Some("@P1 = NULL, @P2 = (42)".into());
-    assert_eq!(compiled_context(&query.plans[0], &query).as_deref(), Some("@P1 = NULL, @P2 = (42)"));
+    assert_eq!(
+        compiled_context(&query.plans[0], &query, query.plan.as_ref()).as_deref(),
+        Some("@P1 = NULL, @P2 = (42)")
+    );
     let finding = observation(query);
     assert!(
         finding.caveats.iter().any(|text| text.contains("does not establish the inputs of its recorded executions"))

@@ -71,10 +71,10 @@ pub(super) fn check_alter_table(
     rewrite: &RewriteInput<'_>,
     ctx: &ScriptContext<'_>,
     findings: &mut Vec<Finding>,
-) -> culprit_core::Result<()> {
+) {
     let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
     if upper.first().map(String::as_str) != Some("ALTER") || upper.get(1).map(String::as_str) != Some("TABLE") {
-        return Ok(());
+        return;
     }
     let mut pos = 2;
     if upper.get(pos).map(String::as_str) == Some("IF") && upper.get(pos + 1).map(String::as_str) == Some("EXISTS") {
@@ -83,12 +83,12 @@ pub(super) fn check_alter_table(
     if upper.get(pos).map(String::as_str) == Some("ONLY") {
         pos += 1;
     }
-    let Some(table_token) = tokens.get(pos) else { return Ok(()) };
+    let Some(table_token) = tokens.get(pos) else { return };
     let Some(table) = find_table(snapshot, table_token) else {
-        return Ok(());
+        return;
     };
     if pos + 1 >= tokens.len() {
-        return Ok(());
+        return;
     }
 
     let before_count = findings.len();
@@ -102,7 +102,7 @@ pub(super) fn check_alter_table(
         before_count,
     };
     for (clause_tokens, clause_upper) in split_top_level_commas(&tokens[pos + 1..], &upper[pos + 1..]) {
-        check_alter_table_action(&scope, clause_tokens, clause_upper, findings)?;
+        check_alter_table_action(&scope, clause_tokens, clause_upper, findings);
     }
     let adds_fk = upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]);
     if ctx.profile.online_index_ddl() == OnlineIndexDdlKind::MysqlInplaceLockNone
@@ -146,7 +146,6 @@ pub(super) fn check_alter_table(
         f.verify = vec![t!("view.sql_lint.mysql_online_ddl.verify")];
         findings.push(f);
     }
-    Ok(())
 }
 
 struct AlterTableScope<'a> {
@@ -164,19 +163,18 @@ fn check_alter_table_action(
     tokens: &[String],
     upper: &[String],
     findings: &mut Vec<Finding>,
-) -> culprit_core::Result<()> {
+) {
     check_foreign_key_clause(scope, tokens, upper, findings);
-    check_drop_or_rename_column(scope, tokens, upper, findings)?;
+    check_drop_or_rename_column(scope, tokens, upper, findings);
     check_add_not_null_without_default(scope, tokens, upper, findings);
 
     if !is_large_table(scope.table) {
-        return Ok(());
+        return;
     }
 
     check_postgres_constraint_additions(scope, tokens, upper, findings);
     check_add_volatile_default(scope, tokens, upper, findings);
     check_column_type_or_set_not_null(scope, tokens, upper, findings);
-    Ok(())
 }
 
 fn check_foreign_key_clause(
@@ -202,7 +200,7 @@ fn check_drop_or_rename_column(
     tokens: &[String],
     upper: &[String],
     findings: &mut Vec<Finding>,
-) -> culprit_core::Result<()> {
+) {
     if upper.first().map(String::as_str) == Some("DROP") {
         let second = upper.get(1).map(String::as_str).unwrap_or("");
         if !matches!(second, "CONSTRAINT" | "FOREIGN" | "CHECK" | "PRIMARY" | "UNIQUE" | "INDEX") {
@@ -222,7 +220,7 @@ fn check_drop_or_rename_column(
                     "DROP COLUMN",
                     scope.ctx,
                     findings,
-                )?;
+                );
             }
         }
     } else if upper.first().map(String::as_str) == Some("RENAME") {
@@ -238,7 +236,7 @@ fn check_drop_or_rename_column(
                     "RENAME COLUMN",
                     scope.ctx,
                     findings,
-                )?;
+                );
             }
         } else if second == "TO" {
             check_workload_references(
@@ -249,7 +247,7 @@ fn check_drop_or_rename_column(
                 "RENAME TABLE",
                 scope.ctx,
                 findings,
-            )?;
+            );
         } else if !matches!(second, "CONSTRAINT" | "INDEX" | "KEY" | "")
             && upper.get(2).map(String::as_str) == Some("TO")
             && let Some(raw_col) = tokens.get(1)
@@ -263,7 +261,7 @@ fn check_drop_or_rename_column(
                 "RENAME COLUMN",
                 scope.ctx,
                 findings,
-            )?;
+            );
         }
     } else if upper.first().map(String::as_str) == Some("CHANGE") {
         let col_idx = if upper.get(1).map(String::as_str) == Some("COLUMN") { 2 } else { 1 };
@@ -279,11 +277,10 @@ fn check_drop_or_rename_column(
                     "RENAME COLUMN",
                     scope.ctx,
                     findings,
-                )?;
+                );
             }
         }
     }
-    Ok(())
 }
 
 fn check_add_not_null_without_default(

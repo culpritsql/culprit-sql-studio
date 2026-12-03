@@ -16,7 +16,7 @@ pub fn big_result_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     BigResultCheck: big_result_info, select = roster,
-    decide = big_results, policy = admitted,
+    decide = big_results, policy = plans,
     render = big_result_finding,
     case<'s> = BigResult<'s>,
     evidence = &[Evidence::Query(QueryMeasure::Rows)],
@@ -33,8 +33,11 @@ fn sends(rows: f64, width: Option<f64>) -> String {
 }
 
 /// The width of one of `q`'s rows: what the engine measured, else its plan's estimate.
-fn row_width(q: &QueryStat) -> Option<f64> {
-    q.costs.as_ref().and_then(|c| c.row_bytes).or_else(|| q.plan.as_ref().and_then(plan_row_bytes))
+fn row_width(q: &QueryStat, plans: culprit_core::CheckPlans<'_>) -> Option<f64> {
+    q.costs
+        .as_ref()
+        .and_then(|c| c.row_bytes)
+        .or_else(|| check_query_plan(q, Some(plans)).and_then(|p| plan_row_bytes(p.wire())))
 }
 
 /// A read that sends 10,000 rows or more to the application on every run.
@@ -49,7 +52,11 @@ pub struct BigResult<'s> {
     severity: Severity,
 }
 
-fn big_results(snapshot: &Snapshot, access: EngineAccess) -> Vec<BigResult<'_>> {
+fn big_results<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<BigResult<'s>> {
     let mut cases: Vec<(BigResult<'_>, f64)> = app_queries_in(snapshot, access)
         .filter(|q| returns_rows(q) && q.executions >= 20.0)
         .filter_map(|q| {
@@ -67,7 +74,7 @@ fn big_results(snapshot: &Snapshot, access: EngineAccess) -> Vec<BigResult<'_>> 
             } else {
                 Severity::Low
             };
-            let case = BigResult { q, rows, width: row_width(q), export, severity };
+            let case = BigResult { q, rows, width: row_width(q, plans), export, severity };
             (case, query_score(snapshot, q, severity))
         })
         .collect();

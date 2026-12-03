@@ -176,16 +176,18 @@ pub(crate) fn query_successor_in<'a>(
     snapshot: &'a Snapshot,
     q: &QueryStat,
     profile: &culprit_core::Profile,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Option<&'a QueryStat> {
     let grammar = profile.grammar();
-    let table = support::write_targets_in(q, grammar)
+    let plan = support::check_query_plan(q, plans).map(|p| p.wire());
+    let table = support::write_targets_with(q, plan, || grammar)
         .into_iter()
         .find_map(|o| snapshot.tables.iter().find(|t| support::names_table(&o, &t.schema, &t.name)))?;
     let verb = support::first_verb(support::main_statement(&q.text)).map(|(_, v)| v)?;
     support::app_queries_with_profile(snapshot, profile)
         .filter(|o| o.id != q.id && o.executions > 0.0 && !query_is_history(snapshot, o))
         .filter(|o| support::first_verb(support::main_statement(&o.text)).is_some_and(|(_, v)| v == verb))
-        .filter(|o| support::writes_table_in(o, grammar, &table.schema, &table.name))
+        .filter(|o| support::writes_table_in(o, plans, grammar, &table.schema, &table.name))
         // One that was already running before this one began didn't replace it.
         .filter(|o| match (o.first_seen.as_deref(), q.first_seen.as_deref()) {
             (Some(theirs), Some(ours)) => {

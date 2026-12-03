@@ -169,8 +169,16 @@ pub(crate) fn late_filter_rewrite_in(
         culprit_plans::insights::PlanInput::Saved(_) => crate::support::is_monitoring_query(q),
         culprit_plans::insights::PlanInput::Resolved(_) => crate::support::is_monitoring_query_in(q, input),
     };
+    let kind = match input {
+        culprit_plans::insights::PlanInput::Saved(_) => kind_of(q),
+        culprit_plans::insights::PlanInput::Resolved(view) => {
+            let attached =
+                q.plan.as_ref().and_then(|plan| culprit_core::engines::PlanView::open(plan, view.policy()).ok());
+            kind_of_with_plan(q, attached.map(|plan| plan.wire()))
+        }
+    };
     if monitoring
-        || !matches!(kind_of(q), StatementKind::Read | StatementKind::Aggregate)
+        || !matches!(kind, StatementKind::Read | StatementKind::Aggregate)
         || plan.nodes().iter().any(|n| n.kind == NodeKind::Modify)
     {
         return None;

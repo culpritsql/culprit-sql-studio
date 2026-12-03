@@ -717,11 +717,15 @@ fn unlinked_severity(snapshot: &Snapshot, c: &Candidate, lookups: f64) -> Severi
 }
 
 /// The queries behind a candidate: linked by query_hash (SQL Server 2019+), or whose plan carries the same request.
-pub(crate) fn asking_queries<'a>(queries: &'a [QueryStat], c: &Candidate) -> Vec<&'a QueryStat> {
+pub(crate) fn asking_queries<'a>(
+    queries: &'a [QueryStat],
+    c: &Candidate,
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) -> Vec<&'a QueryStat> {
     queries
         .iter()
         .filter(|q| q.query_hash.as_ref().is_some_and(|h| c.query_hashes.iter().any(|x| x.eq_ignore_ascii_case(h))))
-        .chain(queries.iter().filter(|q| plan_asks_for(q, c)))
+        .chain(queries.iter().filter(|q| plan_asks_for(q, c, plans)))
         .fold(Vec::new(), |mut acc, q| {
             if !acc.iter().any(|a: &&QueryStat| a.id == q.id) {
                 acc.push(q);
@@ -730,8 +734,9 @@ pub(crate) fn asking_queries<'a>(queries: &'a [QueryStat], c: &Candidate) -> Vec
         })
 }
 
-pub(super) fn plan_asks_for(q: &QueryStat, c: &Candidate) -> bool {
-    q.plan.as_ref().is_some_and(|p| {
+fn plan_asks_for(q: &QueryStat, c: &Candidate, plans: Option<culprit_core::CheckPlans<'_>>) -> bool {
+    check_query_plan(q, plans).is_some_and(|input| {
+        let p = input.wire();
         p.index_hints.iter().any(|h| {
             let table_ok = h.table.to_ascii_lowercase().replace(['[', ']'], "").ends_with(&format!(
                 "{}.{}",

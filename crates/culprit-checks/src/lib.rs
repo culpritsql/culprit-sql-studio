@@ -180,6 +180,24 @@ pub use views::transaction_metadata;
 pub use views::readable_secondary_recovery;
 
 #[cfg(test)]
+fn assert_refused_plan_is_absent(
+    snapshot: &mut Snapshot,
+    check: &dyn culprit_core::Check,
+    query: usize,
+) -> Vec<culprit_core::Finding> {
+    let owner = snapshot.server.engine;
+    let roster = culprit_core::Roster::new([owner]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&owner).unwrap());
+    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+    assert!(plans.plan_view(snapshot.queries()[query].plan.as_ref().unwrap()).is_err());
+    let refused = check.run_in(snapshot, access, plans);
+    snapshot.workload.as_mut().unwrap().queries[query].plan = None;
+    let absent = check.run_in(snapshot, access, plans);
+    assert_eq!(serde_json::to_value(refused).unwrap(), serde_json::to_value(&absent).unwrap());
+    absent
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use culprit_core::Engine;

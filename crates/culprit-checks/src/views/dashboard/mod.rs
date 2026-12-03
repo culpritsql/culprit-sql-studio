@@ -80,7 +80,7 @@ fn operational_tiles(report: &Report, id: culprit_core::Engine, profile: &Profil
 pub fn dashboard(report: &Report) -> Dashboard {
     let id = report.snapshot.server.engine;
     let advice = crate::advisor::index_advice(report);
-    dashboard_with(report, id, id.spec(), &advice, |ability| id.refused(ability))
+    dashboard_with(report, id, id.spec(), &advice, None, |ability| id.refused(ability))
 }
 
 pub fn dashboard_in(
@@ -89,7 +89,9 @@ pub fn dashboard_in(
     plans: culprit_core::CheckPlans<'_>,
 ) -> culprit_core::Result<Dashboard> {
     let advice = crate::advisor::index_advice_in(report, engine, plans)?;
-    Ok(dashboard_with(report, engine.id(), engine.profile(), &advice, |ability| engine.refused(ability)))
+    Ok(dashboard_with(report, engine.id(), engine.profile(), &advice, Some((engine, plans)), |ability| {
+        engine.refused(ability)
+    }))
 }
 
 fn dashboard_with(
@@ -97,6 +99,7 @@ fn dashboard_with(
     id: culprit_core::Engine,
     profile: &Profile,
     advice: &culprit_core::IndexAdvice,
+    admitted: Option<(culprit_core::EngineAccess, culprit_core::CheckPlans<'_>)>,
     refusal: impl Fn(culprit_core::Ability) -> culprit_core::Error,
 ) -> Dashboard {
     let s = &report.snapshot;
@@ -110,12 +113,12 @@ fn dashboard_with(
         health,
         deadlocks(report, profile, &refusal),
         indexes(report, advice),
-        plans(s, profile),
+        plans(s, profile, admitted),
         storage(report, profile),
         connections(report, profile),
         replication,
         failures(report, profile),
-        statistics(report, profile),
+        statistics(report, profile, admitted.map(|(_, plans)| plans)),
     ];
     let mut d = Dashboard {
         connection: s.connection.clone(),

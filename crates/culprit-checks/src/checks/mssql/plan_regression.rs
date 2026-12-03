@@ -17,7 +17,7 @@ pub fn plan_regression_info() -> CheckInfo {
 
 check!(
     PlanRegressionCheck: plan_regression_info,
-    decide = plan_regressions_in, policy = admitted,
+    decide = plan_regressions_in, policy = plans,
     render = plan_regression_finding,
     case<'s> = PlanRegression<'s>,
     evidence = &[Evidence::Query(QueryMeasure::PlanVariants)],
@@ -104,13 +104,18 @@ pub struct PlanRegression<'s> {
 }
 
 /// The statements whose plan was replaced by a much slower one that is a real part of the workload.
-fn plan_regressions_in(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<PlanRegression<'_>> {
-    plan_regressions(snapshot, app_queries_in(snapshot, access))
+fn plan_regressions_in<'s>(
+    snapshot: &'s Snapshot,
+    access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<PlanRegression<'s>> {
+    plan_regressions(snapshot, app_queries_in(snapshot, access), Some(plans))
 }
 
 fn plan_regressions<'s>(
     snapshot: &'s Snapshot,
     queries: impl Iterator<Item = &'s QueryStat>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Vec<PlanRegression<'s>> {
     let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
     queries
@@ -162,7 +167,7 @@ fn plan_regressions<'s>(
                 score: score_for_share(latest_share.max(wasted_share)),
                 severity,
                 stopped,
-                gone: table_gone(snapshot, q),
+                gone: table_gone(snapshot, q, plans),
             })
         })
         .collect()
@@ -302,7 +307,7 @@ fn plan_change_sentence(regression: &PlanRegression<'_>, told_elsewhere: Option<
 /// The plan change of `query` as a finding that takes it in says it, naming the statement where that finding is about
 /// several (`named`), where this scan shows one.
 pub(crate) fn plan_regression_timeline(snapshot: &Snapshot, query: &str, named: bool) -> Option<String> {
-    plan_regression_timeline_with(snapshot, query, named, app_queries(snapshot))
+    plan_regression_timeline_with(snapshot, query, named, app_queries(snapshot), None)
 }
 
 pub(crate) fn plan_regression_timeline_in(
@@ -310,8 +315,9 @@ pub(crate) fn plan_regression_timeline_in(
     query: &str,
     named: bool,
     access: culprit_core::EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
 ) -> Option<String> {
-    plan_regression_timeline_with(snapshot, query, named, app_queries_in(snapshot, access))
+    plan_regression_timeline_with(snapshot, query, named, app_queries_in(snapshot, access), Some(plans))
 }
 
 fn plan_regression_timeline_with<'s>(
@@ -319,20 +325,21 @@ fn plan_regression_timeline_with<'s>(
     query: &str,
     named: bool,
     queries: impl Iterator<Item = &'s QueryStat>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Option<String> {
-    let regression = plan_regressions(snapshot, queries).into_iter().find(|r| r.query.id == query)?;
+    let regression = plan_regressions(snapshot, queries, plans).into_iter().find(|r| r.query.id == query)?;
     Some(plan_change_sentence(&regression, Some(named)))
 }
 
 /// A table the statement's plan reads that the catalog no longer has (dropped or renamed since), by its name as the
 /// plan writes it. `None` when the scan read no tables at all (the catalog wasn't readable), for temporary tables and
 /// table variables, and for a name the plan doesn't qualify with its schema.
-fn table_gone(snapshot: &Snapshot, q: &QueryStat) -> Option<String> {
+fn table_gone(snapshot: &Snapshot, q: &QueryStat, plans: Option<culprit_core::CheckPlans<'_>>) -> Option<String> {
     if snapshot.tables.is_empty() {
         return None;
     }
-    q.plan
-        .as_ref()?
+    check_query_plan(q, plans)?
+        .wire()
         .nodes()
         .into_iter()
         .filter(|n| matches!(n.kind, NodeKind::Scan | NodeKind::Seek | NodeKind::Lookup))

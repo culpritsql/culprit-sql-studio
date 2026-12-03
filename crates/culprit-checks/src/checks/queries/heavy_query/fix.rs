@@ -556,10 +556,7 @@ fn write_lever(
 ) -> WriteLever {
     let verb = WriteVerb::of(q);
     let grammar = || access.map_or_else(|| snapshot.server.engine.grammar(), culprit_core::EngineAccess::grammar);
-    let targets = match plan {
-        Some(_) => crate::support::write_targets_with(q, grammar),
-        None => write_target_in(&q.text, grammar()).into_iter().collect(),
-    };
+    let targets = crate::support::write_targets_with(q, plan, grammar);
     let table = targets.into_iter().find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));
     let how = match (upsert(q), runs_changing_nothing(q)) {
         // A get-or-create rewrites the row it finds on every run that finds one: the levers are not sending it when

@@ -247,9 +247,8 @@ fn decide_in<'a>(
         .filter(|_| hot.is_none() && idle.is_none())
         .and_then(|(reads, returns)| residual_read(input?, reads, returns));
     // Costed under the bar every step's share needs, yet not cheap because a step reads a whole table.
-    let whole_scan = q
-        .plan
-        .as_ref()
+    let whole_scan = input
+        .map(|plan| plan.wire())
         .filter(|_| hot.is_none() && idle.is_none() && lookups.is_none() && !cheap_plan)
         .and_then(|p| Some((p, whole_table_scan(p)?)));
     let wait = dominant_wait(q).filter(|_| idle.is_none());
@@ -853,7 +852,7 @@ pub(crate) fn kind_of(q: &QueryStat) -> StatementKind {
     kind_of_with_plan(q, q.plan.as_ref())
 }
 
-fn kind_of_with_plan(q: &QueryStat, plan: Option<&Plan>) -> StatementKind {
+pub(crate) fn kind_of_with_plan(q: &QueryStat, plan: Option<&Plan>) -> StatementKind {
     let kind = statement_kind(&q.text);
     let locks_rows = plan.is_some_and(|p| p.nodes().iter().any(|n| n.op.eq_ignore_ascii_case("LockRows")));
     if matches!(kind, StatementKind::Read | StatementKind::Aggregate) && locks_rows {

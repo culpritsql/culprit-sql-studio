@@ -16,7 +16,7 @@ pub fn log_volume_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     LogVolumeCheck: log_volume_info, select = roster,
-    decide = log_writes, policy = admitted,
+    decide = log_writes, policy = plans,
     render = log_volume_finding,
     case<'s> = LogWrites<'s>,
     evidence = &[Evidence::Query(QueryMeasure::LogBytes)],
@@ -76,7 +76,11 @@ pub enum ImagesFix {
     Unknown,
 }
 
-fn log_writes(snapshot: &Snapshot, access: EngineAccess) -> Vec<LogWrites<'_>> {
+fn log_writes<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<LogWrites<'s>> {
     let pg = access.profile().statement_metrics().log == culprit_core::WriteLog::Wal;
     let mut cases: Vec<(LogWrites<'_>, f64)> = app_queries_in(snapshot, access)
         .filter(|q| is_write(q))
@@ -124,7 +128,8 @@ fn log_writes(snapshot: &Snapshot, access: EngineAccess) -> Vec<LogWrites<'_>> {
             let score = base_score(severity) + (a_day / MB).max(1.0).log10().min(4.0) * 3.0;
             // The table it changes: whether its rows are mostly large values (then the log is the data itself) and
             // whether it keeps an index nobody reads (then dropping it is advice, not a guess).
-            let target = crate::support::write_targets_with(q, || access.grammar())
+            let plan = check_query_plan(q, Some(plans)).map(|p| p.wire());
+            let target = crate::support::write_targets_with(q, plan, || access.grammar())
                 .into_iter()
                 .find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));
             let unread = target.is_some_and(|t| {

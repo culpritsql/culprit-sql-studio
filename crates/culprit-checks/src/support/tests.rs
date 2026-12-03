@@ -926,3 +926,16 @@ fn unqualified_catalog_reads_require_the_engine_and_relation_to_agree() {
         }
     }
 }
+
+#[test]
+fn detached_plan_can_classify_an_unqualified_monitoring_relation() {
+    let snapshot = crate::waits::snapshot_with(Engine::Postgres);
+    let mut q = snapshot.queries().iter().find(|q| q.plan.is_some()).unwrap().clone();
+    let plan = q.plan.take().unwrap();
+    q.text = "SELECT * FROM pg_class".into();
+    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+    let view = plans.plan_view(&plan).unwrap().unwrap();
+    assert!(!is_monitoring_query(&q));
+    assert!(is_monitoring_query_in(&q, culprit_plans::insights::PlanInput::Resolved(view)));
+}

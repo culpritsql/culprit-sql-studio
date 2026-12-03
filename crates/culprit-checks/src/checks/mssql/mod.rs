@@ -22,12 +22,13 @@ pub(crate) mod tier_limit;
 pub(crate) mod tuning_advice;
 pub(crate) mod worker_pressure;
 
-pub(crate) fn config_cases(
-    s: &culprit_core::Snapshot,
+pub(crate) fn config_cases<'s>(
+    s: &'s culprit_core::Snapshot,
     access: culprit_core::EngineAccess,
-) -> Vec<crate::checks::config::ConfigCase<'_>> {
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<crate::checks::config::ConfigCase<'s>> {
     if access.id() == culprit_core::Engine::Mssql {
-        config::decide(s, access).into_iter().map(crate::checks::config::ConfigCase::Mssql).collect()
+        config::decide(s, access, plans).into_iter().map(crate::checks::config::ConfigCase::Mssql).collect()
     } else {
         Vec::new()
     }

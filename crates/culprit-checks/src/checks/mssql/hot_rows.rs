@@ -18,7 +18,7 @@ pub fn hot_rows_info() -> CheckInfo {
 
 check!(
     HotRowsCheck: hot_rows_info,
-    decide = contended_tables, policy = admitted,
+    decide = contended_tables, policy = plans,
     render = hot_rows_finding,
     case<'s> = ContendedTable<'s>,
     evidence = &[Evidence::Source(culprit_core::source_id::INDEX_CONTENTION)],
@@ -55,7 +55,11 @@ pub struct ContendedTable<'s> {
     rcsi_off: bool,
 }
 
-fn contended_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<ContendedTable<'_>> {
+fn contended_tables<'s>(
+    snapshot: &'s Snapshot,
+    access: EngineAccess,
+    plans: culprit_core::CheckPlans<'_>,
+) -> Vec<ContendedTable<'s>> {
     let rcsi = snapshot.setting("is_read_committed_snapshot_on").map(|s| crate::config::is_on(&s.value));
     let mut by_table: BTreeMap<(String, String), Vec<(&IndexStat, &culprit_core::IndexContention)>> = BTreeMap::new();
     for i in &snapshot.indexes {
@@ -118,10 +122,11 @@ fn contended_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<ContendedT
             } else {
                 Actionability::default()
             };
-            let mut locked: Vec<&QueryStat> = queries_touching_in(snapshot, &schema, &table, access.grammar())
-                .into_iter()
-                .filter(|q| lock_ms(q) > 0.0)
-                .collect();
+            let mut locked: Vec<&QueryStat> =
+                check_queries_touching(snapshot, &schema, &table, access.grammar(), Some(plans))
+                    .map(|(q, _)| q)
+                    .filter(|q| lock_ms(q) > 0.0)
+                    .collect();
             locked.sort_by(|a, b| lock_ms(b).total_cmp(&lock_ms(a)));
             locked.truncate(3);
             ContendedTable {
@@ -282,4 +287,33 @@ fn hot_rows_finding(_: &Snapshot, hot: ContendedTable<'_>) -> Finding {
         f.caveats.push(t!("check.hot_rows.caveat.under_an_hour"));
     }
     f
+}
+
+#[cfg(test)]
+#[test]
+fn refused_plan_table_links_match_missing_plan() {
+    let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
+    snapshot.indexes.iter_mut().for_each(|i| i.contention = None);
+    let index = &mut snapshot.indexes[0];
+    index.contention =
+        Some(culprit_core::IndexContention { row_lock_waits: 3.0, row_lock_wait_ms: 20_000.0, ..Default::default() });
+    let qualified = format!("{}.{}", index.schema, index.table);
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    let mut query = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();
+    query.text = format!("SELECT * FROM {qualified}");
+    query.waits = vec![culprit_core::WaitStat {
+        mechanism: None,
+        category: "Lock".into(),
+        wait_ms: 10_000.0,
+        tasks: Some(1.0),
+        wait_type: None,
+    }];
+    let plan = query.plan.as_mut().unwrap();
+    plan.engine = Engine::Postgres;
+    plan.root.object = Some("shop.unrelated".into());
+    plan.root.children.clear();
+    let id = query.id.clone();
+    *queries = vec![query];
+    let findings = crate::assert_refused_plan_is_absent(&mut snapshot, &HotRowsCheck, 0);
+    assert_eq!(findings[0].queries[0].id, id);
 }
