@@ -4,6 +4,7 @@ use culprit_core::{
     ChangeEvent, EventKind, EventSource, JobAcquisitionReference, JobExecution, JobExecutionAssessment,
     JobExecutionIdentity, JobExecutionKind, JobExecutionPlacement, JobExecutionProjection, JobExecutionReference,
     JobExecutionSourceCoverage, JobExecutionStatus, JobExecutionTime, MAX_JOB_EXECUTION_ENTRIES, locate_error,
+    telemetry::parse_utc_instant,
 };
 
 pub(crate) type JobExecutionBuilder<'a> = Box<dyn FnOnce(&JobAcquisitionReference) -> Result<Vec<JobExecution>> + 'a>;
@@ -31,16 +32,7 @@ fn invalid() -> Error {
 pub(super) fn project(read: &EngineFact, maximum: usize) -> Result<JobExecutionProjection> {
     let desc = descriptor(read).ok_or_else(|| locate_error!(invalid()))?;
     let acquisition = acquisition(&desc)?;
-    let mut entries = (desc.collect_entries)(&acquisition)?;
-    let mut identities = BTreeMap::new();
-    for entry in &entries {
-        *identities.entry(entry.reference.key()?).or_insert(0usize) += 1;
-    }
-    for entry in &mut entries {
-        if identities.get(&entry.reference.key()?).copied().unwrap_or(0) > 1 {
-            entry.placement = JobExecutionPlacement::AmbiguousNativeIdentity;
-        }
-    }
+    let mut entries = qualified_entries(desc.collect_entries, &acquisition)?;
     let events = entries.iter().filter_map(event).collect::<Result<Vec<_>>>()?;
     let sources = desc
         .sources
@@ -83,6 +75,23 @@ pub(super) fn project(read: &EngineFact, maximum: usize) -> Result<JobExecutionP
     Ok(JobExecutionProjection { assessment, entries, events })
 }
 
+fn qualified_entries(
+    build: JobExecutionBuilder<'_>,
+    acquisition: &JobAcquisitionReference,
+) -> Result<Vec<JobExecution>> {
+    let mut entries = build(acquisition)?;
+    let mut identities = BTreeMap::new();
+    for entry in &entries {
+        *identities.entry(entry.reference.key()?).or_insert(0usize) += 1;
+    }
+    for entry in &mut entries {
+        if identities.get(&entry.reference.key()?).copied().unwrap_or(0) > 1 {
+            entry.placement = JobExecutionPlacement::AmbiguousNativeIdentity;
+        }
+    }
+    Ok(entries)
+}
+
 fn acquisition(desc: &JobsReadDescriptor<'_>) -> Result<JobAcquisitionReference> {
     let context = desc.context;
     let (member_id, process_generation) = match &context.partition {
@@ -103,6 +112,52 @@ fn acquisition(desc: &JobsReadDescriptor<'_>) -> Result<JobAcquisitionReference>
     })
 }
 
+pub(super) fn matches_events(fact: &EngineFact, events: &[&ChangeEvent]) -> Result<bool> {
+    let Some(desc) = descriptor(fact) else { return Ok(false) };
+    let expected = acquisition(&desc)?;
+    let entries = qualified_entries(desc.collect_entries, &expected)?;
+    let by_observation: BTreeMap<_, _> = entries
+        .iter()
+        .map(|entry| ((entry.reference.source.as_str(), entry.reference.observation_key.as_str()), entry))
+        .collect();
+    for event in events {
+        let Some(job) = &event.job_execution else { return Ok(false) };
+        let actual = &job.reference.acquisition;
+        let key = (job.reference.source.as_str(), job.reference.observation_key.as_str());
+        let Some(entry) = by_observation.get(&key) else { return Ok(false) };
+        if event.kind != EventKind::JobExecution
+            || event.source != EventSource::Database
+            || expected.target_id != actual.target_id
+            || expected.namespace != actual.namespace
+            || expected.member_id != actual.member_id
+            || expected.process_generation != actual.process_generation
+            || !same_instant(&expected.observed_from, &actual.observed_from)
+            || !same_instant(&expected.observed_until, &actual.observed_until)
+            || entry.reference.native != job.reference.native
+            || entry.status != job.status
+        {
+            return Ok(false);
+        }
+        let Some((at, until)) = event_bounds(entry)? else { return Ok(false) };
+        let matching_end = match (event.until.as_deref(), until.as_deref()) {
+            (Some(actual), Some(expected)) => same_instant(actual, expected),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_instant(&event.at, &at)
+            || !matching_end
+            || event.id != format!("{}:{}:{at}", EventKind::JobExecution.slug(), entry.reference.key()?)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn same_instant(a: &str, b: &str) -> bool {
+    parse_utc_instant(a).ok().zip(parse_utc_instant(b).ok()).is_some_and(|(a, b)| a == b)
+}
+
 pub(crate) fn reference(
     row: &culprit_core::Observation,
     acquisition: &JobAcquisitionReference,
@@ -116,59 +171,57 @@ pub(crate) fn reference(
     }
 }
 
-fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
+fn event_bounds(entry: &JobExecution) -> Result<Option<(String, Option<String>)>> {
     match entry.placement {
         JobExecutionPlacement::Utc => {
             let JobExecutionTime::Utc { started_at, reported_until } = &entry.time else {
-                return Some(Err(locate_error!(invalid())));
+                return Err(locate_error!(invalid()));
             };
-            Some((|| {
-                let subject = entry.reference.key()?;
-                let job = entry.reference.native.job_id();
-                let status = match entry.status {
-                    JobExecutionStatus::Failed => "failed",
-                    JobExecutionStatus::Succeeded => "succeeded",
-                    _ => "unknown",
-                };
-                let mut event = ChangeEvent::new(
-                    EventKind::JobExecution,
-                    EventSource::Database,
-                    &subject,
-                    &canonical_time(started_at)?,
-                    culprit_core::message!("view.jobs.execution.event.title", job = &job, status = status),
-                )
-                .detail(culprit_core::message!("view.jobs.execution.event.detail"));
-                event.until = reported_until.as_deref().map(canonical_time).transpose()?;
-                event.job_execution =
-                    Some(culprit_core::JobExecutionEvent { reference: entry.reference.clone(), status: entry.status });
-                Ok(event)
-            })())
+            Ok(Some((canonical_time(started_at)?, reported_until.as_deref().map(canonical_time).transpose()?)))
         }
         JobExecutionPlacement::SourceQualifiedWindow => {
             let Some((observed_from, observed_until)) =
                 crate::views::mssql::agent_jobs::executions::active_window_bounds(&entry.time)
             else {
-                return Some(Err(locate_error!(invalid())));
+                return Err(locate_error!(invalid()));
             };
-            Some((|| {
-                let subject = entry.reference.key()?;
-                let job = entry.reference.native.job_id();
-                let mut event = ChangeEvent::new(
-                    EventKind::JobExecution,
-                    EventSource::Database,
-                    &subject,
-                    &canonical_time(observed_from)?,
-                    culprit_core::message!("view.jobs.execution.event.active_title", job = &job),
-                )
-                .detail(culprit_core::message!("view.jobs.execution.event.active_detail"))
-                .until(&canonical_time(observed_until)?);
-                event.job_execution =
-                    Some(culprit_core::JobExecutionEvent { reference: entry.reference.clone(), status: entry.status });
-                Ok(event)
-            })())
+            Ok(Some((canonical_time(observed_from)?, Some(canonical_time(observed_until)?))))
         }
-        _ => None,
+        _ => Ok(None),
     }
+}
+
+fn event(entry: &JobExecution) -> Option<Result<ChangeEvent>> {
+    let (at, until) = match event_bounds(entry) {
+        Ok(bounds) => bounds?,
+        Err(error) => return Some(Err(error)),
+    };
+    Some((|| {
+        let subject = entry.reference.key()?;
+        let job = entry.reference.native.job_id();
+        let (title, detail) = if entry.placement == JobExecutionPlacement::SourceQualifiedWindow {
+            (
+                culprit_core::message!("view.jobs.execution.event.active_title", job = &job),
+                culprit_core::message!("view.jobs.execution.event.active_detail"),
+            )
+        } else {
+            let status = match entry.status {
+                JobExecutionStatus::Failed => "failed",
+                JobExecutionStatus::Succeeded => "succeeded",
+                _ => "unknown",
+            };
+            (
+                culprit_core::message!("view.jobs.execution.event.title", job = &job, status = status),
+                culprit_core::message!("view.jobs.execution.event.detail"),
+            )
+        };
+        let mut event =
+            ChangeEvent::new(EventKind::JobExecution, EventSource::Database, &subject, &at, title).detail(detail);
+        event.until = until;
+        event.job_execution =
+            Some(culprit_core::JobExecutionEvent { reference: entry.reference.clone(), status: entry.status });
+        Ok(event)
+    })())
 }
 
 pub(crate) fn agent_status(native: i32) -> JobExecutionStatus {

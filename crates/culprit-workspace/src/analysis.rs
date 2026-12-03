@@ -5,6 +5,7 @@ use std::sync::Arc;
 use culprit_core::{
     AnalysisOrigin, BaselinePurpose, BaselineReference, ChangeEvent, Check, CollectionProvenance, ComponentVersion,
     EngineRefusal, OwnerVisitor, Report, Snapshot,
+    telemetry::{ObservationBounds, parse_utc_instant},
 };
 
 pub(crate) struct Input {
@@ -26,9 +27,13 @@ pub(crate) struct RetainedReplay {
 impl RetainedReplay {
     fn validate_binding(&self, snapshot: &Snapshot) -> culprit_core::Result<()> {
         if self.collected.as_ref().is_some_and(|collected| !same_acquisition(collected, snapshot))
-            || self.collection.as_ref().is_some_and(|collection| collection.started_at != snapshot.taken_at)
+            || self.collection.as_ref().is_some_and(|collection| !collection_matches(collection, snapshot))
             || OwnerVisitor::walk(&self.recorded_changes, &mut |id| *id == snapshot.server.engine).is_err()
         {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        let jobs: Vec<_> = self.recorded_changes.iter().filter(|change| change.job_execution.is_some()).collect();
+        if !culprit_checks::jobs::recorded_executions_match(snapshot, &jobs).unwrap_or(false) {
             return Err(EngineRefusal::InvalidSource.into());
         }
         self.validate_baselines(snapshot)
@@ -36,14 +41,17 @@ impl RetainedReplay {
 
     fn validate_baselines(&self, snapshot: &Snapshot) -> culprit_core::Result<()> {
         let database = snapshot.database_identity();
-        let taken_at = crate::trends::epoch(&snapshot.taken_at);
+        let taken_at = clock(&snapshot.taken_at);
         for reference in self.index_age_baselines() {
             let databases = reference.scan.database.iter().chain(reference.measurement.iter().map(|m| &m.database));
-            let historical = crate::trends::epoch(&reference.scan.taken_at)
-                .zip(taken_at)
-                .is_some_and(|(before, after)| before <= after)
-                && reference.scan.id.as_deref() != Some(snapshot.id.as_str());
-            if !historical || databases.into_iter().any(|basis| !basis.comparison(&database).allows_comparison()) {
+            let historical =
+                clock(&reference.scan.taken_at).zip(taken_at).is_some_and(|(before, after)| before <= after)
+                    && reference.scan.id.as_deref() != Some(snapshot.id.as_str());
+            let identified = reference.scan.database.is_some() || reference.measurement.is_some();
+            if !historical
+                || !identified
+                || databases.into_iter().any(|basis| !basis.comparison(&database).allows_comparison())
+            {
                 return Err(EngineRefusal::InvalidSource.into());
             }
         }
@@ -82,15 +90,29 @@ impl RetainedReplay {
     }
 }
 
+fn clock(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    parse_utc_instant(value).ok()
+}
+
+fn collection_matches(collection: &CollectionProvenance, snapshot: &Snapshot) -> bool {
+    clock(&collection.started_at).zip(clock(&snapshot.taken_at)).is_some_and(|(start, scan)| start == scan)
+        && collection
+            .completed_at
+            .as_deref()
+            .is_none_or(|completed| ObservationBounds::new(&collection.started_at, completed).is_some())
+}
+
 fn same_acquisition(collected: &Snapshot, replay: &Snapshot) -> bool {
     let collected_population = collected.options.as_ref().and_then(|o| o.workload_population.as_ref());
     let replay_population = replay.options.as_ref().and_then(|o| o.workload_population.as_ref());
     collected.id == replay.id
-        && collected.taken_at == replay.taken_at
+        && clock(&collected.taken_at).zip(clock(&replay.taken_at)).is_some_and(|(a, b)| a == b)
         && collected.identity_names_this_database()
         && replay.identity_names_this_database()
         && collected.database_identity() == replay.database_identity()
         && collected_population == replay_population
+        && collected.workload.as_ref().and_then(|workload| workload.population.as_ref())
+            == replay.workload.as_ref().and_then(|workload| workload.population.as_ref())
 }
 
 impl From<Box<Snapshot>> for Input {
@@ -297,6 +319,32 @@ mod tests {
             assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
             assert!(error.hint.is_none());
         }
+    }
+
+    #[test]
+    fn index_age_accepts_a_measurement_basis_and_checks_both_when_present() {
+        let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+        let mut scan = ScanReference::of(&snapshot);
+        scan.id = Some("previous".into());
+        scan.taken_at = "2000-01-01T00:00:00Z".into();
+        let database = scan.database.take().unwrap();
+        let measurement = snapshot.identified_measurement().expect("identified workload");
+        let mut retained = RetainedReplay::default();
+        retained.baselines.push(BaselineReference {
+            purpose: BaselinePurpose::IndexAge,
+            scan,
+            measurement: Some(measurement),
+        });
+        assert!(retained.validate_baselines(&snapshot).is_ok());
+
+        let reference = retained.baselines.last_mut().unwrap();
+        let conflicting = culprit_core::DatabaseIdentity { database: "another-database".into(), ..database };
+        reference.scan.database = Some(conflicting);
+        let error = retained.validate_baselines(&snapshot).unwrap_err();
+        assert_eq!(
+            serde_json::to_vec(&error).unwrap(),
+            serde_json::to_vec(&culprit_core::Error::from(EngineRefusal::InvalidSource)).unwrap()
+        );
     }
 
     #[test]

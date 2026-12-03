@@ -380,11 +380,14 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
     let mut other_population = collected.clone();
     other_population.options.get_or_insert_with(Default::default).workload_population =
         Some(NativeIdentity::new("other-population"));
+    let mut other_observed_population = collected.clone();
+    other_observed_population.workload.as_mut().unwrap().population =
+        Some(NativeIdentity::new("other-observed-population"));
     let foreign: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
     let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
     let directory = paths.reports_dir("shop");
     let path = directory.join(format!("{}.json", report.snapshot.id));
-    for copy in [other_database, other_scan, other_clock, other_population, foreign] {
+    for copy in [other_database, other_scan, other_clock, other_population, other_observed_population, foreign] {
         report.evidence.as_mut().unwrap().collected = Some(Box::new(copy));
         reports::save(&directory, &report).unwrap();
         for roster in [roster.as_ref(), &excluded] {
@@ -408,6 +411,175 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
     let excluded_owner = excluded.require(&Engine::Sqlite).err().unwrap();
     let error = crate::reading::open_in(&path, &excluded).unwrap_err();
     assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(excluded_owner).unwrap());
+}
+
+#[test]
+fn replay_binds_recorded_job_receipts_to_the_selected_acquisition() {
+    use culprit_core::{
+        Engine, JobExecutionIdentity, JobExecutionStatus, facts::EngineFact, telemetry::TelemetryRecord,
+    };
+    use culprit_evidence::analytical::test_support::{JobExecutionCase, job_execution_evidence};
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_core::builtin_roster());
+    let narrow = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let (source, rows) = job_execution_evidence(JobExecutionCase::TimescaleFailed);
+    let rows = rows
+        .into_iter()
+        .map(|record| {
+            let TelemetryRecord::Operational(row) = record else { panic!("job fixture") };
+            row
+        })
+        .collect();
+    let read = EngineFact::jobs_from_source(&source, rows, true).unwrap();
+    let database = source.target.database().unwrap().clone();
+    snapshot.server.database.clone_from(&database.database);
+    snapshot.bind_identity(database.clone());
+    snapshot.taken_at.clone_from(&read.jobs_context().unwrap().observed_from);
+    snapshot.set_jobs_fact(Some(read));
+    let mut event = culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap().remove(0);
+    event.clear_rendered_text();
+    let query = snapshot.queries()[0].id.clone();
+    let mut report = culprit_checks::analyze(snapshot.clone());
+    report.evidence.as_mut().unwrap().collected = Some(Box::new(snapshot.clone()));
+    let directory = paths.reports_dir("shop");
+    let path = directory.join(format!("{}.json", report.snapshot.id));
+    let other_target =
+        culprit_core::DatabaseIdentity { incarnation: None, database: "another-database".into(), ..database };
+    let expected_error = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
+    let above_nanoseconds = format!("{}1Z", event.at.strip_suffix('Z').unwrap());
+    // Chrono alone truncates the extra digit to the genuine instant.
+    assert_eq!(
+        chrono::DateTime::parse_from_rfc3339(&above_nanoseconds).unwrap(),
+        chrono::DateTime::parse_from_rfc3339(&event.at).unwrap(),
+    );
+    for (field, value) in [
+        ("target", other_target.telemetry_id().unwrap()),
+        ("namespace", "8".repeat(64)),
+        ("clock", "2000-01-01T00:00:00Z".into()),
+        ("native", "93471".into()),
+        ("status", String::new()),
+        ("at", "2000-01-01T00:00:00Z".into()),
+        ("precision", above_nanoseconds),
+    ] {
+        let mut wrong = event.clone();
+        let job = wrong.job_execution.as_mut().unwrap();
+        let reference = &mut job.reference;
+        match field {
+            "target" => reference.acquisition.target_id = value,
+            "namespace" => reference.acquisition.namespace = value,
+            "clock" => reference.acquisition.observed_from = value,
+            "native" => {
+                let JobExecutionIdentity::TimescaleHistory { run_id, .. } = &mut reference.native else {
+                    panic!("expected Timescale history");
+                };
+                *run_id = value;
+            }
+            "status" => job.status = JobExecutionStatus::Succeeded,
+            "at" | "precision" => wrong.at = value,
+            _ => unreachable!(),
+        }
+        assert!(reference.is_valid());
+        assert_ne!(wrong, event, "{field}");
+        report.evidence.as_mut().unwrap().recorded_changes = vec![wrong];
+        reports::save(&directory, &report).unwrap();
+        for roster in [&roster, &narrow] {
+            let error = crate::reading::open_in(&path, roster).unwrap_err();
+            assert_eq!(serde_json::to_value(error).unwrap(), expected_error, "{field}");
+            let service = Reports { paths: &paths, store: &store, roster, checks: &[] };
+            let error = service
+                .select_from_file(&path, |selection| {
+                    assert_eq!(selection.contains_query(&query), Some(true));
+                    Ok(())
+                })
+                .unwrap_err();
+            assert_eq!(serde_json::to_value(error).unwrap(), expected_error, "{field}");
+        }
+    }
+
+    let offset = chrono::FixedOffset::east_opt(3600).unwrap();
+    let equivalent =
+        |clock: &str| culprit_core::telemetry::parse_utc_instant(clock).unwrap().with_timezone(&offset).to_rfc3339();
+    let evidence = report.evidence.as_mut().unwrap();
+    evidence.collected.as_mut().unwrap().taken_at = equivalent(&snapshot.taken_at);
+    let mut event = event;
+    let acquisition = &mut event.job_execution.as_mut().unwrap().reference.acquisition;
+    acquisition.observed_from = equivalent(&acquisition.observed_from);
+    acquisition.observed_until = equivalent(&acquisition.observed_until);
+    event.at = equivalent(&event.at);
+    event.until = event.until.as_deref().map(equivalent);
+    evidence.recorded_changes = vec![event.clone()];
+
+    let collector = culprit_core::ComponentVersion::package("fixture-collector", "1", None);
+    let collection = |completed_at| culprit_core::CollectionProvenance {
+        collector: collector.clone(),
+        started_at: equivalent(&snapshot.taken_at),
+        completed_at,
+    };
+
+    for completed_at in [Some("not-a-clock".into()), Some("2000-01-01T00:00:00Z".into())] {
+        report.provenance.as_mut().unwrap().collection = Some(collection(completed_at));
+        reports::save(&directory, &report).unwrap();
+        for roster in [&roster, &narrow] {
+            let error = crate::reading::open_in(&path, roster).unwrap_err();
+            assert_eq!(serde_json::to_value(error).unwrap(), expected_error);
+        }
+    }
+
+    report.provenance.as_mut().unwrap().collection = Some(collection(None));
+    reports::save(&directory, &report).unwrap();
+    let saved = crate::reading::open(&path).unwrap();
+    let reopened = crate::reading::open_in(&path, &roster).unwrap();
+    let same_bytes = serde_json::to_vec(&reopened).unwrap() == serde_json::to_vec(&saved).unwrap();
+    assert!(same_bytes, "the scoped full roster must preserve the saved report bytes");
+    for reopened in [reopened, crate::reading::open_in(&path, &narrow).unwrap()] {
+        assert_eq!(reopened.evidence.as_ref().unwrap().recorded_changes, [event.clone()]);
+        assert!(reopened.provenance.unwrap().collection.unwrap().completed_at.is_none());
+    }
+}
+
+#[test]
+fn replay_requires_an_index_age_database_basis_even_after_the_original_file_is_pruned() {
+    use culprit_core::{BaselinePurpose, Engine, ScanReference};
+
+    let home = tempfile::tempdir().unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    let mut previous = snapshot.clone();
+    previous.id = "20261014T210115.000Z".into();
+    previous.taken_at = "2026-10-14T21:01:15Z".into();
+    let previous_report = culprit_checks::analyze(previous.clone());
+    reports::save(home.path(), &previous_report).unwrap();
+    let previous_file = home.path().join(format!("{}.json", previous.id));
+    let roster = culprit_core::builtin_roster();
+    let engine = roster.require(&Engine::Sqlite).unwrap();
+    let baselines = crate::history::date_new_indexes_admitted(home.path(), &mut snapshot, &[], engine).unwrap();
+    let baseline = baselines
+        .iter()
+        .find(|reference| {
+            reference.purpose == BaselinePurpose::IndexAge && reference.scan == ScanReference::of(&previous)
+        })
+        .unwrap()
+        .clone();
+    let mut report = culprit_checks::analyze(snapshot);
+    report.provenance.as_mut().unwrap().baselines.push(baseline.clone());
+    reports::save(home.path(), &report).unwrap();
+    let path = home.path().join(format!("{}.json", report.snapshot.id));
+    let original = crate::reading::open_in(&path, &roster).unwrap();
+    assert!(original.provenance.unwrap().baselines.contains(&baseline));
+    std::fs::remove_file(previous_file).unwrap();
+    let pruned = crate::reading::open_in(&path, &roster).unwrap();
+    assert!(pruned.provenance.unwrap().baselines.contains(&baseline));
+
+    report.provenance.as_mut().unwrap().baselines.last_mut().unwrap().scan.database = None;
+    reports::save(home.path(), &report).unwrap();
+    let error = crate::reading::open_in(&path, &roster).unwrap_err();
+    assert_eq!(
+        serde_json::to_value(error).unwrap(),
+        serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap()
+    );
 }
 
 #[test]

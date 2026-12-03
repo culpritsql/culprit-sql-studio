@@ -61,6 +61,25 @@ pub fn execution_projection(read: &EngineFact) -> Result<JobExecutionProjection>
     }
     executions::project(read, MAX_JOB_EXECUTION_ENTRIES)
 }
+/// Verify a retained execution receipt against the original native read without projecting timeline text.
+pub fn recorded_executions_match(
+    snapshot: &culprit_core::Snapshot,
+    events: &[&culprit_core::ChangeEvent],
+) -> Result<bool> {
+    if events.is_empty() {
+        return Ok(true);
+    }
+    let Some(read) = snapshot.jobs_fact() else { return Ok(false) };
+    let Some(context) = read.jobs_context() else { return Ok(false) };
+    if events.iter().any(|event| !event.job_execution.as_ref().is_some_and(|job| job.reference.is_valid()))
+        || !read.is_valid_jobs_read()
+        || !context.target.snapshot_namespace_comparison(snapshot).allows_comparison()
+    {
+        return Ok(false);
+    }
+    executions::matches_events(read, events)
+}
+
 /// Timeline attachment requires actual original database-namespace agreement; unidentified positives remain in JobsReport.
 pub fn execution_events_snapshot(snapshot: &culprit_core::Snapshot) -> Result<Vec<culprit_core::ChangeEvent>> {
     let Some(read) = snapshot.jobs_fact() else {

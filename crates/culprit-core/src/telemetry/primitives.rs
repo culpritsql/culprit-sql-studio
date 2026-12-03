@@ -135,7 +135,8 @@ pub(crate) fn valid_utc_instant(value: &str) -> bool {
     parse_utc_instant(value).is_ok()
 }
 
-pub(crate) fn parse_utc_instant(value: &str) -> Result<DateTime<Utc>> {
+/// Parse a bounded RFC 3339 instant without losing subsecond precision.
+pub fn parse_utc_instant(value: &str) -> Result<DateTime<Utc>> {
     const MAX_INSTANT_BYTES: usize = 64;
     const NANOSECOND_DIGITS: usize = 9;
     if value.len() > MAX_INSTANT_BYTES
