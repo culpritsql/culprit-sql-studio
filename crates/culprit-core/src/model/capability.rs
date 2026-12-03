@@ -107,11 +107,15 @@ pub enum Capability {
 impl Capability {
     /// The label in `engine`'s own words: estimated plans are SHOWPLAN on SQL Server and EXPLAIN elsewhere.
     pub fn label_for(self, engine: Engine) -> String {
-        self.label_for_in(engine.spec())
+        self.label_for_profile(engine.spec())
     }
 
-    /// The capability label selected by the admitted engine's profile.
-    pub fn label_for_in(self, profile: &crate::Profile) -> String {
+    /// The capability label selected by the admitted engine.
+    pub fn label_for_in(self, engine: crate::ResolvedEngine) -> String {
+        self.label_for_profile(engine.spec())
+    }
+
+    fn label_for_profile(self, profile: &crate::Profile) -> String {
         match self {
             Capability::Showplan => crate::i18n::t(profile.estimated_plans_label(), &[]),
             _ => self.label(),

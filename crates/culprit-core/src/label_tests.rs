@@ -8,6 +8,7 @@ use crate::plan::PlanWarning;
 
 #[test]
 fn capabilities_are_said_in_each_engines_words() {
+    let label_for: fn(Capability, crate::ResolvedEngine) -> String = Capability::label_for_in;
     let all = [
         (Capability::QueryStore, "Query Store"),
         (Capability::PlanCache, "Plan cache statistics"),
@@ -41,7 +42,7 @@ fn capabilities_are_said_in_each_engines_words() {
         let owner = roster.require(&engine).unwrap();
         for (capability, ordinary) in all {
             let expected = if capability == Capability::Showplan { estimated } else { ordinary };
-            assert_eq!(capability.label_for_in(owner.spec()), expected, "{engine:?}");
+            assert_eq!(label_for(capability, owner), expected, "{engine:?}");
         }
     }
 }

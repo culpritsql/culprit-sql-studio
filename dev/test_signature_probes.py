@@ -9,7 +9,7 @@ from signature_probes import Probe, check, dependencies
 
 ARTIFACTS = None
 PROFILE = """
-    use culprit_core::{Engine, Profile, builtin_roster, sql};
+    use culprit_core::{Engine, Profile, builtin_roster};
     pub fn exercise() {
         let roster = builtin_roster();
         let postgres = roster.require(&Engine::Postgres).unwrap();
@@ -28,8 +28,12 @@ PROFILE = """
     }
 """
 CORE_PROBES = tuple(
-    Probe(name, PROFILE.replace("CALL", f'let _ = sql::{name}("SELECT 1", /*arg*/&profile/*end*/)'))
+    Probe(name, PROFILE.replace("CALL", f'let _ = culprit_core::sql::{name}("SELECT 1", /*arg*/&profile/*end*/)'))
     for name in ("reads_only_for_grammar", "read_only_statement_for_grammar", "check_for_grammar")
+) + (
+    Probe("capability_label", PROFILE.replace(
+        "CALL", "let _ = culprit_core::Capability::Showplan.label_for_in(/*arg*/&profile/*end*/)"
+    )),
 )
 
 

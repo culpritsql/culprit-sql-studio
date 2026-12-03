@@ -18,6 +18,8 @@ def dependencies(events, crate):
     """Use Cargo's normal library artifact, including its feature-resolved dependencies."""
     directories, libraries = set(), set()
     for line in events.read_text().splitlines():
+        if not line.startswith("{"):
+            continue
         event = json.loads(line)
         if event.get("reason") != "compiler-artifact":
             continue

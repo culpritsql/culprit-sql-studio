@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use culprit_core::{Error, ExplainMode, Result, Severity, t};
+use culprit_core::{Error, ExplainMode, LockedCheck, ResolvedEngine, ResolvedServer, Result, ServerInfo, Severity, t};
 use culprit_workspace::Workspace;
 
 use crate::output::Out;
@@ -23,10 +23,20 @@ pub(super) async fn doctor(ws: &Workspace, connection: &str, out: &Out) -> Resul
         }
     };
     let engine = ws.roster().require(&info.engine)?;
-    let locked = ws.locked_checks(server);
-    out.doctor(&info, culprit_core::ResolvedServer::open(server, engine)?, &locked, Some(&attempt.acquisition));
+    let (server, locked) = doctor_checks(server, engine, |server| ws.locked_checks(server))?;
+    out.doctor(&info, server, &locked, Some(&attempt.acquisition));
     out.current_acquisition(&attempt.acquisition);
     Ok(0)
+}
+
+fn doctor_checks(
+    server: &ServerInfo,
+    engine: ResolvedEngine,
+    locked_checks: impl FnOnce(&ServerInfo) -> Vec<LockedCheck>,
+) -> Result<(ResolvedServer<'_>, Vec<LockedCheck>)> {
+    let server = ResolvedServer::open(server, engine)?;
+    let locked = locked_checks(server.wire());
+    Ok((server, locked))
 }
 
 pub(super) async fn scan(ws: &Workspace, args: ScanArgs, out: &Out) -> Result<u8> {
@@ -197,4 +207,31 @@ fn explain_sql(ws: &Workspace, args: &ExplainArgs) -> Result<String> {
         return Ok(q.text.clone());
     }
     Err(Error::invalid(t!("cli.explain.pass_sql")))
+}
+
+#[cfg(test)]
+mod doctor_tests {
+    use super::*;
+    use culprit_core::{Engine, builtin_roster};
+
+    #[test]
+    fn mismatched_server_is_refused_before_locked_checks() {
+        let wire: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+        let server: ServerInfo = serde_json::from_value(wire["server"].clone()).unwrap();
+        let roster = builtin_roster();
+        let wrong = roster.require(&Engine::Mysql).unwrap();
+        let expected = ResolvedServer::open(&server, wrong).err().unwrap();
+        let error = doctor_checks(&server, wrong, |_| panic!("checks ran for an unadmitted server")).err().unwrap();
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
+
+        let owner = roster.require(&server.engine).unwrap();
+        let (resolved, locked) = doctor_checks(&server, owner, |wire| {
+            assert!(std::ptr::eq(wire, &server));
+            vec![]
+        })
+        .unwrap();
+        assert_eq!(resolved.engine(), owner);
+        assert!(locked.is_empty());
+    }
 }

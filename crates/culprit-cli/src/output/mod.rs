@@ -447,7 +447,7 @@ impl Out {
         locked: &[LockedCheck],
         acquisition: Option<&culprit_core::ProviderAcquisitionReport>,
     ) {
-        let profile = server.engine().spec();
+        let engine = server.engine();
         let server = server.wire();
         if self.format == Format::Json {
             return self
@@ -464,10 +464,10 @@ impl Out {
         }
         println!();
         for cap in &server.capabilities {
-            println!("  {} {}", self.paint(GREEN, "✓"), cap.label_for_in(profile));
+            println!("  {} {}", self.paint(GREEN, "✓"), cap.label_for_in(engine));
         }
         for m in &server.missing {
-            println!("  {} {} — {}", self.paint(RED, "✗"), m.capability.label_for_in(profile), m.reason);
+            println!("  {} {} — {}", self.paint(RED, "✗"), m.capability.label_for_in(engine), m.reason);
             if let Some(fix) = &m.fix {
                 println!("    {}", self.paint(DIM, &fix.text().replace('\n', "\n    ")));
             }
@@ -476,7 +476,7 @@ impl Out {
             println!();
             println!("{}", self.paint(BOLD, &t!("cli.doctor.locked")));
             for l in locked {
-                let needs: Vec<String> = l.missing.iter().map(|c| c.label_for_in(profile)).collect();
+                let needs: Vec<String> = l.missing.iter().map(|c| c.label_for_in(engine)).collect();
                 println!("  {}", t!("cli.doctor.needs", check = &l.check.title, needs = format::list(&needs)));
             }
         }
@@ -825,7 +825,7 @@ impl Out {
         for (engine, sources) in engines.iter().filter(|(_, s)| !s.is_empty()) {
             println!("{}", self.paint(BOLD, engine.label()));
             for s in *sources {
-                let delivers: Vec<String> = s.delivers.iter().map(|c| c.label_for_in(engine.spec())).collect();
+                let delivers: Vec<String> = s.delivers.iter().map(|c| c.label_for_in(*engine)).collect();
                 println!(
                     "  {:<25} {}",
                     s.name,
