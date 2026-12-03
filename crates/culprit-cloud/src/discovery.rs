@@ -77,6 +77,51 @@ pub struct DiscoveryResult {
     pub warnings: Vec<String>,
 }
 
+/// Discovery reserved for inventory planning. Raw rows have no public accessor.
+pub struct InventoryDiscovery(pub(crate) DiscoveryResult);
+
+/// Nonblank targets with their owners admitted before any target policy is read.
+pub struct InventoryTargets<'a> {
+    pub items: Vec<(&'a DiscoveredDatabase, ResolvedEngine)>,
+    pub aws_owner: Option<String>,
+}
+
+impl InventoryDiscovery {
+    pub fn admit_targets(&self, roster: &Roster) -> Result<InventoryTargets<'_>> {
+        self.0.admit_inventory_targets(roster)
+    }
+}
+
+impl DiscoveryResult {
+    pub fn require_complete_inventory(&self) -> Result<()> {
+        if self.has_more || !self.warnings.is_empty() {
+            return Err(Error::invalid(t!("onboarding.discovery_incomplete")));
+        }
+        Ok(())
+    }
+
+    pub fn admit_inventory_targets(&self, roster: &Roster) -> Result<InventoryTargets<'_>> {
+        self.require_complete_inventory()?;
+        let items = self
+            .items
+            .iter()
+            .filter(|row| !row.host.trim().is_empty())
+            .map(|row| Ok((row, roster.require(&row.engine)?)))
+            .collect::<Result<Vec<_>>>()?;
+
+        // Account inference uses the cloud result's account metadata, independent of host eligibility.
+        let accounts: std::collections::BTreeSet<_> = self
+            .items
+            .iter()
+            .filter(|row| row.cloud == Cloud::Aws)
+            .map(|row| row.subscription.as_str())
+            .filter(|account| account.len() == 12 && account.bytes().all(|byte| byte.is_ascii_digit()))
+            .collect();
+        let aws_owner = if accounts.len() == 1 { accounts.into_iter().next().map(str::to_owned) } else { None };
+        Ok(InventoryTargets { items, aws_owner })
+    }
+}
+
 #[derive(Deserialize)]
 struct Row {
     server: String,

@@ -177,11 +177,11 @@ fn plan_inventory_with(
     let mut skipped_production = 0u32;
     let mut sorted: Vec<&OnboardingCandidate> = Vec::new();
     for candidate in candidates {
-        let has_server = match roster {
-            Some(roster) => roster.require(&candidate.engine)?.spec().abilities().sessions,
-            None => candidate.engine.has_server(),
+        let has_server = || match roster {
+            Some(roster) => roster.require(&candidate.engine).map(|engine| engine.spec().abilities().sessions),
+            None => Ok(candidate.engine.has_server()),
         };
-        if candidate.host.trim().is_empty() || !has_server {
+        if candidate.host.trim().is_empty() || !has_server()? {
             continue;
         }
         if candidate.environment.is_production() && !options.include_production {
@@ -328,6 +328,11 @@ mod tests {
         let error = plan_inventory_in(&candidates, &options, &roster).unwrap_err();
         let expected = roster.require(&candidates[0].engine).unwrap_err();
         assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
+
+        let blank = [sample_candidate("orders", Engine::Mssql, "orders", "  ", "orders")];
+        let error = plan_inventory_in(&blank, &options, &roster).unwrap_err();
+        assert_eq!(error.message, t!("onboarding.no_targets"));
+        assert!(error.hint.is_none());
     }
 
     #[test]

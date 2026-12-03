@@ -158,6 +158,16 @@ impl CloudServices {
         result.items.retain(|row| roster.resolve(&row.engine).is_ok());
         Ok(result)
     }
+    /// Keep all discovered rows until the inventory planner can check completeness and target ownership.
+    pub async fn discover_inventory_in(
+        &self,
+        cloud: Cloud,
+        request: &DiscoveryRequest,
+        roster: &Roster,
+    ) -> Result<discovery::InventoryDiscovery> {
+        self.discover_with_roster(cloud, request, Some(roster)).await.map(discovery::InventoryDiscovery)
+    }
+
     async fn discover_with_roster(
         &self,
         cloud: Cloud,

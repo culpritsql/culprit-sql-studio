@@ -6,11 +6,12 @@ use crate::{
     private_fs,
     store::StoredConnection,
 };
+use culprit_cloud::discovery::InventoryTargets;
 use culprit_collector::fleet::onboarding::{
     OnboardedConnection, OnboardingCandidate, OnboardingOptions, OnboardingPlan, PlannedShard, plan_inventory,
     plan_inventory_in, validate_onboarding_options,
 };
-use culprit_core::{AuthKind, Error, Result, Roster, t, telemetry::OutboxLimits};
+use culprit_core::{AuthKind, Error, ResolvedEngine, Result, Roster, t, telemetry::OutboxLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -102,38 +103,20 @@ pub trait InventoryRenderer: Send + Sync {
 /// Convert a bounded cloud `DiscoveryResult` into `OnboardingCandidate` entries, refusing incomplete pages
 /// or cloud warnings so partial discovery never silently omits databases from static shard assignments.
 pub fn candidates_from_discovery(result: &DiscoveryResult) -> Result<Vec<OnboardingCandidate>> {
-    require_complete_discovery(result)?;
-    candidates_from_discovery_with_roster(result, None)
-}
-
-fn require_complete_discovery(result: &DiscoveryResult) -> Result<()> {
-    if result.has_more || !result.warnings.is_empty() {
-        return Err(Error::invalid(t!("onboarding.discovery_incomplete")));
-    }
-    Ok(())
-}
-
-fn candidates_from_discovery_with_roster(
-    result: &DiscoveryResult,
-    roster: Option<&Roster>,
-) -> Result<Vec<OnboardingCandidate>> {
-    let mut out = Vec::with_capacity(result.items.len());
-    for item in &result.items {
-        out.push(candidate_from_discovered_with_roster(item, roster)?);
-    }
-    Ok(out)
+    result.require_complete_inventory()?;
+    result.items.iter().map(candidate_from_discovered).collect()
 }
 
 pub fn candidate_from_discovered(d: &DiscoveredDatabase) -> Result<OnboardingCandidate> {
-    candidate_from_discovered_with_roster(d, None)
+    candidate_from_discovered_with_owner(d, None)
 }
 
-fn candidate_from_discovered_with_roster(
+fn candidate_from_discovered_with_owner(
     d: &DiscoveredDatabase,
-    roster: Option<&Roster>,
+    owner: Option<ResolvedEngine>,
 ) -> Result<OnboardingCandidate> {
-    let resolved = match roster {
-        Some(roster) => crate::connection::resolve_cloud_target_in(d, roster.require(&d.engine)?.spec())?,
+    let resolved = match owner {
+        Some(owner) => crate::connection::resolve_cloud_target_in(d, owner.spec())?,
         None => crate::connection::resolve_cloud_target(d)?,
     };
     Ok(OnboardingCandidate {
@@ -161,10 +144,51 @@ pub fn plan_discovered_inventory_in(
     options: &OnboardingOptions,
     roster: &Roster,
 ) -> Result<OnboardingPlan> {
+    Ok(plan_discovered_inventory_with_owner_in(result, options, roster)?.plan)
+}
+
+pub struct PlannedInventory {
+    pub plan: OnboardingPlan,
+    pub aws_owner: Option<String>,
+}
+
+pub fn plan_discovered_inventory_with_owner_in(
+    result: &DiscoveryResult,
+    options: &OnboardingOptions,
+    roster: &Roster,
+) -> Result<PlannedInventory> {
+    plan_inventory_targets(options, roster, || result.admit_inventory_targets(roster), inventory_candidate)
+}
+
+impl crate::Workspace {
+    pub async fn plan_cloud_inventory_in(
+        &self,
+        cloud: culprit_cloud::Cloud,
+        regions: &[String],
+        terms: &[String],
+        options: &OnboardingOptions,
+    ) -> Result<PlannedInventory> {
+        let request = culprit_cloud::DiscoveryRequest { terms: terms.to_vec(), regions: regions.to_vec() };
+        let discovery = self.cloud.discover_inventory_in(cloud, &request, self.roster()).await?;
+        plan_inventory_targets(options, self.roster(), || discovery.admit_targets(self.roster()), inventory_candidate)
+    }
+}
+
+fn inventory_candidate(row: &DiscoveredDatabase, owner: ResolvedEngine) -> Result<OnboardingCandidate> {
+    candidate_from_discovered_with_owner(row, Some(owner))
+}
+
+fn plan_inventory_targets<'a>(
+    options: &OnboardingOptions,
+    roster: &Roster,
+    targets: impl FnOnce() -> Result<InventoryTargets<'a>>,
+    mut resolve_candidate: impl FnMut(&DiscoveredDatabase, ResolvedEngine) -> Result<OnboardingCandidate>,
+) -> Result<PlannedInventory> {
     validate_onboarding_options(options)?;
-    require_complete_discovery(result)?;
-    let candidates = candidates_from_discovery_with_roster(result, Some(roster))?;
-    plan_inventory_in(&candidates, options, roster)
+    let InventoryTargets { items, aws_owner } = targets()?;
+    let candidates = items.into_iter().map(|(row, owner)| resolve_candidate(row, owner)).collect::<Result<Vec<_>>>()?;
+    let plan = plan_inventory_in(&candidates, options, roster)?;
+    Ok(PlannedInventory { plan, aws_owner })
 }
 
 pub fn write_rendered_artifacts(output_dir: &Path, artifacts: &[RenderedArtifact]) -> Result<Vec<PathBuf>> {
@@ -736,6 +760,67 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn scoped_inventory_skips_blank_hosts_before_admitting_targets() {
+        let mut discovery = sample_discovery();
+        for row in &mut discovery.items[..2] {
+            row.host = "  ".into();
+        }
+        let options = OnboardingOptions::default();
+        let roster = Roster::new([Engine::Postgres]).unwrap();
+        let actual = plan_discovered_inventory_in(&discovery, &options, &roster).unwrap();
+        discovery.items.drain(..2);
+        let expected = plan_discovered_inventory(&discovery, &options).unwrap();
+        assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
+    }
+
+    #[test]
+    fn excluded_inventory_rows_refuse_before_any_target_policy_is_read() {
+        let mut discovery = sample_discovery();
+        discovery.items.rotate_right(1);
+        let roster = Roster::new([Engine::Postgres]).unwrap();
+        let calls = std::cell::Cell::new(0);
+        let error = plan_inventory_targets(
+            &OnboardingOptions::default(),
+            &roster,
+            || discovery.admit_inventory_targets(&roster),
+            |row, owner| {
+                calls.set(calls.get() + 1);
+                inventory_candidate(row, owner)
+            },
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.hint.as_deref(), Some("mssql"));
+        assert_eq!(calls.get(), 0, "even an earlier admitted row must wait for target selection");
+    }
+
+    #[tokio::test]
+    async fn cloud_inventory_refuses_instead_of_planning_a_filtered_preview() {
+        struct Discovery(DiscoveryResult);
+        #[async_trait::async_trait]
+        impl culprit_cloud::DiscoveryProvider for Discovery {
+            fn cloud(&self) -> Cloud {
+                Cloud::Azure
+            }
+
+            async fn discover(&self, _: &culprit_cloud::DiscoveryRequest) -> Result<DiscoveryResult> {
+                Ok(self.0.clone())
+            }
+        }
+
+        let home = tempfile::tempdir().unwrap();
+        let mut ws =
+            crate::Workspace::open_in(home.path(), std::sync::Arc::new(Roster::new([Engine::Postgres]).unwrap()));
+        ws.cloud = ws.cloud.with_discovery_provider(std::sync::Arc::new(Discovery(sample_discovery())));
+        let preview = ws.discover_azure_in(&[]).await.unwrap();
+        assert_eq!(preview.items.len(), 1);
+        assert!(preview.items[0].review.is_some());
+        let error =
+            ws.plan_cloud_inventory_in(Cloud::Azure, &[], &[], &OnboardingOptions::default()).await.err().unwrap();
+        assert_eq!(error.hint.as_deref(), Some("mssql"));
     }
 
     #[test]

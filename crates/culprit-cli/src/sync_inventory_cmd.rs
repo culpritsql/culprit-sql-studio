@@ -8,10 +8,10 @@ use clap::{Args, ValueEnum};
 use culprit_collector::fleet::onboarding::OnboardingOptions;
 use culprit_core::{Error, Result, format, t};
 use culprit_workspace::{
-    DiscoveryResult, Workspace,
+    Cloud, DiscoveryResult, Workspace,
     inventory_onboarding::{
-        HelmValuesRenderer, InventoryRenderer, JsonConfigRenderer, OnboardingTargetSpec, plan_discovered_inventory_in,
-        write_rendered_artifacts,
+        HelmValuesRenderer, InventoryRenderer, JsonConfigRenderer, OnboardingTargetSpec, PlannedInventory,
+        plan_discovered_inventory_with_owner_in, write_rendered_artifacts,
     },
 };
 use serde::Serialize;
@@ -106,27 +106,25 @@ pub(crate) async fn run(
     out: &Out,
     roster: std::sync::Arc<culprit_core::Roster>,
 ) -> Result<u8> {
-    let discovery = match (&args.discovered_json, args.cloud) {
-        (Some(path), _) => read_discovery_json(path)?,
-        (None, Some(CloudArg::Azure)) => {
-            if !args.regions.is_empty() {
-                return Err(Error::invalid(t!("cli.discover.region_aws")));
-            }
-            Workspace::open(roster.clone())?.discover_azure_in(&args.terms).await?
-        }
-        (None, Some(CloudArg::Aws)) => {
-            Workspace::open(roster.clone())?.discover_aws_in(&args.regions, &args.terms).await?
-        }
-        (None, None) => return Err(Error::invalid(t!("onboarding.invalid_options"))),
-    };
-
     let options = OnboardingOptions {
         shard_count: args.shards,
         shard_prefix: args.shard_prefix.clone(),
         include_production: !args.exclude_production,
         explicit_query_history: false,
     };
-    let plan = plan_discovered_inventory_in(&discovery, &options, &roster)?;
+    let PlannedInventory { plan, aws_owner } = match (&args.discovered_json, args.cloud) {
+        (Some(path), _) => plan_discovered_inventory_with_owner_in(&read_discovery_json(path)?, &options, &roster)?,
+        (None, Some(CloudArg::Azure)) => {
+            if !args.regions.is_empty() {
+                return Err(Error::invalid(t!("cli.discover.region_aws")));
+            }
+            Workspace::open(roster)?.plan_cloud_inventory_in(Cloud::Azure, &[], &args.terms, &options).await?
+        }
+        (None, Some(CloudArg::Aws)) => {
+            Workspace::open(roster)?.plan_cloud_inventory_in(Cloud::Aws, &args.regions, &args.terms, &options).await?
+        }
+        (None, None) => return Err(Error::invalid(t!("onboarding.invalid_options"))),
+    };
 
     let effective_target = args.target_kind.unwrap_or(match args.cloud {
         Some(CloudArg::Aws) => TargetKindChoice::Clickhouse,
@@ -144,33 +142,17 @@ pub(crate) async fn run(
             tenant_id: args.tenant_id,
             client_id: args.client_id,
         },
-        TargetKindChoice::Clickhouse => {
-            let inferred_owner = {
-                let mut owners = discovery
-                    .items
-                    .iter()
-                    .filter(|d| d.cloud == culprit_workspace::Cloud::Aws)
-                    .map(|d| d.subscription.as_str())
-                    .filter(|acct| acct.len() == 12 && acct.bytes().all(|b| b.is_ascii_digit()))
-                    .collect::<Vec<_>>();
-                owners.sort_unstable();
-                owners.dedup();
-                (owners.len() == 1).then(|| owners[0].to_string())
-            };
-            OnboardingTargetSpec::AwsClickHouse {
-                pipeline: args.pipeline.clone(),
-                s3_bucket: args.s3_bucket.unwrap_or_else(|| "replace-culprit-archive".into()),
-                s3_region: args.s3_region,
-                s3_expected_owner: args.s3_expected_owner.or(inferred_owner).unwrap_or_else(|| "000000000000".into()),
-                clickhouse_endpoint: args
-                    .clickhouse_endpoint
-                    .unwrap_or_else(|| "https://clickhouse.internal:8443".into()),
-                clickhouse_database: args.clickhouse_database,
-                aws_profile: args.aws_profile,
-                clickhouse_user: args.clickhouse_user,
-                clickhouse_password_env: args.clickhouse_password_env,
-            }
-        }
+        TargetKindChoice::Clickhouse => OnboardingTargetSpec::AwsClickHouse {
+            pipeline: args.pipeline.clone(),
+            s3_bucket: args.s3_bucket.unwrap_or_else(|| "replace-culprit-archive".into()),
+            s3_region: args.s3_region,
+            s3_expected_owner: args.s3_expected_owner.or(aws_owner).unwrap_or_else(|| "000000000000".into()),
+            clickhouse_endpoint: args.clickhouse_endpoint.unwrap_or_else(|| "https://clickhouse.internal:8443".into()),
+            clickhouse_database: args.clickhouse_database,
+            aws_profile: args.aws_profile,
+            clickhouse_user: args.clickhouse_user,
+            clickhouse_password_env: args.clickhouse_password_env,
+        },
     };
 
     let json_renderer = JsonConfigRenderer { runtime_root: args.runtime_root };
@@ -221,6 +203,61 @@ fn read_discovery_json(path: &Path) -> Result<DiscoveryResult> {
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[tokio::test]
+    async fn offline_inventory_skips_blank_excluded_targets_and_keeps_refusal_order() {
+        let dir = std::env::temp_dir().join(format!("culprit-sync-inventory-review-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("discovery.json");
+        let output = dir.join("output");
+        let mut discovery = serde_json::json!({
+            "items": [{
+                "alias": "warehouse",
+                "cloud": "azure",
+                "engine": "mssql",
+                "environment": "staging",
+                "server": "fixture",
+                "host": " ",
+                "database": "shop",
+                "location": "local",
+                "subscription": "fixture-subscription",
+                "resource_group": "fixture-group"
+            }],
+            "has_more": false,
+            "warnings": []
+        });
+        let roster = std::sync::Arc::new(culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap());
+        let mut errors = Vec::new();
+        for (host, has_more, shards) in
+            [(" ", false, "1"), ("fixture.test", true, "0"), ("fixture.test", true, "1"), ("fixture.test", false, "1")]
+        {
+            discovery["items"][0]["host"] = serde_json::json!(host);
+            discovery["has_more"] = serde_json::json!(has_more);
+            std::fs::write(&input, serde_json::to_vec(&discovery).unwrap()).unwrap();
+            let cli = crate::Cli::try_parse_from([
+                "culprit",
+                "collect",
+                "sync-inventory",
+                "--discovered-json",
+                input.to_str().unwrap(),
+                "--output-dir",
+                output.to_str().unwrap(),
+                "--shards",
+                shards,
+            ])
+            .unwrap();
+            let crate::Command::Collect(crate::collect_cmd::CollectCommand::SyncInventory(args)) = cli.command else {
+                panic!("expected SyncInventory");
+            };
+            errors.push(run(*args, &Out::new(Format::Json), roster.clone()).await.unwrap_err());
+        }
+        assert!(!output.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(errors[0].message, t!("onboarding.no_targets"));
+        assert_eq!(errors[1].message, t!("onboarding.invalid_options"));
+        assert_eq!(errors[2].message, t!("onboarding.discovery_incomplete"));
+        assert_eq!(errors[3].hint.as_deref(), Some("mssql"));
+    }
 
     #[test]
     fn cli_parses_sync_inventory_offline_and_cloud_modes() {
