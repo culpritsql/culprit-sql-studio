@@ -4,6 +4,8 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum DiagnosticFocus {
     RecordedExecution {
         focus: Box<RecordedExecutionFocus>,
@@ -22,6 +24,16 @@ pub enum DiagnosticFocus {
 }
 
 impl DiagnosticFocus {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
+            Self::RecordedExecution { .. }
+            | Self::SourceRead { .. }
+            | Self::Blocking { .. }
+            | Self::CurrentRequestWork { .. } => None,
+        }
+    }
+
     pub fn activity_participant(&self) -> Option<&ActivityRequestFocus> {
         match self {
             Self::RecordedExecution { .. } | Self::SourceRead { .. } => None,

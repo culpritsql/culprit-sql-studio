@@ -20,6 +20,7 @@ pub(super) fn postgres_actor_is_valid(actor: &ActivityKey) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PostgresCopyCommand {
     From,
     To,
@@ -45,6 +46,7 @@ impl PostgresCopyCommand {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PostgresCopyIo {
     File,
     Program,
@@ -76,6 +78,7 @@ impl PostgresCopyIo {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresCopyProgress {
     pub database_oid: String,
     /// Native zero denotes COPY from a SELECT query, not an unknown table identity.
@@ -118,6 +121,7 @@ impl PostgresCopyProgress {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresCopyWorkObservation {
     pub observed_at: String,
     pub actor: ActivityKey,

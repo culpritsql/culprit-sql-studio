@@ -2,6 +2,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedDiagnosisCounts {
     pub incidents: u32,
     pub findings: u32,
@@ -15,6 +16,7 @@ impl DerivedDiagnosisCounts {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedDiagnosisDescription {
     pub analysis_id: String,
     pub analyzer: ComponentVersion,

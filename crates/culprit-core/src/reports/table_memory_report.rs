@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TableMemoryReport {
     /// One indivisible original scope/target/clock; sharing withdraws it rather than manufacturing a masked owner.
     pub original: Option<TableMemoryOrigin>,
@@ -18,6 +19,7 @@ pub struct TableMemoryReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TableMemoryOrigin {
     pub context: crate::telemetry::NativeReadContext,
     pub target: crate::telemetry::MssqlObjectIdentity,

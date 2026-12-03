@@ -4,6 +4,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageServerReadAvailability {
     Available,
     NotApplicable,
@@ -35,6 +36,7 @@ impl PageServerReadAvailability {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageServerReadStatistics {
     pub availability: PageServerReadAvailability,
     pub average_pages: Option<f64>,
@@ -71,6 +73,7 @@ impl PageServerReadStatistics {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageServerReadSummary {
     NativeFragment {
         /// Original native readers retain this identity. Sharing removes lookup authority while preserving

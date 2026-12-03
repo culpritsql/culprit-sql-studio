@@ -4,6 +4,7 @@ pub const MSSQL_AZURE_REPLICA_STATE_SOURCE: &str = "azure-local-database-replica
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlAzureReplicaState {
     pub database_id: u32,
     pub replica_id: String,

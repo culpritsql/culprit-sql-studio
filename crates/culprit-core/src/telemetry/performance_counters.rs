@@ -7,6 +7,7 @@ pub use mssql::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecordedPerformanceCounters {
     Captured { read: Box<CapturedOperationalRead> },
     Unavailable { reason: crate::i18n::Message },
@@ -40,6 +41,7 @@ impl PerformanceCounterInstances {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PerformanceCounterFamily {
     Compilation,
     Connections,

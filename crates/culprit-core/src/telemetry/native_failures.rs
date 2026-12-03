@@ -11,6 +11,8 @@ macro_rules! native_failure_snapshot {
         #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
         #[serde(deny_unknown_fields)]
         #[ts(export)]
+        #[derive(crate::EngineOwners)]
+        #[engine_owners(owner = Self::admission_owner)]
         pub struct $name {
             pub source: String,
             pub observed_from: String,
@@ -20,6 +22,10 @@ macro_rules! native_failure_snapshot {
         }
 
         impl $name {
+            fn admission_owner(&self) -> Option<crate::EngineId> {
+                Some($engine)
+            }
+
             pub fn is_valid(&self) -> bool {
                 let mut positions = BTreeSet::new();
                 valid_key(&self.source)

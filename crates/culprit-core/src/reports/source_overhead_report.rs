@@ -42,6 +42,7 @@ impl SourceOverheadEvidence {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct SourceOverheadCaptureSummary {
     pub capture: CaptureIdentity,
     #[serde(deserialize_with = "required_summary_field")]
@@ -75,6 +76,7 @@ impl SourceOverheadEvidence {
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SourceNativeIntervalExplanation {
     pub summary: String,
     pub measurements: Vec<String>,
@@ -83,6 +85,7 @@ pub struct SourceNativeIntervalExplanation {
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SourceConnectionExplanation {
     pub summary: String,
     pub observations: Vec<String>,
@@ -91,6 +94,7 @@ pub struct SourceConnectionExplanation {
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SourceOverheadReport {
     pub connection_work: Option<SourceConnectionExplanation>,
     /// Numerical measurements occur once. SQL previews are withheld; authentication does not establish safe text.

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlColumnstoreColumn {
     pub index_column_id: u32,
     pub column_id: u32,
@@ -18,6 +19,7 @@ pub struct MssqlColumnstoreColumn {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlColumnstoreConfiguration {
     /// Database-local native owner, not a global database or index incarnation.
     pub table: MssqlObjectIdentity,

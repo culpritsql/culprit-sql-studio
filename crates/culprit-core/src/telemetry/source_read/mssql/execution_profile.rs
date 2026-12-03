@@ -6,6 +6,7 @@ use crate::telemetry::MssqlQuestion;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CurrentExecutionPrerequisite {
     pub observation: Box<DiagnosticEvidenceRef>,
     pub request: Box<ActivityRequestFocus>,
@@ -38,6 +39,7 @@ impl CurrentExecutionPrerequisite {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CurrentExecutionProfileAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,

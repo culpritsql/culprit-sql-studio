@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TemporaryResourceMechanism {
     UserAllocations,
     InternalAllocations,
@@ -39,6 +40,7 @@ impl TemporaryResourceMechanism {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TemporaryResourceContribution {
     /// Original native facts are present. This says neither that they are harmful nor that they caused a wait.
     Observed {
@@ -68,6 +70,7 @@ impl TemporaryResourceContribution {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TemporaryResourceAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,

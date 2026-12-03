@@ -9,6 +9,7 @@ pub const MAX_BLOCKING_PARTICIPANTS: u32 = MAX_BLOCKING_LOOKUPS + 1;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum BlockingClosureStatus {
     NotRead,
     /// The bounded traversal finished. Hidden/ended owner contexts can still remain unresolved.
@@ -28,6 +29,7 @@ impl BlockingClosureStatus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct BlockingClosureDescription {
     pub status: BlockingClosureStatus,
     pub max_lookups: u32,
@@ -50,6 +52,7 @@ impl BlockingClosureDescription {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityBlockingFocusResult {
     pub focus: ActivityRequestFocus,
     pub binding: FocusedRequestBinding,
@@ -62,6 +65,7 @@ pub struct ActivityBlockingFocusResult {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum BlockingRequestState {
     NotRead,
     SameStatement,

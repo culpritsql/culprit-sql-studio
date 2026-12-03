@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCleanupTransaction {
     pub session: NativeActivityIdentity,
     /// The generation is the engine's native begin time, with no invented UTC offset.
@@ -68,6 +69,7 @@ impl MssqlCleanupTransaction {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCleanupHorizon {
     /// The oldest transaction with logged work or an explicit snapshot in this database.
     /// None establishes no such transaction, rather than proving no cleanup pressure.

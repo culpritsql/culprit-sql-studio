@@ -9,6 +9,7 @@ impl crate::StatementGrantReference {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementGrantStatistics {
     pub context: CachedStatementContext,
     /// Only a complete, bounded native statement is available. Missing or module-prefix-only text stays explicit.
@@ -66,6 +67,7 @@ impl StatementGrantStatistics {
 /// Independent original reads are retained separately, including source coverage and native observation bounds.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementGrantSnapshot {
     /// Caller-owned read identity, distinct from native member/epoch authority. Archive reads use their capture ID.
     pub capture: CaptureIdentity,

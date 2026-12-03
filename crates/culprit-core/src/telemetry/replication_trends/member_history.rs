@@ -10,6 +10,7 @@ pub use reading::ReplicationMemberReading;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ReplicationMemberCondition {
     WriteConflicts,
     FlowControl,
@@ -22,6 +23,7 @@ impl ReplicationMemberCondition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReplicationMemberInterval {
     pub condition: ReplicationMemberCondition,
     pub before: ReplicationMemberReading,

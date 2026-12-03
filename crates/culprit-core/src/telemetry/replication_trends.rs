@@ -42,6 +42,7 @@ pub fn replication_trend_context(source: &CollectionDescription) -> Option<Nativ
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[ts(export)]
 #[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
 pub enum ReplicationGauge {
     RetainedWal,
     SenderReplayBytes,

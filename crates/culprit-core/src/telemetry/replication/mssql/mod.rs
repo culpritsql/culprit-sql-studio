@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct AvailabilityReplicaSample {
     pub group_id: String,
     pub group_database_id: String,
@@ -21,6 +22,7 @@ pub struct AvailabilityReplicaSample {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct AvailabilityGroupContext {
     pub catalog_observed: bool,
     pub state_observed: bool,
@@ -48,6 +50,7 @@ pub struct AvailabilityGroupContext {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct AvailabilityReplicaContext {
     pub catalog_observed: bool,
     pub state_observed: bool,
@@ -83,6 +86,7 @@ pub struct AvailabilityReplicaContext {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct GeoReplicationSample {
     pub link_id: String,
     pub partner_server: Option<String>,

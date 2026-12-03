@@ -4,6 +4,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FindingFacts {
     /// Advice intent selected with the evidence, independent of translated prose or SQL comments.
     #[serde(default, skip_serializing_if = "AdviceFacts::is_empty")]
@@ -102,6 +103,7 @@ pub struct FindingFacts {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ElapsedTimeExplanation {
     /// Direct root cause: covers a `heavy-query` finding of any severity when it accounts for >= 50% of its share.
     Direct,
@@ -113,6 +115,7 @@ pub enum ElapsedTimeExplanation {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum FindingRole {
     HeavyQuery,
     ChattyQuery,
@@ -144,6 +147,7 @@ pub enum FindingRole {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum FixActionKind {
     CreateIndex,
     DropIndex,
@@ -161,6 +165,7 @@ pub enum FixActionKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DashboardSignalSlot {
     Deadlocks,
     SlowStorage,
@@ -176,6 +181,7 @@ pub enum DashboardSignalSlot {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CatalogObjectRef {
     Table { schema: String, table: String },
     Index { schema: String, table: String, index: String },
@@ -188,6 +194,7 @@ pub enum CatalogObjectRef {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementGrantReference {
     pub snapshot_key: String,
     pub observation_key: String,
@@ -200,6 +207,7 @@ pub struct StatementGrantReference {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum FindingRuntimeVariation {
     PlanAverages { faster_plan: String, slower_plan: String },
     RuntimeTail,
@@ -209,6 +217,7 @@ pub enum FindingRuntimeVariation {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum FindingCause {
     PredicateRewrite,
     Sort,
@@ -232,6 +241,7 @@ pub enum FindingCause {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WorkloadDependency {
     CurrentStatements,
     Independent,
@@ -240,6 +250,7 @@ pub enum WorkloadDependency {
 /// An exact SQL source range: zero-based UTF-16 start and exclusive end, plus its one-based line number.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementEvidence {
     pub sql: String,
     pub start: usize,
@@ -251,6 +262,7 @@ pub struct StatementEvidence {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum NothingToCheck {
     /// The tables it is about are gone.
     Gone,
@@ -267,6 +279,7 @@ impl FindingFacts {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FindingLockWait {
     /// Accumulated native lock waiting, not an exclusive part of statement elapsed time.
     pub ms: f64,
@@ -276,6 +289,7 @@ pub struct FindingLockWait {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FindingPlanChange {
     pub from: String,
     pub to: String,
@@ -283,6 +297,7 @@ pub struct FindingPlanChange {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FindingPlanRecommendation {
     pub plan: String,
     pub cpu_saved_share: Option<f64>,
@@ -290,6 +305,7 @@ pub struct FindingPlanRecommendation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FindingBloat {
     pub bytes: f64,
     pub share: f64,
@@ -297,6 +313,7 @@ pub struct FindingBloat {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FindingLogWrite {
     pub bytes: f64,
     pub per_row: Option<f64>,
@@ -304,6 +321,7 @@ pub struct FindingLogWrite {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FindingLargeRows {
     pub rows: f64,
     pub size: f64,
@@ -313,6 +331,7 @@ pub struct FindingLargeRows {
 /// No SQL or parameters: safe to keep in a digest between scans.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanBaseline {
     pub query: String,
     pub mean_ms: f64,
@@ -372,6 +391,7 @@ impl PlanBaseline {
 /// Where the application change belongs and what evidence must precede it.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct AdviceFacts {
     pub disposition: AdviceDisposition,
     pub application: ApplicationAdvice,
@@ -389,6 +409,7 @@ impl AdviceFacts {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum AdviceDisposition {
     #[default]
     Change,
@@ -399,6 +420,7 @@ pub enum AdviceDisposition {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ApplicationAdvice {
     #[default]
     Unspecified,
@@ -409,6 +431,7 @@ pub enum ApplicationAdvice {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum StatementQuote {
     Summary,
     Caveat,

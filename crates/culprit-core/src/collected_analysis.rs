@@ -80,6 +80,7 @@ pub struct CollectedQueryInput {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CollectedAnalysisLimit {
     MissingCurrentServerMetadata,
     MissingSchema,
@@ -116,6 +117,7 @@ pub struct CollectedAnalysisLimitation {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CollectedQueryPopulation {
     Unknown,
     Unpartitioned,

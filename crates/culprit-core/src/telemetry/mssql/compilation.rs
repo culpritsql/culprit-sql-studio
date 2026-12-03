@@ -11,6 +11,7 @@ pub const MAX_QUERY_COMPILATION_OBSERVATIONS: usize = 10_000;
 /// A read of retained query compilation entries. Acquisition bounds do not replace the entries' native lifetimes.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilationSnapshot {
     pub source: String,
     /// Query Store's native logical database namespace and acquisition clocks, when the held reader acquired them.
@@ -78,6 +79,7 @@ pub fn compilation_namespace(context: &NativeReadContext) -> Option<String> {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlQueryCompilation {
     /// Native references are scoped by the capture's database, not a different profile's definition ID.
     pub identity: NativeQueryIdentity,

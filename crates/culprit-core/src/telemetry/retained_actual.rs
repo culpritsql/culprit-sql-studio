@@ -36,6 +36,7 @@ impl RetainedActualPlanRequest {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetainedPlanProvenance {
     pub read: NativeReadContext,
     pub statement: CachedStatementContext,
@@ -59,6 +60,7 @@ impl RetainedPlanProvenance {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetainedActualPlan {
     pub plan: crate::Plan,
     pub provenance: RetainedPlanProvenance,

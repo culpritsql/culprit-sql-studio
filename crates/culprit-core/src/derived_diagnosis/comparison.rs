@@ -3,6 +3,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "scope", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedChangeEvaluation {
     /// Known configuration values only; not schema, runtime state, resets or workload absence.
     Settings {

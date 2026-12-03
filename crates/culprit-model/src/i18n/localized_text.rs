@@ -6,6 +6,8 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub struct LocalizedText {
     text: String,
     #[serde(skip_serializing_if = "Option::is_none")]

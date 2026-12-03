@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilerAdmissionReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
@@ -20,6 +21,7 @@ pub struct CompilerAdmissionReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilerWaiterExplanation {
     pub observation_key: String,
     pub activity: ActivityKey,
@@ -31,6 +33,7 @@ pub struct CompilerWaiterExplanation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilerGatewayExplanation {
     pub observation_key: String,
     pub identity: NativeIdentity,

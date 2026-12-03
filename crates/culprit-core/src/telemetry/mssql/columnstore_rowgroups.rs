@@ -10,6 +10,7 @@ pub const MAX_COLUMNSTORE_ROWGROUPS: u32 = 128;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlColumnstoreTarget {
     pub table: MssqlObjectIdentity,
     pub index_id: u32,
@@ -37,6 +38,7 @@ impl MssqlColumnstoreTarget {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlColumnstoreRowgroup {
     pub context: NativeReadContext,
     pub target: MssqlColumnstoreTarget,

@@ -3,6 +3,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitWriterRequest {
     pub parent: DiagnosticEvidenceRef,
     pub key: ActivityKey,
@@ -12,6 +13,7 @@ pub struct PageWaitWriterRequest {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitWriterFocus {
     pub waiter: ActivityWaitFocus,
     pub page: DiagnosticEvidenceRef,

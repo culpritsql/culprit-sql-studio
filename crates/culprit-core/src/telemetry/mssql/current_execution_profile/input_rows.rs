@@ -5,6 +5,7 @@ use crate::plan_facts::RelationalInputKind;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ExecutionInputRowsUnavailable {
     LimitedProfiles,
     PlanTopologyUnavailable,
@@ -16,6 +17,7 @@ pub enum ExecutionInputRowsUnavailable {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ExecutionInputRows {
     /// One reported serial scan, not final input cardinality or whole-query completion.
     SerialScan {

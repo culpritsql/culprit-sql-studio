@@ -2,6 +2,7 @@
 use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlMissingIndexSnapshot {
     pub table: MssqlObjectIdentity,
     pub schema: String,

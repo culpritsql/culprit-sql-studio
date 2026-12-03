@@ -13,6 +13,7 @@ pub const MAX_PROVIDER_ACQUISITION_BYTES: usize = 128 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ProviderReadKind {
     Probe,
     Scan,
@@ -20,6 +21,7 @@ pub enum ProviderReadKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ProviderReadDisposition {
     NotStarted,
     Quiescent,
@@ -28,6 +30,7 @@ pub enum ProviderReadDisposition {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ProviderReadGap {
     NotInstrumented,
     PartialReaderCoverage,
@@ -45,6 +48,7 @@ pub enum ProviderReadGap {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ProviderReadCoverage {
     Complete,
     Partial { gaps: Vec<ProviderReadGap> },
@@ -53,6 +57,7 @@ pub enum ProviderReadCoverage {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ProviderReaderDisposition {
     Pending,
     Quiescent,
@@ -62,6 +67,7 @@ pub enum ProviderReaderDisposition {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ProviderSetupAccounting {
     Unknown,
     IncludedInReaderWork,
@@ -71,6 +77,7 @@ pub enum ProviderSetupAccounting {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ProviderReaderSummary {
     pub reader_id: u32,
     pub engine: Engine,
@@ -109,6 +116,7 @@ impl ProviderReaderSummary {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ProviderReadFailure {
     pub code: ErrorCode,
     #[serde(deserialize_with = "required_nullable")]
@@ -126,6 +134,7 @@ impl ProviderReadFailure {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ProviderFactoryOutcome {
     Pending,
     Constructed,
@@ -135,6 +144,7 @@ pub enum ProviderFactoryOutcome {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ProviderFactorySpan {
     pub client_started_at: String,
     #[serde(deserialize_with = "required_nullable")]
@@ -146,6 +156,7 @@ pub struct ProviderFactorySpan {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ProviderAcquisitionSummary {
     pub observation_id: String,
     pub kind: ProviderReadKind,

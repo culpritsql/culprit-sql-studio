@@ -7,6 +7,7 @@ pub const MAX_SESSION_MEMORY_OBSERVATIONS: usize = 4096;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionMemoryContext {
     pub request: NativeActivityIdentity,
     pub observed_at: String,
@@ -26,6 +27,7 @@ impl SessionMemoryContext {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionMemoryObservation {
     pub source: String,
     pub identity: NativeIdentity,
@@ -70,6 +72,7 @@ impl SessionMemoryObservation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SessionMemorySnapshot {
     pub source: String,
     pub observed_from: String,

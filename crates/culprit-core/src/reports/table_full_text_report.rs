@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TableFullTextEntry {
     pub schema: String,
     pub table: String,
@@ -18,6 +19,7 @@ pub struct TableFullTextEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TableFullTextReport {
     pub title: String,
     pub summary: String,

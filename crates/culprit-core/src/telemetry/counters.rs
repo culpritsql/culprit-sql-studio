@@ -17,6 +17,7 @@ pub const MAX_NATIVE_COUNTERS: usize = 128;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CounterNature {
     Cumulative,
     Gauge,
@@ -43,6 +44,7 @@ impl CounterNature {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CounterUnit {
     Count,
     Ratio,
@@ -56,6 +58,7 @@ pub enum CounterUnit {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeCounterSample {
     pub key: String,
     pub value: MeasurementValue,
@@ -126,6 +129,7 @@ impl NativeCounterSample {
 /// One native object can expose many scalar measurements without multiplying observation identity or source rows.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeCounterSet {
     pub identity: NativeIdentity,
     pub scope: crate::MeasurementScope,

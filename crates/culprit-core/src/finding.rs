@@ -8,6 +8,7 @@ use crate::t;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum Category {
     Indexes,
     Queries,
@@ -31,6 +32,7 @@ impl Category {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum Severity {
     Low,
     Medium,
@@ -40,6 +42,7 @@ pub enum Severity {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum Confidence {
     Low,
     Medium,
@@ -51,6 +54,7 @@ pub enum Confidence {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum Actionability {
     NeedsAttention,
     #[default]
@@ -80,6 +84,7 @@ impl Actionability {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum VerificationBasis {
     #[default]
     Rescan,
@@ -89,6 +94,7 @@ pub enum VerificationBasis {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SubjectKind {
     Query,
     Table,
@@ -99,6 +105,7 @@ pub enum SubjectKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Subject {
     pub kind: SubjectKind,
     pub name: String,
@@ -107,6 +114,7 @@ pub struct Subject {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum Unit {
     Ms,
     Count,
@@ -120,6 +128,7 @@ pub enum Unit {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Metric {
     pub label: String,
     pub value: f64,
@@ -165,6 +174,7 @@ impl Metric {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Impact {
     /// 0–100, the ranking key across all findings.
     pub score: f64,
@@ -193,6 +203,7 @@ impl Impact {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryRef {
     pub id: String,
     pub plan_node: Option<u32>,
@@ -208,6 +219,7 @@ mod telemetry_finding {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct Finding {
         pub id: String,
         pub check: String,
@@ -246,10 +258,12 @@ mod telemetry_finding {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct CheckInfo {
         pub id: String,
         pub title: String,
         pub category: Category,
+        #[engine_owners(ignore = "check applicability is restricted by CheckEngines, not an evidence owner")]
         pub engines: Vec<Engine>,
         pub requires: Vec<Capability>,
         pub description: String,
@@ -257,6 +271,7 @@ mod telemetry_finding {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct LockedCheck {
         pub check: CheckInfo,
         pub missing: Vec<Capability>,
@@ -264,6 +279,7 @@ mod telemetry_finding {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct Summary {
         pub opportunities: u32,
         pub by_category: Vec<CategoryCount>,
@@ -335,6 +351,7 @@ mod telemetry_finding {
     /// One captured query plan's use of a catalog index, keyed by `schema.table.index` (lowercased, unquoted).
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct PlanIndexUse {
         pub key: String,
         pub query_id: String,
@@ -419,6 +436,7 @@ mod telemetry_finding {
     /// One line under an index in the schema view ([`Summary::index_notes`]).
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct IndexNote {
         pub schema: String,
         pub table: String,
@@ -434,6 +452,7 @@ mod telemetry_finding {
     /// Whether an index serves a foreign key ([`Summary::foreign_key_indexes`]).
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct ForeignKeyIndex {
         pub schema: String,
         pub table: String,
@@ -446,6 +465,7 @@ mod telemetry_finding {
     /// How one statement's runs are said where a rate a day would misstate them ([`Summary::runs_said`]).
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct RunsSaid {
         /// The statement's id in the workload.
         pub query: String,
@@ -455,6 +475,7 @@ mod telemetry_finding {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct CategoryCount {
         pub category: Category,
         pub count: u32,
@@ -462,6 +483,7 @@ mod telemetry_finding {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct SeverityCount {
         pub severity: Severity,
         pub count: u32,
@@ -472,6 +494,7 @@ mod telemetry_finding {
     /// core model, check pipeline, and display projection.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct OperationalReports {
         /// Independent current catalog points and authenticated historical originals remain separate.
         #[serde(default)]
@@ -613,6 +636,7 @@ mod telemetry_finding {
     /// A snapshot together with everything derived from it. This is what a scan produces and what gets stored.
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct Report {
         #[serde(flatten)]
         pub operational: OperationalReports,

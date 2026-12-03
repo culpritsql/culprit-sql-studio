@@ -6,6 +6,7 @@ pub const MAX_TIMESCALE_CONTINUOUS_AGGREGATE_ROWS: u32 = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleRelationLabel {
     pub schema: String,
     pub name: String,
@@ -21,6 +22,7 @@ impl TimescaleRelationLabel {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleMaterialization {
     /// Present only for a qualified view explicitly monitored by the operator.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -32,6 +34,7 @@ pub struct TimescaleMaterialization {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleInvalidation {
     pub from: String,
     pub through: String,
@@ -68,6 +71,7 @@ impl TimescaleMaterialization {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleContinuousAggregate {
     pub position: u32,
     pub observed_at: String,

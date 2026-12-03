@@ -2,6 +2,7 @@
 use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseNodeMinute {
     pub node: String,
     pub database: String,
@@ -21,6 +22,7 @@ pub struct ClickHouseNodeMinute {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseActivityMinute {
     pub node: String,
     pub database: String,
@@ -32,6 +34,7 @@ pub struct ClickHouseActivityMinute {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseDiskSpace {
     pub node: String,
     pub database: String,
@@ -42,6 +45,7 @@ pub struct ClickHouseDiskSpace {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHousePartsMinute {
     pub node: String,
     pub database: String,

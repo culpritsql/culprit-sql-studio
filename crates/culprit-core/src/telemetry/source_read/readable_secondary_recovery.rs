@@ -63,6 +63,7 @@ impl SourceReadFocus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReadableSecondaryRecoveryAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,

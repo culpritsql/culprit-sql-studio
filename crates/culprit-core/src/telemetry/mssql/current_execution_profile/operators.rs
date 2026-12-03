@@ -5,6 +5,7 @@ use crate::plan_facts::RelationalInput;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlExecutionOperator {
     pub node_id: u32,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -60,6 +61,7 @@ impl MssqlExecutionOperator {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlExecutionOperatorsUnavailable {
     PlanUnavailable,
     QueryIdentityUnavailable,
@@ -69,6 +71,7 @@ pub enum MssqlExecutionOperatorsUnavailable {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlExecutionOperators {
     Observed { context: Box<CachedStatementContext>, plan_sha256: String, nodes: Vec<MssqlExecutionOperator> },
     Unavailable { reason: MssqlExecutionOperatorsUnavailable },

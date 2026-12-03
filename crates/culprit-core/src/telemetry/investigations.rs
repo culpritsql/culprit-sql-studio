@@ -12,6 +12,7 @@ pub use scope::RecipeCostScope;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RecipeCostReceipt {
     pub recipe_id: String,
     pub recipe_version: u32,
@@ -85,6 +86,7 @@ impl RecipeCostReceipt {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DiagnosticInvestigationIntent {
     pub episode_id: String,
     pub episode_revision: String,

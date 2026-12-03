@@ -33,6 +33,7 @@ pub fn clickhouse_running_statement(actor: &ActivityKey) -> Option<NativeIdentit
 /// Whole-second native server uptime samples bracketing the process-list read.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseProcessInterval {
     pub before_seconds: u32,
     pub after_seconds: u32,
@@ -78,6 +79,7 @@ impl ClickHouseProcessInterval {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseCurrentRequestWorkObservation {
     pub observed_at: String,
     pub actor: ActivityKey,

@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DatabasePropertyField {
     pub key: String,
     pub label: String,
@@ -15,6 +16,7 @@ pub struct DatabasePropertyField {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DatabasePropertiesReport {
     pub target: Option<CollectionTarget>,
     pub context: Option<ObservationReadContext>,

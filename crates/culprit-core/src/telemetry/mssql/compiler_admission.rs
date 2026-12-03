@@ -9,6 +9,7 @@ const GATEWAY_OBJECT: &str = "sys.dm_exec_query_optimizer_memory_gateways";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilerAdmissionSnapshot {
     pub source: String,
     /// None when the existing reader acquired neither native clocks nor member authority. Host clocks and a
@@ -60,6 +61,7 @@ impl CompilerAdmissionSnapshot {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilerWaiterObservation {
     pub observed_at: String,
     /// Affected participant only. Its statement did not acquire another compiler's memory.

@@ -4,6 +4,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DiagnosticInputIneligibility {
     OriginalSourceUnavailable,
     SharedOwnershipUnavailable,
@@ -17,6 +18,7 @@ pub enum DiagnosticInputIneligibility {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DiagnosticInputQualification {
     Qualified { source: DiagnosticSourceKind },
     Ineligible { reason: DiagnosticInputIneligibility },

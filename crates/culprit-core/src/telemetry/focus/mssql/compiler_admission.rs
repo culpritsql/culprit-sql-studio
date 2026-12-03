@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CompilationAdmissionMembership {
     Observed,
     /// The original statement is not currently verified as waiting. This does not clear the original episode.
@@ -15,6 +16,7 @@ pub enum CompilationAdmissionMembership {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityCompilationAdmissionFocusResult {
     pub focus: ActivityRequestFocus,
     pub observed_from: String,

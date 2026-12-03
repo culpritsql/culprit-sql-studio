@@ -24,6 +24,7 @@ macro_rules! source_questions {
         #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
         #[serde(rename_all = "kebab-case")]
         #[ts(export)]
+        #[derive(crate::EngineOwners)]
         pub enum $name { $($variant),+ }
         impl $name {
             pub(super) const ALL: &'static [Self] = &[$(Self::$variant),+];
@@ -39,6 +40,8 @@ macro_rules! source_questions {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum SourceReadQuestion {
     ReadableSecondaryRecovery,
     Mssql(MssqlQuestion),
@@ -46,6 +49,15 @@ pub enum SourceReadQuestion {
     Mysql(MysqlQuestion),
 }
 impl SourceReadQuestion {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
+            Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
+            Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
+            Self::ReadableSecondaryRecovery => None,
+        }
+    }
+
     const fn definition(self) -> QuestionDefinition {
         match self {
             Self::ReadableSecondaryRecovery => QuestionDefinition {

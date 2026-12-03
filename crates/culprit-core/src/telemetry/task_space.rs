@@ -7,6 +7,7 @@ pub const MAX_TASK_SPACE_OBSERVATIONS: usize = 4096;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TaskSpaceIdentity {
     pub session_id: String,
     pub request_id: String,
@@ -25,6 +26,7 @@ impl TaskSpaceIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TaskRequestState {
     SameStatement,
     Missing,
@@ -34,6 +36,7 @@ pub enum TaskRequestState {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TaskRequestCheck {
     pub observed_at: String,
     pub state: TaskRequestState,
@@ -85,6 +88,7 @@ impl TaskRequestContext {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TaskSpaceObservation {
     pub source: String,
     pub observed_at: String,
@@ -179,6 +183,7 @@ impl TaskSpaceObservation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TaskSpaceSnapshot {
     pub source: String,
     pub observed_from: String,

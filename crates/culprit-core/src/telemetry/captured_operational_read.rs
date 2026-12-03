@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedOperationalRead {
     pub origin: CapturedSnapshotOrigin,
     pub description: CollectionDescription,
@@ -100,6 +101,7 @@ mod tests;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecordedOperationalRead {
     Captured { read: Box<CapturedOperationalRead> },
     Unavailable { reason: crate::i18n::Message },

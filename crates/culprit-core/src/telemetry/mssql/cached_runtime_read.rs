@@ -13,6 +13,7 @@ pub const CACHED_RUNTIME_READ_SOURCE: &str = "statement-runtime-cache";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct CachedRuntimeRead {
     pub origin: CachedRuntimeReadOrigin,
     pub description: CollectionDescription,

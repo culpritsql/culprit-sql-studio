@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompletedSpillReport {
     pub context: NativeReadContext,
     pub sources: Vec<SourceOutcome>,
@@ -22,6 +23,7 @@ pub struct CompletedSpillReport {
 
 #[derive(Clone, Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompletedSpillEntry {
     pub observation: CompletedSpillReference,
     pub identity: CachedStatementIdentity,
@@ -47,6 +49,7 @@ pub struct CompletedSpillEntry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CompletedSpillState {
     RecordedSpills,
     NoRecordedSpills,
@@ -56,6 +59,7 @@ pub enum CompletedSpillState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CompletedSpillStatementBinding {
     NotRequested,
     Matched,
@@ -68,6 +72,7 @@ pub enum CompletedSpillStatementBinding {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CompletedSpillReference {
     NativeRead { read_key: String, observation_key: String },
     Captured { reference: Box<DiagnosticEvidenceRef> },

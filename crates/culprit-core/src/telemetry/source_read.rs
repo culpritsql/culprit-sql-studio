@@ -33,6 +33,7 @@ pub use readable_secondary_recovery::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeSourceReadScope {
     pub target: crate::DatabaseIdentity,
     pub partition: SourcePartition,
@@ -79,6 +80,8 @@ pub use question::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "proof", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum SourceReadPrerequisite {
     ObservedReadableSecondaryReader { request: Box<ActivityRequestFocus> },
     Mssql(MssqlPrerequisite),
@@ -86,6 +89,15 @@ pub enum SourceReadPrerequisite {
     Mysql(MysqlPrerequisite),
 }
 impl SourceReadPrerequisite {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
+            Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
+            Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
+            Self::ObservedReadableSecondaryReader { .. } => None,
+        }
+    }
+
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         let references = match self {
             Self::ObservedReadableSecondaryReader { request } => vec![&request.parent],
@@ -141,6 +153,8 @@ impl SourceReadPrerequisite {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub struct SourceReadFocus {
     pub basis: Box<DiagnosticEvidenceRef>,
     /// Logical dataset namespace. An admitted native execution partition never replaces it.
@@ -157,6 +171,10 @@ fn basis_is_operational(basis: &DiagnosticEvidenceRef) -> bool {
         && matches!(basis.native_key, NativeRecordIdentity::Operational { .. })
 }
 impl SourceReadFocus {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        Some(self.target.engine())
+    }
+
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
         std::iter::once(self.basis.as_ref()).chain(self.prerequisite.references())
     }

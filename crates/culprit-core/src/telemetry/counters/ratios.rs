@@ -8,6 +8,7 @@ const MAX_REJECTED_INPUTS: usize = MAX_RATIOS * 2;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CounterRatioKind {
     LocalSsdCacheHit,
     PlanCacheHit,
@@ -38,6 +39,7 @@ impl CounterRatioKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CounterRatioSupport {
     Supported,
     Unsupported,
@@ -48,6 +50,7 @@ pub enum CounterRatioSupport {
 /// remains a source-read gap with no invented counter object or instance.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeCounterRatio {
     pub kind: CounterRatioKind,
     pub numerator: Option<String>,
@@ -60,6 +63,7 @@ pub struct NativeCounterRatio {
 /// An observed signed native value that cannot satisfy the existing unsigned measurement contract.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CounterRatioGap {
     pub key: String,
     pub raw_value: String,
@@ -81,6 +85,7 @@ impl CounterRatioGap {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CounterRatioIssue {
     UnknownProfile,
     UnsupportedProfile,

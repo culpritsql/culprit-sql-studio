@@ -6,6 +6,7 @@ use crate::blocking::NativeBlockingOwnerContext;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresRelationLockTag {
     pub database_oid: String,
     pub relation_oid: String,
@@ -19,6 +20,7 @@ impl PostgresRelationLockTag {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", content = "native", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PostgresRelationLockMode {
     AccessShare,
     RowShare,
@@ -83,6 +85,7 @@ impl PostgresRelationLockMode {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresLockBlocker {
     /// The original pg_blocking_pids result. Zero is an unresolved prepared-transaction owner.
     pub native_pid: String,
@@ -125,6 +128,7 @@ impl PostgresLockBlocker {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresLockPoint {
     pub observed_at: String,
     /// Expected original selector; waiter_matches separately records the native generation guard.

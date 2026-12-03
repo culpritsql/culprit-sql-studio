@@ -14,6 +14,7 @@ pub mod page_server_io;
 /// different subsets (Postgres has buffers but no CPU per operator, MySQL has neither).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NodeRuntime {
     pub cpu_ms: Option<f64>,
     /// Pages (SQL Server) or buffers (Postgres) read, from memory or disk.
@@ -280,6 +281,7 @@ pub fn self_times(plan: &Plan) -> Option<std::collections::HashMap<u32, f64>> {
 /// The headline numbers of an actual plan, for the CLI and agents.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActualSummary {
     pub triggers: Vec<TriggerTiming>,
     pub elapsed_ms: Option<f64>,
@@ -306,6 +308,7 @@ pub struct ActualSummary {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WorkerSkew {
     pub node: u32,
     pub busiest: f64,
@@ -403,6 +406,7 @@ fn actual_summary_for(plan: &Plan, triggers: impl FnOnce() -> Vec<TriggerTiming>
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TriggerTiming {
     pub name: String,
     pub relation: Option<String>,

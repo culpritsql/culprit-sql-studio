@@ -6,12 +6,14 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WaitCounterIssue {
     SignalExceedsTotal,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WaitCounterEntry {
     pub observation: WaitCounterObservation,
     /// Checked total minus signal; unavailable when original native values contradict that subtraction.
@@ -24,6 +26,7 @@ pub struct WaitCounterEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WaitCounterReport {
     pub context: Option<ObservationReadContext>,
     pub sources: Vec<SourceOutcome>,

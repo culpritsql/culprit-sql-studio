@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryWaitFragmentEntry {
     pub reference: CapturedRecordReference,
     pub native: NativeMeasurementKey,
@@ -17,6 +18,7 @@ pub struct QueryWaitFragmentEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryWaitFragmentReport {
     pub source: String,
     pub source_state: SourceState,

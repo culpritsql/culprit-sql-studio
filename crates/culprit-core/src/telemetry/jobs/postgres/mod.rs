@@ -19,6 +19,7 @@ pub const TIMESCALE_JOB_HISTORY_HOURS: i64 = 24;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TimescaleJobViewKind {
     Jobs,
     Statistics,
@@ -41,6 +42,7 @@ impl TimescaleJobViewKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TimescaleJobViewState {
     Available,
     Missing,
@@ -51,6 +53,7 @@ pub enum TimescaleJobViewState {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleJobViewCapability {
     pub kind: TimescaleJobViewKind,
     pub state: TimescaleJobViewState,
@@ -78,6 +81,7 @@ impl TimescaleJobViewCapability {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TimescaleJobRunVisibility {
     DatabaseOwner,
     JobOwners,
@@ -87,6 +91,7 @@ pub enum TimescaleJobRunVisibility {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleJobRunWindow {
     pub from: String,
     pub until: String,
@@ -100,6 +105,7 @@ impl TimescaleJobRunWindow {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleJobsMetadata {
     /// Extension OID, database OID and installed version; none means the extension was not present.
     pub extension: Option<NativeIdentity>,
@@ -229,6 +235,8 @@ impl TimescaleJobsMetadata {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::POSTGRES)]
 pub struct TimescaleJobsSnapshot {
     pub context: NativeReadContext,
     pub metadata: TimescaleJobsMetadata,

@@ -35,6 +35,7 @@ impl SourceReadFocus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SourceReadStage {
     pub focus: SourceReadFocus,
     pub state: SourceReadStageState,
@@ -42,6 +43,7 @@ pub struct SourceReadStage {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SourceReadStageState {
     Pending,
     Deferred { issue: DiagnosticAnalysisIssue },

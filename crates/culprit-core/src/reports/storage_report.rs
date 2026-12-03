@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StorageField {
     pub key: String,
     pub label: String,
@@ -11,6 +12,7 @@ pub struct StorageField {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StorageEntry {
     pub source: String,
     pub observation_key: String,
@@ -22,6 +24,7 @@ pub struct StorageEntry {
 /// One original complete selected-database catalog census, never effective log capacity or host disk space.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StorageFileSummary {
     pub database: String,
     pub source: String,
@@ -41,6 +44,7 @@ pub struct StorageFileSummary {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StorageReport {
     pub target: CollectionTarget,
     pub context: ObservationReadContext,

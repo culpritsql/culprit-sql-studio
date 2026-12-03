@@ -77,6 +77,7 @@ impl PostgresFailureKind {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresLogFailureObservation {
     /// Position in supplied capture, not a native occurrence identity across feeds or captures.
     pub position: u32,
@@ -179,6 +180,7 @@ impl PostgresLogFailureObservation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresLogDeadlock {
     pub processes: Vec<PostgresLogDeadlockProcess>,
     pub resources: Vec<PostgresLogDeadlockResource>,
@@ -243,6 +245,7 @@ impl PostgresLogDeadlock {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresLogDeadlockProcess {
     pub process_id: String,
     pub victim: bool,
@@ -254,6 +257,7 @@ pub struct PostgresLogDeadlockProcess {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresLogDeadlockResource {
     pub native_id: String,
     pub kind: String,

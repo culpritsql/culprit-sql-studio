@@ -6,6 +6,7 @@ use crate::{Engine, SourceState};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlSuspectPageHistory {
     pub database: String,
     /// Local numeric selector, not a historical database incarnation or current replica identity.
@@ -81,6 +82,7 @@ impl MssqlSuspectPageHistory {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SuspectPageHistoryRead {
     pub target: CollectionTarget,
     pub context: ObservationReadContext,

@@ -16,6 +16,7 @@ pub struct PlanSample {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanKind {
     /// The server recorded a physical plan for a request without proving that its steps executed.
     Compiled,
@@ -27,6 +28,7 @@ pub enum PlanKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum NodeKind {
     Scan,
     Seek,
@@ -44,6 +46,7 @@ pub enum NodeKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanWarning {
     ImplicitConversion,
     Spill,
@@ -84,6 +87,7 @@ impl PlanWarning {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanNode {
     pub id: u32,
     pub op: String,
@@ -369,6 +373,7 @@ impl PlanNode {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum Guess {
     /// The step, or a step below it, was planned on the guess: the rows it works on are the guess.
     Rows,
@@ -378,6 +383,7 @@ pub enum Guess {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanIndexHint {
     pub table: String,
     pub equality: Vec<String>,
@@ -388,6 +394,8 @@ pub struct PlanIndexHint {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub struct Plan {
     pub engine: Engine,
     pub kind: PlanKind,
@@ -400,6 +408,7 @@ pub struct Plan {
     pub props: Properties,
     pub facts: crate::PlanFacts,
     // Immutable native text is shared across prepared, replay and collected pictures. JSON remains a string.
+    #[engine_owners(ignore = "opaque native plan text is interpreted only by an admitted codec")]
     pub raw: Option<std::sync::Arc<str>>,
     // Structural observations, with catalog and workload context when attached to a scan. Recomputed when a saved
     // report is read; absent until computed.
@@ -423,6 +432,10 @@ pub fn too_deep() -> crate::Error {
 }
 
 impl Plan {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        Some(self.engine)
+    }
+
     pub fn render_recorded_messages(&mut self) {
         if let Some(source) = self.facts.sample_source {
             self.props.insert("Sample".into(), source.sentence());
@@ -613,6 +626,7 @@ impl Plan {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum InsightArea {
     /// An index would fix it.
     Index,
@@ -630,6 +644,7 @@ pub enum InsightArea {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanInsight {
     /// Stable rule id, e.g. `key-lookups`.
     pub rule: String,
@@ -668,6 +683,7 @@ pub struct PlanInsight {
 /// grants), shown next to an empty list so "nothing found" is honest.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanInsights {
     pub items: Vec<PlanInsight>,
     pub note: Option<String>,

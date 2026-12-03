@@ -5,6 +5,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum FileSize {
     NotApplicable,
     Bytes { bytes: String },
@@ -23,6 +24,7 @@ impl FileSize {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum FileSizeLimit {
     NoGrowth,
     /// No fixed maximum is configured for this file. Storage, database and platform limits still apply.
@@ -44,6 +46,7 @@ impl FileSizeLimit {
 #[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FileIoCounters {
     pub native_database_id: String,
     pub database: Option<String>,

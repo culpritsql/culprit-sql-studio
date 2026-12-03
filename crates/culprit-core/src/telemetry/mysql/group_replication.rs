@@ -10,6 +10,7 @@ pub const MYSQL_GROUP_MAX_MEMBERS: usize = 128;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlGroupReplicationMetadata {
     pub observed_at: String,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -46,6 +47,7 @@ impl MysqlGroupReplicationMetadata {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlGroupMember {
     pub group_id: String,
     pub member_id: String,
@@ -62,6 +64,7 @@ pub struct MysqlGroupMember {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlGroupStatistics {
     pub group_id: String,
     pub member_id: String,
@@ -90,6 +93,7 @@ pub struct MysqlGroupStatistics {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MysqlGroupReplicationPoint {
     Member(Box<MysqlGroupMember>),
     Statistics(Box<MysqlGroupStatistics>),

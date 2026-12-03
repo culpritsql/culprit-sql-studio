@@ -13,6 +13,7 @@ use crate::model::{ColumnInfo, Engine, ForeignKey, IndexStat, Snapshot, TableSta
 /// One SQL block or localized comment note in a rebuilt table DDL script.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TableDdlItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -47,6 +48,7 @@ impl TableDdlItem {
 /// Rebuilt or captured DDL for one catalog table ([`crate::Summary::table_ddls`]).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TableDdl {
     pub schema: String,
     pub table: String,

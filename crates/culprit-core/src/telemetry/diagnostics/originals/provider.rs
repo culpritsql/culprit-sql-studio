@@ -19,6 +19,8 @@ pub use source::ProviderIncidentSource;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum ProviderIncident {
     MysqlDigestRegression {
         regression: Box<MysqlDigestRegression>,
@@ -108,6 +110,35 @@ pub enum ProviderIncident {
 }
 
 impl ProviderIncident {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::MysqlDigestRegression { .. }
+            | Self::ConnectionRefusals { .. }
+            | Self::InnodbPurgeBacklog { .. }
+            | Self::InnodbWaits { .. }
+            | Self::ReplicationMemberChange { .. }
+            | Self::ReplicationPressure { .. }
+            | Self::AutoIncrementBoundary { .. }
+            | Self::ThreadPoolGroupStalled { .. }
+            | Self::GaleraNonPrimary
+            | Self::GaleraDisconnected
+            | Self::GroupMemberUnreachable { .. }
+            | Self::GroupMemberError { .. } => Some(crate::engines::admission_ids::MYSQL),
+            Self::PostgresCleanupHorizon { .. }
+            | Self::PostgresReplicationErrors { .. }
+            | Self::SequenceBoundary { .. }
+            | Self::ChecksumFailure { .. }
+            | Self::ArchiveFailure { .. }
+            | Self::TimescaleMaterializationLate { .. }
+            | Self::TimescaleJobFailed { .. } => Some(crate::engines::admission_ids::POSTGRES),
+            Self::YsqlStorageWait { .. } | Self::TserverMemoryLimit { .. } | Self::YsqlTermination { .. } => {
+                Some(crate::engines::admission_ids::YUGABYTE)
+            }
+            Self::AgentJobFailed { .. } => Some(crate::engines::admission_ids::MSSQL),
+            Self::Replication { .. } => None,
+        }
+    }
+
     pub(super) fn counter_interval(&self) -> Option<CounterIncidentInterval<'_>> {
         match self {
             Self::ReplicationMemberChange { interval } => Some(CounterIncidentInterval::ReplicationMember(interval)),

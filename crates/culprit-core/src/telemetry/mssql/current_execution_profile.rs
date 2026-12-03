@@ -21,6 +21,7 @@ pub use operator_context::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlParallelExchangeWait {
     Producer,
     Consumer,
@@ -50,6 +51,7 @@ pub const MAX_EXECUTION_PROFILE_PREDICATE_BYTES: usize = 4096;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlOperatorThreadCounters {
     #[serde(deserialize_with = "Option::deserialize")]
     pub rows_returned: Option<String>,
@@ -104,6 +106,7 @@ impl MssqlOperatorThreadCounters {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlOperatorThreadProfile {
     pub node_id: u32,
     pub thread_id: u32,
@@ -140,6 +143,7 @@ impl MssqlOperatorThreadProfile {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlSelectedWorkerPoint {
     pub observed_at: String,
     pub tasks: Vec<MssqlWorkerTask>,
@@ -186,6 +190,7 @@ impl MssqlSelectedWorkerPoint {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlExecutionProfilesUnavailable {
     NotObserved,
     ParticipantChanged,
@@ -200,6 +205,7 @@ pub enum MssqlExecutionProfilesUnavailable {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlExecutionProfiles {
     Observed {
         observed_from: String,
@@ -215,6 +221,7 @@ pub enum MssqlExecutionProfiles {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ExecutionProfileAvailability {
     Observed,
     NotObserved,
@@ -257,6 +264,7 @@ impl MssqlExecutionProfiles {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCurrentExecutionProfilePoint {
     pub context: NativeReadContext,
     pub focus: Box<ActivityRequestFocus>,

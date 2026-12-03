@@ -13,6 +13,7 @@ const MAX_NATIVE_DESCRIPTION_UTF16: usize = 30;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MemoryFailureJsonQualification {
     Parsed,
     /// Malformed input or a representation outside the bounded parser's supported depth/number range.
@@ -22,7 +23,9 @@ pub enum MemoryFailureJsonQualification {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MemoryFailureJsonDocument {
+    #[engine_owners(ignore = "opaque native JSON is display data in the owning SQL Server record")]
     pub raw: String,
     pub qualification: MemoryFailureJsonQualification,
 }
@@ -60,6 +63,7 @@ fn json_qualification(raw: &str) -> MemoryFailureJsonQualification {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlOutOfMemoryObservation {
     /// Zero-based position in this frozen source read. It is not a native occurrence ID across captures.
     pub position: u32,

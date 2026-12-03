@@ -4,6 +4,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RecordedChangeCaptureHistories {
     cdc: Vec<RecordedOperationalRead>,
     change_feed: Vec<RecordedOperationalRead>,

@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilationMemory {
     pub average_kb: Option<f64>,
     pub last_kb: Option<f64>,

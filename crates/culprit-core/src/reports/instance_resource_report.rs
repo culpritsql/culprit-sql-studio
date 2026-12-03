@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct InstanceResourceField {
     pub key: String,
     /// Labels include units. Native integers retain exact digits; derived intervals retain their formula inputs.
@@ -14,6 +15,7 @@ pub struct InstanceResourceField {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct InstanceResourceGroup {
     pub key: String,
     pub title: String,
@@ -22,6 +24,7 @@ pub struct InstanceResourceGroup {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct InstanceResourceReport {
     /// Two independently visible native node populations, never merged with scheduler or aggregate clocks.
     pub numa_nodes: Option<Box<NumaNodeReport>>,
@@ -47,6 +50,7 @@ pub struct InstanceResourceReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ProcessCpuReport {
     pub capture: Option<DiagnosticCaptureRef>,
     /// Independent native populations; ordinary legacy totals have no newly acquired populations.
@@ -65,6 +69,7 @@ pub struct ProcessCpuReport {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SchedulerFieldAvailability {
     Observed,
     NativeNull,
@@ -74,6 +79,7 @@ pub enum SchedulerFieldAvailability {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SchedulerField {
     pub native_name: String,
     pub label: String,
@@ -91,6 +97,7 @@ pub struct SchedulerField {
 /// Column presence does not establish that optional native instrumentation was enabled. This is raw evidence.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SchedulerUnqualifiedValue {
     pub native_value: String,
     pub required_global_trace_flag: u32,
@@ -98,6 +105,7 @@ pub struct SchedulerUnqualifiedValue {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SchedulerEntry {
     pub observation_key: String,
     /// Native local scheduler ID; neither a request owner nor a cross-capture generation.
@@ -108,6 +116,7 @@ pub struct SchedulerEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SchedulerReport {
     pub scope: crate::MeasurementScope,
     pub population: String,
@@ -131,6 +140,7 @@ pub struct SchedulerReport {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum NumaNodeFieldAvailability {
     Observed,
     NativeNull,
@@ -138,6 +148,7 @@ pub enum NumaNodeFieldAvailability {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NumaNodeField {
     pub native_name: String,
     pub label: String,
@@ -149,6 +160,7 @@ pub struct NumaNodeField {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NumaNodeEntry {
     pub observation_key: String,
     pub node_id: String,
@@ -157,6 +169,7 @@ pub struct NumaNodeEntry {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NumaNodePopulationReport {
     pub kind: MssqlNumaNodeKind,
     pub native_source: StateSourceCoverage,
@@ -170,6 +183,7 @@ pub struct NumaNodePopulationReport {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NumaNodeReport {
     pub scope: crate::MeasurementScope,
     pub context: Option<ObservationReadContext>,
@@ -182,6 +196,7 @@ pub struct NumaNodeReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ProcessCpuPopulationReport {
     pub native_source: StateSourceCoverage,
     pub source_state: SourceState,
@@ -198,6 +213,7 @@ pub struct ProcessCpuPopulationReport {
 /// Only the pure original-pair interpreter derives this interval; it establishes no exclusive CPU cause.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ProcessCpuIntervalReport {
     pub available: bool,
     pub first: Option<DiagnosticCaptureRef>,

@@ -4,6 +4,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlIdleSessionConnection {
     Observed {
         connection_id: String,

@@ -10,6 +10,7 @@ const MIN_QUEUE_GROWTH: f64 = 8.;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ClickHousePressureMetric {
     QuotaCpu,
     MemoryHeadroom,
@@ -51,6 +52,7 @@ impl ClickHousePressureMetric {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseNodePressure {
     pub node: String,
     /// Database used to observe the shared node.

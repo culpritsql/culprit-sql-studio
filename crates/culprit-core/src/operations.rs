@@ -8,6 +8,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum IndexUsageScope {
     /// Every member serving reads throughout the recorded counter period contributed qualified usage counters.
     AllReadMembers,
@@ -21,6 +22,7 @@ pub enum IndexUsageScope {
 /// historical coverage; even an empty observation cannot establish absence of failures.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MemoryFailureSnapshot {
     pub source: String,
     pub observed_from: String,
@@ -36,6 +38,7 @@ pub struct MemoryFailureSnapshot {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct NodeResources {
     pub source: crate::LocalizedText,
     pub observed_from: String,
@@ -48,6 +51,7 @@ pub struct NodeResources {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NodeResource {
     pub node: String,
     pub available: bool,
@@ -63,6 +67,7 @@ pub struct NodeResource {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct ProcessMemory {
     pub name: crate::LocalizedText,
     pub tracked_bytes: Option<f64>,
@@ -73,6 +78,7 @@ pub struct ProcessMemory {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq)]
 #[serde(tag = "kind", content = "bytes", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MemoryLimit {
     Unlimited,
     Bytes(f64),
@@ -82,6 +88,7 @@ pub enum MemoryLimit {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct TerminationHistory {
     pub source: crate::LocalizedText,
     pub requested_start: String,
@@ -96,6 +103,7 @@ pub struct TerminationHistory {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryTermination {
     pub query_id: Option<String>,
     pub node: Option<String>,
@@ -107,6 +115,7 @@ pub struct QueryTermination {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TerminationReason {
     TempFileLimit,
     Sigkill,
@@ -127,6 +136,7 @@ impl TerminationReason {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct LoggedFailure {
     pub query_id: String,
     /// Normalized SQL only, never the failed values or the application's error message.
@@ -139,6 +149,7 @@ pub struct LoggedFailure {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RequestEvidence {
     /// Counts describe the bounded set of request identifiers actually present in the log.
     pub requests: u32,
@@ -149,6 +160,7 @@ pub struct RequestEvidence {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SpaceUsage {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -166,6 +178,7 @@ pub struct SpaceUsage {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SpacePart {
     pub name: String,
     pub bytes: f64,
@@ -174,6 +187,7 @@ pub struct SpacePart {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum OperationalCounterKind {
     ArchiveFailures,
     SubscriptionApplyErrors,
@@ -187,6 +201,7 @@ pub enum OperationalCounterKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CounterReading {
     pub at: String,
     pub count: f64,
@@ -198,6 +213,7 @@ pub struct CounterReading {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 /// Native cumulative event counters. Mutable retained populations use their own typed historical reads.
+#[derive(crate::EngineOwners)]
 pub struct OperationalCounter {
     pub kind: OperationalCounterKind,
     pub subject: String,
@@ -210,6 +226,7 @@ pub struct OperationalCounter {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FreezeAge {
     pub subject: String,
     pub age: f64,
@@ -218,6 +235,7 @@ pub struct FreezeAge {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SequenceCapacity {
     pub name: String,
     pub table: Option<String>,
@@ -303,6 +321,7 @@ mod tests {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SqliteFileHealth {
     pub wal_bytes: Option<f64>,
     pub before: Option<CounterReading>,
@@ -310,6 +329,7 @@ pub struct SqliteFileHealth {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClusterHealth {
     pub ready: Option<bool>,
     pub connected: Option<bool>,

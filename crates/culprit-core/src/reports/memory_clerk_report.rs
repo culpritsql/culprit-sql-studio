@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MemoryClerkField {
     pub key: String,
     /// The localized label includes the native unit; value retains exact unformatted digits.
@@ -15,6 +16,7 @@ pub struct MemoryClerkField {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MemoryClerkEntry {
     pub observation_key: String,
     pub scope: MeasurementScope,
@@ -27,6 +29,7 @@ pub struct MemoryClerkEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MemoryClerkReport {
     /// A read interval is not a per-group timestamp or an allocation lifetime.
     pub context: Option<ObservationReadContext>,

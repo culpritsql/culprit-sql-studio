@@ -12,6 +12,7 @@ pub const MAX_PAGE_TASK_HOLDER_ROWS: u32 = 2;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageTaskHolderRelation {
     QualifiedRequest,
     TaskOnly,
@@ -27,6 +28,7 @@ pub enum PageTaskHolderRelation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPageTaskIdentity {
     pub task_address: String,
     pub session_id: Option<u32>,
@@ -75,6 +77,7 @@ impl MssqlPageTaskIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPageTaskHolder {
     pub relation: PageTaskHolderRelation,
     pub matching_owner_rows: u32,
@@ -153,6 +156,7 @@ impl MssqlPageTaskHolder {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPageTaskHolderPoint {
     pub observed_at: String,
     pub database_writable: Option<bool>,
@@ -182,6 +186,7 @@ impl MssqlPageTaskHolderPoint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageTaskHolderTargetCheck {
     pub observed_at: String,
     pub target: Box<MappedPageTarget>,
@@ -190,6 +195,7 @@ pub struct PageTaskHolderTargetCheck {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageTaskHolderObservation {
     pub observed_from: String,
     pub observed_until: String,

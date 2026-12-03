@@ -7,6 +7,7 @@ pub const MSSQL_DATABASE_EVENTS_SOURCE: &str = "mssql-database-events";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "event", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlExtendedEventKind {
     /// An attention can be a client cancel or timeout. The event alone cannot distinguish them.
     Attention {
@@ -28,6 +29,7 @@ pub enum MssqlExtendedEventKind {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlExtendedEventObservation {
     pub position: u32,
     pub kind: MssqlExtendedEventKind,

@@ -8,6 +8,8 @@ const MAX_NATIVE_VERSION_BYTES: usize = 128;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum NativeSettingsFormat {
     PostgresSettings,
     MysqlGlobalVariables,
@@ -19,6 +21,7 @@ pub enum NativeSettingsFormat {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeSettingsContext {
     pub format: NativeSettingsFormat,
     /// PostgreSQL server_version_num, SQL Server major version, or original MySQL/MariaDB VERSION() value.
@@ -98,6 +101,10 @@ impl NativeSettingsContext {
     }
 }
 impl NativeSettingsFormat {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        Some(self.engine())
+    }
+
     pub fn engine(self) -> Engine {
         match self {
             Self::PostgresSettings => super::postgres::SETTINGS_ENGINE,

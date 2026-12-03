@@ -6,6 +6,7 @@ mod request_match;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TelemetryCollection {
     QueryHistory,
     ResourceHistory,
@@ -306,6 +307,7 @@ impl TelemetryStream {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TelemetryRange {
     NativeInterval {
         interval: TelemetryInterval,
@@ -348,6 +350,7 @@ impl TelemetryRange {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryHistoryDescription {
     pub interval: TelemetryInterval,
     /// Actual native acquisition owner, independent of the data namespace and historical execution populations.
@@ -399,6 +402,7 @@ impl QueryHistoryDescription {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SampleHistoryDescription {
     pub from: String,
     pub until: String,
@@ -470,6 +474,7 @@ impl SampleHistoryDescription {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DiagnosticCaptureDescription {
     pub controller_version: u32,
     pub parent: DiagnosticCaptureRef,
@@ -509,6 +514,7 @@ impl DiagnosticCaptureDescription {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SourceReadHeader {
     pub focus_key: String,
     pub execution: Box<NativeReadContext>,
@@ -517,6 +523,7 @@ pub struct SourceReadHeader {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FocusedSnapshotHeader {
     #[serde(deserialize_with = "Option::deserialize")]
     pub profile: Option<CurrentRequestWorkProfile>,
@@ -526,6 +533,7 @@ pub struct FocusedSnapshotHeader {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SnapshotCaptureHeader {
     FileFeed(Box<FileFeedRange>),
     /// Completed ordinary snapshot with its original read owner, independent of the data namespace.
@@ -545,6 +553,7 @@ pub enum SnapshotCaptureHeader {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PagedCaptureHeader {
     /// Provisional ordinary snapshot. This actual read owner supplies no global data incarnation.
     Acquisition {
@@ -558,6 +567,7 @@ pub enum PagedCaptureHeader {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ActivityCaptureHeader {
     FocusedBlocking { result: Box<ActivityBlockingFocusResult> },
     SourceRead(SourceReadHeader),
@@ -566,6 +576,7 @@ pub enum ActivityCaptureHeader {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SampleHistoryHeader {
     Retained(SampleHistoryDescription),
     BoundedSource { from: String, until: String, observed_at: String, coverage: StateSourceCoverage },
@@ -627,6 +638,7 @@ impl SampleHistoryHeader {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SourceObservation {
     Snapshot {
         snapshot: StateSnapshotDescription,
@@ -1345,6 +1357,8 @@ impl SourceObservation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub struct CollectionDescription {
     pub target: CollectionTarget,
     pub partition: SourcePartition,
@@ -1353,6 +1367,10 @@ pub struct CollectionDescription {
     pub continuity: SourceContinuity,
 }
 impl CollectionDescription {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        Some(self.target.engine())
+    }
+
     /// Expected `TelemetryStream::ResourceSamples` row count for a completed resource-sample capture.
     pub fn resource_sample_records(&self) -> Option<u32> {
         let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation else {

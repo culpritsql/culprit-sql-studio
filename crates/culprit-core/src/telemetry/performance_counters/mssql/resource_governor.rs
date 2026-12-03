@@ -8,6 +8,7 @@ pub const MSSQL_RESOURCE_GOVERNOR_REQUEST_PROPERTY: &str = "resource_governor_re
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlResourceGovernorCounterKind {
     WorkloadGroup,
     ResourcePool,
@@ -29,6 +30,7 @@ impl MssqlResourceGovernorCounterKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlResourceGovernorCounterContext {
     pub kind: MssqlResourceGovernorCounterKind,
     pub native_group_id: Option<String>,

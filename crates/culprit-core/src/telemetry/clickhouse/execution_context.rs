@@ -4,6 +4,7 @@ pub const CLICKHOUSE_SLOW_VIEW_MS: u64 = 1000;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseQuerySample {
     pub node: String,
     pub database: String,
@@ -17,6 +18,7 @@ pub struct ClickHouseQuerySample {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseViewEvent {
     pub node: String,
     pub database: String,
@@ -46,6 +48,7 @@ impl ClickHouseViewEvent {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseWorkerExecution {
     pub node: String,
     pub database: String,
@@ -71,6 +74,7 @@ impl ClickHouseWorkerExecution {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ClickHousePostponement {
     RetryBackoff,
     ConflictingPart,
@@ -127,6 +131,7 @@ pub const CLICKHOUSE_REGRESSION_DELTA_MS: u64 = 1000;
 /// Adjacent equal windows of successful coordinator executions, with exact terminal examples when retained.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseDistributedRegression {
     pub node: String,
     pub database: String,

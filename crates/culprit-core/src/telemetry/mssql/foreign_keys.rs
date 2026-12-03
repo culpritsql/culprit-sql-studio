@@ -3,6 +3,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlForeignKeyAction {
     NoAction,
     Cascade,
@@ -12,6 +13,7 @@ pub enum MssqlForeignKeyAction {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlForeignKeyColumn {
     pub ordinal: u32,
     pub parent_column_id: u32,
@@ -21,6 +23,7 @@ pub struct MssqlForeignKeyColumn {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlForeignKey {
     pub identity: MssqlObjectIdentity,
     pub schema: String,

@@ -8,6 +8,7 @@ pub const MAX_FULL_TEXT_POPULATIONS: u32 = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlFullTextPopulationMetadata {
     pub observed_at: String,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -27,6 +28,7 @@ impl MssqlFullTextPopulationMetadata {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlFullTextPopulationTarget {
     pub table: MssqlObjectIdentity,
     pub table_modified_without_offset: String,
@@ -52,6 +54,7 @@ impl MssqlFullTextPopulationTarget {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlFullTextPopulation {
     pub context: NativeReadContext,
     pub target: MssqlFullTextPopulationTarget,

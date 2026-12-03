@@ -4,6 +4,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RefinementDecision {
     pub rule: String,
     pub finding: Option<String>,
@@ -15,6 +16,7 @@ pub struct RefinementDecision {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RefinementOutcome {
     Historical {
         basis: HistoryBasis,
@@ -60,6 +62,7 @@ pub enum RefinementOutcome {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum HistoryBasis {
     SourceMarked,
     SingleExecution,
@@ -71,6 +74,7 @@ pub enum HistoryBasis {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum FixWithholdingBasis {
     StatementsStopped,
     InsufficientMeasuredWork,
@@ -79,6 +83,7 @@ pub enum FixWithholdingBasis {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PresentationAspect {
     AbsoluteCost,
     ObservedActivity,

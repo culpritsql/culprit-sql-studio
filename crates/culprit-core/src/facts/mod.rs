@@ -32,6 +32,8 @@ use crate::{Observation, ObservationBody, Snapshot};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "engine", content = "fact", rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum EngineFact {
     Mssql(MssqlFact),
     Postgres(PostgresFact),
@@ -78,6 +80,10 @@ impl From<SqliteFact> for EngineFact {
 }
 
 impl EngineFact {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        Some(self.engine())
+    }
+
     pub(crate) fn definition_key(&self) -> crate::Result<String> {
         match self {
             Self::Mssql(fact) => fact.definition_key(),

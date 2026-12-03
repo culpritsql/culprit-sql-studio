@@ -8,6 +8,7 @@ const MAX_NATIVE_STAGE_NAME_BYTES: usize = 512;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MysqlStageUnavailable {
     InstrumentationDisabled,
     PermissionDenied,
@@ -18,6 +19,7 @@ pub enum MysqlStageUnavailable {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlStageEvent {
     pub thread_id: String,
     pub event_id: String,
@@ -52,6 +54,7 @@ impl MysqlStageEvent {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MysqlStageObservation {
     Observed {
         event: Box<MysqlStageEvent>,
@@ -67,6 +70,7 @@ pub enum MysqlStageObservation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlCurrentRequestWork {
     pub thread_id: String,
     pub statement_event_id: String,
@@ -113,6 +117,7 @@ impl MysqlCurrentRequestWork {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlCurrentRequestWorkObservation {
     pub observed_at: String,
     pub actor: ActivityKey,

@@ -8,6 +8,7 @@ const FLUSH_AGE: &str = "Uptime_since_flush_status";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlStatusReading {
     pub value: String,
     pub reference: DiagnosticEvidenceRef,
@@ -29,6 +30,7 @@ impl MysqlStatusReading {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlConnectionRefusalInterval {
     pub member: String,
     pub observed_from: String,

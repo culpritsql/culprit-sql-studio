@@ -19,6 +19,7 @@ pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DiagnosticCaptureRef {
     pub capture: CaptureIdentity,
     /// Original local CollectionManifest digest, attested by the recovery manifest when archived.
@@ -40,6 +41,7 @@ impl DiagnosticCaptureRef {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DiagnosticEvidenceRef {
     pub capture: CaptureIdentity,
     pub manifest_sha256: String,
@@ -164,6 +166,7 @@ impl DiagnosticEvidenceRef {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DiagnosticScope {
     pub target: CollectionTarget,
     pub partition: SourcePartition,
@@ -227,6 +230,7 @@ impl DiagnosticScope {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DiagnosticLifecycle {
     Active,
     Uncertain,
@@ -236,6 +240,7 @@ pub enum DiagnosticLifecycle {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DiagnosticAnalysisStatus {
     Pending,
     Deferred,
@@ -253,6 +258,7 @@ impl DiagnosticAnalysisStatus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DiagnosticAnalysisIssue {
     CostUnqualified,
     PolicyChanged,
@@ -270,6 +276,7 @@ pub enum DiagnosticAnalysisIssue {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DiagnosticRecoveryProof {
     CompleteScope {
         capture: DiagnosticCaptureRef,
@@ -414,6 +421,8 @@ impl DiagnosticRecoveryProof {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum DiagnosticSignal {
     /// One authenticated source observation. It is not a request identity or an attribution authority.
     OriginalObservation {
@@ -471,6 +480,20 @@ pub enum DiagnosticSignal {
     },
 }
 impl DiagnosticSignal {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::RequestMemory { .. }
+            | Self::CompilationAdmission { .. }
+            | Self::WorkerStarvation { .. }
+            | Self::LogRateGovernance { .. }
+            | Self::ClientResultOutput { .. }
+            | Self::PageWait { .. }
+            | Self::PageTaskWait { .. } => Some(crate::engines::admission_ids::MSSQL),
+            Self::TransactionMetadataWait { .. } => Some(crate::engines::admission_ids::POSTGRES),
+            Self::OriginalObservation { .. } | Self::Activity { .. } | Self::LockWait { .. } => None,
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         self.activity_key().is_none_or(ActivityKey::is_valid)
             && match self {
@@ -562,6 +585,8 @@ impl DiagnosticSignal {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub struct DiagnosticEpisode {
     pub id: String,
     pub scope: DiagnosticScope,
@@ -587,6 +612,10 @@ pub struct DiagnosticEpisode {
     pub investigation_event: Option<String>,
 }
 impl DiagnosticEpisode {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        Some(self.scope.target.engine())
+    }
+
     pub fn is_valid(&self) -> bool {
         valid_digest(&self.id)
             && self.investigation_event.as_deref().is_none_or(valid_digest)
@@ -785,6 +814,7 @@ impl DiagnosticEpisode {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilationAdmissionReport {
     pub observation: DiagnosticEvidenceRef,
     pub gateways: Vec<DiagnosticEvidenceRef>,
@@ -817,6 +847,7 @@ impl CompilationAdmissionReport {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DiagnosticReport {
     /// Interpretation of the exact original row, including a source-reported reason when available.
     OriginalObservation {
@@ -1098,6 +1129,7 @@ fn unique_references(references: &[DiagnosticEvidenceRef]) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DiagnosticRevision {
     pub id: String,
     pub controller_version: u32,

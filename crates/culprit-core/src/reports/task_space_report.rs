@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TaskSpaceReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
@@ -19,6 +20,7 @@ pub struct TaskSpaceReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TaskSpaceExplanation {
     pub observation_key: String,
     pub task: TaskSpaceIdentity,
@@ -36,6 +38,7 @@ pub struct TaskSpaceExplanation {
 /// establish task continuity, identify the allocating statement or assign a module or temporary-space cause.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TaskSpaceCurrentRequest {
     pub request: ActivityKey,
     pub observed_from: String,
@@ -50,6 +53,7 @@ pub struct TaskSpaceCurrentRequest {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TaskAllocationActivity {
     UserObjects,
     InternalObjects,

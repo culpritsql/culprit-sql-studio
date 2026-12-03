@@ -12,6 +12,7 @@ macro_rules! pressure_events {
     ($($event:ident => ($incident:ident, $unit:ident)),+ $(,)?) => {
         #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
         #[ts(export)]
+        #[derive(crate::EngineOwners)]
         pub enum ClickHousePressureEvent { $($event),+ }
 
         impl ClickHousePressureEvent {
@@ -61,6 +62,7 @@ enum PressureUnit {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseExecutionPressure {
     pub request: ClickHouseRequestIdentity,
     pub family: String,

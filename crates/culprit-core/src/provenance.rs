@@ -9,6 +9,7 @@ use crate::{DatabaseIdentity, MeasurementContext};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ComponentVersion {
     pub component: String,
     pub version: Option<String>,
@@ -32,6 +33,7 @@ impl ComponentVersion {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum AnalysisStage {
     Prepare,
     Check,
@@ -40,6 +42,7 @@ pub enum AnalysisStage {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct AnalysisExtension {
     pub stage: AnalysisStage,
     pub id: String,
@@ -48,6 +51,7 @@ pub struct AnalysisExtension {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PipelineProvenance {
     pub prepare: Vec<String>,
     pub checks: Vec<String>,
@@ -57,6 +61,7 @@ pub struct PipelineProvenance {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum AnalysisOrigin {
     Snapshot,
     Collected,
@@ -68,6 +73,7 @@ pub enum AnalysisOrigin {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectionProvenance {
     pub collector: ComponentVersion,
     pub started_at: String,
@@ -76,6 +82,7 @@ pub struct CollectionProvenance {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ScanReference {
     pub id: Option<String>,
     pub taken_at: String,
@@ -100,6 +107,7 @@ impl ScanReference {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum BaselinePurpose {
     Compilation,
     WorkloadTrend,
@@ -115,6 +123,7 @@ pub enum BaselinePurpose {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct BaselineReference {
     pub purpose: BaselinePurpose,
     pub scan: ScanReference,
@@ -171,6 +180,7 @@ impl Snapshot {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct AnalysisProvenance {
     pub analyzer: ComponentVersion,
     pub pipeline: PipelineProvenance,
@@ -186,7 +196,7 @@ pub struct AnalysisProvenance {
 /// When the collected snapshot is identical to `input`, serialization writes `"same-as-input"` instead of duplicating
 /// the full snapshot payload on disk, and deserialization restores `Some(input.clone())`.
 #[cfg(feature = "telemetry")]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, crate::EngineOwners)]
 pub struct ReportEvidence {
     pub input: Box<Snapshot>,
     pub collected: Option<Box<Snapshot>>,

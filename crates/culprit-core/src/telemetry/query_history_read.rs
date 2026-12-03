@@ -6,6 +6,7 @@ pub const MAX_CAPTURED_QUERY_HISTORY_ROWS: usize = 100_000;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum QueryHistoryFragment {
     Runtime(Box<RuntimeMeasurement>),
     Waits(Box<WaitMeasurement>),
@@ -46,6 +47,7 @@ impl QueryHistoryFragment {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedQueryHistoryRow {
     pub reference: CapturedRecordReference,
     pub fragment: QueryHistoryFragment,
@@ -56,6 +58,7 @@ pub struct CapturedQueryHistoryRow {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedQueryHistoryRead {
     pub description: CollectionDescription,
     pub read: CapturedReadRef,
@@ -128,6 +131,7 @@ impl CapturedQueryHistoryRead {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecordedQueryHistoryRead {
     Captured { read: Box<CapturedQueryHistoryRead> },
     Unavailable { reason: crate::i18n::Message },

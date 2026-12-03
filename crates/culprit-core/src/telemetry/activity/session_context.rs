@@ -12,6 +12,7 @@ pub use postgres::PostgresSessionContext;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SessionLifecycle {
     Running,
     Idle,
@@ -23,6 +24,7 @@ pub enum SessionLifecycle {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivitySessionContext {
     pub lifecycle: SessionLifecycle,
     /// Difference of the same-read native sample and login clocks; not current-request duration or a reset epoch.
@@ -37,6 +39,8 @@ pub struct ActivitySessionContext {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_context)]
 pub enum SessionNativeContext {
     Mssql(MssqlSessionContext),
     Postgres(PostgresSessionContext),
@@ -46,6 +50,7 @@ pub enum SessionNativeContext {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlSessionTimeTokens {
     pub login_without_offset: String,
     /// Includes a currently executing request; it is not a binding to one MARS request's statement.
@@ -57,6 +62,7 @@ pub struct MssqlSessionTimeTokens {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlSessionContext {
     pub native_state: String,
     /// The native 1900-01-01 prelogin sentinel cannot identify an established session generation.
@@ -186,3 +192,25 @@ fn native_integer_code(value: &str) -> bool {
 mod native_databases_tests;
 #[cfg(test)]
 mod tests;
+
+impl SessionNativeContext {
+    fn validate_admission_context(
+        &self,
+        visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
+    ) -> crate::OwnerWalkResult {
+        match self {
+            Self::Postgres(_) => visitor.check_context(|id| {
+                matches!(id, crate::engines::admission_ids::POSTGRES | crate::engines::admission_ids::YUGABYTE)
+            }),
+            Self::Mssql(_) | Self::Mysql(_) => Ok(()),
+        }
+    }
+
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
+            Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
+            Self::Postgres(_) => None,
+        }
+    }
+}

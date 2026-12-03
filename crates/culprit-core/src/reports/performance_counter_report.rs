@@ -7,6 +7,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PerformanceCounterPopulation {
     SharedServer,
     /// The native bodies keep Server scope; an authenticated pool anchor owns this current population.
@@ -25,6 +26,7 @@ impl PerformanceCounterPopulation {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PerformanceCounterAvailability {
     Observed,
     UnknownNativeType,
@@ -33,6 +35,7 @@ pub enum PerformanceCounterAvailability {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PerformanceCounterEntry {
     /// Native Resource Governor context only. These are not Azure elastic-pool or database/query identities.
     pub resource_governor: Option<MssqlResourceGovernorCounterContext>,
@@ -59,6 +62,7 @@ pub struct PerformanceCounterEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PerformanceCounterReport {
     pub population: PerformanceCounterPopulation,
     /// Exact original native population labels; never populated for shared _Total rows.

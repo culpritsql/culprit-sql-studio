@@ -34,6 +34,13 @@ mod tests;
 mod timescale;
 mod yugabyte;
 
+/// Stable ids used to classify owner-bearing saved variants. These aliases expose identity only.
+pub(crate) mod admission_ids {
+    #[cfg(feature = "telemetry")]
+    pub(crate) use crate::Engine::{Clickhouse as CLICKHOUSE, Mysql as MYSQL, Postgres as POSTGRES};
+    pub(crate) use crate::Engine::{Mssql as MSSQL, Yugabyte as YUGABYTE};
+}
+
 pub use crate::dialect::grammar::SqlSyntax;
 pub use inputs::{EngineAccess, PlanPolicy, PlanView, ResolvedConnection, ResolvedServer};
 #[cfg(feature = "telemetry")]

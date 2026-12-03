@@ -6,6 +6,7 @@ macro_rules! native_answers {
         #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
         #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
         #[ts(export)]
+        #[derive(crate::EngineOwners)]
         pub enum $name { $( $variant(Box<$body>), )+ }
 
         impl $name {
@@ -39,6 +40,8 @@ macro_rules! native_answers {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "answer", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum SourceReadAnswer {
     ReadableSecondaryRecovery(Box<ReadableSecondaryRecoveryAnswer>),
     Mssql(MssqlAnswer),
@@ -46,6 +49,15 @@ pub enum SourceReadAnswer {
     Mysql(MysqlAnswer),
 }
 impl SourceReadAnswer {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
+            Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
+            Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
+            Self::ReadableSecondaryRecovery(_) => None,
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         match self {
             Self::ReadableSecondaryRecovery(value) => value.is_valid(),

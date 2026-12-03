@@ -7,7 +7,7 @@ use crate::{
     t,
 };
 #[cfg(feature = "telemetry")]
-use crate::{EngineRefusal, Report, Snapshot, engines::ValueAdmissionError};
+use crate::{Report, Snapshot};
 
 /// Transitional analysis input. Admitted entries supply a resolved handle; only legacy entry
 /// methods may construct a saved input. Neither ownership validation nor preparation can
@@ -191,12 +191,8 @@ impl<'a> ResolvedReport<'a> {
 }
 
 #[cfg(feature = "telemetry")]
-fn admit_resolved_value(roster: &Roster, wire: &impl serde::Serialize) -> ResolveResult<()> {
-    roster.admit_value(wire).map_err(|error| match error {
-        ValueAdmissionError::Refused(refusal) => refusal,
-        // The snapshot and report serializers do not return InvalidValue today.
-        ValueAdmissionError::InvalidValue => EngineRefusal::InvalidSource,
-    })
+fn admit_resolved_value(roster: &Roster, wire: &impl crate::EngineOwners<EngineId>) -> ResolveResult<()> {
+    roster.admit_value(wire).map_err(Into::into)
 }
 
 #[derive(Clone, Copy)]
@@ -403,6 +399,7 @@ pub(super) fn invalid_source() -> Error {
 #[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
+    use crate::EngineRefusal;
     use crate::{BaselinePurpose, BaselineReference, Engine, ReportEvidence, ScanReference};
 
     #[test]
@@ -427,8 +424,8 @@ mod tests {
         assert!(std::ptr::eq(view.wire(), &report));
         assert!(std::ptr::eq(view.snapshot().roster(), &full));
         assert_eq!(view.snapshot().server().name(), report.snapshot.server.name());
-        // The saved locked check also carries the engines that support it.
-        assert_eq!(ResolvedReport::resolve(&report, &pg).err(), pg.resolve(&Engine::Mssql).err());
+        assert!(report.locked.iter().any(|locked| locked.check.engines.len() > 1));
+        assert!(ResolvedReport::resolve(&report, &pg).is_ok());
         assert_eq!(
             ResolvedReport::resolve(&report, &sqlite).err(),
             Some(EngineRefusal::UnknownEngine { tag: "postgres".into() })

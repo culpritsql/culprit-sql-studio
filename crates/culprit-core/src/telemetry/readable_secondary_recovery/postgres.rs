@@ -7,6 +7,7 @@ pub const MAX_RECOVERY_RELATION_EDGES: usize = 1;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresRecoveryRelationEdge {
     pub resource: PostgresRelationLockTag,
     pub requested_mode: PostgresRelationLockMode,
@@ -43,6 +44,7 @@ impl PostgresRecoveryRelationEdge {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PostgresRecoveryConflictKind {
     Tablespace,
     Lock,
@@ -68,6 +70,7 @@ impl PostgresRecoveryConflictKind {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresRecoveryProcess {
     pub pid: String,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -117,6 +120,7 @@ impl PostgresRecoveryProcess {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresRecoveryEndpoint {
     pub observed_at: String,
     pub database_oid: String,
@@ -168,6 +172,7 @@ impl PostgresRecoveryEndpoint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresReadableSecondaryRecoveryPoint {
     pub context: NativeReadContext,
     pub focus: Box<ActivityRequestFocus>,

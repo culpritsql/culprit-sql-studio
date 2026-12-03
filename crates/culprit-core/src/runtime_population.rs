@@ -14,6 +14,7 @@ const MAX_POPULATION_METADATA_BYTES: usize = 256 * 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RuntimePopulation {
     /// The selected source owns the native identifier and qualifiers. A role label cannot choose this identity.
     pub identity: NativeIdentity,
@@ -24,6 +25,7 @@ pub struct RuntimePopulation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RuntimePopulationCatalog {
     pub source: String,
     pub membership: RuntimePopulationMembership,
@@ -37,6 +39,7 @@ pub struct RuntimePopulationCatalog {
 /// Source metadata retained with history. Display messages are deliberately separate from these native facts.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeRuntimePopulation {
     pub identity: NativeIdentity,
     pub native_properties: BTreeMap<String, String>,
@@ -44,6 +47,7 @@ pub struct NativeRuntimePopulation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeRuntimePopulationCatalog {
     pub source: String,
     pub membership: RuntimePopulationMembership,
@@ -57,6 +61,7 @@ pub struct NativeRuntimePopulationCatalog {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RuntimePopulationMembership {
     NativeCatalog,
     ObservedWindow { from: String, until: String },

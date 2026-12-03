@@ -8,6 +8,7 @@ pub const MAX_CURRENT_REQUEST_WORK_PLAN_BYTES: usize = 64 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlCurrentPlanUnavailable {
     NotObserved,
     ChangedDuringRead,
@@ -20,6 +21,7 @@ pub enum MssqlCurrentPlanUnavailable {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlCurrentRequestPlan {
     /// The selected cache identity agrees at these endpoints. It is not an original execution attestation.
     Observed {
@@ -71,6 +73,7 @@ impl MssqlCurrentRequestPlan {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCurrentRequestWork {
     pub native_database_id: u32,
     pub checked_until: String,
@@ -142,6 +145,7 @@ impl MssqlCurrentRequestWork {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCurrentRequestWorkObservation {
     pub observed_at: String,
     pub actor: ActivityKey,

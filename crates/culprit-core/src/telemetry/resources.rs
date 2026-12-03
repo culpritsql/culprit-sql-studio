@@ -8,6 +8,7 @@ pub use mssql::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DataIoAccounting {
     #[default]
     Unknown,
@@ -49,8 +50,18 @@ impl DataIoAccounting {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(tag = "source", content = "role", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum NativeResourceReplicaRole {
     MssqlDbResourceStats(MssqlResourceReplicaRole),
+}
+
+impl NativeResourceReplicaRole {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::MssqlDbResourceStats(_) => Some(crate::engines::admission_ids::MSSQL),
+        }
+    }
 }
 
 /// `sys.dm_db_resource_stats.replica_role` reports the source's current role, not a native replica ID or proof of
@@ -61,6 +72,7 @@ pub enum NativeResourceReplicaRole {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlResourceReplicaRole {
     Primary,
     HighAvailabilitySecondary,
@@ -82,6 +94,7 @@ impl MssqlResourceReplicaRole {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ResourceUnit {
     Percent,
     Cores,
@@ -92,6 +105,7 @@ pub enum ResourceUnit {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ResourceStatistic {
     Mean,
     Maximum,
@@ -101,6 +115,7 @@ pub enum ResourceStatistic {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ResourceLimitBasis {
     DatabaseLimit,
     InstanceLimit,
@@ -110,6 +125,7 @@ pub enum ResourceLimitBasis {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ResourceMetricSample {
     /// Stable machine identifier, independent of translated labels or the destination schema.
     pub key: String,
@@ -143,6 +159,7 @@ impl ResourceMetricSample {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ResourceMeasurement {
     /// Native MI service intervals carry their own start/units; current observer identity is not row ownership.
     pub mssql_managed_instance: Option<Box<MssqlManagedInstanceResourceSample>>,

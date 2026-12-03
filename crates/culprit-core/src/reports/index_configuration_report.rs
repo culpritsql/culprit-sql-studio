@@ -10,6 +10,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IndexConfigurationField {
     pub key: String,
     pub label: String,
@@ -18,6 +19,7 @@ pub struct IndexConfigurationField {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PartitionConfigurationEntry {
     pub partition_id: String,
     pub partition_number: u32,
@@ -26,6 +28,7 @@ pub struct PartitionConfigurationEntry {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IndexConfigurationEntry {
     pub observation_key: Option<String>,
     pub parent_kind: MssqlIndexParentKind,
@@ -47,6 +50,7 @@ pub struct IndexConfigurationEntry {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IndexConfigurationReport {
     /// Unknown for an explicit withdrawn original; a current scan never supplies its missing scope.
     pub dataset: Option<SnapshotDataset>,

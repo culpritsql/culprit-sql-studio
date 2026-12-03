@@ -12,6 +12,7 @@ pub const MAX_PAGE_WAIT_BLOCKING_CONTEXTS: usize = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageWaitBlockingIssue {
     FrameUnavailable,
     NativeScopeUnqualified,
@@ -28,6 +29,7 @@ pub enum PageWaitBlockingIssue {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitActivityReference {
     pub activity: ActivityKey,
     pub statement: Option<NativeIdentity>,
@@ -38,6 +40,7 @@ pub struct PageWaitActivityReference {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitBlockingBasis {
     pub source: String,
     pub context: NativeReadContext,
@@ -50,6 +53,7 @@ pub struct PageWaitBlockingBasis {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitBlockingContext {
     pub reference: PageWaitActivityReference,
     pub scope: ActivityScopeBasis,
@@ -59,6 +63,7 @@ pub struct PageWaitBlockingContext {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitBlockingParticipation {
     pub basis: Option<PageWaitBlockingBasis>,
     /// The original engine verdict, including untracked owners and missing generations; no pointer interpretation.

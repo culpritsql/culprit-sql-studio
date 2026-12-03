@@ -27,6 +27,7 @@ pub fn validate_mssql_pool_settings_read<'a>(
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedPoolSettingsRead {
     pub origin: CapturedSnapshotOrigin,
     pub description: CollectionDescription,
@@ -70,6 +71,7 @@ impl CapturedPoolSettingsRead {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecordedPoolSettingsRead {
     Captured { read: Box<CapturedPoolSettingsRead> },
     Unavailable { reason: crate::i18n::Message },

@@ -5,6 +5,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlWorkloadGroupTempdbObservation {
     pub group_id: String,
     pub pool_id: String,
@@ -24,6 +25,7 @@ pub struct MssqlWorkloadGroupTempdbObservation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlStoredTempdbDataLimits {
     #[serde(deserialize_with = "Option::deserialize")]
     pub fixed_mebibytes: Option<String>,

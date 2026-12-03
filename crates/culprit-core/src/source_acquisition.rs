@@ -10,6 +10,7 @@ const FINGERPRINT_DOMAIN: &str = "culprit-sanitized-source-acquisition-v1";
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SourceAcquisitionSeal {
     Sealed,
     Provisional,
@@ -17,6 +18,7 @@ pub enum SourceAcquisitionSeal {
 
 #[derive(Serialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedSourceAcquisition {
     pub manifest_sha256: String,
     pub seal: SourceAcquisitionSeal,
@@ -62,6 +64,7 @@ impl CapturedSourceAcquisition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecordedSourceAcquisition {
     Captured { original: Box<CapturedSourceAcquisition> },
     Unavailable { reason: Message },
@@ -69,6 +72,7 @@ pub enum RecordedSourceAcquisition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum HistoricalSourceOverhead {
     Available { manifest_sha256: String, report: Box<SourceOverheadReport> },
     Unavailable { reason: String },

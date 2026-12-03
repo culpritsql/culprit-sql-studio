@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHousePopulation {
     pub executions: u64,
     pub elapsed_ms: u64,

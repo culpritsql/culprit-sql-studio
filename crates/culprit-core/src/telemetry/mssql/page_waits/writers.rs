@@ -13,6 +13,7 @@ pub const MAX_PAGE_WAIT_WRITE_ACCESSES: usize = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageWriterTargetState {
     CurrentMapped,
     NoLongerObserved,
@@ -23,6 +24,7 @@ pub enum PageWriterTargetState {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageWriterRelation {
     TargetObjectWrite,
     ReadOnlyPlan,
@@ -34,6 +36,7 @@ pub enum PageWriterRelation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitWriterCandidate {
     pub parent: DiagnosticEvidenceRef,
     pub request_state: PageWaitRequestState,
@@ -81,6 +84,7 @@ impl PageWaitWriterCandidate {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitWriterObservation {
     pub observed_from: String,
     pub observed_until: String,

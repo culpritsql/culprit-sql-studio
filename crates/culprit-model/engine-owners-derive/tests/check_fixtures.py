@@ -2,20 +2,26 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+import sys
 
 FIXTURES = Path(__file__).with_name("fixtures")
-CASES = {
+MODEL_CASES = {
     "unsupported_field": ("E0277", "Unsupported"),
     "omitted_variant": ("E0004", "AdditionalFormat"),
     "recursive": None,
 }
+CORE_CASES = {
+    "json_projection": ("E0277", "Value"),
+    "hand_projection": ("E0277", "ProjectedReply"),
+}
 
 
-def check(crate, artifacts, dependencies):
-    for name, expected in CASES.items():
+def check(cases, externs, dependencies):
+    for name, expected in cases.items():
         source = FIXTURES / f"{name}.rs"
         if not source.is_file():
             raise SystemExit(f"missing compiler fixture {source}")
@@ -23,7 +29,7 @@ def check(crate, artifacts, dependencies):
             result = subprocess.run(
                 ["rustc", "--edition=2024", "--emit=metadata", "--error-format=json",
                  "--out-dir", output, *dependencies,
-                 "--extern", f"{crate.replace('-', '_')}={artifacts[crate]}", str(source)],
+                 *externs, str(source)],
                 text=True, capture_output=True, check=False,
             )
         errors = [json.loads(line) for line in result.stderr.splitlines() if line.startswith("{")]
@@ -38,9 +44,34 @@ def check(crate, artifacts, dependencies):
         print(f"{name}: passed")
 
 
+
+def audit_manual_walks():
+    # The compiler checks derived fields. This source audit inventories the deliberate exceptions.
+    root = Path(__file__).resolve().parents[4]
+    sys.path.insert(0, str(root / "dev"))
+    from boundary_rust import production_source
+
+    allowed = {
+        Path("crates/culprit-model/src/engine_owners.rs"),
+        Path("crates/culprit-core/src/model/mod.rs"),
+    }
+    for path in sorted((root / "crates").rglob("*.rs")):
+        source = path.read_text()
+        if "EngineOwners" not in source and "engine_owners(ignore" not in source:
+            continue
+        production = production_source(source)
+        relative = path.relative_to(root)
+        for match in re.finditer(r"(?m)^\s*impl[^\n]*\bEngineOwners\s*<[^\n]*>\s+for\s+([\w:]+)", production):
+            if relative not in allowed or (relative.name == "mod.rs" and match[1] != "Engine"):
+                raise SystemExit(f"{relative}: unreviewed handwritten EngineOwners impl for {match[1]}")
+        for match in re.finditer(r'#\[engine_owners\(ignore = "([^"]+)"\)\]', production):
+            line = production.count("\n", 0, match.start()) + 1
+            print(f"{relative}:{line}: {match[1]}")
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("artifacts", type=Path, help="output of cargo build --message-format=json --locked")
+    parser.add_argument("--core", action="store_true", help="also check cutover cases against culprit-core")
     args = parser.parse_args()
     artifacts = {}
     directories = set()
@@ -51,10 +82,19 @@ def main():
                 for filename in event["filenames"]:
                     directory = Path(filename).parent.resolve()
                     directories.add(directory)
-                    if filename.endswith(".rlib") and Path(filename).name == f"lib{event['target']['name']}.rlib":
-                        artifacts[event["target"]["name"].replace("_", "-")] = Path(filename).resolve()
+                    name = event["target"]["name"]
+                    if filename.endswith(".rlib") and (
+                        Path(filename).name == f"lib{name}.rlib" or name in {"serde", "serde_json"}
+                    ):
+                        artifacts[name] = Path(filename).resolve()
     dependencies = [arg for path in sorted(directories) for arg in ("-L", f"dependency={path}")]
-    check("culprit-model", artifacts, dependencies)
+    def externs(*names):
+        return [arg for name in names for arg in ("--extern", f"{name}={artifacts[name]}")]
+
+    check(MODEL_CASES, externs("culprit_model"), dependencies)
+    if args.core:
+        check(CORE_CASES, externs("culprit_core", "serde", "serde_json"), dependencies)
+        audit_manual_walks()
 
 
 if __name__ == "__main__":

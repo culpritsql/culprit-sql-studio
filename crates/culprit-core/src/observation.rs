@@ -27,6 +27,7 @@ use crate::{
 /// UTC bounds during which an [`Observation`] was read.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ObservationWindow {
     pub observed_from: String,
     pub observed_until: String,
@@ -36,6 +37,7 @@ pub struct ObservationWindow {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(transparent)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SourceId(pub String);
 
 impl SourceId {
@@ -147,6 +149,7 @@ fn default_observation_scope() -> MeasurementScope {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Observation {
     pub source: SourceId,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -253,6 +256,7 @@ impl Observation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ObservationBody {
     // Live / synthesized snapshot observations
     Space(SpaceUsage),

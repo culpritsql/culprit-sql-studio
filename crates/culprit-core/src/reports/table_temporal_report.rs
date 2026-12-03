@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TableTemporalField {
     pub key: String,
     pub label: String,
@@ -12,6 +13,7 @@ pub struct TableTemporalField {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TableTemporalEntry {
     pub schema: String,
     pub table: String,
@@ -20,6 +22,7 @@ pub struct TableTemporalEntry {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TableTemporalReport {
     pub title: String,
     pub summary: String,

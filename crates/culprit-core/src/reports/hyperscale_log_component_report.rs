@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct HyperscaleLogComponentEntry {
     pub observation_key: String,
     pub component_id: String,
@@ -22,6 +23,7 @@ pub struct HyperscaleLogComponentEntry {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct HyperscaleLogComponentReport {
     pub context: NativeReadContext,
     pub native_source: StateSourceCoverage,

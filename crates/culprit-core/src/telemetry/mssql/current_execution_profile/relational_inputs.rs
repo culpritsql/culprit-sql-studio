@@ -4,6 +4,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlExecutionRelationalInputs {
     pub context: Box<CachedStatementContext>,
     #[serde(deserialize_with = "Option::deserialize")]

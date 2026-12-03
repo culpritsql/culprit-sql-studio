@@ -3,6 +3,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlRedoRequest {
     pub session_id: u32,
     pub request_id: u32,
@@ -49,6 +50,7 @@ impl MssqlRedoRequest {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlRecoveryEndpoint {
     pub observed_at: String,
     pub replica_observed_at: String,
@@ -85,6 +87,7 @@ impl MssqlRecoveryEndpoint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlReadableSecondaryRecoveryPoint {
     pub context: NativeReadContext,
     pub focus: Box<ActivityRequestFocus>,

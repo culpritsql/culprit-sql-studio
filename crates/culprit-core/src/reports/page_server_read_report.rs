@@ -13,6 +13,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageServerReadExplanation {
     pub availability: PageServerReadAvailability,
     pub title: String,
@@ -26,6 +27,7 @@ pub struct PageServerReadExplanation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageServerReadEntryIdentity {
     RuntimeFragment {
         reference: Box<CapturedRecordReference>,
@@ -43,6 +45,7 @@ pub enum PageServerReadEntryIdentity {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageServerReadEntry {
     pub identity: PageServerReadEntryIdentity,
     pub executions: String,
@@ -55,6 +58,7 @@ pub struct PageServerReadEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageServerReadReport {
     pub source: String,
     /// Original source capability, distinct from whether any selected execution rows exist.

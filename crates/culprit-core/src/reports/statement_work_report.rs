@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementOutcomeCounts {
     pub errors: Option<String>,
     pub warnings: Option<String>,
@@ -22,6 +23,7 @@ impl StatementOutcomeCounts {
 /// Native retry attempts recorded for one statement population. A call can retry more than once.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementRetryCounts {
     pub total: Option<String>,
     pub conflicts: Option<String>,
@@ -52,6 +54,7 @@ impl StatementRetryCounts {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementWorkReport {
     pub source: String,
     pub context: Option<Box<crate::telemetry::NativeReadContext>>,
@@ -65,6 +68,7 @@ pub struct StatementWorkReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementWorkEntry {
     pub source: String,
     pub observation_key: String,

@@ -9,6 +9,7 @@ const MIN_SAMPLE_SPAN_SECONDS: i64 = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "kebab-case")]
+#[derive(crate::EngineOwners)]
 pub enum YsqlStorageOperation {
     Read,
     Write,
@@ -34,6 +35,7 @@ impl YsqlStorageOperation {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct YsqlStorageRequest {
     pub node: String,
     pub database_oid: u32,

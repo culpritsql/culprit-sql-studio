@@ -9,6 +9,7 @@ const MAX_NATIVE_SESSION_WORK_BYTES: usize = 16 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum NativeReadSettlement {
     Pending,
     Quiescent,
@@ -18,6 +19,7 @@ pub enum NativeReadSettlement {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum NativeReadWorkIssue {
     MissingSession,
     MissingCounters,
@@ -34,6 +36,7 @@ pub enum NativeReadWorkIssue {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum NativeReadWorkState {
     Observing,
     Settled,
@@ -44,6 +47,7 @@ pub enum NativeReadWorkState {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum NativeReadOwnerBinding {
     Matched,
     Unverified,
@@ -52,6 +56,7 @@ pub enum NativeReadOwnerBinding {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlSessionReadPoint {
     /// Reader-local original query count at this boundary, independent of native completion.
     /// Only an interval's initial point may be zero, before its first capture query.
@@ -97,6 +102,7 @@ impl MssqlSessionReadPoint {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlSessionReadInterval {
     pub context: NativeReadContext,
     pub session: NativeActivityIdentity,
@@ -174,6 +180,7 @@ impl MssqlSessionReadInterval {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlSessionReadWork {
     /// Paid auxiliary work for this explicit qualification run; never a cost approval.
     pub qualification_work: Option<Box<MssqlQualificationReadWork>>,
@@ -219,6 +226,7 @@ impl MssqlSessionReadWork {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "profile", content = "observation", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum NativeSessionReadWork {
     Engine(crate::facts::EngineFact),
 }
@@ -312,6 +320,7 @@ impl NativeSessionReadWork {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeSessionReadSummary {
     pub reference: String,
     pub settlement: NativeReadSettlement,
@@ -326,6 +335,7 @@ pub struct NativeSessionReadSummary {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct NativeSessionIntervalSummary {
     pub observed_from: String,
     #[serde(deserialize_with = "required_summary_field")]

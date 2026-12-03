@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CachedStatementIdentity {
     pub plan_handle: String,
     pub sql_handle: String,
@@ -70,6 +71,7 @@ fn nonzero_handle(value: &str) -> bool {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CachedStatementContext {
     pub identity: CachedStatementIdentity,
     /// Native compilation database, not the batch text's nullable database or a session default.
@@ -108,6 +110,7 @@ pub(super) fn native_query_hash(value: &str) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CachedRuntimeMetric {
     WorkerMicroseconds,
     ElapsedMicroseconds,
@@ -136,6 +139,7 @@ impl CachedRuntimeMetric {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CachedCounterDistribution {
     pub total: String,
     pub last: String,
@@ -149,6 +153,7 @@ impl CachedCounterDistribution {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CachedStatementRuntime {
     pub context: CachedStatementContext,
     pub query_plan_hash: Option<String>,

@@ -8,6 +8,7 @@ mod tests;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementCounter {
     pub key: RuntimeMetricKey,
     pub unit: RuntimeMetricUnit,
@@ -34,6 +35,7 @@ impl StatementCounter {
 /// Some sources reset extrema independently from their cumulative mean and variance.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementDistribution {
     pub statistics: RuntimeMetric,
     pub reset: crate::ResetMarker,
@@ -47,6 +49,7 @@ impl StatementDistribution {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementCounterSample {
     /// Source-owned point membership. Native producers establish this before publication; labels never do.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -152,6 +155,7 @@ impl StatementCounterSample {
 /// One source's original counter roster. A missing native clock/owner is never replaced by a metadata probe epoch.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementCounterSnapshot {
     pub source: String,
     pub context: Option<Box<NativeReadContext>>,

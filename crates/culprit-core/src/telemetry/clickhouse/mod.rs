@@ -50,6 +50,7 @@ pub const CLICKHOUSE_PROFILE_EVENTS: &[&str] = &[
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(rename_all = "kebab-case", tag = "kind", content = "observation")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ClickHouseObservation {
     NodeMinute(ClickHouseNodeMinute),
     NodePressure(ClickHouseNodePressure),
@@ -79,6 +80,7 @@ pub enum ClickHouseObservation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseFailure {
     pub node: String,
     pub database: String,
@@ -104,6 +106,7 @@ pub struct ClickHouseFailure {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseParts {
     pub node: String,
     pub database: String,
@@ -116,6 +119,7 @@ pub struct ClickHouseParts {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseMerge {
     pub node: String,
     pub database: String,
@@ -133,6 +137,7 @@ pub struct ClickHouseMerge {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseMutation {
     pub node: String,
     pub database: String,
@@ -146,6 +151,7 @@ pub struct ClickHouseMutation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseReplica {
     pub node: String,
     pub database: String,
@@ -160,6 +166,7 @@ pub struct ClickHouseReplica {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseReplicationTask {
     pub node: String,
     pub database: String,
@@ -180,6 +187,7 @@ pub struct ClickHouseReplicationTask {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseAsyncInsert {
     pub node: String,
     pub database: String,
@@ -255,6 +263,7 @@ observation_sources! {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseRequestIdentity {
     pub node: String,
     pub database: String,
@@ -291,6 +300,7 @@ impl ClickHouseFailure {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseExecution {
     /// At most 32 table names from this exact terminal query log record.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -314,6 +324,7 @@ pub struct ClickHouseExecution {
 pub const CLICKHOUSE_PART_RETENTION_SOURCE: &str = "system.parts.removal";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHousePartRetention {
     pub node: String,
     pub database: String,
@@ -328,6 +339,7 @@ pub struct ClickHousePartRetention {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHousePartEvent {
     pub node: String,
     pub database: String,
@@ -344,6 +356,7 @@ pub struct ClickHousePartEvent {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseQueryFamily {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -368,6 +381,7 @@ pub struct ClickHouseQueryFamily {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseInvestigation {
     pub target: crate::DatabaseIdentity,
     pub request: ClickHouseRequestIdentity,
@@ -404,6 +418,7 @@ impl ClickHouseInvestigation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseDistributedQueue {
     pub node: String,
     pub database: String,

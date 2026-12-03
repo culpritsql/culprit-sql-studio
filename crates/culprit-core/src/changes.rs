@@ -17,6 +17,7 @@ use crate::{catalog_key, t};
 /// A span of time, UTC ISO 8601, as the source could actually measure it (snapped to Query Store intervals or scans).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Period {
     pub start: String,
     pub end: String,

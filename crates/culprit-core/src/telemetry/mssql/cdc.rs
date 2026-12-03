@@ -11,6 +11,7 @@ pub const MAX_MSSQL_CDC_ERROR_ROWS: usize = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlCdcPermission {
     ViewDatabaseState,
     ViewDatabasePerformanceState,
@@ -29,6 +30,7 @@ impl MssqlCdcPermission {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCdcStatus {
     pub native_major: u32,
     #[ts(type = "number")]
@@ -42,6 +44,7 @@ pub struct MssqlCdcStatus {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCdcScanSession {
     /// Zero is the native aggregate, not a scan session or SQL Server session ID.
     pub session_id: u32,
@@ -65,6 +68,7 @@ pub struct MssqlCdcScanSession {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCdcError {
     /// Zero means the error did not occur in a CDC scan session. It is never a SQL Server session ID.
     pub session_id: u32,
@@ -81,6 +85,7 @@ pub struct MssqlCdcError {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlCdcData {
     Status(MssqlCdcStatus),
     ScanSession(Box<MssqlCdcScanSession>),
@@ -130,6 +135,7 @@ impl MssqlCdcData {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCdcObservation {
     pub context: NativeReadContext,
     pub database_id: u32,

@@ -23,6 +23,8 @@ pub fn plan_row_bytes(plan: &Plan) -> Option<f64> {
 /// Timings can overlap and must not be turned into exclusive shares of execution time.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::YUGABYTE)]
 pub struct DocdbMetrics {
     pub read_requests: Option<f64>,
     pub write_requests: Option<f64>,
@@ -45,6 +47,7 @@ pub struct DocdbMetrics {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DocdbTable {
     pub tablets: Option<u32>,
     pub hash_key_columns: Option<u32>,
@@ -54,6 +57,7 @@ pub struct DocdbTable {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DocdbIndex {
     pub hash_columns: Vec<String>,
     pub tablets: Option<u32>,
@@ -73,6 +77,7 @@ mod telemetry_signals {
     /// native compilation population matches those runs. `within_window` records time qualification, not that scope proof.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct CompileHistory {
         pub count: f64,
         pub total_ms: f64,
@@ -88,6 +93,7 @@ mod telemetry_signals {
     /// Previous adjacent interval for the same native statement generation, with two measured endpoints.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct StatementWorkBaseline {
         pub from: String,
         pub until: String,
@@ -101,6 +107,7 @@ mod telemetry_signals {
     /// workload's window (or since its statistics began, for sources that keep running totals).
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct QueryCosts {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -170,6 +177,7 @@ mod telemetry_signals {
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
     #[serde(rename_all = "kebab-case")]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub enum FileScope {
         Database,
         Server,
@@ -178,6 +186,7 @@ mod telemetry_signals {
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
     #[serde(rename_all = "kebab-case")]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub enum FileWriteOperation {
         Write,
         Flush,
@@ -187,6 +196,7 @@ mod telemetry_signals {
     /// its statistics were reset. Latency is time per operation as the engine measured it.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct FileIo {
         /// The file's logical name or path; on PostgreSQL the kind of object read ("tables and indexes").
         pub name: String,
@@ -241,6 +251,7 @@ mod telemetry_signals {
     /// Identity of a measured storage source, without its display wording or counters.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct FileReference {
         pub name: String,
         pub kind: FileKind,
@@ -383,6 +394,7 @@ mod telemetry_signals {
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
     #[serde(rename_all = "kebab-case")]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub enum ReplicaRole {
         /// A copy this server sends changes to (PostgreSQL pg_stat_replication, SQL Server availability replicas).
         Replica,
@@ -398,6 +410,7 @@ mod telemetry_signals {
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
     #[serde(rename_all = "snake_case")]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub enum ReplicaCondition {
         /// Running as the engine reports it: `state` holds its word (streaming, catchup, SYNCHRONIZED, a WAL receiver's
         /// status).
@@ -436,6 +449,7 @@ mod telemetry_signals {
     /// How far a copy of the data is behind, as the engine reports it.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct Replica {
         /// Replica, application or slot name (database text).
         pub name: String,
@@ -529,6 +543,7 @@ mod telemetry_signals {
     /// Lock and latch waits on one index since its metadata was last loaded (SQL Server sys.dm_db_index_operational_stats).
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct IndexContention {
         /// The native compute member that owns these counters. A database, endpoint or a separate probe cannot
         /// establish this identity. Missing ownership preserves the point, but cannot establish a cross-scan delta.
@@ -648,6 +663,7 @@ mod telemetry_signals {
     /// Timed row and page lock waits kept by one index.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct IndexLockCounts {
         pub source_owner: Option<crate::telemetry::SharedResourceIdentity>,
         pub reset: crate::ResetMarker,
@@ -659,6 +675,7 @@ mod telemetry_signals {
     /// zero activity. A provider without per-index lock counters supplies no baseline.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct ContentionBaseline {
         pub taken_at: String,
         pub indexes: BTreeMap<String, IndexLockCounts>,
@@ -736,6 +753,7 @@ mod telemetry_signals {
     /// The lock escalations an earlier scan counted, separately from timed lock waits.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct EscalationBaseline {
         /// When the earlier scan was taken (UTC, ISO 8601).
         pub taken_at: String,
@@ -750,6 +768,7 @@ mod telemetry_signals {
     /// One index's escalation counter and the native ownership and reset proof retained with its point.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct IndexEscalationCounts {
         pub source_owner: crate::telemetry::SharedResourceIdentity,
         pub reset: crate::ResetMarker,
@@ -759,6 +778,7 @@ mod telemetry_signals {
     /// How big each table's data was at an earlier scan, to tell how fast it grows.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct SizeBaseline {
         /// When the earlier scan was taken (UTC, ISO 8601).
         pub taken_at: String,
@@ -804,6 +824,7 @@ mod telemetry_signals {
     /// from what was counted before.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct CountBaseline {
         /// When the earlier scan was taken (UTC, ISO 8601).
         pub taken_at: String,
@@ -1037,6 +1058,7 @@ mod telemetry_signals {
     #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
     #[serde(rename_all = "kebab-case")]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub enum ConstraintKind {
         ForeignKey,
         Check,
@@ -1046,6 +1068,7 @@ mod telemetry_signals {
     /// NOT VALID) or switched off.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct ConstraintIssue {
         pub schema: String,
         pub table: String,
@@ -1061,6 +1084,7 @@ mod telemetry_signals {
     /// A column histogram the optimizer can use (MySQL 8 COLUMN_STATISTICS, MariaDB mysql.column_stats).
     #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct ColumnHistogram {
         pub schema: String,
         pub table: String,
@@ -1074,6 +1098,7 @@ mod telemetry_signals {
     /// information views; sizes on the owning TableStat include its chunks, including compressed storage.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct HypertableStorage {
         pub chunks: Option<u32>,
         pub compressed_chunks: Option<u32>,
@@ -1085,6 +1110,7 @@ mod telemetry_signals {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct HypertableChunk {
         pub schema: String,
         pub name: String,
@@ -1096,6 +1122,7 @@ mod telemetry_signals {
     /// Physical table storage, including PostgreSQL page counters and TimescaleDB's managed hypertable metadata.
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct TableStorage {
         /// Updates that stayed on the same page and wrote no index entries (n_tup_hot_upd).
         pub hot_updates: Option<f64>,

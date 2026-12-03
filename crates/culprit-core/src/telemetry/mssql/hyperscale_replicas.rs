@@ -7,6 +7,8 @@ pub const MSSQL_HYPERSCALE_REPLICAS_SOURCE: &str = "hyperscale-replica-topology"
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct MssqlReplicationScope {
     pub database_id: u32,
     pub replica_id: String,
@@ -34,6 +36,7 @@ impl MssqlReplicationScope {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlHyperscaleReplica {
     /// Same-batch native witnesses, checked against the independent original header before publication.
     pub selected_database_id: u32,

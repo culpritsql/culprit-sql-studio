@@ -9,6 +9,7 @@ pub const MAX_READ_TEMPLATE_PREVIEW_BYTES: usize = 64 * 1024;
 /// Original requests to stop owned native work. These counts never establish native shutdown.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReadStopCount {
     pub reason: CollectionStop,
     pub tasks: u32,
@@ -21,6 +22,7 @@ impl ReadStopCount {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct ReadQueryMetrics {
     pub template_id: String,
     pub statement: DefinitionPayload,
@@ -56,6 +58,7 @@ impl ReadQueryMetrics {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReadWorkMetrics {
     /// Capture-route self-observation only; no current database identity or full connectivity population.
     #[serde(deserialize_with = "required_connection_work")]
@@ -72,6 +75,7 @@ pub struct ReadWorkMetrics {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReadWorkSummary {
     #[serde(deserialize_with = "required_summary_field")]
     pub connection_work: Option<Box<ReadConnectionWork>>,

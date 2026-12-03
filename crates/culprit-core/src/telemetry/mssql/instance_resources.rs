@@ -12,6 +12,7 @@ pub const MAX_INSTANCE_RESOURCE_WAITING_TASKS: u32 = 256;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlInstanceResourceObservation {
     pub observed_at: String,
     pub schedulers: MssqlInstanceSchedulerPoint,
@@ -25,6 +26,7 @@ pub struct MssqlInstanceResourceObservation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlInstanceSchedulerPoint {
     /// All native rows sampled before visible-online classification, including the cap + 1 witness.
     pub population_rows: u32,
@@ -40,6 +42,7 @@ pub struct MssqlInstanceSchedulerPoint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlInstanceMemoryPoint {
     /// Each native memory DMV is expected to return exactly one row; zero/two remain visible evidence gaps.
     pub process_rows: u32,
@@ -60,6 +63,7 @@ pub struct MssqlInstanceMemoryPoint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPendingIoPoint {
     pub observed_rows: u32,
     pub unknown_flags: u32,
@@ -71,6 +75,7 @@ pub struct MssqlPendingIoPoint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlIoWaitPoint {
     /// All native tasks sampled before I/O-family classification, including the cap + 1 witness.
     pub population_rows: u32,
@@ -205,6 +210,7 @@ impl MssqlInstanceResourceObservation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct InstanceResourceRead {
     /// Collector bounds intentionally carry no member, process or database scope proof.
     pub context: ObservationReadContext,

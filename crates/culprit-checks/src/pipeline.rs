@@ -305,6 +305,19 @@ impl Pipeline {
         )
     }
 
+    pub(crate) fn analyze_admitted(
+        snapshot: Snapshot,
+        extra: &[Arc<dyn Check>],
+        roster: &culprit_core::Roster,
+        engine: culprit_core::ResolvedEngine,
+    ) -> culprit_core::Result<Report> {
+        let engine = culprit_core::ResolvedSnapshot::open(&snapshot, roster, engine)?.engine();
+        let engines = culprit_core::CheckEngines::Admitted(roster);
+        let pipeline =
+            extra.iter().fold(Self::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
+        pipeline.run_in(snapshot, culprit_core::EngineAccess::admitted(engine), engines)
+    }
+
     fn run_in(
         &self,
         mut snapshot: Snapshot,
@@ -312,9 +325,6 @@ impl Pipeline {
         engines: culprit_core::CheckEngines<'_>,
     ) -> culprit_core::Result<Report> {
         let roster = engines.roster();
-        if let Some(roster) = roster {
-            admit_nested_plans(&snapshot, roster)?;
-        }
         let evidence = Some(culprit_core::ReportEvidence {
             input: Box::new(snapshot.clone()),
             collected: None,
@@ -341,9 +351,11 @@ impl Pipeline {
         for step in &self.prepare {
             step.prepare_in(&mut snapshot, engine);
             engine.after_prepare(snapshot.server.engine)?;
+            if let Some(roster) = roster {
+                roster.admit_value(&snapshot)?;
+            }
         }
-        if let Some(roster) = roster {
-            admit_nested_plans(&snapshot, roster)?;
+        if roster.is_some() {
             provenance.pipeline.checks = check_ids();
         }
         let provenance = Some(provenance);
@@ -448,17 +460,6 @@ impl Pipeline {
         }
         Ok(Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence })
     }
-}
-
-fn admit_nested_plans(snapshot: &Snapshot, roster: &culprit_core::Roster) -> culprit_core::Result<()> {
-    for query in snapshot.queries() {
-        for plan in
-            query.plan.iter().chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
-        {
-            roster.require(&plan.engine)?;
-        }
-    }
-    Ok(())
 }
 
 fn explained_native_failures(snapshot: &mut Snapshot) -> Option<culprit_core::RetainedFailureReport> {
@@ -657,6 +658,65 @@ mod tests {
                 state
             );
             assert_eq!(culprit_core::facts::mssql::query_compilation(&report.snapshot), original.as_ref());
+        }
+    }
+
+    #[test]
+    fn admitted_prepare_checks_the_root_and_new_evidence_before_the_next_step() {
+        use culprit_core::{DatabaseIdentity, Engine, ErrorCode, Roster};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct SetIdentity {
+            identity: DatabaseIdentity,
+            replace_root: bool,
+        }
+
+        impl Prepare for SetIdentity {
+            fn name(&self) -> &str {
+                "set identity"
+            }
+
+            fn prepare_in(&self, snapshot: &mut Snapshot, _: culprit_core::EngineAccess) {
+                if self.replace_root {
+                    snapshot.server.engine = Engine::Postgres;
+                }
+                snapshot.identity = Some(self.identity.clone());
+            }
+        }
+
+        struct Observe(Arc<AtomicBool>);
+
+        impl Prepare for Observe {
+            fn name(&self) -> &str {
+                "observe prepared snapshot"
+            }
+
+            fn prepare_in(&self, _: &mut Snapshot, _: culprit_core::EngineAccess) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
+        let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).unwrap();
+        let roster = Roster::new([Engine::Sqlite]).unwrap();
+        let owner = roster.require(&Engine::Sqlite).unwrap();
+        for (identity_owner, replace_root) in [(Engine::Mysql, false), (Engine::Mysql, true), (Engine::Sqlite, false)] {
+            let ran = Arc::new(AtomicBool::new(false));
+            let identity = DatabaseIdentity { engine: identity_owner, ..snapshot.database_identity() };
+            let mut pipeline = Pipeline::builtin().without_checks();
+            pipeline.prepare.clear();
+            let pipeline = pipeline
+                .with_prepare(Arc::new(SetIdentity { identity, replace_root }))
+                .with_prepare(Arc::new(Observe(ran.clone())));
+            let result = pipeline.run_admitted(snapshot.clone(), &roster, owner);
+            if identity_owner == Engine::Sqlite {
+                assert!(result.is_ok());
+                assert!(ran.load(Ordering::Relaxed));
+            } else {
+                let error = result.unwrap_err();
+                assert_eq!(error.code, ErrorCode::InvalidInput);
+                assert_eq!(error.hint.as_deref(), if replace_root { None } else { Some("mysql") });
+                assert!(!ran.load(Ordering::Relaxed));
+            }
         }
     }
 

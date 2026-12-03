@@ -183,6 +183,7 @@ pub const MAX_CURSOR_BYTES: usize = 16 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectionBudget {
     pub page_rows: u32,
     pub max_snapshot_rows: u32,
@@ -437,6 +438,7 @@ fn bounded_history_bounds(
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TelemetryStream {
     QueryRuntime,
     QueryWaits,
@@ -511,6 +513,7 @@ impl TelemetryStream {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TelemetryInterval {
     pub native_id: String,
     pub from: String,
@@ -520,6 +523,7 @@ pub struct TelemetryInterval {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SourceContinuity {
     Unverified,
 }
@@ -568,6 +572,7 @@ pub enum TelemetryRecord {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum NativeRecordIdentity {
     Runtime(NativeIdentity),
     Waits {
@@ -871,6 +876,7 @@ pub trait TelemetrySource: Send {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", content = "reason", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CollectionStatus {
     Complete,
     Incomplete(CollectionStop),

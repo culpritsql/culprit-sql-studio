@@ -7,6 +7,7 @@ use super::{
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedStreamRows {
     pub stream: TelemetryStream,
     /// Original selected manifest population, independent of how many rows were reconstructed.
@@ -17,6 +18,7 @@ pub struct CapturedStreamRows {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedReadRef {
     pub capture: CaptureIdentity,
     pub manifest_sha256: String,
@@ -88,6 +90,7 @@ impl CapturedReadRef {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedPosition {
     pub stream: TelemetryStream,
     pub row_ordinal: u32,
@@ -97,6 +100,7 @@ pub struct CapturedPosition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CapturedRecordReference {
     Diagnostic {
         reference: Box<DiagnosticEvidenceRef>,

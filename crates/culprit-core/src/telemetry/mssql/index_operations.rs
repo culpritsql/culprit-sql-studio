@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlIndexIdentity {
     pub database_id: u32,
     pub object_id: u32,
@@ -29,6 +30,7 @@ impl MssqlIndexIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlIndexCounter {
     LeafGhosts,
     NonleafInserts,
@@ -103,6 +105,7 @@ impl MssqlIndexCounter {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlIndexOperations {
     pub identity: MssqlIndexIdentity,
     pub schema: Option<String>,

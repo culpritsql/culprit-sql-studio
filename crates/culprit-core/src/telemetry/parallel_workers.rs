@@ -7,6 +7,7 @@ pub const PG_WORKERS_LAUNCHED: &str = "postgres.parallel-workers-launched";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ParallelWorkerCounts {
     pub requested: String,
     pub launched: String,

@@ -3,6 +3,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageWriteOperation {
     Insert,
     Update,
@@ -12,6 +13,7 @@ pub enum PageWriteOperation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPageWriteAccess {
     pub node_id: u32,
     /// Native object/index access only. Neither the page nor a partition reached by this operator is measured.
@@ -21,6 +23,7 @@ pub struct MssqlPageWriteAccess {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPageWritePlanProof {
     pub target_key: String,
     pub native_plan_sha256: String,

@@ -2,6 +2,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlAgentJobActivity {
     /// An msdb Agent startup-session ID. It is never a SQL session ID/SPID.
     pub agent_session_id: String,
@@ -34,6 +35,7 @@ impl MssqlAgentJobActivity {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlAgentJob {
     pub observed_at: String,
     pub job_id: String,
@@ -64,6 +66,7 @@ impl MssqlAgentJob {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlAgentStep {
     pub observed_at: String,
     pub job_id: String,
@@ -91,6 +94,7 @@ impl MssqlAgentStep {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlAgentHistory {
     pub observed_at: String,
     pub job_id: String,
@@ -134,6 +138,7 @@ impl MssqlAgentHistory {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlAgentContextBound {
     Before,
     After,
@@ -141,6 +146,7 @@ pub enum MssqlAgentContextBound {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlAgentSession {
     pub session_id: String,
     pub started_without_offset: Option<String>,
@@ -148,6 +154,7 @@ pub struct MssqlAgentSession {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlAgentService {
     pub name: String,
     pub status: Option<i32>,
@@ -156,6 +163,7 @@ pub struct MssqlAgentService {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlAgentContext {
     pub observed_at: String,
     pub bound: MssqlAgentContextBound,

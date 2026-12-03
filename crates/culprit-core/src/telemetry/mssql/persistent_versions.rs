@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlVersionCleanupSweep {
     pub started_without_offset: Option<String>,
     pub ended_without_offset: Option<String>,
@@ -18,6 +19,7 @@ impl MssqlVersionCleanupSweep {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPersistentVersionStore {
     /// Columns present in the native result distinguish unavailable schema fields from native NULL values.
     pub available_columns: Vec<String>,

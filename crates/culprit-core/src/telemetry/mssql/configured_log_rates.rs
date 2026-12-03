@@ -5,6 +5,7 @@ pub const CONFIGURED_LOG_RATES_SOURCE: &str = "configured-log-rates";
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConfiguredLogRateLimits {
     pub observed_at: Option<String>,
     pub database_id: String,
@@ -64,6 +65,7 @@ impl ConfiguredLogRateLimits {
 /// Exactly one current configuration point. Missing archived body retains the original source count.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConfiguredLogRateRead {
     pub context: NativeReadContext,
     pub source: StateSourceCoverage,

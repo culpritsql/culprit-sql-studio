@@ -4,6 +4,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum QueueKind {
     MemoryGrants,
     WorkerTasks,
@@ -12,6 +13,7 @@ pub enum QueueKind {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueueSample {
     pub kind: QueueKind,
     /// Native queue members confirmed in `scope`; grants and tasks are different counting units.

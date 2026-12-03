@@ -5,6 +5,7 @@ use std::time::SystemTime;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ObservationReadContext {
     /// The original source descriptor supplies these native read bounds and its independent scope proof.
     Native { context: Box<NativeReadContext> },

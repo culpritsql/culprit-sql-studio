@@ -15,6 +15,8 @@ pub use qualification::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum DiagnosticSourceKind {
     Provider(ProviderIncidentSource),
     ClickHouseOperational,
@@ -27,6 +29,16 @@ pub enum DiagnosticSourceKind {
     Deadlocks,
 }
 impl DiagnosticSourceKind {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::ClickHouseOperational => Some(crate::engines::admission_ids::CLICKHOUSE),
+            Self::MemoryFailures | Self::Cleanup | Self::TaskSpace | Self::QueryHistory | Self::WorkerQueues => {
+                Some(crate::engines::admission_ids::MSSQL)
+            }
+            Self::Provider(_) | Self::NativeFailures | Self::Deadlocks => None,
+        }
+    }
+
     /// Eligible collection families only; native original headers/rows still establish actual applicability.
     pub fn supports_collection(collection: TelemetryCollection) -> bool {
         match collection {
@@ -51,6 +63,7 @@ impl DiagnosticSourceKind {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DiagnosticPopulation {
     Activity { population: ActivityPopulation },
     Source { source: DiagnosticSourceKind, range: TelemetryRange },
@@ -80,6 +93,8 @@ impl DiagnosticPopulation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum DiagnosticOriginalCondition {
     Provider {
         incident: ProviderIncident,
@@ -117,6 +132,21 @@ pub enum DiagnosticOriginalCondition {
     },
 }
 impl DiagnosticOriginalCondition {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::ClickHouse { .. } => Some(crate::engines::admission_ids::CLICKHOUSE),
+            Self::MssqlOutOfMemory
+            | Self::MssqlWorkerQueue
+            | Self::MssqlExtendedEvent
+            | Self::MssqlCleanupBoundary { .. }
+            | Self::MssqlTemporarySpace { .. }
+            | Self::MssqlQueryHistory { .. } => Some(crate::engines::admission_ids::MSSQL),
+            Self::MysqlError => Some(crate::engines::admission_ids::MYSQL),
+            Self::PostgresFailure => Some(crate::engines::admission_ids::POSTGRES),
+            Self::Provider { .. } | Self::DeadlockEvent => None,
+        }
+    }
+
     pub fn investigation_label(&self) -> String {
         match self {
             Self::Provider { incident } => incident.title(),

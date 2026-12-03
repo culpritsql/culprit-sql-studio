@@ -11,6 +11,7 @@ pub const MAX_TRANSACTION_METADATA_RETAINERS: usize = 32;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TransactionMetadataWait {
     Subtransaction,
     MultiXact,
@@ -36,6 +37,8 @@ impl TransactionMetadataWait {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::POSTGRES)]
 pub struct PostgresSubtransactionCache {
     pub backend_id: u32,
     pub actor: ActivityObservation,
@@ -74,6 +77,7 @@ impl PostgresSubtransactionCache {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PostgresSlruKind {
     Subtransaction,
     MultiXactMember,
@@ -84,6 +88,7 @@ pub enum PostgresSlruKind {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresSlruCounters {
     pub kind: PostgresSlruKind,
     pub native_name: String,
@@ -139,6 +144,7 @@ impl PostgresSlruCounters {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresTransactionMetadata {
     pub observed_at: String,
     pub database_oid: String,

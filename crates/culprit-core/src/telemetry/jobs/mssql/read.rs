@@ -1,6 +1,8 @@
 use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct MssqlAgentJobsSnapshot {
     pub context: NativeReadContext,
     pub metadata: MssqlAgentJobsMetadata,

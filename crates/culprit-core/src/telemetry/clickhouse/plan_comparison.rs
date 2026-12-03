@@ -22,6 +22,7 @@ impl ClickHouseRequestIdentity {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseOperatorShape {
     pub fingerprint: String,
     pub steps: u32,
@@ -42,6 +43,7 @@ impl ClickHouseOperatorShape {
 #[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHousePlanComparison {
     pub family: String,
     pub earlier: ClickHouseRequestIdentity,

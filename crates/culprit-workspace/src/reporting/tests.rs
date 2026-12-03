@@ -120,6 +120,19 @@ fn report_views_and_digest_refuse_an_excluded_owner() {
 }
 
 #[test]
+fn postgres_demo_keeps_its_locked_checks_with_scoped_applicability() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pg-demo.report.json");
+    let saved: Report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let roster = Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    assert!(resolve_report(&saved, &roster).is_ok());
+    let saved_check = saved.locked.iter().find(|locked| locked.check.id == "repeated-request").unwrap();
+    assert_eq!(saved_check.check.engines.len(), 5);
+    let reopened = crate::reading::open_in(&path, &roster).unwrap();
+    let projected = reopened.locked.iter().find(|locked| locked.check.id == "repeated-request").unwrap();
+    assert_eq!(projected.check.engines, [culprit_core::Engine::Postgres]);
+}
+
+#[test]
 fn report_admission_checks_a_nested_plans_own_engine() {
     let home = tempfile::tempdir().unwrap();
     let (_, mut report) = save(&paths(home.path()), "2026-11-01T10:00:00Z", None);

@@ -26,6 +26,8 @@ pub use request_memory::{ActivityRequestMemoryFocusResult, RequestMemoryMembersh
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub struct ActivityRequestFocus {
     pub parent: DiagnosticEvidenceRef,
     pub target: CollectionTarget,
@@ -45,6 +47,10 @@ pub struct ActivityRequestFocus {
 }
 
 impl ActivityRequestFocus {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        Some(self.target.engine())
+    }
+
     /// A shared follow-up needs the original native member; a database route cannot confer shared authority.
     pub fn is_valid_for(&self, subject: &CollectionSubject) -> bool {
         self.is_valid()
@@ -145,6 +151,7 @@ impl ActivityRequestFocus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityWaitFocus {
     pub participant: ActivityRequestFocus,
     pub resource: ObservedWaitResource,
@@ -199,6 +206,7 @@ mod tests;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum FocusSourceState {
     Matched,
     Changed,
@@ -208,6 +216,7 @@ pub enum FocusSourceState {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityWaitFocusResult {
     pub focus: ActivityWaitFocus,
     pub observed_from: String,

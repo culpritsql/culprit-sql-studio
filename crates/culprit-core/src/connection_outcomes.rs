@@ -9,6 +9,7 @@ pub const MAX_CONNECTION_OUTCOME_ROWS: usize = CollectionBudget::upper_limits().
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ConnectionOutcomeMetricKind {
     SessionsEstablished,
     SessionsLostClient,
@@ -50,6 +51,7 @@ impl ConnectionOutcomeMetricKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ConnectionOutcomeAvailability {
     Supported,
     Unsupported,
@@ -75,6 +77,7 @@ pub struct ConnectionOutcomeProfile {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConnectionOutcomeObservation {
     pub source: String,
     pub counters: NativeCounterSet,
@@ -96,6 +99,7 @@ impl ConnectionOutcomeObservation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConnectionOutcomeSnapshot {
     /// The configured or source-owned namespace. It does not attribute server-wide counters to this database.
     pub target: CollectionTarget,
@@ -331,6 +335,7 @@ fn native_rate(
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConnectionOutcomeRate {
     pub per_second: f64,
     pub seconds: f64,

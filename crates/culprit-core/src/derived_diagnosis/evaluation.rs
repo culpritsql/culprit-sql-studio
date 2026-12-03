@@ -11,6 +11,7 @@ pub const MAX_DERIVED_CHECK_STATES: usize = 512;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedCheckEvaluation {
     pub check: String,
     pub status: CheckStatus,
@@ -24,6 +25,7 @@ pub struct DerivedCheckEvaluation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedFindingScope {
     QueryHistory {
         population: CollectedQueryPopulation,
@@ -40,6 +42,7 @@ pub enum DerivedFindingScope {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedFindingAssessment {
     /// Position in the description's authenticated capture inputs.
     pub input: u16,
@@ -54,6 +57,7 @@ pub struct DerivedFindingAssessment {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedFindingEvaluations {
     pub checks: Vec<DerivedCheckEvaluation>,
     pub assessments: Vec<DerivedFindingAssessment>,
@@ -116,6 +120,7 @@ impl DerivedFindingEvaluations {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedContextIssue {
     MissingOriginal,
     UnavailableOriginal,

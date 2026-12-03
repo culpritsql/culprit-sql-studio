@@ -7,6 +7,7 @@ pub const INNODB_PURGE_LIMIT: &str = "innodb_max_purge_lag";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct InnodbPurgeReading {
     pub member: String,
     pub enabled_at: String,
@@ -67,6 +68,7 @@ impl InnodbPurgeReading {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct InnodbPurgeBacklog {
     pub before: InnodbPurgeReading,
     pub after: InnodbPurgeReading,

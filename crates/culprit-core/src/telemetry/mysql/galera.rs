@@ -27,6 +27,7 @@ pub const MARIADB_GALERA_FIELDS: [&str; 17] = [
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MariadbGaleraMetadata {
     pub observed_at: String,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -43,6 +44,7 @@ impl MariadbGaleraMetadata {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MariadbGaleraPoint {
     pub observed_from: String,
     pub observed_until: String,

@@ -5,6 +5,7 @@ use super::*;
 #[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseQueryResources {
     pub bytes_read: u64,
     pub max_memory_bytes: u64,

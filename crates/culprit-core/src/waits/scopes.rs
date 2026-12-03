@@ -19,6 +19,7 @@ pub enum WaitScope {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SignalScope {
     /// Measured when the scan ran.
     Now,

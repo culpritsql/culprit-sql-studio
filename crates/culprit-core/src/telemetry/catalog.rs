@@ -10,6 +10,7 @@ pub const MAX_CATALOG_EXPRESSION_BYTES: usize = 16 * 1024;
 /// A bounded catalog expression retains its native version independently of redacted literals.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CatalogExpression {
     pub native_sha256: Option<String>,
     pub payload: DefinitionPayload,
@@ -84,6 +85,7 @@ impl CatalogExpression {
 /// Exact native catalog attributes. SQL is retained only in the inventoried expression fields.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeCatalogDefinition {
     pub identity: NativeIdentity,
     pub object_type: String,
@@ -112,6 +114,7 @@ impl NativeCatalogDefinition {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeCatalogCounters {
     pub catalog: NativeCatalogDefinition,
     pub counters: NativeCounterSet,

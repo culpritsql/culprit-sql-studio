@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FullTextPopulationEntry {
     pub observation_key: String,
     pub position: u32,
@@ -15,6 +16,7 @@ pub struct FullTextPopulationEntry {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FullTextPopulationOrigin {
     pub metadata: MssqlFullTextPopulationMetadata,
     pub context: NativeReadContext,
@@ -22,6 +24,7 @@ pub struct FullTextPopulationOrigin {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FullTextPopulationReport {
     pub original: Option<FullTextPopulationOrigin>,
     pub source: SourceOutcome,

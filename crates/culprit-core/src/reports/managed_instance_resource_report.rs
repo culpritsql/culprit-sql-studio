@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ManagedInstanceResourceField {
     pub key: String,
     pub label: String,
@@ -14,6 +15,7 @@ pub struct ManagedInstanceResourceField {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ManagedInstanceResourceInterval {
     pub started_at: String,
     pub ended_at: String,
@@ -21,6 +23,7 @@ pub struct ManagedInstanceResourceInterval {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ManagedInstanceResourceReport {
     pub title: String,
     pub summary: String,

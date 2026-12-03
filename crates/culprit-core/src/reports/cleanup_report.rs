@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CleanupReference {
     pub source: String,
     pub observation_key: String,
@@ -18,6 +19,7 @@ pub struct CleanupReference {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CleanupMechanism {
     SessionHorizon,
     ReplicationSlotHorizon,
@@ -34,6 +36,7 @@ pub enum CleanupMechanism {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CleanupBoundary {
     pub horizon: CleanupHorizon,
     /// Native visibility, metadata and comparable distances are all required. Never historical completeness.
@@ -44,6 +47,7 @@ pub struct CleanupBoundary {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CleanupExplanation {
     pub reference: CleanupReference,
     pub mechanisms: Vec<CleanupMechanism>,
@@ -56,6 +60,7 @@ pub struct CleanupExplanation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CleanupReport {
     pub sources: Vec<SourceOutcome>,
     pub title: String,

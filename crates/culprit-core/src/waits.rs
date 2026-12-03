@@ -13,6 +13,7 @@ use crate::telemetry::WaitClass;
 /// some classes; an enabled, completely read I/O source does not establish zero lock waiting.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryWaitCoverage {
     pub classes: Vec<WaitClass>,
     pub complete: bool,
@@ -152,6 +153,7 @@ pub struct WaitsReport {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityPeriod {
     pub source: crate::LocalizedText,
     pub requested_start: String,
@@ -169,6 +171,7 @@ pub struct ActivityPeriod {
 /// Aggregated native task observations, kept apart from measured wait durations and statement lifetime totals.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityHistory {
     pub period: ActivityPeriod,
     pub events: Vec<ActivityEvent>,
@@ -176,6 +179,7 @@ pub struct ActivityHistory {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityEvent {
     pub category: String,
     pub component: String,
@@ -240,6 +244,7 @@ pub struct WaitSample {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SignalUnit {
     Percent,
     PerSecond,
@@ -253,6 +258,7 @@ pub enum SignalUnit {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SignalStatus {
     Good,
     Info,
@@ -305,6 +311,7 @@ pub mod signal_id {
 /// One health number, with the threshold stated in words so nobody has to know it by heart.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Signal {
     /// Stable key, e.g. compiles-per-batch, cache-hit, checkpoints-requested.
     pub key: String,
@@ -363,6 +370,7 @@ impl Signal {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CleanupHolder {
     #[default]
     Session,
@@ -376,6 +384,7 @@ pub enum CleanupHolder {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TransactionActivity {
     /// As the engine says in `state` (PostgreSQL's pg_stat_activity.state: active, fastpath function call).
     #[default]
@@ -401,6 +410,7 @@ pub enum TransactionActivity {
 /// shared by every database (InnoDB).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct OpenTransaction {
     pub catalog_only: bool,
     /// The session id; for a replication slot its name, for a prepared transaction its global id.
@@ -450,6 +460,7 @@ impl OpenTransaction {
 /// Pressure signals from cheap counters, collected with every scan.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Pressure {
     /// Shared native point retained independently of optional-read admission or selected-database grading.
     #[serde(skip_serializing_if = "Option::is_none")]

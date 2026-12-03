@@ -17,6 +17,7 @@ use super::{
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct Workload {
     /// The actual source-native execution population behind these statistics. None establishes no physical owner.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -77,6 +78,7 @@ pub struct Workload {
 /// continuity. Node identity is part of the series even when the SQL connection goes through a load balancer.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CounterSet {
     pub scope: CounterScope,
     pub members: std::collections::BTreeMap<String, Option<String>>,
@@ -86,6 +88,7 @@ pub struct CounterSet {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CounterScope {
     Node,
     Cluster,
@@ -844,6 +847,7 @@ fn apart(now: f64, all: f64) -> bool {
 /// What a statement costs, as the lists of statements say it ([`Workload::cost_of`]).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementCost {
     /// The statement's id in the workload.
     pub query: String,
@@ -872,6 +876,7 @@ pub struct StatementCost {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementActivity {
     pub runs: f64,
     pub time_ms: f64,
@@ -921,6 +926,7 @@ fn days_when(from: &str, to: Option<&str>) -> String {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryStat {
     /// Exact source-owned statement identity. Missing when a runtime row combines several native statements.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -988,6 +994,7 @@ pub struct QueryStat {
 /// run, MySQL percentiles and a run-time histogram (8.0.19+). Missing values are `None`, never zero.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Spread {
     pub min_ms: Option<f64>,
     /// Each distribution owns its quantile representation and population; independent observations stay separate.
@@ -1008,6 +1015,7 @@ impl Spread {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TimelineSource {
     /// Query Store's runtime-stats intervals, folded into equal buckets.
     #[default]
@@ -1026,6 +1034,7 @@ pub enum TimelineSource {
 /// Database time and executions per bucket. Buckets are equal for Query Store and fall between scans otherwise.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Timeline {
     pub source: TimelineSource,
     /// Start of each bucket (UTC, ISO 8601). Bucket `i` ends where bucket `i + 1` starts; the last one ends at `end`.
@@ -1076,6 +1085,7 @@ impl Timeline {
 /// source can't account for (an earlier scan didn't track this query, or its counters were reset).
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryTrend {
     pub time_ms: Vec<Option<f64>>,
     pub executions: Vec<Option<f64>>,
@@ -1148,6 +1158,7 @@ impl QueryStat {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanVariant {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1180,6 +1191,7 @@ pub struct PlanVariant {
 /// rows while its child runs; these identities therefore never substitute for or add to the child's statistics.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryVariantFamily {
     pub variant: NativeQueryIdentity,
     pub parent: NativeQueryIdentity,
@@ -1199,6 +1211,7 @@ impl QueryVariantFamily {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct PlanHistory {
     pub source: crate::LocalizedText,
     pub kind: PlanHistoryKind,
@@ -1224,6 +1237,7 @@ impl PlanHistory {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanHistoryKind {
     Workload,
     /// Independent retained cache entries, with their own periods, resets and evictions.

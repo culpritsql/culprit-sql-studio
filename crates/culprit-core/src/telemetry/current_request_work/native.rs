@@ -4,6 +4,8 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum CurrentRequestWorkProfile {
     ClickHouseProcess,
     MysqlStatementEvent,
@@ -12,6 +14,10 @@ pub enum CurrentRequestWorkProfile {
 }
 
 impl CurrentRequestWorkProfile {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        Some(self.engine())
+    }
+
     pub const ALL: [Self; 4] =
         [Self::ClickHouseProcess, Self::MysqlStatementEvent, Self::PostgresCopy, Self::MssqlRequest];
 

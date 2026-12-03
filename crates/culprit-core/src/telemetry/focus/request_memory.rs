@@ -4,6 +4,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RequestMemoryMembership {
     Observed,
     /// No matching qualified grant row. This grants-driven source does not prove request disappearance.
@@ -14,6 +15,7 @@ pub enum RequestMemoryMembership {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityRequestMemoryFocusResult {
     pub focus: ActivityRequestFocus,
     pub observed_from: String,

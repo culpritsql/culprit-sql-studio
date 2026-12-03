@@ -8,6 +8,7 @@ pub const MAX_MSSQL_BACKUP_HISTORY_ROWS: u32 = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlBackupHistoryProfile {
     AzureSqlDatabase,
     SqlServerMsdb,
@@ -18,6 +19,7 @@ pub enum MssqlBackupHistoryProfile {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlBackupHistoryScope {
     pub profile: MssqlBackupHistoryProfile,
     pub database_id: u32,
@@ -74,6 +76,7 @@ impl MssqlBackupHistoryScope {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlBackupType {
     Database,
     DifferentialDatabase,
@@ -87,6 +90,7 @@ pub enum MssqlBackupType {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlAzureSqlBackup {
     pub backup_file_id: String,
     pub logical_database_id: String,
@@ -103,6 +107,7 @@ pub struct MssqlAzureSqlBackup {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlBackupLsns {
     #[serde(deserialize_with = "Option::deserialize")]
     pub first: Option<String>,
@@ -127,6 +132,7 @@ impl MssqlBackupLsns {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlBackupFlags {
     #[serde(deserialize_with = "Option::deserialize")]
     pub copy_only: Option<bool>,
@@ -144,6 +150,7 @@ pub struct MssqlBackupFlags {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlBackupSoftware {
     #[serde(deserialize_with = "Option::deserialize")]
     pub vendor_id: Option<i32>,
@@ -158,6 +165,7 @@ pub struct MssqlBackupSoftware {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlMsdbBackup {
     pub backup_set_id: u32,
     pub backup_set_uuid: String,
@@ -197,6 +205,7 @@ pub struct MssqlMsdbBackup {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlBackupRecord {
     AzureSqlDatabase(Box<MssqlAzureSqlBackup>),
     Msdb(Box<MssqlMsdbBackup>),
@@ -277,6 +286,7 @@ pub fn backup_history_roster_is_unique<'a>(records: impl IntoIterator<Item = &'a
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlBackupHistoryObservation {
     pub context: NativeReadContext,
     pub scope: MssqlBackupHistoryScope,

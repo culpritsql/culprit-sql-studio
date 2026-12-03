@@ -17,6 +17,7 @@ pub fn mssql_pool_setting_unit(name: &str) -> Option<&'static str> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPoolSettingsPoint {
     pub database_id: u32,
     pub observed_at: String,
@@ -25,6 +26,7 @@ pub struct MssqlPoolSettingsPoint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPoolSettingsMembership {
     /// The selected native database remains independent of optional elastic-pool membership.
     pub database: crate::DatabaseIdentity,

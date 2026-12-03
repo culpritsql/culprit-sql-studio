@@ -5,6 +5,7 @@ use crate::telemetry::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeBlockingOwnerContext {
     pub owner: ActivityWaitOwner,
     pub actor: Option<ActivityKey>,

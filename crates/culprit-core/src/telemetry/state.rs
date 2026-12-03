@@ -11,6 +11,8 @@ pub use postgres::PostgresDataset;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum SnapshotDataset {
     StatementCounters,
     StatementDefinitions,
@@ -39,6 +41,36 @@ pub enum SnapshotDataset {
     Postgres(PostgresDataset),
 }
 impl SnapshotDataset {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
+            Self::Mysql(_) => Some(crate::engines::admission_ids::MYSQL),
+            Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
+            Self::StatementCounters
+            | Self::StatementDefinitions
+            | Self::Sequences
+            | Self::Cleanup
+            | Self::Operational
+            | Self::Replication
+            | Self::Settings
+            | Self::CurrentRequestWork
+            | Self::ReadableSecondaryRecovery
+            | Self::NativeFailures
+            | Self::Jobs
+            | Self::Tables
+            | Self::ForeignKeys
+            | Self::Columns
+            | Self::Statistics
+            | Self::Indexes
+            | Self::CheckConstraints
+            | Self::MaintenanceProgress
+            | Self::Objects
+            | Self::Triggers
+            | Self::Partitions
+            | Self::RetainedPlans => None,
+        }
+    }
+
     /// Stable external name derived from the same typed identity used in saved captures.
     pub fn qualified_name(self) -> Result<String> {
         match serde_json::to_value(self).map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))? {
@@ -94,6 +126,7 @@ impl SnapshotDataset {
 /// Declares admissible native sources before a paged read knows its final counts or observation end.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PagedSnapshotDescription {
     pub dataset: SnapshotDataset,
     pub observed_from: String,
@@ -267,6 +300,7 @@ mod paging_tests {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StateSourceCoverage {
     pub source: String,
     pub state: SourceState,
@@ -327,6 +361,7 @@ impl StateSourceCoverage {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StateSnapshotDescription {
     pub dataset: SnapshotDataset,
     pub observed_from: String,
@@ -483,6 +518,7 @@ mod coverage_tests {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SpaceAllocationKind {
     UserObjects,
     InternalObjects,
@@ -490,12 +526,14 @@ pub enum SpaceAllocationKind {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SpaceAllocation {
     pub kind: SpaceAllocationKind,
     pub bytes: Option<String>,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct OperationalSpace {
     pub kind: FileKind,
     pub population: StoragePopulation,
@@ -513,6 +551,7 @@ pub struct OperationalSpace {
 /// A native nonzero counter row. Absence does not establish an observed zero or an unchanged reset epoch.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WaitCounterObservation {
     pub mechanism: Option<WaitMechanism>,
     pub source: String,

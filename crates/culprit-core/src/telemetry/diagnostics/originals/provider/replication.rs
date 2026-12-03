@@ -6,6 +6,8 @@ pub use gtids::MysqlPurgedGtids;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum ReplicationIncident {
     SlotLost { slot: String, reason: Option<String> },
     ChannelStopped { channel: String, receiver: Option<u32>, applier: Option<u32> },
@@ -13,6 +15,14 @@ pub enum ReplicationIncident {
 }
 
 impl ReplicationIncident {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::SlotLost { .. } => Some(crate::engines::admission_ids::POSTGRES),
+            Self::ChannelStopped { .. } => Some(crate::engines::admission_ids::MYSQL),
+            Self::MovementSuspended { .. } => Some(crate::engines::admission_ids::MSSQL),
+        }
+    }
+
     pub(super) fn from_record(
         family: ProviderIncidentSource,
         source: &CollectionDescription,

@@ -8,6 +8,7 @@ pub use conflicts::PostgresSubscriptionConflict;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case", tag = "kind")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PostgresReplicationError {
     Apply,
     InitialSync,
@@ -45,6 +46,7 @@ impl PostgresReplicationError {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresErrorReading {
     pub reference: DiagnosticEvidenceRef,
     pub observed_at: String,
@@ -55,6 +57,7 @@ pub struct PostgresErrorReading {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresErrorInterval {
     pub error: PostgresReplicationError,
     pub member: String,

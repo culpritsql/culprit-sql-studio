@@ -7,6 +7,7 @@ pub const MSSQL_MEMORY_NODES_SOURCE: &str = "memory-node-state";
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlNumaNodeKind {
     Cpu,
     Memory,

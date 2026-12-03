@@ -20,6 +20,7 @@ pub const MSSQL_SHARED_TEMPDB_DATABASE_KIND: &str = "sql-server-shared-tempdb";
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageWaitResolution {
     ObservedAtBothBounds,
     OutsideDatabase,
@@ -37,6 +38,7 @@ pub enum PageWaitResolution {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageWaitRequestState {
     SameStatement,
     Missing,
@@ -47,6 +49,7 @@ pub enum PageWaitRequestState {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageWaitRelation {
     OriginalObserved,
     NoLongerObserved,
@@ -56,6 +59,7 @@ pub enum PageWaitRelation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitRecheck {
     pub observed_at: String,
     pub request: PageWaitRequestState,
@@ -72,6 +76,7 @@ impl PageWaitRecheck {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageTargetIdentityBasis {
     DatabaseIncarnation,
     LocalDatabaseFileEpoch,
@@ -83,6 +88,7 @@ pub enum PageTargetIdentityBasis {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageWaitTargetKind {
     IndexLeaf,
     IndexBranch,
@@ -126,6 +132,7 @@ pub fn classify_sql_server_page_header(header: &PageHeaderFacts) -> PageWaitTarg
 /// provider-owned; these coordinates bind later header evidence to the requested page without reparsing raw text.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitAddress {
     pub database_id: u32,
     pub file_id: u32,
@@ -144,6 +151,7 @@ impl PageWaitAddress {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageHeaderFacts {
     pub database_id: u32,
     pub file_id: u32,
@@ -175,6 +183,7 @@ impl PageHeaderFacts {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitObject {
     pub native: NativeIdentity,
     pub schema: String,
@@ -185,6 +194,7 @@ pub struct PageWaitObject {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub enum PageTargetScope {
     RequestDatabase,
     /// The native resource reader's authority is independent of the affected request's database.
@@ -253,6 +263,7 @@ impl PageTargetScope {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MappedPageTarget {
     pub scope: PageTargetScope,
     pub identity_basis: PageTargetIdentityBasis,
@@ -269,6 +280,7 @@ pub struct MappedPageTarget {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageIndexOperationRelation {
     CheckedTarget,
     ChangedTarget,
@@ -278,6 +290,7 @@ pub enum PageIndexOperationRelation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PageIndexOperations {
     Observed {
         observed_at: String,
@@ -378,6 +391,7 @@ impl MappedPageTarget {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitObservation {
     pub source: String,
     pub observed_from: String,
@@ -562,6 +576,7 @@ impl PageWaitObservation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitSnapshot {
     pub source: String,
     pub observed_from: String,

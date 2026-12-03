@@ -141,9 +141,8 @@ impl Roster {
         self.engines().find(|engine| crate::wire_name(&engine.id) == tag).ok_or_else(|| EngineRefusal::unknown(tag))
     }
 
-    /// Require every engine id emitted by the value, in serialization order.
-    /// Call on the typed value before encoding it as JSON or text.
-    pub fn admit_value<T: serde::Serialize + ?Sized>(&self, value: &T) -> Result<(), ValueAdmissionError> {
+    /// Require each owner carried by the value before native interpretation or output projection.
+    pub fn admit_value<T: crate::EngineOwners<EngineId> + ?Sized>(&self, value: &T) -> Result<(), ValueAdmissionError> {
         value_admission::admit(self, value)
     }
 

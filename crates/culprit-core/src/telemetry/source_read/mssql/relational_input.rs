@@ -6,6 +6,7 @@ use crate::telemetry::MssqlQuestion;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RelationalInputGap {
     AffectedExecutionPlan,
     RuntimeParameterValues,
@@ -28,6 +29,7 @@ impl RelationalInputGap {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RelationalInputSelection {
     Observed {
         observation: Box<DiagnosticEvidenceRef>,
@@ -42,6 +44,7 @@ pub enum RelationalInputSelection {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RelationalInputAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,

@@ -24,6 +24,7 @@ pub enum CheckEvidence {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CheckStatus {
     Findings,
     Assessed,
@@ -34,6 +35,7 @@ pub enum CheckStatus {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CheckAssessment {
     pub check: String,
     pub title: String,

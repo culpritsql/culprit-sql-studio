@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConnectionOutcomeReference {
     pub source: String,
     pub observation_key: String,
@@ -15,6 +16,7 @@ pub struct ConnectionOutcomeReference {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConnectionOutcomeMetric {
     pub kind: ConnectionOutcomeMetricKind,
     pub native_key: String,
@@ -32,6 +34,7 @@ pub struct ConnectionOutcomeMetric {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConnectionOutcomeEntry {
     pub reference: ConnectionOutcomeReference,
     pub scope: MeasurementScope,
@@ -44,6 +47,7 @@ pub struct ConnectionOutcomeEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConnectionOutcomeReport {
     pub target: CollectionTarget,
     pub context: ObservationReadContext,

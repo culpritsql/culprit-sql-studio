@@ -10,6 +10,7 @@ pub use temporal_configuration::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlTableSizeSource {
     PartitionStatistics,
     CatalogAllocations,
@@ -18,6 +19,7 @@ pub enum MssqlTableSizeSource {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlTableSnapshot {
     pub identity: MssqlObjectIdentity,
     pub schema: String,

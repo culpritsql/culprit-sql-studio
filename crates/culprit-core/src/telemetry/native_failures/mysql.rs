@@ -5,6 +5,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlErrorLogObservation {
     pub position: u32,
     /// A qualified UTC instant from the native TIMESTAMP value, with at most microsecond precision.

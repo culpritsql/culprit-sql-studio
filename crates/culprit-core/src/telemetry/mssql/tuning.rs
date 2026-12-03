@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TuningPlanStatistics {
     pub plan_id: Option<String>,
     pub executions: Option<String>,
@@ -20,6 +21,7 @@ impl TuningPlanStatistics {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeTuningRecommendation {
     /// Scope of query/plan references only. This does not establish the authority of a database-wide index recommendation.
     pub plan_scope: crate::QueryStoreScope,
@@ -66,6 +68,7 @@ impl NativeTuningRecommendation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeForcedPlan {
     pub plan_scope: crate::QueryStoreScope,
     pub query_id: String,
@@ -79,6 +82,7 @@ pub struct NativeForcedPlan {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeQueryHint {
     pub hint_id: String,
     pub query_id: String,

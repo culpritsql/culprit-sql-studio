@@ -294,22 +294,12 @@ fn admission_error(refusal: EngineRefusal) -> Error {
 
 /// Admit the saved snapshot and the owners of its captured plans.
 pub fn resolve_snapshot<'a>(snapshot: &'a Snapshot, roster: &'a Roster) -> Result<ResolvedSnapshot<'a>> {
-    let resolved = ResolvedSnapshot::resolve(snapshot, roster).map_err(admission_error)?;
-    require_plan_owners(snapshot, roster)?;
-    Ok(resolved)
+    ResolvedSnapshot::resolve(snapshot, roster).map_err(admission_error)
 }
 
 /// Admit the report and the owners of any captured plans that travel with it.
 pub fn resolve_report<'a>(report: &'a Report, roster: &'a Roster) -> Result<ResolvedReport<'a>> {
-    let resolved = ResolvedReport::resolve(report, roster).map_err(admission_error)?;
-    require_plan_owners(&report.snapshot, roster)?;
-    if let Some(evidence) = &report.evidence {
-        resolve_snapshot(&evidence.input, roster)?;
-        if let Some(collected) = &evidence.collected {
-            resolve_snapshot(collected, roster)?;
-        }
-    }
-    Ok(resolved)
+    ResolvedReport::resolve(report, roster).map_err(admission_error)
 }
 
 pub(crate) fn require_plan_owners(snapshot: &Snapshot, roster: &Roster) -> Result<()> {

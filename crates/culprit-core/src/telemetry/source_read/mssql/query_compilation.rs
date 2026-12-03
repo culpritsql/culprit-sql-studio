@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum QueryCompilationGap {
     ActualExecutionPlan,
     RuntimeInputs,
@@ -28,6 +29,7 @@ impl QueryCompilationGap {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum QueryCompilationSelection {
     Observed {
         observation: Box<DiagnosticEvidenceRef>,
@@ -42,6 +44,7 @@ pub enum QueryCompilationSelection {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryCompilationAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,

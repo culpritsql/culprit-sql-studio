@@ -28,6 +28,7 @@ pub(in crate::telemetry::counter_history) fn is_capture(source: &CollectionDescr
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlDigestReading {
     pub observed_at: String,
     pub executions: String,
@@ -47,6 +48,7 @@ pub struct MysqlDigestReading {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlDigestRegression {
     pub digest: NativeQueryIdentity,
     pub start: MysqlDigestReading,

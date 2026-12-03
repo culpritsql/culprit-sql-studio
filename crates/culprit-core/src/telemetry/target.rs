@@ -7,6 +7,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SharedResourceKind {
     Instance,
     Pool,
@@ -19,6 +20,7 @@ pub enum SharedResourceKind {
 /// Resource incarnation belongs here; counter resets and process/session lifetimes remain measurement evidence.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SharedResourceIdentity {
     pub engine: Engine,
     pub kind: SharedResourceKind,
@@ -44,6 +46,7 @@ impl SharedResourceIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "scope", content = "identity", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CollectionTarget {
     Database(DatabaseIdentity),
     Shared(SharedResourceIdentity),

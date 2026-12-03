@@ -4,6 +4,7 @@ use crate::{DeadlockPattern, DeadlockProcess, DeadlockResource};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct EventHistoryDescription {
     pub from: String,
     pub until: String,

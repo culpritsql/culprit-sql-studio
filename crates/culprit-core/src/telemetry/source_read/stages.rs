@@ -7,6 +7,7 @@ pub const MAX_SOURCE_READ_STAGES: usize = SourceReadQuestion::COUNT + MAX_TRANSA
 #[derive(Serialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(transparent)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SourceReadStages(Vec<SourceReadStage>);
 
 impl SourceReadStages {

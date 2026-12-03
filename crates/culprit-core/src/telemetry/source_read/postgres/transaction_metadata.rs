@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TransactionMetadataAnswer {
     pub basis: DiagnosticEvidenceRef,
     pub basis_context: NativeReadContext,

@@ -8,6 +8,8 @@ pub type StoredCatalogKey = String;
 #[cfg(culprit_browser_catalog)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(transparent)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub struct BrowserCatalogKey<'a>(pub(super) &'a str);
 #[cfg(culprit_browser_catalog)]
 pub type CatalogKey<'a> = BrowserCatalogKey<'a>;

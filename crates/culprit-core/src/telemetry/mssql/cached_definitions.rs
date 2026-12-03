@@ -14,6 +14,7 @@ mod retained_tests;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCachedPayload {
     /// SQL Server DATALENGTH before redaction, in UTF-16 bytes. No value is inferred for a missing native body.
     pub source_utf16_bytes: Option<String>,
@@ -47,6 +48,7 @@ impl MssqlCachedPayload {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCachedDefinition {
     pub context: CachedStatementContext,
     pub query_plan_hash: Option<String>,
@@ -87,6 +89,7 @@ impl MssqlCachedDefinition {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlRetainedPlanDefinition {
     pub context: CachedStatementContext,
     /// Complete bounded statement from this retained read's original native SQL handle and offsets.

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedSnapshotPosition {
     pub row_ordinal: u32,
     pub payload_sha256: String,
@@ -18,6 +19,7 @@ impl CapturedSnapshotPosition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedSnapshotOrigin {
     pub capture: DiagnosticCaptureRef,
     pub source_sha256: String,

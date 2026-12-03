@@ -8,6 +8,7 @@ pub use modes::MssqlObjectLockMode;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlObjectLockResource {
     pub resource_type: String,
     pub subtype: Option<String>,
@@ -35,6 +36,7 @@ impl MssqlObjectLockResource {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlLockTransaction {
     pub id: String,
     /// Native datetime with no offset; it is not a UTC instant.
@@ -51,6 +53,7 @@ impl MssqlLockTransaction {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlObjectLockWaitEdge {
     pub task_address: String,
     pub owner_address: String,
@@ -70,6 +73,7 @@ impl MssqlObjectLockWaitEdge {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlObjectLockBlocker {
     pub context: NativeBlockingOwnerContext,
     pub transaction: Option<MssqlLockTransaction>,
@@ -127,6 +131,7 @@ impl MssqlObjectLockBlocker {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlObjectLockAvailability {
     Observed,
     PermissionDenied,
@@ -137,6 +142,7 @@ pub enum MssqlObjectLockAvailability {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlObjectLockPoint {
     pub observed_at: String,
     pub settled_at: String,

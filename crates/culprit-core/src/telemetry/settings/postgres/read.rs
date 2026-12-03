@@ -8,6 +8,7 @@ const MAX_POSTGRES_SETTINGS_READ: usize = 1_000;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PostgresSettingsAcquisition {
     Completed {
         context: Box<NativeReadContext>,
@@ -22,6 +23,7 @@ pub enum PostgresSettingsAcquisition {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PostgresSettingsAcquisitionGap {
     ContextUnavailable,
     SourceChanged,
@@ -32,6 +34,7 @@ pub enum PostgresSettingsAcquisitionGap {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresSettingsRead {
     pub settings_context: NativeSettingsContext,
     pub observations: Vec<SettingObservation>,

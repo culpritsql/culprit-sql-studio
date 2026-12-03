@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CounterRatioEntry {
     pub observation_key: String,
     pub kind: CounterRatioKind,
@@ -24,6 +25,7 @@ pub struct CounterRatioEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CounterRatioReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,

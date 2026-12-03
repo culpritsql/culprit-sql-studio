@@ -6,6 +6,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum IoAccounting {
     /// Operations at the native storage interface. A measured delay does not establish a hardware fault.
     StorageOperation,
@@ -42,6 +43,7 @@ impl IoAccounting {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FileIoContext {
     pub read: IoAccounting,
     pub write: IoAccounting,

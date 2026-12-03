@@ -9,6 +9,7 @@ pub use mssql::{
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeReplicationSample {
     pub key: String,
     pub measurements: NativeCounterSet,
@@ -37,6 +38,7 @@ impl NativeReplicationSample {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ReplicationFact {
     Native(Box<NativeReplicationSample>),
     Engine(crate::facts::EngineFact),
@@ -81,6 +83,7 @@ pub(in crate::telemetry) fn native_guid(id: &str) -> bool {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReplicationObservation {
     pub source: String,
     pub fact: ReplicationFact,

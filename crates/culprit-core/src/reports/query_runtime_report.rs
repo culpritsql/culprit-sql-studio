@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryRuntimeFragmentMetric {
     pub key: RuntimeMetricKey,
     pub unit: RuntimeMetricUnit,
@@ -12,6 +13,7 @@ pub struct QueryRuntimeFragmentMetric {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryRuntimeFragmentEntry {
     pub reference: CapturedRecordReference,
     pub native: NativeMeasurementKey,
@@ -26,6 +28,7 @@ pub struct QueryRuntimeFragmentEntry {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryRuntimeFragmentReport {
     pub source: String,
     pub source_state: SourceState,

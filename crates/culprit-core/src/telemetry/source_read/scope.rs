@@ -7,6 +7,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct LocalResourceReadScope {
     pub target: crate::DatabaseIdentity,
     pub partition: SourcePartition,
@@ -55,6 +56,7 @@ impl LocalResourceReadScope {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "scope", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SourceReadExecutionScope {
     Logical(NativeSourceReadScope),
     Local(LocalResourceReadScope),

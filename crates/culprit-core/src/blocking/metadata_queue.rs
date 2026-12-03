@@ -9,6 +9,7 @@ use native::{QueueEdge, QueuePoint, point};
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MetadataQueueIssue {
     UnqualifiedOriginal,
     IncompleteRead,
@@ -26,6 +27,8 @@ pub enum MetadataQueueIssue {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", content = "native", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum MetadataQueueResource {
     PostgresRelation(PostgresRelationLockTag),
     MssqlObject(MssqlObjectLockResource),
@@ -33,6 +36,7 @@ pub enum MetadataQueueResource {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MetadataQueueHolder {
     pub actor: ActivityKey,
     pub granted_modes: Vec<String>,
@@ -40,6 +44,7 @@ pub struct MetadataQueueHolder {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MetadataQueueAffected {
     pub actor: ActivityKey,
     pub requested_mode: String,
@@ -47,6 +52,7 @@ pub struct MetadataQueueAffected {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MetadataQueueCascade {
     pub key: String,
     pub observed_at: String,
@@ -61,6 +67,7 @@ pub struct MetadataQueueCascade {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MetadataQueueStatus {
     Observed,
     NotEstablished,
@@ -69,6 +76,7 @@ pub enum MetadataQueueStatus {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MetadataQueueEvidence {
     pub status: MetadataQueueStatus,
     pub candidates: Vec<MetadataQueueCandidate>,
@@ -80,6 +88,7 @@ pub struct MetadataQueueEvidence {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MetadataQueueCandidateActor {
     pub actor: ActivityKey,
     pub modes: Vec<String>,
@@ -89,6 +98,7 @@ pub struct MetadataQueueCandidateActor {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MetadataQueueCandidate {
     pub key: String,
     pub observed_at: String,
@@ -359,4 +369,13 @@ fn same_point(a: &QueuePoint, b: &QueuePoint) -> bool {
 }
 fn invalid() -> crate::Error {
     CollectionStop::InvalidPage.error()
+}
+
+impl MetadataQueueResource {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::PostgresRelation(_) => Some(crate::engines::admission_ids::POSTGRES),
+            Self::MssqlObject(_) => Some(crate::engines::admission_ids::MSSQL),
+        }
+    }
 }

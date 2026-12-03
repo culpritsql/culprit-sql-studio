@@ -6,6 +6,7 @@ pub const MAX_FOCUSED_REQUEST_OBSERVATIONS: usize = 1;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum FocusedRequestBinding {
     Independent,
     Matched,
@@ -17,6 +18,7 @@ pub enum FocusedRequestBinding {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum FocusedRequestMembership {
     Observed,
     NotObserved,
@@ -26,6 +28,7 @@ pub enum FocusedRequestMembership {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FocusedRequestResult {
     /// Retained once in the source descriptor. It is absent for an independent live point.
     pub focus: Option<Box<ActivityRequestFocus>>,

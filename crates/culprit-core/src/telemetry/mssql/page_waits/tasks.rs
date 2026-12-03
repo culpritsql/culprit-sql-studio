@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPageTaskWait {
     pub observed_at: String,
     pub session_id: u32,

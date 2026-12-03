@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MYSQL)]
 pub struct GaleraReport {
     pub original: Option<GaleraOrigin>,
     pub sources: Vec<crate::SourceOutcome>,
@@ -18,6 +20,7 @@ pub struct GaleraReport {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct GaleraOrigin {
     pub context: crate::telemetry::NativeReadContext,
     pub metadata: crate::telemetry::MariadbGaleraMetadata,

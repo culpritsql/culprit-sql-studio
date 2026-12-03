@@ -8,12 +8,14 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecordedProviderAcquisition {
     Available { summary: Box<ProviderAcquisitionSummary> },
     Unavailable { reason: crate::i18n::Message },
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReadWorkExplanation {
     pub summary: String,
     pub template_order: Vec<u32>,
@@ -23,6 +25,7 @@ pub struct ReadWorkExplanation {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ProviderReaderExplanation {
     pub reader_id: u32,
     pub work: ReadWorkExplanation,
@@ -31,6 +34,7 @@ pub struct ProviderReaderExplanation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ProviderAcquisitionReport {
     Available {
         evidence: Box<ProviderAcquisitionSummary>,

@@ -14,6 +14,7 @@ fn label(value: &str) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct JobAcquisitionReference {
     pub target_id: String,
     pub member_id: Option<String>,
@@ -35,6 +36,8 @@ impl JobAcquisitionReference {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum JobExecutionIdentity {
     MssqlAgentHistory {
         job_id: String,
@@ -78,6 +81,18 @@ pub enum JobExecutionKind {
     ActiveWindow,
 }
 impl JobExecutionIdentity {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::MssqlAgentHistory { .. } | Self::MssqlAgentActive { .. } => {
+                Some(crate::engines::admission_ids::MSSQL)
+            }
+            Self::TimescaleHistory { .. } | Self::TimescaleError { .. } => {
+                Some(crate::engines::admission_ids::POSTGRES)
+            }
+            Self::MysqlLastStart { .. } => Some(crate::engines::admission_ids::MYSQL),
+        }
+    }
+
     pub fn kind(&self) -> JobExecutionKind {
         match self {
             Self::MssqlAgentHistory { step_id, .. } if step_id == "0" => JobExecutionKind::Summary,
@@ -137,6 +152,7 @@ impl JobExecutionIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct JobExecutionReference {
     pub acquisition: JobAcquisitionReference,
     pub source: String,
@@ -172,6 +188,7 @@ impl JobExecutionReference {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum JobExecutionStatus {
     Failed,
     Succeeded,
@@ -183,6 +200,7 @@ pub enum JobExecutionStatus {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum JobExecutionLabelOrigin {
     Stored,
     StoredOrCurrent,
@@ -192,6 +210,7 @@ pub enum JobExecutionLabelOrigin {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct JobExecutionLabel {
     pub text: String,
     pub origin: JobExecutionLabelOrigin,
@@ -199,6 +218,8 @@ pub struct JobExecutionLabel {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum JobExecutionTime {
     Utc {
         started_at: String,
@@ -229,6 +250,8 @@ pub enum JobExecutionTime {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum JobExecutionDiagnostics {
     Mssql { sql_message_id: String, sql_severity: String, retries_attempted: String, native_status: i32 },
     Postgres { sql_state: Option<String> },
@@ -237,6 +260,7 @@ pub enum JobExecutionDiagnostics {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum JobExecutionPlacement {
     Utc,
     SourceQualifiedWindow,
@@ -247,6 +271,7 @@ pub enum JobExecutionPlacement {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct JobExecution {
     pub reference: JobExecutionReference,
     pub status: JobExecutionStatus,
@@ -258,6 +283,7 @@ pub struct JobExecution {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct JobExecutionSourceCoverage {
     pub source: String,
     pub state: SourceState,
@@ -270,6 +296,7 @@ pub struct JobExecutionSourceCoverage {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct JobExecutionAssessment {
     pub read_complete: bool,
     pub sources: Vec<JobExecutionSourceCoverage>,
@@ -323,6 +350,7 @@ impl JobExecutionAssessment {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct JobExecutionProjection {
     pub assessment: JobExecutionAssessment,
     pub entries: Vec<JobExecution>,
@@ -333,6 +361,7 @@ pub struct JobExecutionProjection {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct JobExecutionEvent {
     pub reference: JobExecutionReference,
     pub status: JobExecutionStatus,
@@ -340,3 +369,23 @@ pub struct JobExecutionEvent {
 
 #[cfg(test)]
 mod tests;
+
+impl JobExecutionTime {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::MssqlAgentActive { .. } | Self::MssqlLocal { .. } => Some(crate::engines::admission_ids::MSSQL),
+            Self::EventLocal { .. } => Some(crate::engines::admission_ids::MYSQL),
+            Self::Utc { .. } => None,
+        }
+    }
+}
+
+impl JobExecutionDiagnostics {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Mssql { .. } => Some(crate::engines::admission_ids::MSSQL),
+            Self::Postgres { .. } => Some(crate::engines::admission_ids::POSTGRES),
+            Self::Unavailable => None,
+        }
+    }
+}

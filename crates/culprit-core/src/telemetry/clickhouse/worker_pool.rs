@@ -7,6 +7,7 @@ const MATERIAL_WAIT_US_PER_MINUTE: u64 = 60_000_000;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseWorkerPoolMinute {
     pub minute: i64,
     /// Sum of queue-wait deltas whose two native sampling instants fell inside this minute.
@@ -17,6 +18,7 @@ pub struct ClickHouseWorkerPoolMinute {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ClickHouseWorkerPoolWindow {
     pub node: String,
     pub until_minute: i64,

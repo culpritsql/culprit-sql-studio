@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReplicationReference {
     pub source: String,
     pub observation_key: String,
@@ -13,6 +14,7 @@ pub struct ReplicationReference {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ReplicationCondition {
     MovementSuspended,
     NotSynchronizing,
@@ -45,6 +47,7 @@ impl ReplicationCondition {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReplicationField {
     pub key: String,
     pub label: String,
@@ -54,6 +57,7 @@ pub struct ReplicationField {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReplicationFieldGroup {
     pub title: String,
     pub fields: Vec<ReplicationField>,
@@ -61,6 +65,7 @@ pub struct ReplicationFieldGroup {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReplicationEntry {
     pub reference: ReplicationReference,
     pub scope: MeasurementScope,
@@ -77,6 +82,7 @@ pub struct ReplicationEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReplicationReport {
     pub context: ObservationReadContext,
     pub sources: Vec<SourceOutcome>,

@@ -3,6 +3,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TimescaleJobTimestamp {
     Finite { at: String },
     NegativeInfinity,
@@ -20,6 +21,7 @@ impl TimescaleJobTimestamp {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleJobProcedure {
     pub schema: String,
     pub name: String,
@@ -33,6 +35,7 @@ impl TimescaleJobProcedure {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TimescaleReportedJobState {
     Running,
     Scheduled,
@@ -59,6 +62,7 @@ impl TimescaleReportedJobState {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TimescaleJobLastRun {
     Success,
     Failed,
@@ -83,6 +87,7 @@ impl TimescaleJobLastRun {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleJobStatistics {
     pub reported_job_state: Option<TimescaleReportedJobState>,
     pub last_run_status: Option<TimescaleJobLastRun>,
@@ -113,6 +118,7 @@ impl TimescaleJobStatistics {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleJobState {
     /// Original bounded read position. Repeated native job IDs are retained without picking a representative.
     pub position: u32,
@@ -165,6 +171,7 @@ impl TimescaleJobState {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TimescaleJobProcedureOrigin {
     Stored,
     StoredOrCurrent,
@@ -185,6 +192,7 @@ impl TimescaleJobProcedureOrigin {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleReportedJobProcedure {
     pub label: TimescaleJobProcedure,
     pub origin: TimescaleJobProcedureOrigin,
@@ -193,6 +201,7 @@ pub struct TimescaleReportedJobProcedure {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TimescaleJobRun {
     pub position: u32,
     pub observed_at: String,

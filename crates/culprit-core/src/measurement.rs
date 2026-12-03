@@ -19,6 +19,7 @@ fn counter_generation(value: &impl Serialize) -> Option<String> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DatabaseLocation {
     Server { host: String, port: u16, instance: Option<String> },
     Socket { directory: String, port: u16 },
@@ -28,6 +29,7 @@ pub enum DatabaseLocation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DatabaseIdentity {
     pub engine: Engine,
     pub database: String,
@@ -172,6 +174,7 @@ impl DatabaseIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "source", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MeasurementSource {
     Workload(WorkloadKind),
     Named(String),
@@ -183,6 +186,7 @@ pub use scope::MeasurementScope;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MeasurementPeriod {
     Window { span: Option<Period>, hours: Option<f64>, requested_minutes: Option<u32> },
     Cumulative { observed_at: String, hours: Option<f64> },
@@ -229,6 +233,7 @@ impl MeasurementPeriod {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ResetMarker {
     At(String),
     Generation(String),
@@ -244,6 +249,7 @@ impl ResetMarker {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MeasurementContext {
     pub database: DatabaseIdentity,
     pub source: MeasurementSource,

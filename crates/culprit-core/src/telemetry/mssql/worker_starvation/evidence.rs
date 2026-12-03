@@ -4,6 +4,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WorkerContributionKind {
     AssignedParallelWorkers,
     PreemptiveAssignedWorkers,
@@ -12,6 +13,7 @@ pub enum WorkerContributionKind {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WorkerContribution {
     pub request: ActivityKey,
     pub kind: WorkerContributionKind,
@@ -23,6 +25,7 @@ pub struct WorkerContribution {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WorkerBlockingContribution {
     pub affected: ActivityKey,
     pub owner: ActivityWaitOwner,
@@ -32,6 +35,7 @@ pub struct WorkerBlockingContribution {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WorkerStarvationEvidence {
     pub observed_tasks: u32,
     pub assigned_workers: u32,

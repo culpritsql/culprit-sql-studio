@@ -7,6 +7,7 @@ pub const MSSQL_TABLE_MEMORY_SOURCE: &str = "memory-optimized table memory";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlTableMemoryMetadata {
     pub observed_at: String,
     pub schema: String,
@@ -40,6 +41,7 @@ impl MssqlTableMemoryMetadata {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlTableMemory {
     pub table: MssqlObjectIdentity,
     pub observed_at: String,

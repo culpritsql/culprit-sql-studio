@@ -9,6 +9,7 @@ pub const MAX_WAIT_COUNTER_OBSERVATIONS: usize = CollectionBudget::upper_limits(
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WaitCounterSnapshot {
     #[serde(deserialize_with = "Option::deserialize")]
     pub pool_current: Option<Box<MssqlPoolCurrentAuthority>>,

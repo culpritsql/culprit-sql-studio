@@ -15,6 +15,7 @@ pub use postgres::{
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SettingNature {
     Configuration,
     State,
@@ -24,6 +25,7 @@ pub enum SettingNature {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SettingDefaultSource {
     NativeFlag,
     NativeValue,
@@ -32,6 +34,7 @@ pub enum SettingDefaultSource {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SettingObservation {
     pub source: String,
     pub namespace: String,

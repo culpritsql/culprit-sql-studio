@@ -13,6 +13,7 @@ pub const MAX_REQUEST_MEMORY_OBSERVATIONS: usize = 4096;
 /// The source and its native point clock remain available for empty reads and embedding-provider sources.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RequestMemorySnapshot {
     pub context: NativeReadContext,
     pub source: String,
@@ -60,6 +61,7 @@ impl RequestMemorySnapshot {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ExecutionGrantState {
     Waiting,
     Granted,
@@ -68,6 +70,7 @@ pub enum ExecutionGrantState {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RequestGrantAssociation {
     /// Native generations, request times and handles are consistent at observation; not a causal edge to waiters.
     GenerationChecked,
@@ -79,6 +82,7 @@ pub enum RequestGrantAssociation {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum GrantStatementRelationship {
     /// The current request's statement, which need not be the statement that acquired its reservation.
     ObservedCurrentStatement,
@@ -88,6 +92,7 @@ pub enum GrantStatementRelationship {
 /// Source-reported admission queue facts, local to this native read/resource. Unknown and NULL stay absent.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ExecutionGrantQueue {
     pub identity: Option<NativeIdentity>,
     pub position: Option<String>,
@@ -105,6 +110,7 @@ impl ExecutionGrantQueue {
 /// describe database demand nor establish an atomic relationship with the request or other resource rows.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ExecutionGrantResourceObservation {
     #[serde(deserialize_with = "Option::deserialize")]
     pub available_kibibytes: Option<String>,
@@ -130,6 +136,7 @@ impl ExecutionGrantResourceObservation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ExecutionGrantObservation {
     pub source: String,
     /// Includes the native grant request discriminator. Mutable counter values never establish identity.

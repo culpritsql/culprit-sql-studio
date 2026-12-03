@@ -6,6 +6,7 @@ pub(super) const ENGINE: crate::Engine = crate::Engine::Yugabyte;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct YsqlIndexBuildProgress {
     pub tuples_done: Option<String>,
     /// DocDB's backfill estimate is separate from PostgreSQL heap work and whole-command completion.
@@ -21,6 +22,7 @@ impl YsqlIndexBuildProgress {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct YsqlMaintenanceProgressObservation {
     pub observed_at: String,
     pub actor: ActivityKey,

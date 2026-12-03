@@ -6,6 +6,7 @@ use crate::engines::ProductDescriptor;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ServerInfo {
     pub engine: Engine,
     pub product: String,

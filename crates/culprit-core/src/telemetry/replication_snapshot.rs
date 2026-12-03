@@ -6,6 +6,7 @@ pub const MAX_REPLICATION_OBSERVATIONS: usize = CollectionBudget::upper_limits()
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReplicationSnapshot {
     pub context: ObservationReadContext,
     /// Native selected-MSSQL header authority; absent for scans/other providers and never reconstructed from rows.

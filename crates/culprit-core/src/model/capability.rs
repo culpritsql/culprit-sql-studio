@@ -82,6 +82,7 @@ impl EngineAbilities {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum Capability {
     ClickHouseQueryLog,
     QueryStore,
@@ -163,6 +164,7 @@ impl Capability {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct MissingCapability {
     pub capability: Capability,
     pub reason: crate::LocalizedText,
@@ -175,6 +177,7 @@ pub struct MissingCapability {
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct CapabilityAction {
     pub sql: String,
     pub detail: Option<crate::LocalizedText>,

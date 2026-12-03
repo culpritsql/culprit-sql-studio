@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CdcReport {
     pub context: Option<NativeReadContext>,
     pub sources: Vec<StateSourceCoverage>,

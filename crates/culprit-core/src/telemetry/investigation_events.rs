@@ -5,6 +5,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DiagnosticAttemptReceipt {
     pub capture: CaptureIdentity,
     /// Absent when exact manifest bytes could not be attested.
@@ -20,6 +21,7 @@ impl DiagnosticAttemptReceipt {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DiagnosticInvestigationOutcome {
     Admitted,
     Stopped { issue: DiagnosticAnalysisIssue },
@@ -29,6 +31,7 @@ pub enum DiagnosticInvestigationOutcome {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DiagnosticInvestigationEvent {
     pub intent: Box<DiagnosticInvestigationIntent>,
     pub attempt: Option<DiagnosticAttemptReceipt>,

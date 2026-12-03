@@ -3,6 +3,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedOutputGap {
     NoDiagnosticRevisions,
     AnalysisSourceUnavailable,
@@ -20,6 +21,7 @@ impl DerivedOutputGap {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedOutputCoverage {
     Evaluated,
     ContextUnavailable { reason: DerivedOutputGap },
@@ -32,6 +34,7 @@ impl DerivedOutputCoverage {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedOutputCoverageSet {
     pub incidents: DerivedOutputCoverage,
     pub findings: DerivedOutputCoverage,

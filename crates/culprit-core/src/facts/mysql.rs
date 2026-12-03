@@ -11,6 +11,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MysqlFact {
     ClusterHealth(ClusterHealth),
     SessionMemorySnapshot(Box<SessionMemorySnapshot>),

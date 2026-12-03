@@ -7,6 +7,7 @@ pub const INNODB_METRICS_SOURCE: &str = "information_schema.innodb_metrics";
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum InnodbWait {
     RedoLogBuffer,
     FreeBufferPage,
@@ -60,6 +61,7 @@ struct CounterOwner {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct InnodbWaitReading {
     pub observed_at: String,
     pub value: String,
@@ -69,6 +71,7 @@ pub struct InnodbWaitReading {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct InnodbWaitInterval {
     pub wait: InnodbWait,
     pub member: String,

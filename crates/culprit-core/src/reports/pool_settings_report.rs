@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PoolSettingField {
     pub key: String,
     pub label: String,
@@ -16,6 +17,7 @@ pub struct PoolSettingField {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PoolSettingsReport {
     pub target: Option<CollectionTarget>,
     pub elastic_pool: Option<SharedResourceIdentity>,

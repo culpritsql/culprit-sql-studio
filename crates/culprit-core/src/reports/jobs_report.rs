@@ -8,6 +8,7 @@ pub use executions::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum JobEntryKind {
     State,
     RetainedRun,
@@ -18,6 +19,7 @@ pub enum JobEntryKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct JobEntry {
     pub source: String,
     pub observation_key: String,
@@ -32,6 +34,7 @@ pub struct JobEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct JobsReport {
     pub context: NativeReadContext,
     pub sources: Vec<SourceOutcome>,

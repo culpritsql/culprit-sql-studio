@@ -7,6 +7,7 @@ pub const MAX_MSSQL_CONFIGURATION_PARTITIONS: usize = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlStoredIndexOptions {
     pub fill_factor_availability: MssqlCatalogAvailability,
     /// Native zero means the creation/rebuild default, not measured free space or current density.
@@ -39,6 +40,7 @@ impl MssqlStoredIndexOptions {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPartitionCompression {
     /// Exact native bigint identities, not JavaScript numbers or database-incarnation proof.
     pub object_id: u32,
@@ -60,6 +62,7 @@ pub struct MssqlPartitionCompression {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlIndexConfiguration {
     pub parent_kind: MssqlIndexParentKind,
     pub parent_object: MssqlObjectIdentity,

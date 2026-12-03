@@ -5,6 +5,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FileFeedPosition {
     #[ts(type = "number")]
     pub segment: u64,
@@ -31,6 +32,7 @@ impl FileFeedPosition {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct FileFeedRange {
     /// Digest of the source assignment. It never contains a local path.
     pub feed_id: String,

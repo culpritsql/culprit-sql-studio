@@ -4,12 +4,20 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum ReplicationMemberIdentity {
     Galera { node: String, cluster: String },
     MysqlGroup { member: String, group: String, channel: String, view: String },
 }
 
 impl ReplicationMemberIdentity {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Galera { .. } | Self::MysqlGroup { .. } => Some(crate::engines::admission_ids::MYSQL),
+        }
+    }
+
     pub(super) fn name(&self) -> &str {
         match self {
             Self::Galera { node, .. } => node,
@@ -50,6 +58,8 @@ impl ReplicationMemberIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum ReplicationMemberCounters {
     Galera {
         certification_failures: Option<String>,
@@ -62,6 +72,12 @@ pub enum ReplicationMemberCounters {
 }
 
 impl ReplicationMemberCounters {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Galera { .. } | Self::MysqlGroup { .. } => Some(crate::engines::admission_ids::MYSQL),
+        }
+    }
+
     pub(super) fn valid_for(&self, member: &ReplicationMemberIdentity) -> bool {
         match (self, member) {
             (

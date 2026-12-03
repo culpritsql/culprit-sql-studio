@@ -10,6 +10,8 @@ use super::{Arg, CatalogKey, StoredCatalogKey, borrow_catalog_key, store_catalog
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum Message {
     /// Database text, identifiers, SQL, or user-authored text.
     Text { text: String },
@@ -25,6 +27,8 @@ pub enum Message {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
 pub enum MessageValue {
     Text(String),
     Number(f64),

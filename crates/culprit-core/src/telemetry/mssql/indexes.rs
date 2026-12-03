@@ -10,6 +10,7 @@ pub const MAX_MSSQL_INDEX_COLUMNS: usize = 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlIndexUsageCounters {
     pub row_present: bool,
     pub user_seeks: Option<String>,
@@ -42,6 +43,7 @@ impl MssqlIndexUsageCounters {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlIndexUsage {
     NotCollected,
     NotApplicable,
@@ -49,6 +51,7 @@ pub enum MssqlIndexUsage {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlIndexSnapshot {
     pub parent_kind: MssqlIndexParentKind,
     pub parent_object: MssqlObjectIdentity,

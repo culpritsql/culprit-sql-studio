@@ -146,11 +146,7 @@ pub fn analyze_admitted(
     roster: &culprit_core::Roster,
     engine: culprit_core::ResolvedEngine,
 ) -> culprit_core::Result<Report> {
-    culprit_core::ResolvedSnapshot::open(&snapshot, roster, engine)?;
-    let engines = culprit_core::CheckEngines::Admitted(roster);
-    let pipeline =
-        extra.iter().fold(Pipeline::builtin(), |pipeline, check| pipeline.with_check_in(check.clone(), engines));
-    pipeline.run_admitted(snapshot, roster, engine)
+    Pipeline::analyze_admitted(snapshot, extra, roster, engine)
 }
 
 #[cfg(test)]

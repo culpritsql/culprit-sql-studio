@@ -5,6 +5,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum Platform {
     /// Amazon RDS for PostgreSQL, MySQL, MariaDB or SQL Server.
     AmazonRds,

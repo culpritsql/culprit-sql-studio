@@ -9,6 +9,7 @@ pub const MAX_CACHE_KEY_VALUE_BYTES: usize = 512;
 /// Exact already-observed statements select a bounded cache investigation. No hash discovers another entry.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CacheEntryMemoryFocus {
     pub context: NativeReadContext,
     pub statements: Vec<CachedStatementContext>,
@@ -89,6 +90,7 @@ impl CacheEntryMemoryFocus {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CacheEntryStatement {
     pub context: CachedStatementContext,
     pub statement: DefinitionPayload,
@@ -114,6 +116,7 @@ impl CacheEntryStatement {
 /// representations remain None; an absent value never establishes equality or a context difference.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CacheKeyAttribute {
     pub name: String,
     pub native_type: Option<String>,
@@ -135,6 +138,7 @@ impl CacheKeyAttribute {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCacheEntryMemory {
     pub observed_at: String,
     pub plan_handle: String,

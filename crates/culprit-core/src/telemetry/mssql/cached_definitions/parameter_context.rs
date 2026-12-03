@@ -16,6 +16,7 @@ const SCOPE_DOMAIN: &str = "mssql-parameter-context-scope-v1";
 #[ts(export)]
 /// Hashes bind source-owned facts to native content. The authenticated row supplies provenance; these fields
 /// establish no execution identity, reuse, completion, timing or counterfactual benefit.
+#[derive(crate::EngineOwners)]
 pub struct MssqlParameterContextProof {
     pub source_scope: String,
     pub input_sha256: String,

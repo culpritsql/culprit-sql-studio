@@ -17,6 +17,7 @@ use crate::{LocalizedText, catalog_key, format, t};
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum EventKind {
     /// Someone put it on the timeline (`culprit mark`, the app, a coding agent): a deploy, a migration, a config push.
     Mark,
@@ -70,6 +71,7 @@ impl EventKind {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum EventSource {
     /// Someone marked it.
     Mark,
@@ -86,6 +88,7 @@ pub enum EventSource {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum EventAction {
     Created,
     Dropped,
@@ -96,6 +99,7 @@ pub enum EventAction {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ChangeEvent {
     /// Stable id: `<kind>:<subject>:<time>`.
     pub id: String,

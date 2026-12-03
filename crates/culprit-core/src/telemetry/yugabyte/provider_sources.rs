@@ -19,6 +19,7 @@ pub fn ysql_operational_node(source: &str) -> Option<&str> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct YsqlTerminationObservation {
     pub node: String,
     pub database_oid: u32,

@@ -11,6 +11,7 @@ pub const POSTURE_SOURCE: &str = "posture";
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostureSnapshot {
     /// `true` when public network access / `PubliclyAccessible` is enabled on the server or instance.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -8,6 +8,7 @@ const MAX_OUTBOX_CAPTURES: u32 = 10_000;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CaptureRevision {
     pub outbox_id: String,
     pub owner_epoch: String,
@@ -16,6 +17,7 @@ pub struct CaptureRevision {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CaptureIdentity {
     pub observation_id: String,
     pub revision: Option<CaptureRevision>,
@@ -62,6 +64,7 @@ pub enum OutboxCaptureState {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SourceWorkState {
     NotStarted,
     Active,

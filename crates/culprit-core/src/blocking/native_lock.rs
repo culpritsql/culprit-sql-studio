@@ -18,6 +18,8 @@ pub const MAX_NATIVE_RELATION_LOCK_MODES: usize = 16;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum NativeLockEvidence {
     Postgres(Box<PostgresLockPoint>),
     MssqlBlockingSession(Box<MssqlBlockingSessionPoint>),
@@ -25,6 +27,14 @@ pub enum NativeLockEvidence {
     MysqlMetadata(Box<MysqlMetadataLockPoint>),
 }
 impl NativeLockEvidence {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Postgres(_) => Some(crate::engines::admission_ids::POSTGRES),
+            Self::MssqlBlockingSession(_) | Self::MssqlObject(_) => Some(crate::engines::admission_ids::MSSQL),
+            Self::MysqlMetadata(_) => Some(crate::engines::admission_ids::MYSQL),
+        }
+    }
+
     pub fn is_valid_for(&self, key: &ActivityKey) -> bool {
         match self {
             Self::Postgres(point) => point.is_valid_for(key),

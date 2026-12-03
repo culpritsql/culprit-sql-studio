@@ -11,6 +11,7 @@ pub const MAX_RETENTION_HOLDERS: usize = 4096;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CleanupHorizon {
     Data,
     /// Non-shared catalogs of the selected database.
@@ -22,6 +23,7 @@ pub enum CleanupHorizon {
 /// A native horizon and its transaction distance, not a count of rows or bytes it prevents reclaiming.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetentionHorizon {
     pub protects: Vec<CleanupHorizon>,
     pub native_name: String,
@@ -43,6 +45,7 @@ impl RetentionHorizon {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RetentionQueryRelationship {
     ExecutingAtObservation,
     PreviousStatement,
@@ -51,6 +54,7 @@ pub enum RetentionQueryRelationship {
 /// A statement observed in the retaining session. Neither relationship proves which code opened the transaction.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetentionQueryContext {
     pub identity: Option<NativeQueryIdentity>,
     pub started_at: Option<String>,
@@ -66,6 +70,7 @@ impl RetentionQueryContext {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetentionTransactionContext {
     pub native_id: Option<String>,
     pub started_at: Option<String>,
@@ -83,6 +88,7 @@ impl RetentionTransactionContext {
 /// One current native retainer. Slot names without a creation generation never establish historical continuity.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetentionObservation {
     pub source: String,
     pub identity: NativeIdentity,
@@ -177,6 +183,7 @@ impl RetentionObservation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetentionSourceCoverage {
     pub source: String,
     pub state: SourceState,
@@ -186,6 +193,7 @@ pub struct RetentionSourceCoverage {
 /// authenticated capture's source outcomes; this metadata alone can never establish a complete boundary.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetentionCoverage {
     pub native_sources: Vec<String>,
     pub qualified_horizons: Vec<CleanupHorizon>,
@@ -213,6 +221,7 @@ impl RetentionCoverage {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetentionSnapshot {
     pub holders: Vec<RetentionObservation>,
     pub sources: Vec<RetentionSourceCoverage>,

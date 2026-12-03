@@ -7,6 +7,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanMemoryGrantFeedbackState {
     NotRecorded,
     FirstExecution,
@@ -23,6 +24,7 @@ pub enum PlanMemoryGrantFeedbackState {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanMemoryGrantFeedbackIssue {
     InvalidState,
     InvalidPreviousGrant,
@@ -31,6 +33,8 @@ pub enum PlanMemoryGrantFeedbackIssue {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct PlanMemoryGrantFeedback {
     pub state: PlanMemoryGrantFeedbackState,
     /// Native LastRequestedMemory: granted KB from the prior execution, not the current request or memory use.

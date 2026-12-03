@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MaintenanceProgressEntry {
     pub observation_key: String,
     pub actor: ActivityKey,
@@ -23,6 +24,7 @@ pub struct MaintenanceProgressEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MaintenanceProgressReport {
     pub source: String,
     pub context: NativeReadContext,

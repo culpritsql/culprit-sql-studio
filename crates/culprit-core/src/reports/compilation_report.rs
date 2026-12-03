@@ -9,6 +9,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilationReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
@@ -29,6 +30,7 @@ pub struct CompilationReport {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum CompilationComparisonIssue {
     NativeContextUnavailable,
     NativeNamespaceUnavailable,
@@ -45,6 +47,7 @@ pub enum CompilationComparisonIssue {
 /// execution-population share. Original archived capture proofs are retained by the SDK's enclosing context.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilationComparisonReport {
     pub baseline: Option<crate::ScanReference>,
     pub observed_from: Option<String>,
@@ -60,6 +63,7 @@ pub struct CompilationComparisonReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilationChange {
     /// Each side's exact native observation key; they are equal only within the separately qualified read pair.
     pub observation_key: String,
@@ -74,6 +78,7 @@ pub struct CompilationChange {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilationExplanation {
     pub observation_key: String,
     pub identity: NativeQueryIdentity,

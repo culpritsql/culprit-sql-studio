@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryStoreDefinitionRead {
     pub namespace: QueryStoreDefinitionNamespace,
     /// Selected authenticated manifest rows, never the entire Query Store query population.
@@ -16,6 +17,7 @@ pub struct QueryStoreDefinitionRead {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum QueryStoreDefinitionNamespace {
     Matched,
     Unverified,
@@ -25,6 +27,7 @@ pub enum QueryStoreDefinitionNamespace {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum QueryStoreStatementBinding {
     Captured,
     Matched,
@@ -37,6 +40,7 @@ pub enum QueryStoreStatementBinding {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryStoreStatementExplanation {
     pub binding: QueryStoreStatementBinding,
     pub definition: Option<DiagnosticEvidenceRef>,

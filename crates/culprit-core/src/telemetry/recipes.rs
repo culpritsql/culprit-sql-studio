@@ -40,6 +40,8 @@ impl CollectionBudget {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum FocusedRecipeKind {
     Blocking,
     MaintenanceProgress,
@@ -50,6 +52,13 @@ pub enum FocusedRecipeKind {
 }
 
 impl FocusedRecipeKind {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
+            Self::Blocking | Self::MaintenanceProgress | Self::CurrentRequestWork | Self::RecordedExecution => None,
+        }
+    }
+
     pub const fn allows_cost_receipt(self) -> bool {
         match self {
             Self::Blocking | Self::CurrentRequestWork => true,
@@ -62,6 +71,7 @@ impl FocusedRecipeKind {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "data", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecipeSelector {
     Collection(TelemetryCollection),
     Focused(FocusedRecipeKind),
@@ -147,6 +157,7 @@ impl RecipeAdmission {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecipePurpose {
     Baseline,
     Investigation,

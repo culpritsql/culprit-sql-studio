@@ -10,6 +10,7 @@ pub const MAX_PLAN_SCAN_THREADS: usize = 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanScanThread {
     pub thread: u32,
     pub executions: Option<String>,
@@ -29,6 +30,7 @@ impl PlanScanThread {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanScanCompletion {
     /// Native operator parallelism, independent of which worker counters happened to be present.
     pub parallel: Option<bool>,

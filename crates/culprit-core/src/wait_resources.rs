@@ -8,6 +8,7 @@ pub const MAX_IDENTIFIED_WAIT_RESOURCES: usize = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WaitResourceKind {
     MemoryPage,
     PageIo,
@@ -18,6 +19,7 @@ pub enum WaitResourceKind {
 /// This identifies what the request waited on; it does not identify a resource owner or prove a root cause.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ObservedWaitResource {
     pub kind: WaitResourceKind,
     pub native: NativeIdentity,

@@ -18,6 +18,7 @@ mod execution;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlRelationalInputBinding {
     pub node_id: u32,
     pub input: RelationalInput,
@@ -27,6 +28,7 @@ pub struct MssqlRelationalInputBinding {
 /// The original row receipt authenticates these facts; the hashes prevent substitution of its native inputs.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlRelationalInputProof {
     pub source_scope: String,
     pub input_sha256: String,

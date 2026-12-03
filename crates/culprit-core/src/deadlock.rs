@@ -13,6 +13,7 @@ use crate::{format, key, t};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DeadlockProcess {
     /// The engine's id for the participant (`process1a2b`, `(1)`, a Postgres pid).
     pub id: String,
@@ -35,6 +36,7 @@ pub struct DeadlockProcess {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct LockHolder {
     pub process: String,
     pub mode: Option<String>,
@@ -42,6 +44,7 @@ pub struct LockHolder {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DeadlockResource {
     pub id: String,
     /// `keylock`, `pagelock`, `objectlock`, `ridlock`, `exchangeEvent`, `RECORD`, `TABLE`, `transaction`.
@@ -56,6 +59,7 @@ pub struct DeadlockResource {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DeadlockPattern {
     /// A read through a nonclustered (secondary) index plus a lookup, against an update of the same rows.
     KeyLookup,
@@ -94,6 +98,7 @@ impl DeadlockPattern {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DeadlockFix {
     pub title: String,
     pub detail: String,
@@ -110,6 +115,7 @@ pub struct DeadlockFix {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DeadlockFixKind {
     /// Cover the read's columns so it skips the key lookup.
     SkipLookup,
@@ -144,6 +150,7 @@ impl DeadlockFixKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct Deadlock {
     /// Stable for the same event: time plus participants.
     pub id: String,
@@ -163,6 +170,7 @@ pub struct Deadlock {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DeadlockReport {
     /// The actual native source's measurement scope. Display names and graph database labels do not establish it.
     /// Shared or unknown history cannot establish deadlock counts for the snapshot's current database.

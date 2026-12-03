@@ -4,6 +4,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ChangeCaptureEntryKind {
     ScanSession,
     Aggregate,
@@ -11,6 +12,7 @@ pub enum ChangeCaptureEntryKind {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ChangeCaptureField {
     pub key: String,
     pub label: String,
@@ -18,6 +20,7 @@ pub struct ChangeCaptureField {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ChangeCaptureEntry {
     pub source: String,
     pub observation_key: String,
@@ -34,6 +37,7 @@ pub struct ChangeCaptureEntry {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ChangeCaptureReports {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

@@ -10,6 +10,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetainedFailureReport {
     pub incident_input: DiagnosticInputQualification,
     pub incident_input_explanation: String,
@@ -24,6 +25,7 @@ pub struct RetainedFailureReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RetainedFailureExplanation {
     /// References one original native row in the input snapshot, without cloning its potentially large JSON.
     pub position: u32,

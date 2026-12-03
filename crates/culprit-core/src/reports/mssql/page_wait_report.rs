@@ -17,6 +17,8 @@ pub use holders::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct PageWaitReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
@@ -31,6 +33,7 @@ pub struct PageWaitReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitRecordedIncident {
     pub original: DiagnosticEvidenceRef,
     pub observed_at: String,
@@ -43,6 +46,7 @@ pub struct PageWaitRecordedIncident {
 /// Earlier authenticated request context. Its clock describes Activity, not the later task wait.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitRecordedRequest {
     pub original: DiagnosticEvidenceRef,
     pub observed_at: String,
@@ -53,6 +57,7 @@ pub struct PageWaitRecordedRequest {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitExplanation {
     pub observation_key: String,
     /// Small exact references also locate the bare native row in a scan without implementing proof hashing in UI.
@@ -76,6 +81,7 @@ pub struct PageWaitExplanation {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PageWaitTaskReference {
     pub task_address: String,
     pub execution_context_id: u32,

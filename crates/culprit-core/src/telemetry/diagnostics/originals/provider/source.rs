@@ -2,6 +2,8 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum ProviderIncidentSource {
     PostgresDatabase,
     PostgresSequences,
@@ -21,6 +23,26 @@ pub enum ProviderIncidentSource {
     TimescaleJobs,
 }
 impl ProviderIncidentSource {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::PostgresDatabase
+            | Self::PostgresSequences
+            | Self::PostgresCleanup
+            | Self::PostgresArchiver
+            | Self::PostgresSlots
+            | Self::TimescaleJobs => Some(crate::engines::admission_ids::POSTGRES),
+            Self::MysqlAllocators
+            | Self::MysqlChannels
+            | Self::MysqlDigests
+            | Self::MysqlOperational
+            | Self::MariaThreadPool
+            | Self::GaleraComponent
+            | Self::GroupMembership => Some(crate::engines::admission_ids::MYSQL),
+            Self::AvailabilityGroups | Self::AgentJobs => Some(crate::engines::admission_ids::MSSQL),
+            Self::YsqlOperational => Some(crate::engines::admission_ids::YUGABYTE),
+        }
+    }
+
     pub(in crate::telemetry::diagnostics::originals) fn classify(source: &CollectionDescription) -> Option<Self> {
         let snapshot = source.observation.snapshot()?;
         let family = match &source.observation {

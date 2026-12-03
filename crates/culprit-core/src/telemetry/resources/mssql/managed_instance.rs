@@ -9,6 +9,7 @@ pub const MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_WINDOW_SECONDS: i64 = 2 * 60 * 60;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlManagedInstanceResourceLayout {
     pub interval: MssqlCatalogAvailability,
     pub cpu: MssqlCatalogAvailability,
@@ -26,6 +27,7 @@ pub struct MssqlManagedInstanceResourceLayout {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlManagedInstanceResourceSample {
     pub started_at: String,
     pub ended_at: String,
@@ -107,6 +109,7 @@ impl MssqlManagedInstanceResourceSample {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlManagedInstanceResourceHistory {
     pub from: String,
     pub until: String,

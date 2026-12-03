@@ -3,6 +3,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedInputRole {
     Observation,
     Catalog,
@@ -12,6 +13,7 @@ pub enum DerivedInputRole {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "clock", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DerivedCatalogTime {
     Utc { at: String },
     NativeWithoutOffset { at: String },
@@ -19,6 +21,7 @@ pub enum DerivedCatalogTime {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedCatalogProvenance {
     pub observed_from: String,
     pub observed_until: String,
@@ -27,6 +30,7 @@ pub struct DerivedCatalogProvenance {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DerivedInputReference {
     pub capture: DiagnosticCaptureRef,
     pub role: DerivedInputRole,

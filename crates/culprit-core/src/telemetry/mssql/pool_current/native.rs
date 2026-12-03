@@ -18,6 +18,7 @@ pub const MSSQL_POOL_OPERATIONAL_SOURCES: [&str; 5] = [
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPoolNativeMember {
     /// Native resource-governance ID, not the logical-server catalog ID.
     pub database_id: u32,
@@ -49,6 +50,7 @@ fn valid_name(value: &str) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlPoolNativeLimitation {
     UnqualifiedTier,
     VisibilityUnavailable,
@@ -60,6 +62,7 @@ pub enum MssqlPoolNativeLimitation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlPoolNativeScope {
     Unavailable {
         reason: MssqlPoolNativeLimitation,
@@ -155,6 +158,7 @@ pub fn operational_qualification(anchor: &MssqlPoolCurrentPoint) -> MssqlPoolSco
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlPoolNativeAuthority {
     pub before: MssqlPoolNativeScope,
     /// Exact final scope digest; the bounded member roster is retained once, never duplicated in the header.

@@ -8,6 +8,7 @@ const MAX_STORAGE_RETAINED_ROWS: usize = 30_000;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum StoragePopulation {
     DatabaseTransactionLog,
     WritableOnlineDataFilegroups,
@@ -29,6 +30,7 @@ impl StoragePopulation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StoragePointRef {
     pub source: String,
     pub key: String,
@@ -37,6 +39,7 @@ pub struct StoragePointRef {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum StorageFileSizeBasis {
     Allocated,
     ContainerUsed,
@@ -47,6 +50,7 @@ pub enum StorageFileSizeBasis {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StorageRead {
     pub target: CollectionTarget,
     pub context: ObservationReadContext,

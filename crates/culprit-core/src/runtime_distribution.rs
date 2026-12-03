@@ -9,6 +9,7 @@ pub const MAX_RUNTIME_HISTOGRAM_BUCKETS: usize = 512;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "unit", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RuntimeDuration {
     Milliseconds { value: f64 },
     Picoseconds { value: String },
@@ -39,6 +40,7 @@ impl RuntimeDuration {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RuntimeQuantile {
     /// A nearest-rank value of the captured sample, not a claim about omitted executions.
     SampleValue { value: RuntimeDuration },
@@ -79,6 +81,7 @@ impl RuntimeQuantile {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RuntimeHistogramBucket {
     pub lower: RuntimeDuration,
     pub upper: RuntimeDuration,
@@ -95,6 +98,7 @@ impl RuntimeHistogramBucket {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RuntimeDistributionOrigin {
     StatementSummary,
     NativeHistogram,
@@ -104,6 +108,7 @@ pub enum RuntimeDistributionOrigin {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DistributionPopulation {
     /// Only these retained rows, with logging/filter/retention coverage stated separately by their source.
     CapturedSamples { sample_count: String },
@@ -130,6 +135,7 @@ impl DistributionPopulation {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RuntimeDistributionIssue {
     ReadUnavailable,
     InvalidNativeValues,
@@ -138,6 +144,7 @@ pub enum RuntimeDistributionIssue {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RuntimeDistribution {
     /// Declared native source identifier; never a translated label or a selector for analysis behavior.
     pub source: String,

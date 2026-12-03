@@ -21,6 +21,7 @@ pub const MAX_MSSQL_CURRENT_TYPE_SCHEMA_BYTES: usize = 96 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlCurrentTypeSchemaStatus {
     Available,
     Restricted,
@@ -31,6 +32,8 @@ pub enum MssqlCurrentTypeSchemaStatus {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct MssqlCurrentTypeSchema {
     /// Native UTC point at which this current catalog context was read, not the plan's compilation time.
     pub observed_at: String,
@@ -44,6 +47,7 @@ pub struct MssqlCurrentTypeSchema {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCurrentTypeModule {
     pub identity: MssqlObjectIdentity,
     pub schema: String,
@@ -53,6 +57,7 @@ pub struct MssqlCurrentTypeModule {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCurrentTypeParameter {
     pub parameter_id: u32,
     pub name: String,
@@ -61,6 +66,7 @@ pub struct MssqlCurrentTypeParameter {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCurrentTableType {
     pub schema_id: u32,
     pub user_type_id: u32,
@@ -78,6 +84,7 @@ pub struct MssqlCurrentTableType {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCurrentTypeColumn {
     pub column_id: u32,
     pub name: String,
@@ -97,6 +104,7 @@ pub struct MssqlCurrentTypeColumn {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCurrentTypeIndex {
     pub index_id: u32,
     pub name: String,

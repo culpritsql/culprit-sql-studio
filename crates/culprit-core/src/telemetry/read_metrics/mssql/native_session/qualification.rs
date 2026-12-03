@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReadPhaseAccounting {
     pub queries: u32,
     /// Original template hashes and counters; preview availability grants no native authority.
@@ -32,6 +33,7 @@ impl ReadPhaseAccounting {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlQualificationReadWork {
     /// One parent allowance and absolute lifetime covered preparation, both connections and source work.
     pub aggregate_budget: CollectionBudget,

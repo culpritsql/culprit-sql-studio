@@ -10,6 +10,7 @@ pub use session_context::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityPolicy {
     pub blocked_after_ms: u32,
     pub running_after_ms: u32,
@@ -32,6 +33,7 @@ impl ActivityPolicy {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeActivityIdentity {
     pub id: String,
     pub generation: String,
@@ -44,6 +46,7 @@ impl NativeActivityIdentity {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityKey {
     pub session: NativeActivityIdentity,
     pub request: Option<NativeActivityIdentity>,
@@ -62,6 +65,7 @@ impl ActivityKey {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum TransactionWaitOwner {
     Active,
     Prepared,
@@ -71,6 +75,7 @@ pub enum TransactionWaitOwner {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum UnknownWaitOwner {
     LatchTransition,
     UntrackedLatch,
@@ -80,6 +85,7 @@ pub enum UnknownWaitOwner {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ActivityWaitOwner {
     Session { id: String, generation: Option<String> },
     Transaction { native_id: String, owner: TransactionWaitOwner },
@@ -107,6 +113,7 @@ impl ActivityWaitOwner {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityCounters {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -167,6 +174,7 @@ impl ActivityCounters {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ActivityWaitClass {
     LogRateGovernance,
     /// A native execution-memory grant wait, distinct from compilation admission and allocator contention.
@@ -185,6 +193,7 @@ pub const MAX_ACTIVITY_LOCK_RESOURCES: usize = 64;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityWait {
     pub class: Option<ActivityWaitClass>,
     /// Identified wait targets only. An empty list does not establish absence of resource contention.
@@ -200,12 +209,14 @@ pub struct ActivityWait {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ActivityBlockingStatus {
     Known,
     Unknown,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityObservation {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -388,6 +399,7 @@ impl ActivityObservation {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ActivityScopeBasis {
     RequestDatabase,
     TransactionDatabase,
@@ -401,6 +413,7 @@ pub enum ActivityScopeBasis {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ActivityCondition {
     LongRunning,
     Blocked,
@@ -451,6 +464,7 @@ pub enum ActivityDetailStatus {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ActivityPopulation {
     InitialQueriesInCurrentDatabase,
     ClientBackends,
@@ -462,6 +476,7 @@ pub enum ActivityPopulation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivitySnapshotDescription {
     pub epoch: Option<String>,
     /// Observed connected database updateability, not login/session permissions or requested routing intent.
@@ -685,6 +700,7 @@ pub(super) fn counter(value: &str) -> bool {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityReferenceCoverage {
     pub observations: u32,
     pub complete: bool,

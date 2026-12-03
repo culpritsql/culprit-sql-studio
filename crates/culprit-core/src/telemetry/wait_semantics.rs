@@ -10,6 +10,7 @@ pub const MAX_NATIVE_WAIT_NAME_BYTES: usize = 256;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WaitClass {
     Cpu,
     Workers,
@@ -93,6 +94,7 @@ impl WaitClass {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum LogRateGovernanceReason {
     PageServerLogApply,
     ReplicaLogApply,
@@ -129,6 +131,7 @@ impl LogRateGovernanceReason {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(tag = "kind", content = "reason", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WaitMechanism {
     LogRateGovernance(LogRateGovernanceReason),
     /// A native wait for result transfer to the client. It does not identify a client or transport fault.
@@ -153,6 +156,7 @@ impl WaitMechanism {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WaitCaptureState {
     Enabled,
     Disabled,
@@ -163,6 +167,7 @@ pub enum WaitCaptureState {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WaitCaptureCoverage {
     Unverified,
     /// The source establishes capture over this interval and measurement population. Readback still needs proof.
@@ -172,6 +177,7 @@ pub enum WaitCaptureCoverage {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "class", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WaitDisposition {
     Analyze(WaitClass),
     Ignore,
@@ -180,6 +186,7 @@ pub enum WaitDisposition {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeWaitMeaning {
     /// A native technical name, not a localized label and never an individual wait type inferred from a category.
     pub native_name: String,
@@ -193,6 +200,7 @@ impl NativeWaitMeaning {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryWaitSemantics {
     pub capture: WaitCaptureState,
     pub coverage: WaitCaptureCoverage,

@@ -5,6 +5,7 @@ pub const MAX_COMPILATION_BASELINE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilationBaseline {
     pub reference: Option<crate::ScanReference>,
     pub source: String,
@@ -15,6 +16,7 @@ pub struct CompilationBaseline {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CompilationCounterPoint {
     pub observation_key: String,
     pub identity: NativeQueryIdentity,

@@ -6,6 +6,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct BuiltinRecipeSafety {
     pub id: String,
     pub version: u32,
@@ -84,6 +85,7 @@ impl BuiltinRecipeSafety {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecipeExecutionAdmission {
     Measured { receipt: Box<RecipeCostReceipt> },
     BuiltinSafety { policy: Box<BuiltinRecipeSafety>, scope: Box<RecipeCostScope>, budget: CollectionBudget },

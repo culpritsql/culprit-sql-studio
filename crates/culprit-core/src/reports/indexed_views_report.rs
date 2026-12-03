@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IndexedViewIndexEntry {
     pub observation_key: Option<String>,
     pub parent_object: MssqlObjectIdentity,
@@ -30,6 +31,7 @@ pub struct IndexedViewIndexEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct IndexedViewsReport {
     /// A current scan has no authenticated original context; it cannot supply one by matching names.
     pub context: Option<NativeReadContext>,

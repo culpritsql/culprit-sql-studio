@@ -11,6 +11,7 @@ pub use relational_projection::MssqlConstraintIssueFields;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlCatalogAvailability {
     Available,
     Unsupported,

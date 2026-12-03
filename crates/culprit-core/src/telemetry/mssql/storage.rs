@@ -7,6 +7,7 @@ use crate::{FileKind, FileScope};
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlDatabaseFile {
     pub native_object: String,
     pub kind: FileKind,

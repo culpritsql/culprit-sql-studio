@@ -16,6 +16,7 @@ const MAX_IDENTIFIER_UTF16: usize = 128;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlModuleParameters {
     pub database_id: u32,
     pub object_id: i32,

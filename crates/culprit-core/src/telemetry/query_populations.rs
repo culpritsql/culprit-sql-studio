@@ -8,6 +8,7 @@ const MAX_POPULATION_BINDING_BYTES: usize = 256 * 1024;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum QueryHistoryPopulationBinding {
     /// The source cannot establish execution-population membership, including whether rows are unpartitioned.
     Unknown,
@@ -20,6 +21,7 @@ pub enum QueryHistoryPopulationBinding {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryHistoryPopulationBindingEntry {
     pub population: NativeIdentity,
     pub qualifiers: BTreeMap<String, String>,

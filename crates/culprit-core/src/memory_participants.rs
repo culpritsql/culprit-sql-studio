@@ -6,6 +6,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MemoryParticipantsReport {
     pub source_state: Option<SourceState>,
     pub source_reason: Option<String>,
@@ -19,6 +20,7 @@ pub struct MemoryParticipantsReport {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MemoryParticipantExplanation {
     /// The native observation's key in this capture, not an incident or causal-owner identity.
     pub observation_key: String,
@@ -42,6 +44,7 @@ pub struct MemoryParticipantExplanation {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MemoryParticipantMechanism {
     /// A positive reservation and the same bound request's coordinator output wait were observed together.
     /// It does not establish which statement acquired the grant or why the client result transfer waited.
@@ -50,12 +53,14 @@ pub enum MemoryParticipantMechanism {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MemoryGrantAdmission {
     pub resource: crate::telemetry::NativeIdentity,
     pub participants: Vec<MemoryParticipantReference>,
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MemoryParticipantReference {
     pub observation_key: String,
     pub observation_identity: crate::telemetry::NativeIdentity,

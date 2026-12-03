@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCompilationTimings {
     pub last_duration_us: Option<String>,
     pub binding: MssqlCompilationStage,
@@ -17,6 +18,7 @@ impl MssqlCompilationTimings {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCompilationStage {
     pub average_duration_us: Option<f64>,
     pub last_duration_us: Option<String>,

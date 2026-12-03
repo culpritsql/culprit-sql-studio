@@ -6,6 +6,7 @@ use ts_rs::TS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ConfiguredLogRateScope {
     UserWorkloadGroup,
     UserResourcePool,
@@ -14,6 +15,7 @@ pub enum ConfiguredLogRateScope {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConfiguredLogRateEntry {
     pub scope: ConfiguredLogRateScope,
     pub bytes_per_second: Option<String>,
@@ -24,6 +26,7 @@ pub struct ConfiguredLogRateEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConfiguredLogRateReport {
     pub context: NativeReadContext,
     pub source_state: SourceState,

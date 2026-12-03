@@ -117,6 +117,7 @@ impl fmt::Display for Engine {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum Environment {
     Production,
     Staging,
@@ -137,6 +138,7 @@ impl Environment {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum WorkloadKind {
     /// Initial terminal events from the selected node and database in system.query_log.
     ClickHouseQueryLog,
@@ -156,6 +158,7 @@ pub enum WorkloadKind {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatisticsInfo {
     pub schema: String,
     pub table: String,
@@ -177,6 +180,8 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
+    #[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
     pub struct MssqlTableExt {
         /// SQL Server's original table-scoped full-text catalog metadata; unavailable on other providers.
         pub full_text: Option<crate::telemetry::MssqlTableFullText>,
@@ -202,6 +207,8 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
+    #[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
     pub struct MssqlIndexExt {
         /// Persisted SQL Server columnstore configuration from the same native index read; not rowgroup health.
         pub columnstore: Option<Box<crate::telemetry::MssqlColumnstoreConfiguration>>,
@@ -217,6 +224,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct TableStat {
         pub schema: String,
         pub name: String,
@@ -287,6 +295,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct IndexStat {
         /// SQL Server index-scoped catalog metadata; absent on other engines or when none was collected.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,6 +417,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct IndexFilterFacts {
         pub fingerprint: String,
         pub matching_queries: Vec<String>,
@@ -417,6 +427,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct ColumnInfo {
         pub schema: String,
         pub table: String,
@@ -432,6 +443,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct ForeignKey {
         pub name: String,
         pub schema: String,
@@ -447,6 +459,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct MissingIndex {
         pub schema: String,
         pub table: String,
@@ -463,6 +476,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct WaitStat {
         pub mechanism: Option<crate::telemetry::WaitMechanism>,
         pub category: String,
@@ -478,6 +492,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct Setting {
         pub name: String,
         pub value: String,
@@ -487,6 +502,7 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
     pub struct ResourceSample {
         /// Complete source-declared measurement from the same native row, including independently scoped metrics.
         /// None means this producer did not retain native detail; chart projections cannot reconstruct it.
@@ -569,6 +585,7 @@ mod telemetry_model {
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
     #[serde(deny_unknown_fields)]
+    #[derive(crate::EngineOwners)]
     pub struct CollectorNote {
         pub collector: String,
         pub message: crate::LocalizedText,
@@ -590,6 +607,8 @@ mod telemetry_model {
 
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
+    #[derive(crate::EngineOwners)]
+    #[engine_owners(owner = Self::admission_owner)]
     pub struct Snapshot {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub observations: Vec<crate::Observation>,
@@ -660,6 +679,10 @@ mod telemetry_model {
     }
 
     impl Snapshot {
+        fn admission_owner(&self) -> Option<crate::EngineId> {
+            Some(self.server.engine)
+        }
+
         pub fn render_recorded_messages(&mut self) {
             self.render_observation_messages();
             if let Some(workload) = &mut self.workload {

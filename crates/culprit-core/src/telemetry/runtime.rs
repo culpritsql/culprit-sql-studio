@@ -22,6 +22,7 @@ fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MeasurementValue {
     /// Decimal wire encoding preserves integers above JavaScript's exact range.
     Integer(String),
@@ -55,6 +56,7 @@ impl MeasurementValue {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(tag = "kind", content = "name", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RuntimeMetricKey {
     Executions,
     /// The source's exact cumulative statement error count, without an inferred reason or failing request.
@@ -88,6 +90,7 @@ pub enum RuntimeMetricKey {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RuntimeMetricUnit {
     Picoseconds,
     Nanoseconds,
@@ -154,6 +157,7 @@ impl RuntimeMetricKey {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RuntimeMetric {
     pub key: RuntimeMetricKey,
     pub unit: RuntimeMetricUnit,
@@ -183,6 +187,7 @@ impl RuntimeMetric {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeMeasurementKey {
     pub native: NativeIdentity,
     pub references: StatementReferences,
@@ -201,6 +206,7 @@ impl NativeMeasurementKey {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RuntimeMeasurement {
     pub key: NativeMeasurementKey,
     pub executions: String,
@@ -253,6 +259,7 @@ impl RuntimeMeasurement {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct WaitMeasurement {
     pub key: NativeMeasurementKey,
     /// Source-native category identity, independent of a localized label or a particular engine's numeric codes.

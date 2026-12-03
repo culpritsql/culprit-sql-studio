@@ -16,6 +16,7 @@ pub const MAX_PRESENTED_WORKER_ACTORS: usize = (crate::derived_diagnosis::MAX_DE
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlWorkerBinding {
     pub address: String,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -50,6 +51,7 @@ impl MssqlWorkerBinding {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlWorkerWait {
     pub task_address: String,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -94,6 +96,7 @@ impl MssqlWorkerWait {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlWorkerTask {
     pub address: String,
     pub state: String,
@@ -154,6 +157,7 @@ impl MssqlWorkerTask {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlWorkerRequest {
     pub observation: ActivityObservation,
     #[serde(deserialize_with = "Option::deserialize")]
@@ -185,6 +189,7 @@ impl MssqlWorkerRequest {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlWorkerStarvationPoint {
     /// Actual native acquisition owner. Its database route, when present, does not own this task population.
     pub context: NativeReadContext,

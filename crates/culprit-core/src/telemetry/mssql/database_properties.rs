@@ -10,6 +10,7 @@ pub use replica_role::{MssqlDatabaseReplicaRole, MssqlDatabaseReplicaRoleSource,
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DatabasePropertyCode {
     pub code: Option<u8>,
     pub description: Option<String>,
@@ -68,6 +69,7 @@ pub enum DatabasePropertyState {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DatabasePropertiesObservation {
     pub database: String,
     /// Original connected DB_ID()/DMV namespace, not an incarnation or a replica identity.
@@ -285,6 +287,7 @@ impl DatabasePropertiesObservation {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DatabasePropertiesRead {
     pub target: CollectionTarget,
     pub context: ObservationReadContext,

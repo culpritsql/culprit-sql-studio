@@ -10,6 +10,7 @@ use crate::plan_facts::MAX_PLAN_SCAN_THREADS;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanPageServerMetric {
     Reads,
     ReadAheads,
@@ -23,6 +24,7 @@ impl PlanPageServerMetric {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanPageServerIoIssue {
     MissingCounter { metric: PlanPageServerMetric },
     InvalidCounter { metric: PlanPageServerMetric },
@@ -47,6 +49,8 @@ impl PlanPageServerIoIssue {
 /// These counters have no independently established UTC interval, reset marker or execution-group identity.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(fixed = crate::engines::admission_ids::MSSQL)]
 pub struct PlanPageServerIo {
     /// Runtime rows retained up to the existing thread policy. ThreadLimit means the population is incomplete.
     pub threads_observed: u32,

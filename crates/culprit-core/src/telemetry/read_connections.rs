@@ -13,6 +13,7 @@ pub const MAX_READ_CONNECTION_PHASES: usize = 12;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ReadConnectionUse {
     Unknown,
     FreshConnection,
@@ -21,6 +22,7 @@ pub enum ReadConnectionUse {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ReadConnectionStage {
     Acquire,
     RouteSelection,
@@ -33,6 +35,7 @@ pub enum ReadConnectionStage {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ReadConnectionOutcome {
     Pending,
     Completed,
@@ -63,6 +66,7 @@ impl ReadConnectionOutcome {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReadConnectionPhase {
     pub stage: ReadConnectionStage,
     /// First-query identity only; never a SQL payload, parameter value or endpoint label.
@@ -107,6 +111,7 @@ impl ReadConnectionPhase {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReadConnectionAttempt {
     pub ordinal: u32,
     pub connection_use: ReadConnectionUse,
@@ -166,6 +171,7 @@ impl ReadConnectionPhase {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReadConnectionWork {
     pub attempted: u32,
     pub omitted_attempts: u32,

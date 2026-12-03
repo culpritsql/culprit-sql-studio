@@ -11,6 +11,7 @@ use crate::model::Engine;
 /// Statements that differ only in literal values: each is compiled and cached on its own.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryFamily {
     /// What groups them: SQL Server's query_hash, or the normalized text with value lists collapsed.
     pub key: String,
@@ -32,6 +33,7 @@ pub struct QueryFamily {
 /// This is a cache lookup count, not an execution count; parameterized Prepared entries are excluded.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanCacheUse {
     pub single_use_plans: f64,
     pub single_use_bytes: f64,

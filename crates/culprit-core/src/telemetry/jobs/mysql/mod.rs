@@ -8,6 +8,7 @@ pub const MAX_MYSQL_SCHEDULED_EVENTS: usize = 128;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MysqlEventSchedulerSetting {
     On,
     Off,
@@ -18,6 +19,7 @@ pub enum MysqlEventSchedulerSetting {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MysqlEventStatus {
     Enabled,
     Disabled,
@@ -29,6 +31,7 @@ pub enum MysqlEventStatus {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MysqlEventType {
     OneTime,
     Recurring,
@@ -38,6 +41,7 @@ pub enum MysqlEventType {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MysqlEventCatalogLayout {
     Available,
     Unsupported,
@@ -48,6 +52,7 @@ pub enum MysqlEventCatalogLayout {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlEventsMetadata {
     /// This is the global configured value. ON does not establish that a scheduler thread is running.
     pub scheduler_setting: Option<MysqlEventSchedulerSetting>,
@@ -94,6 +99,7 @@ impl MysqlEventsMetadata {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlScheduledEvent {
     pub observed_at: String,
     pub schema: String,
@@ -164,6 +170,7 @@ impl MysqlScheduledEvent {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlEventsSnapshot {
     pub context: NativeReadContext,
     pub metadata: MysqlEventsMetadata,

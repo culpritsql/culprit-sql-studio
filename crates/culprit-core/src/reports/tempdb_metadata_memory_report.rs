@@ -8,6 +8,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TempdbMetadataMemoryEntry {
     pub observation_key: String,
     pub observed_at: String,
@@ -27,6 +28,7 @@ pub struct TempdbMetadataMemoryEntry {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TempdbMetadataMemoryReport {
     pub context: ObservationReadContext,
     pub native_source: StateSourceCoverage,

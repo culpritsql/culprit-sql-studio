@@ -26,6 +26,7 @@ pub const REDACTION_VERSION: u32 = 1;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeQueryIdentity {
     pub query_id: String,
     pub qualifiers: std::collections::BTreeMap<String, String>,
@@ -54,6 +55,7 @@ impl NativeQueryIdentity {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativePlanIdentity {
     pub plan_id: String,
     pub query: NativeQueryIdentity,
@@ -80,6 +82,7 @@ impl NativePlanIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PayloadUnavailable {
     Missing,
     Restricted,
@@ -93,9 +96,17 @@ pub enum PayloadUnavailable {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum DefinitionPayload {
-    Available { text: String, sha256: String, redaction_version: u32 },
-    Unavailable { reason: PayloadUnavailable },
+    Available {
+        #[engine_owners(ignore = "opaque retained text from the enclosing record's admitted source")]
+        text: String,
+        sha256: String,
+        redaction_version: u32,
+    },
+    Unavailable {
+        reason: PayloadUnavailable,
+    },
 }
 
 impl DefinitionPayload {
@@ -156,6 +167,7 @@ impl DefinitionPayload {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum StatementOrigin {
     Application,
     CulpritMonitoring,
@@ -265,6 +277,7 @@ impl PlanDefinition {
 #[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ReferenceCoverage {
     pub queries: DefinitionCoverage,
     pub plans: DefinitionCoverage,
@@ -290,6 +303,7 @@ impl ReferenceCoverage {
 #[cfg(feature = "telemetry")]
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct DefinitionCoverage {
     pub required: u32,
     pub resolved: u32,

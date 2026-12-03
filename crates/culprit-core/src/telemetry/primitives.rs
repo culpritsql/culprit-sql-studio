@@ -154,6 +154,7 @@ pub(crate) fn parse_utc_instant(value: &str) -> Result<DateTime<Utc>> {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ConfiguredConnectionIdentity {
     pub id: String,
     pub route_revision: String,
@@ -184,6 +185,7 @@ impl ConfiguredConnectionIdentity {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlCatalogIndexColumn {
     pub index_column_id: u32,
     pub column_id: u32,
@@ -195,6 +197,7 @@ pub struct MssqlCatalogIndexColumn {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlObjectIdentity {
     pub database_id: u32,
     pub object_id: u32,
@@ -222,6 +225,7 @@ pub struct ReportedMssqlAgentStep {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ActivityClient {
     pub application: Option<String>,
     pub user: Option<String>,

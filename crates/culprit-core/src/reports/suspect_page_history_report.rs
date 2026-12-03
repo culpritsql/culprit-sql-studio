@@ -5,6 +5,7 @@ use ts_rs::TS;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SuspectPageHistoryReport {
     pub context: Option<ObservationReadContext>,
     pub native_source: Option<StateSourceCoverage>,

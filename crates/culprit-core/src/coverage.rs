@@ -14,6 +14,7 @@ use crate::model::{Capability, CollectorNote, MissingCapability};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum SourceState {
     Collected,
     Empty,
@@ -26,6 +27,7 @@ pub enum SourceState {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct SourceOutcome {
     pub source: String,
     pub state: SourceState,

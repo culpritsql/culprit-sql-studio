@@ -8,6 +8,7 @@ pub const MAX_HYPERSCALE_LOG_COMPONENT_ROWS: u32 = 1024;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct HyperscaleLogComponent {
     pub database_id: String,
     pub database_incarnation: String,

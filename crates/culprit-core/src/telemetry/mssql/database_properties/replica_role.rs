@@ -4,6 +4,7 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlDatabaseReplicaRoleSource {
     HadrDatabaseReplicaStates,
     DatabaseReplicaStates,
@@ -12,6 +13,7 @@ pub enum MssqlDatabaseReplicaRoleSource {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlDatabaseReplicaRoleUnavailable {
     UnsupportedPlatform,
     UnsupportedLayout,
@@ -27,6 +29,7 @@ pub enum MssqlDatabaseReplicaRoleUnavailable {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlDatabaseReplicaRole {
     /// A visible online boxed/MI catalog explicitly reported both membership IDs NULL.
     NotInAvailabilityGroup { observed_at: String },

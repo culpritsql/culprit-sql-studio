@@ -59,6 +59,7 @@ impl CollectorConnectionNativeLink {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CollectorConnectionDescription {
     pub attempt: CaptureIdentity,
     /// Hash of the exact frozen collector control row, not a native source/body receipt.

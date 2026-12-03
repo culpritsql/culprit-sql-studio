@@ -12,6 +12,7 @@ pub const MAX_MSSQL_CHANGE_FEED_ERROR_ROWS: usize = 64;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlChangeFeedAvailability {
     pub native_major: u32,
     #[ts(type = "number")]
@@ -35,6 +36,7 @@ impl MssqlChangeFeedAvailability {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlChangeFeedScanSession {
     /// Zero is the retained native aggregate, never a SQL session or a reset witness.
     pub session_id: u32,
@@ -77,6 +79,7 @@ pub struct MssqlChangeFeedScanSession {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlChangeFeedError {
     pub session_id: u32,
     /// Native task code (including unknown future codes), not a current worker/session identity.
@@ -111,6 +114,7 @@ pub struct MssqlChangeFeedError {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MssqlChangeFeedData {
     Availability(MssqlChangeFeedAvailability),
     ScanSession(Box<MssqlChangeFeedScanSession>),
@@ -171,6 +175,7 @@ impl MssqlChangeFeedData {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
 #[serde(deny_unknown_fields)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlChangeFeedObservation {
     pub context: NativeReadContext,
     pub database_id: u32,

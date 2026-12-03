@@ -2,6 +2,7 @@
 use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MssqlReplicaDatabaseProgress {
     #[serde(deserialize_with = "Option::deserialize")]
     pub is_primary: Option<bool>,

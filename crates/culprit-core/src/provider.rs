@@ -16,6 +16,7 @@ use crate::plan::Plan;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct SnapshotOptions {
     /// An exact execution population offered by the selected native workload source. This selects statistics,
     /// not a physical replica route, and does not enable an optional collector or weaken production admission.

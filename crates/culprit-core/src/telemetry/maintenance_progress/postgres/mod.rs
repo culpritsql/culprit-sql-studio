@@ -9,6 +9,7 @@ pub(super) const ENGINE: crate::Engine = crate::Engine::Postgres;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresIndexBuildProgress {
     pub blocks_total: Option<String>,
     pub blocks_done: Option<String>,
@@ -23,6 +24,7 @@ pub struct PostgresIndexBuildProgress {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresVacuumProgress {
     pub heap_blks_total: Option<String>,
     pub heap_blks_scanned: Option<String>,
@@ -43,6 +45,7 @@ pub struct PostgresVacuumProgress {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresAnalyzeProgress {
     pub sample_blks_total: Option<String>,
     pub sample_blks_scanned: Option<String>,
@@ -57,6 +60,7 @@ pub struct PostgresAnalyzeProgress {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresClusterProgress {
     pub heap_tuples_scanned: Option<String>,
     pub heap_tuples_written: Option<String>,
@@ -68,6 +72,7 @@ pub struct PostgresClusterProgress {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PostgresMaintenanceWork {
     IndexBuild { progress: Box<PostgresIndexBuildProgress> },
     Vacuum { progress: Box<PostgresVacuumProgress> },
@@ -159,6 +164,7 @@ impl PostgresMaintenanceWork {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PostgresMaintenanceProgressObservation {
     pub observed_at: String,
     pub actor: ActivityKey,

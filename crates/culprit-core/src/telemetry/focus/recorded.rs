@@ -4,6 +4,8 @@ use super::*;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
 pub enum RecordedExecutionLookup {
     ClickHouse { execution: ClickHouseInvestigation },
 }
@@ -11,6 +13,7 @@ pub enum RecordedExecutionLookup {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RecordedExecutionFocus {
     pub parent: DiagnosticEvidenceRef,
     pub scope: DiagnosticScope,
@@ -86,5 +89,13 @@ impl RecordedExecutionFocus {
                     execution.is_valid() && self.scope.target.database() == Some(&execution.target)
                 }
             }
+    }
+}
+
+impl RecordedExecutionLookup {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        match self {
+            Self::ClickHouse { .. } => Some(crate::engines::admission_ids::CLICKHOUSE),
+        }
     }
 }

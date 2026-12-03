@@ -5,6 +5,7 @@ use crate::telemetry::PostgresQuestion;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TransactionMetadataContinuation {
     /// Exact first selected native point. Its body is authenticated separately before a new native admission.
     pub previous: DiagnosticEvidenceRef,

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ExecutionThreadRange {
     pub observed: u32,
     pub interpreted: u32,
@@ -59,6 +60,7 @@ impl ExecutionThreadRange {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ExecutionTaskContext {
     CheckedAtBounds,
     Unavailable,
@@ -68,6 +70,7 @@ pub enum ExecutionTaskContext {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ExecutionProfileThreadEvidence {
     pub thread_id: u32,
     pub task_context: ExecutionTaskContext,
@@ -80,6 +83,7 @@ pub struct ExecutionProfileThreadEvidence {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ExecutionProfileNodeEvidence {
     pub node_id: u32,
     pub rows_returned: ExecutionThreadRange,
@@ -100,6 +104,7 @@ pub struct ExecutionProfileNodeEvidence {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CurrentExecutionProfileEvidence {
     pub profile_rows: u32,
     pub profile_nodes: u32,

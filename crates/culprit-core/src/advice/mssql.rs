@@ -6,6 +6,7 @@ use ts_rs::TS;
 /// SQL Server's own tuning state from Query Store and automatic tuning.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TuningAdvice {
     /// Native runtime population of recommendations and global plan-forcing facts. A database target, primary role,
     /// or matching query ID alone does not qualify this relation. Query hints retain their own independent scope.
@@ -20,6 +21,7 @@ pub struct TuningAdvice {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct AutomaticTuningOption {
     /// e.g. FORCE_LAST_GOOD_PLAN.
     pub name: String,
@@ -31,6 +33,7 @@ pub struct AutomaticTuningOption {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct TuningRecommendation {
     pub name: String,
     /// FORCE_LAST_GOOD_PLAN for plan-choice regressions; CreateIndex and DropIndex on Azure SQL Database.
@@ -60,6 +63,7 @@ pub struct TuningRecommendation {
 /// An index Azure SQL Database recommends creating or dropping.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct RecommendedIndex {
     pub schema: String,
     pub table: String,
@@ -71,6 +75,7 @@ pub struct RecommendedIndex {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct ForcedPlan {
     pub query_id: String,
     pub plan_id: String,
@@ -83,6 +88,7 @@ pub struct ForcedPlan {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct QueryHint {
     pub hint_id: String,
     pub query_id: String,
@@ -95,6 +101,7 @@ pub struct QueryHint {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum QueryStoreScope {
     /// The source positively established an unpartitioned native Query Store layout.
     Local,

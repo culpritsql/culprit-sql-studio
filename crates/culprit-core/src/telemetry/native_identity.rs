@@ -7,6 +7,7 @@ pub const MAX_NATIVE_QUALIFIERS: usize = 32;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeIdentity {
     pub id: String,
     pub qualifiers: BTreeMap<String, String>,
@@ -38,6 +39,7 @@ pub(crate) fn native_properties_valid(properties: &BTreeMap<String, String>) -> 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Hash)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct NativeDefinitionReference {
     pub native: NativeIdentity,
     pub definition_id: Option<String>,
@@ -54,6 +56,7 @@ impl NativeDefinitionReference {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, Hash)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct StatementReferences {
     /// None means that even the native query identity could not be resolved.
     pub query: Option<NativeDefinitionReference>,

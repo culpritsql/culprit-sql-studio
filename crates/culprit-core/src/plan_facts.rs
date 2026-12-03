@@ -21,6 +21,7 @@ pub use scan_completion::{MAX_PLAN_SCAN_THREADS, PlanScanCompletion, PlanScanThr
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanFacts {
     /// The single original request whose terminal record supplied this plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -159,6 +160,7 @@ pub struct PlanFacts {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum ExecutionProtection {
     ReadOnlyTransaction,
     RolledBackTransaction,
@@ -169,6 +171,7 @@ pub enum ExecutionProtection {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanTemporaryTableUse {
     Grouping,
     DuplicateRemoval,
@@ -179,6 +182,7 @@ pub enum PlanTemporaryTableUse {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanNodeFacts {
     /// A positive native temporary-table operation. None supplies no positive observation; Unknown preserves
     /// an explicit temporary-table marker whose purpose is not established by its native wrapper.
@@ -364,6 +368,7 @@ pub struct PlanNodeFacts {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanParentRelationship {
     Outer,
     Inner,
@@ -388,6 +393,7 @@ impl PlanParentRelationship {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanExecutionMode {
     Row,
     Batch,
@@ -517,6 +523,7 @@ mod trigger_measurements {
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanIndexColumns {
     pub name: String,
     pub columns: Vec<String>,
@@ -527,6 +534,7 @@ pub struct PlanIndexColumns {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanAutomaticIndex {
     pub table: String,
     pub columns: Vec<String>,
@@ -549,6 +557,7 @@ impl PlanAutomaticIndex {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanConversionIssue {
     SeekPlan,
     CardinalityEstimate,
@@ -572,6 +581,7 @@ impl PlanConversionIssue {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanConversion {
     pub issue: PlanConversionIssue,
     pub expression: String,
@@ -583,6 +593,7 @@ impl PlanConversion {
 }
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct PlanChangedColumn {
     pub schema: Option<String>,
     pub table: String,
@@ -604,6 +615,7 @@ fn is_false(value: &bool) -> bool {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum PlanSampleSource {
     Digest,
     History,

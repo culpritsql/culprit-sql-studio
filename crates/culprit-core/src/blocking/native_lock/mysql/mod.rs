@@ -5,6 +5,7 @@ use crate::Engine;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlMetadataLockResource {
     pub object_type: String,
     pub schema: String,
@@ -18,6 +19,7 @@ impl MysqlMetadataLockResource {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlMetadataTransactionEvent {
     /// Performance Schema event ID and TIMER_START; TRX_ID is documented unused in both flavors.
     pub event_id: Option<String>,
@@ -43,6 +45,7 @@ impl MysqlMetadataTransactionEvent {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlMetadataLockTicket {
     /// Address of the native MDL ticket, not the shared object or a durable incarnation.
     pub address: String,
@@ -112,6 +115,7 @@ impl MysqlMetadataLockTicket {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MysqlMetadataLockAvailability {
     Observed,
     Limited,
@@ -120,6 +124,7 @@ pub enum MysqlMetadataLockAvailability {
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum MysqlMetadataLockOrigin {
     MysqlPerformanceSchema,
     MariadbPerformanceSchema,
@@ -128,6 +133,7 @@ pub enum MysqlMetadataLockOrigin {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct MysqlMetadataLockPoint {
     pub origin: MysqlMetadataLockOrigin,
     pub observed_at: String,

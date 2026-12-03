@@ -22,6 +22,7 @@ pub use output_retention::*;
 /// The lock a waiting session asked for and didn't get.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, Default)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct LockWait {
     /// The waiting session.
     pub session: String,

@@ -33,6 +33,7 @@ pub fn validate_managed_instance_resource_rows<'a>(
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub struct CapturedManagedInstanceResourceRead {
     pub origin: CapturedSnapshotOrigin,
     pub description: CollectionDescription,
@@ -69,6 +70,7 @@ impl CapturedManagedInstanceResourceRead {
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[ts(export)]
+#[derive(crate::EngineOwners)]
 pub enum RecordedManagedInstanceResourceRead {
     Captured { read: Box<CapturedManagedInstanceResourceRead> },
     Unavailable { reason: crate::i18n::Message },
