@@ -1015,3 +1015,27 @@ fn f67_conflicting_masks_withhold_executable_sql() {
     assert_eq!(fix.summary, "Compare `SELECT '?'` before deployment.");
     assert_eq!(fix.sql, None);
 }
+
+#[test]
+fn f70_finding_labels_mask_literals_from_both_owners() {
+    let (mut snapshot, mut finding) = finding_with_current_plan();
+    let postgres: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let query =
+        snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == finding.queries[0].id).unwrap();
+    query.plan = postgres.queries().iter().find_map(|query| query.plan.clone());
+    assert_eq!(query.plan.as_ref().unwrap().engine, Engine::Postgres);
+    finding.metrics = vec![
+        crate::Metric::new("Metric `SELECT 'metric-label-marker'` after capture", 1.0, crate::Unit::Count),
+        crate::Metric::new("Metric `SELECT $tag$foreign-label-marker$tag$` after capture", 2.0, crate::Unit::Count),
+    ];
+    finding.impact.label = "Impact `SELECT 'impact-label-marker'` after capture".into();
+    let roster = crate::builtin_roster();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let redacted = redact_finding_in(&finding, &checked).unwrap();
+    let output = serde_json::to_string(&redacted).unwrap();
+    for marker in ["metric-label-marker", "foreign-label-marker", "impact-label-marker"] {
+        assert!(!output.contains(marker), "{marker}");
+    }
+    assert!(redacted.metrics.iter().all(|metric| metric.label == "Metric `SELECT '?'` after capture"));
+    assert_eq!(redacted.impact.label, "Impact `SELECT '?'` after capture");
+}

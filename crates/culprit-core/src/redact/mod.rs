@@ -948,7 +948,9 @@ fn redact_finding_with_grammars(finding: &Finding, grammars: &[&GrammarProfile])
     f.summary = prose(&f.summary);
     f.caveats = f.caveats.iter().map(|c| prose(c)).collect();
     f.verify = f.verify.iter().map(|v| prose(v)).collect();
+    f.impact.label = prose(&f.impact.label);
     for m in &mut f.metrics {
+        m.label = prose(&m.label);
         m.text = m.text.as_deref().map(prose);
     }
     for q in &mut f.queries {
