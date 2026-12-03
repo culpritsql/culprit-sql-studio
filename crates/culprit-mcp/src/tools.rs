@@ -816,8 +816,7 @@ impl CulpritMcp {
             "query_plan" => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                // By name until `query_plan` takes a captured route.
-                let result = self.ws.query_plan_for_display(&a.connection, &a.query_id, a.plan_id.as_deref()).await;
+                let result = source.query_plan_for_display(&a.query_id, a.plan_id.as_deref()).await;
                 let plan = self.authorized_result(&source, &a.connection, result)?;
                 Ok(view::prepared_plan(&plan))
             }),
@@ -839,8 +838,7 @@ impl CulpritMcp {
                 let plan = match selector {
                     PlanSelector::Saved { id, plan } => {
                         let source = self.start_agent_read(&connections, &connection)?;
-                        // By name until `query_plan` takes a captured route.
-                        let plan = self.ws.query_plan_for_display(&connection, &id, plan.as_deref()).await;
+                        let plan = source.query_plan_for_display(&id, plan.as_deref()).await;
                         let plan = self.authorized_result(&source, &connection, plan)?;
                         return Ok(view::prepared_plan_insights(&plan));
                     }
@@ -858,9 +856,7 @@ impl CulpritMcp {
             "last_actual_plan" => tool_task(move || async move {
                 let a: QueryPlanArgs = input.decode()?;
                 let source = self.start_agent_read(&connections, &a.connection)?;
-                // By name until `last_actual_plan` takes a captured route.
-                let result =
-                    self.ws.last_actual_plan_for_display(&a.connection, &a.query_id, a.plan_id.as_deref()).await;
+                let result = source.last_actual_plan_for_display(&a.query_id, a.plan_id.as_deref()).await;
                 let plan = self.authorized_result(&source, &a.connection, result)?;
                 Ok(view::prepared_plan(&plan))
             }),

@@ -290,6 +290,19 @@ async fn dashboard_does_not_open_the_replacement_with_a_saved_report() {
 }
 
 #[tokio::test]
+async fn saved_plan_tools_do_not_fetch_from_a_replacement_after_selection() {
+    for tool in ["query_plan", "plan_insights", "last_actual_plan"] {
+        assert_replacement_is_never_opened(
+            &Host::new(),
+            tool,
+            json!({"connection":"shop", "query_id":"7", "plan_id":"15"}),
+            |_| {},
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn malformed_arguments_precede_connection_lookup_and_authorization() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse();

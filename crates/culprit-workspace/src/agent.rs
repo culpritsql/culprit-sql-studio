@@ -683,6 +683,23 @@ impl AgentRead<'_> {
         self.finish_visible_read(result)
     }
 
+    pub async fn query_plan_for_display(&self, query: &str, plan: Option<&str>) -> Result<crate::PreparedPlan> {
+        self.require_visible_grant()?;
+        let result =
+            self.workspace.execution_service().query_plan_for_display_on(self.admission.route(), query, plan).await;
+        self.finish_visible_read(result)
+    }
+
+    pub async fn last_actual_plan_for_display(&self, query: &str, plan: Option<&str>) -> Result<crate::PreparedPlan> {
+        self.require_visible_grant()?;
+        let result = self
+            .workspace
+            .execution_service()
+            .last_actual_plan_for_display_on(self.admission.route(), query, plan)
+            .await;
+        self.finish_visible_read(result)
+    }
+
     pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
         self.require_visible_grant()?;
         let result = self.workspace.execution_service().wait_sample_on(self.admission.route(), seconds).await;

@@ -499,6 +499,27 @@ impl Execution<'_> {
         self.query_plan_on(route, report.as_ref(), query_id, plan_id).await
     }
 
+    pub(crate) async fn query_plan_for_display_on(
+        &self,
+        route: &SavedRoute,
+        query_id: &str,
+        plan_id: Option<&str>,
+    ) -> Result<PreparedPlan> {
+        let report = self.query_report_on(route, None).await?;
+        let selection = self.select_query_plan_on(route, report.as_ref(), query_id, plan_id).await?;
+        PreparedPlan::open(selection.plan, self.reports.roster, selection.retained)
+    }
+
+    pub(crate) async fn last_actual_plan_for_display_on(
+        &self,
+        route: &SavedRoute,
+        query_id: &str,
+        plan_id: Option<&str>,
+    ) -> Result<PreparedPlan> {
+        let plan = self.last_actual_plan_on(route, query_id, plan_id).await?;
+        PreparedPlan::open(plan, self.reports.roster, true)
+    }
+
     async fn query_report_on(&self, route: &SavedRoute, report_id: Option<&str>) -> Result<Option<Report>> {
         self.connections.require_current_route(route)?;
         let selection = route.clone();
@@ -1208,9 +1229,7 @@ impl crate::Workspace {
     ) -> Result<PreparedPlan> {
         let execution = self.execution_service();
         let route = execution.connections.saved_route(name)?;
-        let report = execution.query_report_on(&route, None).await?;
-        let selection = execution.select_query_plan_on(&route, report.as_ref(), query_id, plan_id).await?;
-        PreparedPlan::open(selection.plan, self.roster(), selection.retained)
+        execution.query_plan_for_display_on(&route, query_id, plan_id).await
     }
 
     /// The last actual plan with its independently retained execution presentation.
@@ -1220,8 +1239,9 @@ impl crate::Workspace {
         query_id: &str,
         plan_id: Option<&str>,
     ) -> Result<PreparedPlan> {
-        let plan = self.last_actual_plan(name, query_id, plan_id).await?;
-        PreparedPlan::open(plan, self.roster(), true)
+        let execution = self.execution_service();
+        let route = execution.connections.saved_route(name)?;
+        execution.last_actual_plan_for_display_on(&route, query_id, plan_id).await
     }
 
     /// Capture the saved route and exact ordered statements before the editor asks for consent.
