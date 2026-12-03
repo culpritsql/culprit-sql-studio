@@ -137,7 +137,7 @@ impl Reports<'_> {
         };
         let input = reports::load_analysis_input(&path)?;
         owner.require_owner(input.snapshot.server.engine)?;
-        if let Some(collected) = &input.collected {
+        if let Some(collected) = &input.retained.collected {
             owner.require_owner(collected.server.engine)?;
         }
         Ok(Some((path, input)))
@@ -343,12 +343,13 @@ impl Reports<'_> {
         Ok(culprit_checks::drift_in(&a, &b, a_engine, b_engine))
     }
 
-    pub(crate) fn plan_report(&self, name: &str, report_id: Option<&str>) -> Result<Option<Report>> {
-        let mut report = match report_id {
-            Some(id) => self.report_at(name, id).map(Some),
-            None => self.latest_report(name, None),
-        }?;
-        // Contextualizing a plan needs the prepared picture, not retained copies held across a database await.
+    pub(crate) fn plan_report_on(
+        &self,
+        route: &crate::connection::SavedRoute,
+        report_id: Option<&str>,
+    ) -> Result<Option<Report>> {
+        let mut report = self.report_on(route, report_id, None, None)?;
+        // Context only needs the replayed snapshot, not another retained copy across a database await.
         if let Some(report) = &mut report {
             report.evidence = None;
         }

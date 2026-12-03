@@ -64,26 +64,38 @@ impl Execution<'_> {
         window_minutes: Option<u32>,
         live: bool,
     ) -> Result<culprit_core::Dashboard> {
-        let report_name = name.to_owned();
+        let route = self.connections.saved_route(name)?;
+        self.dashboard_on(&route, window_minutes, live).await
+    }
+
+    pub(crate) async fn dashboard_on(
+        &self,
+        route: &SavedRoute,
+        window_minutes: Option<u32>,
+        live: bool,
+    ) -> Result<culprit_core::Dashboard> {
+        self.connections.require_current_route(route)?;
+        let selection = route.clone();
         let (dashboard, sessions) = self
             .reports
             .background(move |reports| {
                 let report = reports
-                    .latest_report(&report_name, window_minutes)?
-                    .ok_or_else(|| crate::reporting::no_saved_report(&report_name))?;
-                let engine = reports.roster.require(&report.snapshot.server.engine)?;
+                    .report_on(&selection, None, window_minutes, None)?
+                    .ok_or_else(|| crate::reporting::no_saved_report(&selection.name))?;
+                let engine = reports.roster.require(&selection.stored.engine)?;
                 let mut dashboard = culprit_checks::dashboard_in(
                     &report,
                     EngineAccess::admitted(engine),
                     CheckEngines::Admitted(reports.roster).plans(),
                 )?;
-                dashboard.connection = report_name;
+                dashboard.connection = selection.name;
                 Ok((dashboard, engine.spec().abilities().sessions))
             })
             .await?;
         // An engine without sessions (SQLite) has none to read; its tile says so already.
+        self.connections.require_current_route(route)?;
         if live && sessions {
-            return Ok(self.dashboard_live(name, dashboard).await?.dashboard);
+            return Ok(self.dashboard_live_on(route, dashboard).await?.dashboard);
         }
         Ok(dashboard)
     }
@@ -109,14 +121,25 @@ impl Execution<'_> {
         dashboard: culprit_core::Dashboard,
     ) -> Result<culprit_core::DashboardLive> {
         let route = self.connections.saved_route(name)?;
-        if dashboard.connection != name || dashboard.engine != route.stored.engine {
+        self.dashboard_live_on(&route, dashboard).await
+    }
+
+    async fn dashboard_live_on(
+        &self,
+        route: &SavedRoute,
+        dashboard: culprit_core::Dashboard,
+    ) -> Result<culprit_core::DashboardLive> {
+        self.connections.require_current_route(route)?;
+        if dashboard.connection != route.name || dashboard.engine != route.stored.engine {
             return Err(Error::invalid(t!("engine.execution.live_elsewhere")));
         }
         let engine = self.reports.roster.require(&route.stored.engine)?;
         if !engine.spec().abilities().sessions {
             return Ok(culprit_core::DashboardLive { dashboard, live: None, error: None });
         }
-        Ok(culprit_checks::dashboard::refresh(dashboard, self.live_on(&route).await))
+        let live = self.live_on(route).await;
+        self.connections.require_current_route(route)?;
+        Ok(culprit_checks::dashboard::refresh(dashboard, live))
     }
 
     /// Explain without running the statement, or measure it with Analyze. Production measurements only run proven reads.
@@ -232,7 +255,8 @@ impl Execution<'_> {
     /// The actual plan of a query's last run as the engine kept it (SQL Server 2019+ with LAST_QUERY_PLAN_STATS).
     /// Never runs the query; other engines say why they can't and how to measure it instead.
     pub(crate) async fn last_actual_plan(&self, name: &str, query_id: &str, plan_id: Option<&str>) -> Result<Plan> {
-        self.last_actual_plan_at(name, query_id, plan_id, None).await
+        let route = self.connections.saved_route(name)?;
+        self.last_actual_plan_on(&route, query_id, plan_id).await
     }
 
     pub(crate) async fn last_actual_plan_at(
@@ -242,15 +266,34 @@ impl Execution<'_> {
         plan_id: Option<&str>,
         report_id: Option<&str>,
     ) -> Result<Plan> {
-        let (_, engine) = self.connections.connection_in(name, self.reports.roster)?;
+        let route = self.connections.saved_route(name)?;
+        self.last_actual_plan_at_on(&route, query_id, plan_id, report_id).await
+    }
+
+    pub(crate) async fn last_actual_plan_on(
+        &self,
+        route: &SavedRoute,
+        query_id: &str,
+        plan_id: Option<&str>,
+    ) -> Result<Plan> {
+        self.last_actual_plan_at_on(route, query_id, plan_id, None).await
+    }
+
+    async fn last_actual_plan_at_on(
+        &self,
+        route: &SavedRoute,
+        query_id: &str,
+        plan_id: Option<&str>,
+        report_id: Option<&str>,
+    ) -> Result<Plan> {
+        self.connections.require_current_route(route)?;
+        let name = route.name.as_str();
+        let engine = self.reports.roster.require(&route.stored.engine)?;
         if !engine.spec().abilities().has(culprit_core::Ability::LastActualPlan) {
             return Err(EngineAccess::admitted(engine).refused(culprit_core::Ability::LastActualPlan));
         }
         let report_owned = report_id.is_some();
-        let report_name = name.to_owned();
-        let report_id = report_id.map(str::to_owned);
-        let report =
-            self.reports.background(move |reports| reports.plan_report(&report_name, report_id.as_deref())).await?;
+        let report = self.query_report_on(route, report_id).await?;
         if report.as_ref().is_some_and(|report| {
             let snapshot = &report.snapshot;
             snapshot.options.as_ref().is_some_and(|options| options.workload_population.is_some())
@@ -273,10 +316,11 @@ impl Execution<'_> {
         }
         let request = Self::retained_request(report.as_ref(), query_id, plan_id)?;
         request.validate()?;
-        let observed = self.connections.observed_provider_in(name, self.reports.roster).await?;
+        let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
-            let retained = self.connections.forget_rejected(name, provider.last_actual_plan(&request).await)?;
+            let retained =
+                self.connections.forget_rejected_on(name, Some(route), provider.last_actual_plan(&request).await)?;
             if !retained.matches_request(&request) {
                 return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
             }
@@ -290,7 +334,9 @@ impl Execution<'_> {
             Ok(plan)
         })
         .await;
-        observed.finish(result).await
+        let result = observed.finish(result).await;
+        self.connections.require_current_route(route)?;
+        result
     }
 
     fn retained_request(
@@ -396,14 +442,45 @@ impl Execution<'_> {
         plan_id: Option<&str>,
         report_id: Option<&str>,
     ) -> Result<(Plan, PlanPolicy)> {
-        let report_name = name.to_owned();
+        let route = self.connections.saved_route(name)?;
+        self.query_plan_at_on(&route, query_id, plan_id, report_id).await
+    }
+
+    pub(crate) async fn query_plan_at_on(
+        &self,
+        route: &SavedRoute,
+        query_id: &str,
+        plan_id: Option<&str>,
+        report_id: Option<&str>,
+    ) -> Result<(Plan, PlanPolicy)> {
+        let report = self.query_report_on(route, report_id).await?;
+        self.query_plan_on(route, report.as_ref(), query_id, plan_id).await
+    }
+
+    async fn query_report_on(&self, route: &SavedRoute, report_id: Option<&str>) -> Result<Option<Report>> {
+        self.connections.require_current_route(route)?;
+        let selection = route.clone();
         let report_id = report_id.map(str::to_owned);
-        let report =
-            self.reports.background(move |reports| reports.plan_report(&report_name, report_id.as_deref())).await?;
-        let (plan, policy) = self
-            .connections
-            .forget_rejected(name, self.query_plan_from(name, query_id, plan_id, report.as_ref()).await)?;
-        let plan = self.contextual_plan(plan, policy, report.as_ref().map(|r| &r.snapshot), query_id, plan_id)?;
+        self.reports.background(move |reports| reports.plan_report_on(&selection, report_id.as_deref())).await
+    }
+
+    pub(crate) async fn query_plan_on(
+        &self,
+        route: &SavedRoute,
+        report: Option<&Report>,
+        query_id: &str,
+        plan_id: Option<&str>,
+    ) -> Result<(Plan, PlanPolicy)> {
+        self.connections.require_current_route(route)?;
+        if let Some(report) = report {
+            let engine = self.reports.roster.require(&route.stored.engine)?;
+            EngineAccess::admitted(engine).require_owner(report.snapshot.server.engine)?;
+        }
+        let result = self.query_plan_from(route, query_id, plan_id, report).await;
+        self.connections.require_current_route(route)?;
+        let (plan, policy) = self.connections.forget_rejected_on(&route.name, Some(route), result)?;
+        let plan = self.contextual_plan(plan, policy, report.map(|r| &r.snapshot), query_id, plan_id)?;
+        self.connections.require_current_route(route)?;
         Ok((plan, policy))
     }
 
@@ -484,11 +561,12 @@ impl Execution<'_> {
 
     async fn query_plan_from(
         &self,
-        name: &str,
+        route: &SavedRoute,
         query_id: &str,
         plan_id: Option<&str>,
         report: Option<&Report>,
     ) -> Result<(Plan, PlanPolicy)> {
+        let name = route.name.as_str();
         if let Some(id) = plan_id
             && let Some(history) = report
                 .and_then(|r| r.snapshot.queries().iter().find(|q| q.id == query_id))
@@ -498,7 +576,7 @@ impl Execution<'_> {
         {
             return self.bind_plan(plan.clone());
         }
-        let observed = self.connections.observed_provider_in(name, self.reports.roster).await?;
+        let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
             if let Some(plan_id) = plan_id {
@@ -554,19 +632,26 @@ impl Execution<'_> {
 
     /// What the server waits on right now: a sample `seconds` long (capped at 60). Reads statistics views only.
     pub(crate) async fn wait_sample(&self, name: &str, seconds: u32) -> Result<culprit_core::WaitSample> {
-        let seconds = seconds.clamp(1, 60);
         let route = self.connections.saved_route(name)?;
+        self.wait_sample_on(&route, seconds).await
+    }
+
+    pub(crate) async fn wait_sample_on(&self, route: &SavedRoute, seconds: u32) -> Result<culprit_core::WaitSample> {
+        self.connections.require_current_route(route)?;
+        let seconds = seconds.clamp(1, 60);
         let owner = EngineAccess::admitted(self.reports.roster.require(&route.stored.engine)?);
-        let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
+        let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(std::time::Duration::from_secs(u64::from(seconds) + 15), async {
             let sample =
-                self.connections.forget_rejected_on(name, Some(&route), provider.wait_sample(seconds).await)?;
+                self.connections.forget_rejected_on(&route.name, Some(route), provider.wait_sample(seconds).await)?;
             owner.require_owner(sample.engine)?;
             Ok(sample)
         })
         .await;
-        observed.finish(result).await
+        let result = observed.finish(result).await;
+        self.connections.require_current_route(route)?;
+        result
     }
 
     /// Sessions, blocking and waits, plus what Live may do to other sessions here (nothing on production).
@@ -670,20 +755,35 @@ impl Execution<'_> {
 
     /// Recent deadlocks on `name` (newest first, explained), with fixes linked to the latest report's findings.
     pub(crate) async fn deadlocks(&self, name: &str, since_hours: f64) -> Result<DeadlockReport> {
-        let observed = self.connections.observed_provider_in(name, self.reports.roster).await?;
+        let route = self.connections.saved_route(name)?;
+        self.deadlocks_on(&route, since_hours).await
+    }
+
+    pub(crate) async fn deadlocks_on(&self, route: &SavedRoute, since_hours: f64) -> Result<DeadlockReport> {
+        self.connections.require_current_route(route)?;
+        let observed = self.connections.observed_provider_at_route_in(route, self.reports.roster).await?;
         let provider = observed.provider();
         let result = crate::operation::within(culprit_core::limits::OBSERVE_TIMEOUT, async {
-            let mut report = self
-                .connections
-                .forget_rejected(name, provider.deadlocks(since_hours.clamp(1.0, 24.0 * 30.0)).await)?;
-            let report_name = name.to_owned();
-            let latest =
-                self.reports.background(move |reports| reports.latest_report(&report_name, None)).await.ok().flatten();
+            let mut report = self.connections.forget_rejected_on(
+                &route.name,
+                Some(route),
+                provider.deadlocks(since_hours.clamp(1.0, 24.0 * 30.0)).await,
+            )?;
+            self.connections.require_current_route(route)?;
+            let selection = route.clone();
+            let latest = self
+                .reports
+                .background(move |reports| reports.report_on(&selection, None, None, None))
+                .await
+                .ok()
+                .flatten();
             deadlocks::link_findings(&mut report, latest.as_ref());
             Ok(report)
         })
         .await;
-        observed.finish(result).await
+        let result = observed.finish(result).await;
+        self.connections.require_current_route(route)?;
+        result
     }
 
     /// Revalidate the original saved route and native target before signalling. Production always refuses.

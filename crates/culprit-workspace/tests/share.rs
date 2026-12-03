@@ -20,11 +20,17 @@ fn plan(name: &str) -> Plan {
 #[tokio::test]
 async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     use culprit_core::{LocalizedText, PlanHistory, PlanHistoryKind, Roster, Snapshot};
-    use culprit_workspace::{Workspace, reports};
+    use culprit_workspace::{NewConnection, Workspace, reports};
     use std::sync::Arc;
 
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    ws.add_connection(NewConnection {
+        name: "shop".into(),
+        input: "mssql://reader@shop.example.test/shop".into(),
+        ..Default::default()
+    })
+    .unwrap();
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
     snapshot.connection = "shop".into();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];

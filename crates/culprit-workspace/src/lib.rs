@@ -143,7 +143,7 @@ pub struct Workspace {
     extra_checks: Vec<Arc<dyn Check>>,
     providers: Vec<(Engine, ProviderRegistration)>,
     provider_pool: std::sync::Mutex<std::collections::BTreeMap<String, connection::CachedProvider>>,
-    lint_cache: std::sync::Mutex<Option<(String, String, Arc<culprit_core::Snapshot>)>>,
+    lint_cache: std::sync::Mutex<Option<(std::path::PathBuf, String, Arc<culprit_core::Snapshot>)>>,
     ssh: ssh::Manager,
     previews: tokio::sync::Semaphore,
     run_approvals: execution::approval::Approvals,
@@ -383,28 +383,30 @@ impl Workspace {
 
     /// Lint migration or DDL SQL offline against `name`'s latest saved snapshot, caching that snapshot per `Workspace`.
     pub fn lint_sql_for_connection(&self, name: &str, sql: &str) -> Result<Vec<culprit_core::Finding>> {
-        let latest_id = reports::latest_summary(&self.connection_reports_dir(name), None)
-            .map(|summary| summary.id)
-            .unwrap_or_default();
+        let reports = self.report_service();
+        let directory = reports.try_reports_dir(name)?;
+        let Some(summary) = self::reports::latest_summary(&directory, None) else {
+            return Ok(Vec::new());
+        };
         let cached = self.lint_cache.lock().ok().and_then(|guard| {
             guard
                 .as_ref()
-                .filter(|(cached_name, cached_id, _)| {
-                    !latest_id.is_empty() && cached_name == name && cached_id == &latest_id
-                })
+                .filter(|(cached_dir, cached_id, _)| cached_dir == &directory && cached_id == &summary.id)
                 .map(|(_, _, snapshot)| Arc::clone(snapshot))
         });
-        if let Some(snapshot) = cached {
-            return Ok(lint_sql(&snapshot, sql));
-        }
-        let Some(snapshot) = self.latest_snapshot(name)? else {
-            return Ok(Vec::new());
+        let snapshot = match cached {
+            Some(snapshot) => snapshot,
+            None => {
+                let snapshot = self::reports::load_snapshot(&directory.join(format!("{}.json", summary.id)))?;
+                reporting::resolve_snapshot(&snapshot, self.roster())?;
+                let snapshot = Arc::new(snapshot);
+                if let Ok(mut guard) = self.lint_cache.lock() {
+                    *guard = Some((directory, summary.id, Arc::clone(&snapshot)));
+                }
+                snapshot
+            }
         };
-        let snap = Arc::new(snapshot);
-        if let Ok(mut guard) = self.lint_cache.lock() {
-            *guard = Some((name.to_string(), snap.id.clone(), Arc::clone(&snap)));
-        }
-        Ok(lint_sql(&snap, sql))
+        Ok(lint_sql(&snapshot, sql))
     }
 
     /// Immutable internal identifier for a saved connection.

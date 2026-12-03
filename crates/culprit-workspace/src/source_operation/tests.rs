@@ -898,3 +898,45 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     assert!(result.is_err());
     assert!(ws.report_history(&replacement.name).unwrap().is_empty());
 }
+
+#[test]
+fn lint_cache_does_not_hide_disputed_report_ownership() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    ws.store.update("pilot", |row| row.id = "pilot".into()).unwrap();
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let report = culprit_checks::analyze(snapshot);
+    let path = ws.paths().reports_dir("pilot");
+    crate::reports::save(&path, &report).unwrap();
+    ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap();
+    let file = ws.paths().connections_file();
+    let original = std::fs::read_to_string(&file).unwrap();
+    let row = original.split("[connections.pilot]\n").nth(1).unwrap();
+    std::fs::write(&file, format!("{original}\n[connections.duplicate]\n{row}")).unwrap();
+
+    let result = ws.lint_sql_for_connection("pilot", "SELECT 1");
+    assert_eq!(result.unwrap_err().code, ErrorCode::InvalidInput);
+}
+
+#[tokio::test]
+async fn stale_plan_grant_does_not_open_the_replacement_provider() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let read = ws.agent_read("pilot").unwrap();
+    *state.plan.lock().unwrap() =
+        Some(culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap());
+    ws.replace_connection_in(NewConnection {
+        name: "pilot".into(),
+        input: "postgres://reader@replacement.example.test/demo".into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_ne!(ws.connection_id("pilot").unwrap(), read.local_capture_route().id);
+
+    let result = read.query_plan("orders", Some("current")).await;
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0, "replacement provider opened");
+    assert_eq!(result.unwrap_err().code, ErrorCode::NotFound);
+}

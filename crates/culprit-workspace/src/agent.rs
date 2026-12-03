@@ -449,14 +449,67 @@ impl AgentRead<'_> {
     ) -> Result<culprit_core::ProviderCall<Box<Report>>> {
         self.require_visible_grant()?;
         let result = self.workspace.scan_on(self.admission.route(), options, observation).await;
-        self.require_visible_grant()?;
-        result
+        self.finish_visible_read(result)
     }
 
     /// Re-scan and compare the latest report for the captured route.
     pub async fn verify(&self, ids: &[String]) -> Result<culprit_core::Verification> {
         self.require_visible_grant()?;
         let result = self.workspace.verify_on(self.admission.route(), ids).await;
+        self.finish_visible_read(result)
+    }
+
+    pub async fn changes(&self, request: &crate::changes::ChangeRequest) -> Result<culprit_core::Changes> {
+        self.require_visible_grant()?;
+        let result = self.workspace.event_service().changes_on(self.admission.route(), request).await;
+        self.finish_visible_read(result)
+    }
+
+    pub async fn events(&self, request: &crate::EventsRequest) -> Result<crate::EventLog> {
+        self.require_visible_grant()?;
+        let result = self.workspace.event_service().events_on(self.admission.route(), request).await;
+        self.finish_visible_read(result)
+    }
+
+    pub async fn cloud_metrics(&self, request: &crate::EventsRequest) -> Result<culprit_core::CloudSignals> {
+        self.require_visible_grant()?;
+        let result = self.workspace.event_service().cloud_on(self.admission.route(), request).await;
+        self.finish_visible_read(result)
+    }
+
+    pub async fn dashboard(&self, window_minutes: Option<u32>, live: bool) -> Result<culprit_core::Dashboard> {
+        self.require_visible_grant()?;
+        let result =
+            self.workspace.execution_service().dashboard_on(self.admission.route(), window_minutes, live).await;
+        self.finish_visible_read(result)
+    }
+
+    pub async fn query_plan(&self, query: &str, plan: Option<&str>) -> Result<culprit_core::Plan> {
+        self.require_visible_grant()?;
+        let result =
+            self.workspace.execution_service().query_plan_at_on(self.admission.route(), query, plan, None).await;
+        self.finish_visible_read(result).map(|(plan, _)| plan)
+    }
+
+    pub async fn last_actual_plan(&self, query: &str, plan: Option<&str>) -> Result<culprit_core::Plan> {
+        self.require_visible_grant()?;
+        let result = self.workspace.execution_service().last_actual_plan_on(self.admission.route(), query, plan).await;
+        self.finish_visible_read(result)
+    }
+
+    pub async fn wait_sample(&self, seconds: u32) -> Result<culprit_core::WaitSample> {
+        self.require_visible_grant()?;
+        let result = self.workspace.execution_service().wait_sample_on(self.admission.route(), seconds).await;
+        self.finish_visible_read(result)
+    }
+
+    pub async fn deadlocks(&self, since_hours: f64) -> Result<culprit_core::DeadlockReport> {
+        self.require_visible_grant()?;
+        let result = self.workspace.execution_service().deadlocks_on(self.admission.route(), since_hours).await;
+        self.finish_visible_read(result)
+    }
+
+    fn finish_visible_read<T>(&self, result: Result<T>) -> Result<T> {
         self.require_visible_grant()?;
         result
     }
