@@ -169,3 +169,108 @@ fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
     let error = crate::analyze_admitted(snapshot, &[Arc::new(NeverCalled)], &roster, engine).unwrap_err();
     assert_eq!((error.code, error.message), (expected.code, expected.message));
 }
+
+#[test]
+fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
+    use culprit_core::{CheckEngines, CheckEvidence, CheckPlans, Engine, EngineAccess, Plan, Roster};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+
+    struct InsertPlan {
+        plan: Plan,
+        retained: bool,
+    }
+    impl Prepare for InsertPlan {
+        fn name(&self) -> &str {
+            "insert nested plan"
+        }
+
+        fn prepare_in(&self, snapshot: &mut Snapshot, _: EngineAccess) {
+            let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+            if self.retained {
+                query.plan_history = Some(culprit_core::PlanHistory {
+                    source: culprit_core::LocalizedText::raw("saved plan"),
+                    kind: culprit_core::PlanHistoryKind::Workload,
+                    note: culprit_core::LocalizedText::raw("retained plan"),
+                    captured_plan_id: None,
+                    captured_plan: Some(self.plan.clone()),
+                });
+            } else {
+                query.plan = Some(self.plan.clone());
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct CheckWitness {
+        refuse_callbacks: AtomicBool,
+        runs: AtomicUsize,
+    }
+
+    impl CheckWitness {
+        fn callback(&self) {
+            assert!(!self.refuse_callbacks.load(Relaxed), "nested plan must be admitted before check callbacks");
+        }
+    }
+
+    impl Check for CheckWitness {
+        fn info_in(&self, _: CheckEngines<'_>) -> CheckInfo {
+            self.callback();
+            CheckInfo {
+                id: "nested-plan-witness".into(),
+                title: "Nested plan witness".into(),
+                category: culprit_core::Category::Queries,
+                engines: vec![Engine::Mssql],
+                requires: vec![],
+                description: "Checks the prepared plan policy".into(),
+            }
+        }
+
+        fn version(&self) -> Option<&str> {
+            self.callback();
+            None
+        }
+
+        fn evidence_in(&self, _: &Snapshot, _: EngineAccess) -> CheckEvidence {
+            self.callback();
+            CheckEvidence::Available
+        }
+
+        fn run_in(&self, snapshot: &Snapshot, _: EngineAccess, plans: CheckPlans<'_>) -> Vec<Finding> {
+            self.callback();
+            let query = &snapshot.queries()[0];
+            let plan = query.plan.as_ref().or_else(|| query.plan_history.as_ref()?.captured_plan.as_ref()).unwrap();
+            assert_eq!(plans.plan_view(plan).unwrap().unwrap().id(), Engine::Postgres);
+            self.runs.fetch_add(1, Relaxed);
+            Vec::new()
+        }
+    }
+
+    let postgres: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+    let plan = postgres.queries().iter().find_map(|query| query.plan.clone()).unwrap();
+    let mut snapshot = snapshot();
+    let queries = &mut snapshot.workload.as_mut().unwrap().queries;
+    queries.truncate(1);
+    queries[0].plan = None;
+    queries[0].plan_history = None;
+
+    let restricted = Roster::new([Engine::Mssql]).unwrap();
+    let shared = Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+    for retained in [false, true] {
+        let prepare = Arc::new(InsertPlan { plan: plan.clone(), retained });
+        let witness = Arc::new(CheckWitness::default());
+        let pipeline =
+            Pipeline::builtin().with_prepare(prepare).with_check_in(witness.clone(), CheckEngines::Admitted(&shared));
+
+        witness.refuse_callbacks.store(true, Relaxed);
+        let engine = restricted.require(&Engine::Mssql).unwrap();
+        let expected = restricted.require(&Engine::Postgres).unwrap_err();
+        let error = pipeline.run_admitted(snapshot.clone(), &restricted, engine).unwrap_err();
+        assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
+        assert_eq!(witness.runs.load(Relaxed), 0);
+
+        witness.refuse_callbacks.store(false, Relaxed);
+        let engine = shared.require(&Engine::Mssql).unwrap();
+        pipeline.run_admitted(snapshot.clone(), &shared, engine).unwrap();
+        assert_eq!(witness.runs.load(Relaxed), 1);
+    }
+}

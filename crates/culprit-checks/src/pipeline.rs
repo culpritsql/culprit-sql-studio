@@ -309,23 +309,17 @@ impl Pipeline {
         mut engine: culprit_core::EngineAccess,
         engines: culprit_core::CheckEngines<'_>,
     ) -> culprit_core::Result<Report> {
-        if let culprit_core::CheckEngines::Admitted(roster) = engines {
-            for query in snapshot.queries() {
-                for plan in query
-                    .plan
-                    .iter()
-                    .chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
-                {
-                    roster.require(&plan.engine)?;
-                }
-            }
+        let roster = engines.roster();
+        if let Some(roster) = roster {
+            admit_nested_plans(&snapshot, roster)?;
         }
         let evidence = Some(culprit_core::ReportEvidence {
             input: Box::new(snapshot.clone()),
             collected: None,
             recorded_changes: Vec::new(),
         });
-        let provenance = Some(culprit_core::AnalysisProvenance {
+        let check_ids = || self.checks.iter().map(|c| c.info_in(engines).id).collect();
+        let mut provenance = culprit_core::AnalysisProvenance {
             analyzer: culprit_core::ComponentVersion::package(
                 "culprit-checks",
                 env!("CARGO_PKG_VERSION"),
@@ -333,7 +327,7 @@ impl Pipeline {
             ),
             pipeline: culprit_core::PipelineProvenance {
                 prepare: self.prepare.iter().map(|s| s.name().into()).collect(),
-                checks: self.checks.iter().map(|c| c.info_in(engines).id).collect(),
+                checks: if roster.is_none() { check_ids() } else { Vec::new() },
                 refine: self.refine.iter().map(|r| r.name().into()).collect(),
             },
             extensions: self.extensions.clone(),
@@ -341,11 +335,16 @@ impl Pipeline {
             collection: None,
             previous_analyzer: None,
             baselines: snapshot.baseline_references_for(engine.id()),
-        });
+        };
         for step in &self.prepare {
             step.prepare_in(&mut snapshot, engine);
             engine.after_prepare(snapshot.server.engine)?;
         }
+        if let Some(roster) = roster {
+            admit_nested_plans(&snapshot, roster)?;
+            provenance.pipeline.checks = check_ids();
+        }
+        let provenance = Some(provenance);
         let operational = operational_reports::explain(&mut snapshot, engine.id());
         let mut findings = Vec::new();
         let mut locked = Vec::new();
@@ -447,6 +446,17 @@ impl Pipeline {
         }
         Ok(Report { operational, snapshot, findings, locked, summary, assessments, refinement, provenance, evidence })
     }
+}
+
+fn admit_nested_plans(snapshot: &Snapshot, roster: &culprit_core::Roster) -> culprit_core::Result<()> {
+    for query in snapshot.queries() {
+        for plan in
+            query.plan.iter().chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
+        {
+            roster.require(&plan.engine)?;
+        }
+    }
+    Ok(())
 }
 
 fn explained_native_failures(snapshot: &mut Snapshot) -> Option<culprit_core::RetainedFailureReport> {
