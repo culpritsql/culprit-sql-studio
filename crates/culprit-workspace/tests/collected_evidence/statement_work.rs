@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_core::{ErrorDetail, MeasurementScope, ResetMarker, SourceState, telemetry::*};
+use culprit_core::{EngineAccess, ErrorDetail, MeasurementScope, ResetMarker, Roster, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
 use culprit_evidence::analytical::test_support::node_statement_work_evidence_cases;
@@ -20,10 +20,12 @@ fn observations(rows: &[TelemetryRecord]) -> Vec<&culprit_core::Observation> {
 async fn exact_outcomes_reuse_the_same_pure_view_and_keep_same_digest_schemas_separate() {
     let mut keys = std::collections::BTreeMap::new();
     for (source, rows) in statement_outcome_evidence_cases() {
+        let id = source.target.engine();
+        let roster = Roster::new([id]).unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let analysis = collected_resources::statement_work(&capture).unwrap();
+        let analysis = collected_resources::statement_work_in(&capture, &roster).unwrap();
         let expected = match &observations(&rows)[0].body {
             culprit_core::ObservationBody::StatementCounters(sample) => sample.outcomes().unwrap(),
             _ => panic!(),
@@ -42,7 +44,7 @@ async fn exact_outcomes_reuse_the_same_pure_view_and_keep_same_digest_schemas_se
         );
         fixture.remove_first_row(TelemetryStream::OperationalSamples);
         let partial = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let report = collected_resources::statement_work(&partial).unwrap().report;
+        let report = collected_resources::statement_work_in(&partial, &roster).unwrap().report;
         assert!(report.entries.is_empty());
         assert_eq!(report.source_state, Some(SourceState::Partial));
         assert_eq!(partial.source().observation.snapshot().unwrap().records, 1);
@@ -54,18 +56,22 @@ async fn exact_outcomes_reuse_the_same_pure_view_and_keep_same_digest_schemas_se
 #[tokio::test]
 async fn authenticated_statement_work_reuses_pure_explanations_and_keeps_native_rows_once_without_query_definitions() {
     for (source, rows) in statement_work_evidence_cases() {
+        let id = source.target.engine();
+        let roster = Roster::new([id]).unwrap();
+        let owner = roster.require(&id).unwrap();
         let snapshot =
             StatementCounterSnapshot::from_source(&source, observations(&rows).into_iter().cloned().collect()).unwrap();
-        let expected = culprit_checks::statement_work::explain(&snapshot, true).unwrap();
+        let expected =
+            culprit_checks::statement_work::explain_in(&snapshot, true, EngineAccess::admitted(owner)).unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-        let result = collected_resources::statement_work(&capture).unwrap();
+        let result = collected_resources::statement_work_in(&capture, &roster).unwrap();
         assert_eq!(serde_json::to_value(&result.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(result.context.source, source);
         assert_eq!(result.context.records.len(), rows.len());
         for row in rows {
-            let expected = ExportedRecord::new(&source, capture.capture(), row).unwrap();
+            let expected = ExportedRecord::new_in(&source, capture.capture(), row, owner).unwrap();
             assert_eq!(result.context.records.iter().filter(|actual| actual.row == expected).count(), 1);
         }
         let json = serde_json::to_value(result).unwrap();
@@ -76,9 +82,11 @@ async fn authenticated_statement_work_reuses_pure_explanations_and_keeps_native_
 #[tokio::test]
 async fn exact_native_counts_clocks_and_reset_qualification_survive_without_an_inferred_interval_or_delta() {
     let (source, rows) = statement_work_evidence_cases().remove(0);
+    let id = source.target.engine();
+    let roster = Roster::new([id]).unwrap();
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::statement_work(&capture).unwrap();
+    let result = collected_resources::statement_work_in(&capture, &roster).unwrap();
     let first = result.report.entries.iter().find(|entry| entry.identity.query_id == "native-query-0").unwrap();
     assert_eq!(first.reset, ResetMarker::Unknown);
     assert_eq!(first.observed_at, "2020-01-01T12:00:00.100000000Z");
@@ -94,17 +102,19 @@ async fn exact_native_counts_clocks_and_reset_qualification_survive_without_an_i
 #[tokio::test]
 async fn archived_point_row_loss_remains_a_read_gap_without_upgrading_or_rewriting_native_coverage() {
     let (source, rows) = statement_work_evidence_cases().remove(0);
+    let id = source.target.engine();
+    let roster = Roster::new([id]).unwrap();
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::statement_work(&capture).unwrap();
+    let result = collected_resources::statement_work_in(&capture, &roster).unwrap();
     assert_eq!(result.report.entries.len(), 1);
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
     assert!(result.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
     assert_eq!(result.context.source.observation.snapshot().unwrap().sources[0].state, SourceState::Collected);
     fixture.unpublish();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::statement_work(&capture).unwrap();
+    let result = collected_resources::statement_work_in(&capture, &roster).unwrap();
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
     assert_eq!(result.context.read_gaps[0].reason, EvidenceGapReason::NotPublished);
@@ -114,8 +124,11 @@ async fn archived_point_row_loss_remains_a_read_gap_without_upgrading_or_rewriti
 async fn conflicting_subject_scope_clock_family_or_dataset_is_rejected_before_explanation() {
     for shape in ["shared-target", "scope", "clock", "dataset", "wrong-family"] {
         let (mut source, mut rows) = statement_work_evidence_cases().remove(0);
+        let id = source.target.engine();
+        let roster = Roster::new([id]).unwrap();
+        let owner = roster.require(&id).unwrap();
         let receipt = CaptureIdentity { observation_id: "original-statement-counter-read".into(), revision: None };
-        assert!(ExportedRecord::new(&source, &receipt, rows[0].clone()).is_ok());
+        assert!(ExportedRecord::new_in(&source, &receipt, rows[0].clone(), owner).is_ok());
         let TelemetryRecord::Operational(culprit_core::Observation {
             body: culprit_core::ObservationBody::StatementCounters(sample),
             ..
@@ -147,7 +160,7 @@ async fn conflicting_subject_scope_clock_family_or_dataset_is_rejected_before_ex
         }
         if matches!(shape, "shared-target" | "scope" | "clock" | "dataset") {
             // Invalid native facts never receive a receipt and cannot become an authenticated SDK fixture.
-            let error = ExportedRecord::new(&source, &receipt, rows.remove(0)).unwrap_err();
+            let error = ExportedRecord::new_in(&source, &receipt, rows.remove(0), owner).unwrap_err();
             assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)), "{shape}");
             continue;
         }
@@ -155,7 +168,7 @@ async fn conflicting_subject_scope_clock_family_or_dataset_is_rejected_before_ex
         let family =
             if shape == "wrong-family" { EvidenceFamily::ResourceSamples } else { EvidenceFamily::OperationalSamples };
         let capture = fixture.read_families(&[family]).await;
-        let error = collected_resources::statement_work(&capture).unwrap_err();
+        let error = collected_resources::statement_work_in(&capture, &roster).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)), "{shape}");
     }
 }
@@ -163,9 +176,11 @@ async fn conflicting_subject_scope_clock_family_or_dataset_is_rejected_before_ex
 #[tokio::test]
 async fn authenticated_node_points_keep_native_members_users_top_level_contexts_and_partial_visibility_separate() {
     for (source, rows) in node_statement_work_evidence_cases() {
+        let id = source.target.engine();
+        let roster = Roster::new([id]).unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let result = collected_resources::statement_work(&capture).unwrap();
+        let result = collected_resources::statement_work_in(&capture, &roster).unwrap();
         assert_eq!(result.context.source, source);
         assert_eq!(result.report.entries.len(), rows.len());
         for row in observations(&rows) {
@@ -188,8 +203,11 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
         ["target-only", "unknown-member", "unknown-epoch", "other-member", "user", "database", "top", "clock"]
     {
         let (mut source, mut rows) = node_statement_work_evidence_cases().remove(0);
+        let id = source.target.engine();
+        let roster = Roster::new([id]).unwrap();
+        let owner = roster.require(&id).unwrap();
         let receipt = CaptureIdentity { observation_id: "original-native-node-counter-read".into(), revision: None };
-        assert!(ExportedRecord::new(&source, &receipt, rows[0].clone()).is_ok());
+        assert!(ExportedRecord::new_in(&source, &receipt, rows[0].clone(), owner).is_ok());
         match changed {
             "target-only" => source.partition = SourcePartition::Target,
             "unknown-member" => {
@@ -245,7 +263,7 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
             snapshot.sources[0] =
                 StateSourceCoverage::observed(snapshot.sources[0].source.clone(), rows.len() as u32, false);
         }
-        let error = ExportedRecord::new(&source, &receipt, rows.remove(0)).unwrap_err();
+        let error = ExportedRecord::new_in(&source, &receipt, rows.remove(0), owner).unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::CollectionStopped(CollectionStop::InvalidPage)), "{changed}");
     }
 }
@@ -253,17 +271,19 @@ fn node_scope_and_native_source_identity_require_original_qualification_before_e
 #[tokio::test]
 async fn missing_archived_node_rows_preserve_original_counts_and_never_report_a_healthy_empty_population() {
     let (source, rows) = node_statement_work_evidence_cases().remove(0);
+    let id = source.target.engine();
+    let roster = Roster::new([id]).unwrap();
     let original = source.observation.snapshot().unwrap().sources[0].clone();
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::statement_work(&capture).unwrap();
+    let result = collected_resources::statement_work_in(&capture, &roster).unwrap();
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
     assert_eq!(result.report.entries.len(), original.records as usize - 1);
     assert_eq!(result.context.source.observation.snapshot().unwrap().sources[0], original);
     fixture.unpublish();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::statement_work(&capture).unwrap();
+    let result = collected_resources::statement_work_in(&capture, &roster).unwrap();
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
 }
@@ -271,6 +291,8 @@ async fn missing_archived_node_rows_preserve_original_counts_and_never_report_a_
 #[tokio::test]
 async fn archived_statement_retries_preserve_the_exact_node_population_and_separate_native_reasons() {
     let (source, mut rows) = node_statement_work_evidence_cases().remove(0);
+    let id = source.target.engine();
+    let roster = Roster::new([id]).unwrap();
     let TelemetryRecord::Operational(observation) = &mut rows[0] else { panic!() };
     let culprit_core::ObservationBody::StatementCounters(sample) = &mut observation.body else { panic!() };
     let query = sample.identity.clone();
@@ -286,7 +308,11 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
     }
     let native = culprit_core::native_spec(culprit_core::Engine::Yugabyte);
     assert!(native.statement_retries("foreign-statement-source", sample).is_none());
-    for engine in culprit_core::Engine::ALL.into_iter().filter(|engine| *engine != culprit_core::Engine::Yugabyte) {
+    for engine in culprit_core::builtin_roster()
+        .engines()
+        .map(culprit_core::ResolvedEngine::id)
+        .filter(|engine| *engine != culprit_core::Engine::Yugabyte)
+    {
         assert!(culprit_core::native_spec(engine).statement_retries(&native_source, sample).is_none());
     }
     let mut foreign = sample.as_ref().clone();
@@ -310,7 +336,7 @@ async fn archived_statement_retries_preserve_the_exact_node_population_and_separ
 
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let report = collected_resources::statement_work(&capture).unwrap().report;
+    let report = collected_resources::statement_work_in(&capture, &roster).unwrap().report;
     let entry = report.entries.iter().find(|entry| entry.identity == query).unwrap();
     assert_eq!(entry.reset, ResetMarker::Unknown);
     let counts = entry.outcomes.retries.as_ref().unwrap();
