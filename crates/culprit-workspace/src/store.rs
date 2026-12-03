@@ -120,6 +120,16 @@ fn xdg(var: &str, unix_default: &str, fallback: fn() -> Option<PathBuf>) -> Resu
 }
 
 pub fn safe_file_name(name: &str) -> String {
+    let safe = report_file_component(name);
+    if cfg!(windows) { windows_safe(safe) } else { safe }
+}
+
+/// Compare report ownership across supported filesystems. Keep the directory's spelling when opening it.
+pub(crate) fn report_key(id: &str) -> String {
+    windows_safe(report_file_component(id)).to_ascii_lowercase()
+}
+
+fn report_file_component(name: &str) -> String {
     let mut safe: String = name
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' })
@@ -128,7 +138,7 @@ pub fn safe_file_name(name: &str) -> String {
     if safe.starts_with('.') || safe.is_empty() {
         safe.insert(0, '_');
     }
-    if cfg!(windows) { windows_safe(safe) } else { safe }
+    safe
 }
 
 /// Windows reserves device names (CON, NUL, COM1…) whatever the extension, and drops a trailing dot. Only applied on
@@ -222,9 +232,10 @@ impl Store {
 
     fn require_unique_ids(&self, file: &ConnectionsFile) -> Result<()> {
         let mut ids = BTreeSet::new();
+        let mut report_keys = BTreeSet::new();
         for (alias, row) in &file.connections {
             let id = if row.id.is_empty() { Cow::Owned(safe_file_name(alias)) } else { Cow::Borrowed(row.id.as_str()) };
-            if !ids.insert(id) {
+            if !report_keys.insert(report_key(&id)) || !ids.insert(id) {
                 return Err(Error::invalid(culprit_core::t!(
                     "engine.store.file_invalid",
                     file = self.file.display().to_string(),
@@ -451,6 +462,31 @@ mod identity_tests {
         let rows = store.list().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].1.environment, Environment::Production);
+    }
+    #[test]
+    fn report_directory_keys_are_unique_on_load_and_save() {
+        for (first, second) in [("Shared-id", "shared-id"), ("NUL", "_NUL"), ("orders.", "orders._")] {
+            let directory = tempfile::tempdir().unwrap();
+            let store = Store { file: directory.path().join("connections.toml") };
+            let row = |id: &str| -> StoredConnection { toml::from_str(&ROW.replace("shared-id", id)).unwrap() };
+            store.put("first", row(first)).unwrap();
+            store.put("independent", row("other-id")).unwrap();
+            let before = fs::read(&store.file).unwrap();
+
+            let rejected = store.put("second", row(second));
+            assert!(rejected.is_err(), "{first} and {second} claimed one report directory");
+            assert_eq!(rejected.unwrap_err().code, ErrorCode::InvalidInput);
+            assert_eq!(fs::read(&store.file).unwrap(), before);
+
+            let conflicting = format!(
+                "[connections.first]\n{}[connections.second]\n{}",
+                ROW.replace("shared-id", first),
+                ROW.replace("shared-id", second)
+            );
+            fs::write(&store.file, &conflicting).unwrap();
+            assert_eq!(store.list().unwrap_err().code, ErrorCode::InvalidInput);
+            assert_eq!(fs::read_to_string(&store.file).unwrap(), conflicting);
+        }
     }
 }
 

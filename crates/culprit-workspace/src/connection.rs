@@ -656,30 +656,25 @@ impl Connections<'_> {
     }
 
     fn retire_reports_for_id(&self, alias: &str, id: &str) -> Result<()> {
-        let dir = self.paths.reports_dir(id);
-        if !dir.exists() {
-            return Ok(());
-        }
-        if self.store.list()?.iter().any(|(_, saved)| saved.id.eq_ignore_ascii_case(id)) {
-            return Ok(());
-        }
-        self.move_to_removed(&dir, &store::safe_file_name(alias))
+        self.retire_unowned_reports(id, alias)
     }
 
     fn retire_legacy_alias_reports(&self, name: &str) -> Result<()> {
-        let dir = self.paths.reports_dir(name);
-        if !dir.exists() {
+        self.retire_unowned_reports(name, name)
+    }
+
+    fn retire_unowned_reports(&self, id: &str, label: &str) -> Result<()> {
+        let directory = self.paths.reports_dir(id);
+        if !directory.exists() {
             return Ok(());
         }
-        let folder = store::safe_file_name(name);
-        if self.store.list()?.iter().any(|(saved_name, saved)| {
-            saved.id.eq_ignore_ascii_case(&folder)
-                || (saved.id == store::safe_file_name(saved_name)
-                    && store::safe_file_name(saved_name).eq_ignore_ascii_case(&folder))
-        }) {
+        let _lock = crate::private_fs::lock(&self.paths.connections_file())
+            .map_err(|error| Error::internal(error.to_string()))?;
+        let key = store::report_key(id);
+        if !directory.exists() || self.store.list()?.iter().any(|(_, saved)| store::report_key(&saved.id) == key) {
             return Ok(());
         }
-        self.move_to_removed(&dir, &folder)
+        self.move_to_removed(&directory, &store::safe_file_name(label))
     }
 
     fn move_to_removed(&self, dir: &std::path::Path, label: &str) -> Result<()> {
