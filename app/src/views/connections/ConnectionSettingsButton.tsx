@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import type { ConnectionInfo } from "../../gen/ConnectionInfo";
 import type { ConnectionSettings } from "../../gen/ConnectionSettings";
 import { api, errorMessage, operationError, type ApiError } from "../../lib/api";
-import { emptySecurity, securityDraft, sameSecurity } from "../../lib/connection-security";
+import { displayedSecurity, securityDraft, sameSecurity } from "../../lib/connection-security";
 import { admitEngine, connectionSecurityFacts, connectFacts, engineFacts, serverName, UnsupportedEngineError } from "../../lib/engines";
 import { isSavedConnectionRouteCurrent, savedConnectionRouteKey } from "../../lib/saved-connection-route";
 import { useFocusTrap } from "../../lib/focus";
@@ -26,7 +26,6 @@ export function ConnectionSettingsButton({ connection }: { connection: Connectio
     else if (opened.current) { opened.current = false; trigger.current?.focus(); }
   }, [open]);
   const facts = admitEngine(connection.engine);
-  // The saved-settings command requires a security object, so only open a form with a visible policy.
   if (!facts || (!facts.connect.file && !facts.connection_security)) return null;
   return <>
     <button ref={trigger} type="button" className="btn ghost conn-settings" title={t("ui.connection_settings.edit_for", { name: connection.name })} aria-label={t("ui.connection_settings.edit_for", { name: connection.name })} onClick={() => setOpen(true)}><Settings2 size={13} /></button>
@@ -40,8 +39,11 @@ type ConnectionSettingsDraft = Required<ConnectionSettings>;
 
 function ConnectionSettingsDialog({ connection, onClose }: { connection: ConnectionInfo; onClose: () => void }) {
   const securityFacts = connectionSecurityFacts(connection.engine);
-  const initial = useRef<ConnectionSettingsDraft>({ environment: connection.environment, security: (securityFacts && connection.security?.settings) || emptySecurity() });
-  const [draft, setDraft] = useState<ConnectionSettingsDraft>(() => ({ ...initial.current, security: securityDraft(connection.security, securityFacts) }));
+  const [initial] = useState<ConnectionSettingsDraft>(() => ({
+    environment: connection.environment,
+    security: securityDraft(connection.security, securityFacts),
+  }));
+  const [draft, setDraft] = useState(initial);
   const [acquisition, setAcquisition] = useState<ProviderAcquisitionReport | null>(null);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const form = useRef<HTMLFormElement>(null);
@@ -56,8 +58,12 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
     const owns = action.current.start();
     return () => owns() && isSavedConnectionRouteCurrent(connection);
   };
-  const securityChanged = !sameSecurity(draft.security, initial.current.security);
-  const changed = draft.environment !== initial.current.environment || securityChanged;
+  const securityChanged = !sameSecurity(draft.security, initial.security);
+  const changed = draft.environment !== initial.environment || securityChanged;
+  const settingsPayload = (): ConnectionSettings => ({
+    environment: draft.environment,
+    ...(securityChanged && { security: displayedSecurity(securityFacts, connection.security, draft.security) }),
+  });
   const file = connectFacts(connection.engine).file;
   useFocusTrap(form, true, () => { if (!saving) onClose(); });
   useLayoutEffect(() => { closeButton.current?.focus(); return () => { action.current.invalidate(); testAbort.current?.abort(); }; }, []);
@@ -73,7 +79,7 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
     try {
       const client = await api();
       if (!owns()) return;
-      const server = await client.testConnectionSettings(connection.name, draft, controller.signal, (report) => {
+      const server = await client.testConnectionSettings(connection.name, settingsPayload(), controller.signal, (report) => {
         if (owns()) setAcquisition(report);
       }, true);
       if (!owns()) return;
@@ -91,7 +97,7 @@ function ConnectionSettingsDialog({ connection, onClose }: { connection: Connect
     try {
       const client = await api();
       if (!owns()) return;
-      await client.setConnectionSettings(connection.name, draft);
+      await client.setConnectionSettings(connection.name, settingsPayload());
       if (owns()) { toast(t("ui.connection_settings.saved", { name: connection.name })); onClose(); }
       await loadConnections();
     } catch (error) { if (owns()) setStatus({ kind: "error", error: errorMessage(error) }); }

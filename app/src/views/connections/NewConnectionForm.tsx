@@ -19,7 +19,7 @@ import { EnginePicker } from "./EnginePicker";
 
 import { ConnectionSecurityFields } from "./ConnectionSecurityFields";
 import { EnvironmentPicker } from "./EnvironmentPicker";
-import { securityDraft } from "../../lib/connection-security";
+import { displayedSecurity, securityDraft } from "../../lib/connection-security";
 
 type TestState = { status: "idle" } | { status: "busy" } | { status: "ok"; label: string } | { status: "error"; error: ApiError; nativeDetail?: string };
 
@@ -183,7 +183,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     user: needsUser && user ? user : null,
     password: needsPassword && password ? password : null,
     password_env: null,
-    ...(securityFacts && { security: resolvedSecurity }),
+    ...(securityFacts && { security: displayedSecurity(securityFacts, parsed?.security, resolvedSecurity) }),
     auth: null,
     ssh: facts?.ssh ? sshConfig(ssh) ?? undefined : undefined,
   });

@@ -3,7 +3,7 @@ import type { Engine } from "../gen/Engine";
 import type { ConnectionSecurityInfo } from "../gen/ConnectionSecurityInfo";
 import type { ConnectionSettings } from "../gen/ConnectionSettings";
 import { connectionSecurityFacts } from "./engines";
-import { emptySecurity } from "./connection-security";
+import { certificateControls, emptySecurity } from "./connection-security";
 import { t } from "./i18n";
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/[ _-]/g, "");
@@ -35,6 +35,11 @@ export function validateDemoSettings(engine: Engine, info: ConnectionSecurityInf
   }
   const mode = facts.modes.find((mode) => mode.value === (security.mode ?? info?.default_mode ?? facts.default_mode));
   if (!mode) throw { code: "invalid_input", message: t("core.connection_security.unknown_mode", { mode: security.mode ?? "" }), hint: null };
+  const controls = certificateControls(facts, info, security);
+  if ((security.ca_certificate !== null && !controls.ca)
+    || (security.certificate_hostname !== null && !controls.hostname)
+    || (security.trust_server_certificate && (!mode.allows_trust_certificate || controls.trust === "hidden"))) {
+    throw { code: "invalid_input", message: t("core.connection_security.unsupported_certificate_options"), hint: null };
+  }
   if (info?.requires_verified_tls && (!mode.verifies_identity || security.trust_server_certificate)) throw { code: "invalid_input", message: t("core.connection_security.verified_required"), hint: null };
-  if (security.trust_server_certificate && !mode.allows_trust_certificate) throw { code: "invalid_input", message: t("core.connection_security.unsupported_certificate_options"), hint: null };
 }

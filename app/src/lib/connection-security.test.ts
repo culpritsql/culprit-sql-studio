@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { emptySecurity, securityDraft, securityMode } from "./connection-security";
+import { displayedSecurity, emptySecurity, securityDraft, securityMode } from "./connection-security";
 import { connectionSecurityFacts, ENGINES } from "./engines";
 import { demoSecurityInfo, validateDemoSettings } from "./demo-security";
 
@@ -51,4 +51,26 @@ test("saved settings without an editable TLS policy cannot carry hidden certific
   })!;
   expect(info.settings.trust_server_certificate).toBe(true);
   expect(securityDraft(info, null)).toEqual(emptySecurity());
+});
+
+test("the projection and demo reject certificate fields a selected mode cannot use", () => {
+  for (const engine of ENGINES) {
+    const facts = connectionSecurityFacts(engine);
+    if (!facts) continue;
+    const info = demoSecurityInfo(engine, "db.example.test", "password");
+    for (const mode of facts.modes) {
+      const draft = { mode: mode.value, ca_certificate: "/tmp/example-ca.pem", certificate_hostname: "example.test", trust_server_certificate: true };
+      const projected = displayedSecurity(facts, info, draft);
+      expect(projected).toEqual({
+        mode: mode.value,
+        ca_certificate: mode.uses_ca && mode.certificate_options ? draft.ca_certificate : null,
+        certificate_hostname: mode.certificate_options && facts.hostname_option ? draft.certificate_hostname : null,
+        trust_server_certificate: Boolean(mode.certificate_options && mode.allows_trust_certificate && facts.trust_certificate_option),
+      });
+      expect(() => validateDemoSettings(engine, info, { environment: "staging", security: projected })).not.toThrow();
+      if (!mode.uses_ca) {
+        expect(() => validateDemoSettings(engine, info, { environment: "staging", security: { ...projected, ca_certificate: draft.ca_certificate } })).toThrow();
+      }
+    }
+  }
 });
