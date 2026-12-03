@@ -6002,7 +6002,6 @@
   "pipeline.note.workload_of_another_database": "The workload's recorded database identity names another database; its measurements were left unassessed.",
   "plan.retained.invalid_request": "The retained-plan request contains invalid or contradictory native identifiers.",
   "plans.parse.data": "invalid data",
-  "plans.parse.encode_mysql": "Could not encode the MySQL plan JSON",
   "plans.parse.encode_wasm": "Could not encode the browser parser result",
   "plans.parse.end_of_input": "unexpected end of input",
   "plans.parse.invalid_json": "The plan is not valid JSON ({reason})",

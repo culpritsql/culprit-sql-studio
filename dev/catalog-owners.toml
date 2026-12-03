@@ -647,7 +647,6 @@ keys = [
     "insight.note.mysql_actual",
     "insight.note.mysql_cannot_analyze",
     "insight.note.mysql_estimated",
-    "plans.parse.encode_mysql",
     "provider.mysql.explain.no_plan.explain_analyze",
 ]
 

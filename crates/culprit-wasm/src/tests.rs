@@ -308,3 +308,28 @@ fn browser_diff_and_export_refuse_foreign_type_schema_before_deserialization_can
         assert_eq!(result["Err"]["message"], culprit_core::t!("collection.invalid_source"));
     }
 }
+
+#[test]
+fn browser_import_preserves_repeated_mariadb_table_members() {
+    let input = r#"{"query_block":{
+        "table":{"table_name":"orders","access_type":"range","rows":4},
+        "block-nl-join":{"table":{"table_name":"items","access_type":"ALL","rows":10},"join_type":"BNL"},
+        "table":{"table_name":"shipments","access_type":"ref","rows":1}
+    }}"#;
+    fn tables(node: &Value, out: &mut Vec<String>) {
+        if let Some(object) = node["object"].as_str() {
+            out.push(object.to_owned());
+        }
+        for child in node["children"].as_array().unwrap() {
+            tables(child, out);
+        }
+    }
+    let roster = culprit_core::Roster::new([Engine::Mysql]).unwrap();
+    let scoped = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+    let plan = scoped.parse(input, None, |_, _| {}).unwrap();
+    for root in [serde_json::to_value(plan.root).unwrap(), response(parse_plan(input, "null"))["Ok"]["root"].clone()] {
+        let mut objects = Vec::new();
+        tables(&root, &mut objects);
+        assert_eq!(objects, ["orders", "items", "shipments"]);
+    }
+}

@@ -26,46 +26,46 @@ const MARIADB_KEYS: [&str; 9] = [
     "subqueries",
 ];
 
-/// Whether a parsed EXPLAIN JSON document is MariaDB's.
+/// Detect MariaDB in a programmatic JSON tree. Out-of-budget input supplies no format proof.
 pub fn is_mariadb(value: &Value) -> bool {
-    fn walk(value: &Value, found: &mut (bool, bool)) {
-        match value {
-            Value::Object(map) => {
-                for (key, inner) in map {
-                    if key == "cost_info" || key == "rows_examined_per_scan" {
-                        found.1 = true;
-                    }
-                    // A table with a plain `rows` estimate is MariaDB's; MySQL writes rows_examined_per_scan.
-                    if MARIADB_KEYS.contains(&key.as_str()) || (key == "rows" && map.contains_key("access_type")) {
-                        found.0 = true;
-                    }
-                    walk(inner, found);
-                }
-            }
-            Value::Array(items) => items.iter().for_each(|i| walk(i, found)),
-            _ => {}
+    crate::value_depth::require_programmatic_mariadb_bounds(value).is_ok() && has_mariadb_markers(value)
+}
+
+pub(super) fn detect_normalized(value: &Value) -> Result<bool> {
+    crate::value_depth::require_normalized_mariadb_depth(value)?;
+    Ok(has_mariadb_markers(value))
+}
+
+fn has_mariadb_markers(value: &Value) -> bool {
+    let mut maria = false;
+    for map in crate::value_depth::objects(value) {
+        if map.contains_key("cost_info") || map.contains_key("rows_examined_per_scan") {
+            return false;
         }
+        maria |= MARIADB_KEYS.iter().any(|key| map.contains_key(*key))
+            || (map.contains_key("rows") && map.contains_key("access_type"));
     }
-    let mut found = (false, false);
-    walk(value, &mut found);
-    found.0 && !found.1
+    maria
 }
 
 pub fn parse(value: &Value, json: &str, kind: PlanKind, statement: Option<&str>, schema: Option<&str>) -> Result<Plan> {
-    parse_for(value, json, kind, statement, schema, || {
-        Engine::Mysql.spec().product("MariaDB").map_or(Engine::Mysql.label(), |product| product.label)
-    })
+    crate::value_depth::require_programmatic_mariadb_bounds(value)?;
+    parse_normalized(value, json, kind, statement, schema, None)
 }
 
-pub(super) fn parse_in(
+/// Read the tree already checked by the text route's format detector.
+pub(super) fn parse_normalized(
     value: &Value,
     json: &str,
     kind: PlanKind,
     statement: Option<&str>,
     schema: Option<&str>,
-    policy: culprit_core::PlanPolicy,
+    policy: Option<culprit_core::PlanPolicy>,
 ) -> Result<Plan> {
     parse_for(value, json, kind, statement, schema, || {
+        let Some(policy) = policy else {
+            return Engine::Mysql.spec().product("MariaDB").map_or(Engine::Mysql.label(), |product| product.label);
+        };
         policy
             .products()
             .iter()
@@ -83,7 +83,6 @@ fn parse_for(
     schema: Option<&str>,
     server: impl FnOnce() -> &'static str,
 ) -> Result<Plan> {
-    crate::value_depth::require_bounded_depth(value)?;
     let block = value
         .get("query_block")
         .and_then(Value::as_object)
@@ -144,11 +143,7 @@ fn block_value(value: &Value) -> &Value {
 }
 
 fn has_key(value: &Value, wanted: &str) -> bool {
-    match value {
-        Value::Object(map) => map.iter().any(|(k, v)| k == wanted || has_key(v, wanted)),
-        Value::Array(items) => items.iter().any(|v| has_key(v, wanted)),
-        _ => false,
-    }
+    crate::value_depth::objects(value).any(|map| map.contains_key(wanted))
 }
 
 fn query_block(block: &Map<String, Value>, cx: &Context, id: &mut u32, costed: bool) -> PlanNode {

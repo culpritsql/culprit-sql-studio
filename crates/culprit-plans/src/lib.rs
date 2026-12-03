@@ -425,18 +425,29 @@ fn detect_clean(text: &str, positioned: bool) -> Result<Option<PlanFormat>> {
 }
 
 fn read_json(text: &str, positioned: bool) -> Result<(Value, Option<String>)> {
+    read_json_with(text, positioned, |document| serde_json::from_str(document))
+}
+
+fn read_json_with(
+    text: &str,
+    positioned: bool,
+    decode: fn(&str) -> serde_json::Result<Value>,
+) -> Result<(Value, Option<String>)> {
     let invalid = |reason: culprit_core::i18n::Message| {
         Error::invalid(message!("plans.parse.invalid_json", reason = reason))
             .with_hint(t!("engine.plans.unrecognized.hint"))
     };
-    let value = serde_json::from_str(text)
-        .map_err(|error| invalid(json_parse_message(&error, positioned.then_some(text.as_bytes()))))?;
-    unwrap_json(value).map_err(|error| invalid(json_parse_message(&error, None)))
+    let value =
+        decode(text).map_err(|error| invalid(json_parse_message(&error, positioned.then_some(text.as_bytes()))))?;
+    unwrap_json(value, decode).map_err(|error| invalid(json_parse_message(&error, None)))
 }
 
 /// The plan object inside tool-specific wrappers: `[{"QUERY PLAN": [...]}]` (pgAdmin, psql -A), `{"EXPLAIN": "…"}`.
 /// Returns the value and the statement text when a wrapper carried it.
-fn unwrap_json(value: Value) -> serde_json::Result<(Value, Option<String>)> {
+fn unwrap_json(
+    value: Value,
+    decode: fn(&str) -> serde_json::Result<Value>,
+) -> serde_json::Result<(Value, Option<String>)> {
     let mut value = value;
     let mut statement = None;
     for _ in 0..3 {
@@ -447,7 +458,7 @@ fn unwrap_json(value: Value) -> serde_json::Result<(Value, Option<String>)> {
         };
         let Some(inner) = inner else { break };
         value = match inner {
-            Value::String(s) => serde_json::from_str(&s)?,
+            Value::String(s) => decode(&s)?,
             other => other,
         };
     }
@@ -607,8 +618,14 @@ fn mysql_json(text: &str, positioned: bool, policy: Option<PlanPolicy>) -> Resul
         other => other,
     };
     if value.get("query_block").is_some() {
-        let json = serde_json::to_string(&value).map_err(|_| Error::internal(message!("plans.parse.encode_mysql")))?;
-        return mysql::parse_at(&json, PlanKind::Estimated, statement.as_deref(), None, false, policy);
+        // A generic JSON map has already collapsed and reordered old MariaDB join members.
+        // Re-read that native format from the saved document, including a tool wrapper's inner text.
+        let (ordered, _) = read_json_with(text, positioned, mysql::json_members::parse)?;
+        let ordered = match ordered {
+            Value::Array(mut items) if !items.is_empty() => items.swap_remove(0),
+            other => other,
+        };
+        return mysql::from_normalized_json(&ordered, text, PlanKind::Estimated, statement.as_deref(), None, policy);
     }
     // Version 2 nodes carry the same operation text as the tree format; draw them through the tree reader.
     let mut tree = String::new();

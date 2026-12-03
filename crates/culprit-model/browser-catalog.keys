@@ -1199,7 +1199,6 @@ model.window_input.invalid
 model.window_input.too_long
 plan.retained.invalid_request
 plans.parse.data
-plans.parse.encode_mysql
 plans.parse.encode_wasm
 plans.parse.end_of_input
 plans.parse.invalid_json

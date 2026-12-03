@@ -8,7 +8,7 @@ use culprit_core::{Engine, Error, NodeKind, Plan, PlanKind, PlanNode, PlanWarnin
 use serde_json::{Map, Value};
 
 pub mod deadlocks;
-mod json_members;
+pub(crate) mod json_members;
 pub mod plan_maria;
 pub mod tree;
 
@@ -37,6 +37,9 @@ pub(crate) fn parse_at(
     positioned: bool,
     policy: Option<culprit_core::PlanPolicy>,
 ) -> Result<Plan> {
+    if json.len() > crate::MAX_PLAN_BYTES {
+        return Err(crate::too_large(json.len()));
+    }
     // MariaDB before 11 repeats `table` members for a join; read them all (MySQL's JSON is unaffected).
     let value: Value = crate::mysql::json_members::parse(json).map_err(|e| {
         Error::internal(culprit_core::message!(
@@ -44,11 +47,20 @@ pub(crate) fn parse_at(
             error = crate::json_parse_message(&e, positioned.then_some(json.as_bytes()))
         ))
     })?;
-    if crate::mysql::plan_maria::is_mariadb(&value) {
-        return match policy {
-            Some(policy) => plan_maria::parse_in(&value, json, kind, statement, schema, policy),
-            None => plan_maria::parse(&value, json, kind, statement, schema),
-        };
+    from_normalized_json(&value, json, kind, statement, schema, policy)
+}
+
+/// The text boundary has already checked the original document's byte budget.
+pub(crate) fn from_normalized_json(
+    value: &Value,
+    original: &str,
+    kind: PlanKind,
+    statement: Option<&str>,
+    schema: Option<&str>,
+    policy: Option<culprit_core::PlanPolicy>,
+) -> Result<Plan> {
+    if plan_maria::detect_normalized(value)? {
+        return plan_maria::parse_normalized(value, original, kind, statement, schema, policy);
     }
     let block = value.get("query_block").and_then(Value::as_object).ok_or_else(|| {
         Error::internal(t!(
@@ -78,7 +90,7 @@ pub(crate) fn parse_at(
         warnings: Vec::new(),
         index_hints: Vec::new(),
         props,
-        raw: Some(json.into()),
+        raw: Some(original.into()),
         insights: None,
     };
     plan.compute_self_costs();
