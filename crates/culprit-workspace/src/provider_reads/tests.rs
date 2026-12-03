@@ -849,6 +849,41 @@ async fn doctor_checks_the_observation_kind_before_reading_the_saved_row_or_tls(
 }
 
 #[tokio::test]
+async fn settings_test_hides_a_connection_replaced_during_the_probe() {
+    let home = tempfile::tempdir().unwrap();
+    let state =
+        Arc::new(State { hold_probe: true, probe_database: Some("observed-label".into()), ..Default::default() });
+    let ws = saved(home.path(), &state);
+    let settings = ConnectionSettings {
+        environment: culprit_core::Environment::Local,
+        security: Some(ws.connection("pilot").unwrap().security.unwrap().settings),
+    };
+    let owner = ws.begin_provider_read(ProviderReadKind::Probe).unwrap();
+    let mut probe = Box::pin(ws.test_connection_settings_in("pilot", &settings, owner.operation().unwrap()));
+    tokio::select! {
+        entered = tokio::time::timeout(std::time::Duration::from_secs(5), state.entered.notified()) => entered.unwrap(),
+        _ = &mut probe => panic!("the original Settings Test must start"),
+    }
+    ws.replace_connection(NewConnection {
+        name: "pilot".into(),
+        input: "postgres://reader@replacement.invalid/demo".into(),
+        ..input()
+    })
+    .unwrap();
+    state.release_probe.notify_one();
+    let attempt = owner.finish_call(probe.await);
+    assert!(attempt.acquisition().is_none());
+    let error = project_probe_attempt_in(attempt, ws.roster()).unwrap_err();
+    assert_eq!(
+        serde_json::to_value(&error).unwrap(),
+        serde_json::to_value(crate::store::connection_not_found("pilot")).unwrap(),
+    );
+    assert!(!serde_json::to_string(&error).unwrap().contains("observed-label"));
+    assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+    assert_eq!(*state.probe_hosts.lock().unwrap(), ["fixture.invalid"]);
+}
+
+#[tokio::test]
 async fn settings_and_ssh_tests_preserve_the_saved_route_kind_under_the_same_gate() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());

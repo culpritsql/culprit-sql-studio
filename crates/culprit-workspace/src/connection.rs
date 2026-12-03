@@ -502,10 +502,11 @@ impl Connections<'_> {
     }
     async fn settings_spec(
         &self,
-        route: SavedRoute,
+        mut route: SavedRoute,
         settings: &ConnectionSettings,
         roster: Option<&Roster>,
     ) -> Result<ProbePreparation> {
+        route.changed = store::connection_not_found;
         self.require_current_route(&route)?;
         let mut spec = route.stored.spec();
         let engine = roster.map(|roster| roster.require(&route.stored.engine)).transpose()?;
@@ -1949,7 +1950,7 @@ mod tests {
 
     #[tokio::test]
     async fn omitted_security_probe_refuses_a_save_between_snapshot_and_revision() {
-        use culprit_core::{ConnectionSecurity, ErrorDetail, ProviderReadKind};
+        use culprit_core::{ConnectionSecurity, ProviderReadKind};
         use std::{
             cell::RefCell,
             rc::Rc,
@@ -2019,7 +2020,10 @@ mod tests {
         assert!(*saved.borrow());
         assert_eq!(ws.store.get("saved").unwrap().options["ssl-mode"], "VERIFY_IDENTITY");
         assert_eq!(*opened_modes.lock().unwrap(), Vec::<Option<String>>::new());
-        assert_eq!(error.detail, Some(ErrorDetail::SessionActionChanged));
+        assert_eq!(
+            serde_json::to_vec(&error).unwrap(),
+            serde_json::to_vec(&store::connection_not_found("saved")).unwrap()
+        );
     }
 
     #[cfg(feature = "auth-aws")]
