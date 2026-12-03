@@ -583,13 +583,31 @@ mod tests {
     fn report() -> Report {
         let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
             .expect("fixture");
-        crate::analyze(serde_json::from_str(&text).expect("snapshot"))
+        {
+            let snapshot: culprit_core::Snapshot = serde_json::from_str(&text).expect("snapshot");
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
     }
 
     #[test]
     fn a_first_digest_counts_and_ranks_without_changes() {
         let r = report();
-        let d = digest(&r, None, 3, 5);
+        let d = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                3,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let active = r.findings.iter().filter(|f| f.is_actionable()).count() as u32;
         assert_eq!(d.counts.active, active);
         assert_eq!(d.counts.high + d.counts.medium + d.counts.low, active);
@@ -685,7 +703,20 @@ mod tests {
         for i in [a, b] {
             r.findings[i].subject = culprit_core::Subject { kind: SubjectKind::Query, name: "42".into() };
         }
-        let d = digest(&r, None, 3, 5);
+        let d = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                3,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         assert_eq!(d.top.len(), 3);
         assert_eq!(d.top[0].id, r.findings[a].id);
         assert_eq!(d.top[0].also, [r.findings[b].title.clone()]);
@@ -700,10 +731,53 @@ mod tests {
         let mut before = now.clone();
         before.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
         let gone = before.findings.remove(0);
-        let from_report = digest(&now, Some(&before), 10, 5).since.expect("changes");
-        let previous = digest(&before, None, 3, 5);
+        let from_report = {
+            let report: &culprit_core::Report = &now;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                Some(&before),
+                10,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .since
+        .expect("changes");
+        let previous = {
+            let report: &culprit_core::Report = &before;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                3,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         assert_eq!(previous.findings.len(), before.findings.iter().filter(|f| f.is_actionable()).count());
-        let from_digest = digest_since(&now, &previous, 10, 5).since.expect("changes");
+        let from_digest = {
+            let report: &culprit_core::Report = &now;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_since_in(
+                report,
+                &previous,
+                10,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .since
+        .expect("changes");
         assert_eq!(from_digest, from_report);
         assert_eq!(from_digest.new[0].id, gone.id);
     }
@@ -728,10 +802,49 @@ mod tests {
         let again = |now: f64, before: f64| {
             let mut previous = with_escalations(report(), before);
             previous.snapshot.taken_at = "2026-10-10T06:00:00Z".into();
-            let d = digest(&with_escalations(report(), now), Some(&previous), 10, 5);
+            let d = {
+                let report: &culprit_core::Report = &with_escalations(report(), now);
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_in(
+                    report,
+                    Some(&previous),
+                    10,
+                    5,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            };
             assert_eq!(d.findings.iter().find(|f| f.id == "lock-escalations:dbo.orders").unwrap().count, Some(now));
             // A previous digest carries the count too.
-            let from_digest = digest_since(&with_escalations(report(), now), &digest(&previous, None, 10, 5), 10, 5);
+            let from_digest = {
+                let report: &culprit_core::Report = &with_escalations(report(), now);
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_since_in(
+                    report,
+                    &{
+                        let report: &culprit_core::Report = &previous;
+                        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                        crate::digest_in(
+                            report,
+                            None,
+                            10,
+                            5,
+                            culprit_core::EngineAccess::admitted(owner),
+                            culprit_core::CheckEngines::Admitted(&roster).plans(),
+                        )
+                        .unwrap()
+                    },
+                    10,
+                    5,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            };
             assert_eq!(from_digest.since, d.since);
             d.since.expect("changes").again.iter().map(|f| f.count_since).collect::<Vec<_>>()
         };
@@ -740,7 +853,26 @@ mod tests {
         // Shrinking counts do not establish a native reset or make the smaller total recent.
         assert!(again(2.0, 10.0).is_empty());
         // A finding without a count since startup never shows here.
-        assert!(digest(&report(), Some(&report()), 10, 5).since.expect("changes").again.is_empty());
+        assert!(
+            {
+                let current: &culprit_core::Report = &report();
+                let roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&current.snapshot.server.engine).unwrap();
+                crate::digest_in(
+                    current,
+                    Some(&report()),
+                    10,
+                    5,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .since
+            .expect("changes")
+            .again
+            .is_empty()
+        );
     }
 
     fn with_native_escalations(mut report: Report, count: f64) -> Report {
@@ -775,27 +907,128 @@ mod tests {
         let mut current = with_native_escalations(report(), 7.0);
         current.snapshot.escalations_before =
             culprit_core::EscalationBaseline::from_scan(&previous.snapshot, &current.snapshot);
-        let d = digest(&current, Some(&previous), 10, 5);
+        let d = {
+            let report: &culprit_core::Report = &current;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                Some(&previous),
+                10,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         assert_eq!(d.since.expect("changes").again.iter().map(|f| f.count_since).collect::<Vec<_>>(), [Some(3.0)]);
         // A digest retains the total, but not the native points/scan identity. It cannot borrow this saved baseline.
-        let prior_digest = digest(&previous, None, 10, 5);
-        assert!(digest_since(&current, &prior_digest, 10, 5).since.unwrap().again.is_empty());
+        let prior_digest = {
+            let report: &culprit_core::Report = &previous;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                10,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
+        assert!(
+            {
+                let report: &culprit_core::Report = &current;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_since_in(
+                    report,
+                    &prior_digest,
+                    10,
+                    5,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .since
+            .unwrap()
+            .again
+            .is_empty()
+        );
         let mut another_parent = previous.clone();
         another_parent.snapshot.id = "another-scan-at-the-same-clock".into();
-        assert!(digest(&current, Some(&another_parent), 10, 5).since.unwrap().again.is_empty());
+        assert!(
+            {
+                let report: &culprit_core::Report = &current;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_in(
+                    report,
+                    Some(&another_parent),
+                    10,
+                    5,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .since
+            .unwrap()
+            .again
+            .is_empty()
+        );
         current.snapshot.indexes[0].contention.as_mut().unwrap().source_owner = None;
-        assert!(digest(&current, Some(&previous), 10, 5).since.unwrap().again.is_empty());
+        assert!(
+            {
+                let report: &culprit_core::Report = &current;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_in(
+                    report,
+                    Some(&previous),
+                    10,
+                    5,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .since
+            .unwrap()
+            .again
+            .is_empty()
+        );
     }
 
     #[test]
     fn a_digest_lists_the_heaviest_queries_first() {
         let r = report();
-        let d = digest(&r, None, 3, 2);
+        let d = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                3,
+                2,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         assert_eq!(d.top_queries.len(), 2);
         assert!(d.top_queries[0].total_ms >= d.top_queries[1].total_ms);
-        let heaviest = crate::support::app_queries(&r.snapshot)
-            .max_by(|a, b| a.total_time_ms.total_cmp(&b.total_time_ms))
-            .expect("a query");
+        let heaviest = {
+            let snapshot: &culprit_core::Snapshot = &r.snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::support::app_queries_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .max_by(|a, b| a.total_time_ms.total_cmp(&b.total_time_ms))
+        .expect("a query");
         let first = &d.top_queries[0];
         assert_eq!(first.id, heaviest.id);
         assert_eq!(first.label, crate::support::query_handle(heaviest));
@@ -814,14 +1047,56 @@ mod tests {
             .collect();
         assert_eq!(first.findings, about);
         // `--top-queries 0` leaves them out.
-        assert!(digest(&r, None, 3, 0).top_queries.is_empty());
+        assert!(
+            {
+                let report: &culprit_core::Report = &r;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_in(
+                    report,
+                    None,
+                    3,
+                    0,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .top_queries
+            .is_empty()
+        );
     }
 
     #[test]
     fn index_advice_is_capped_but_counts_everything() {
         let r = report();
-        let full = crate::index_advice(&r);
-        let d = digest(&r, None, 1, 5).index_advice.expect("advice");
+        let full = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
+        let d = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                1,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .index_advice
+        .expect("advice");
         assert_eq!(d.create_total as usize, full.candidates.len());
         assert_eq!(d.drop_total as usize, full.cleanups.len());
         assert!(full.candidates.len() > 1 && full.cleanups.len() > 1, "the demo needs more than one of each");
@@ -861,8 +1136,28 @@ mod tests {
         q.mean_time_ms = 100.0;
         q.first_seen = None;
         q.last_seen = None;
-        let mut report = crate::analyze(s);
-        let d = digest(&report, None, 10, 5).index_advice.expect("advice");
+        let mut report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let d = {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                10,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .index_advice
+        .expect("advice");
         let azure = d.create.iter().find(|c| c.source == "azure").expect("Azure's recommendation");
         assert_eq!(azure.table, "shop.orders");
         assert_eq!(azure.keys, ["channel", "created_at"]);
@@ -875,7 +1170,22 @@ mod tests {
             report.findings.iter_mut().find(|finding| Some(finding.id.as_str()) == azure.finding.as_deref()).unwrap();
         finding.fix.as_mut().unwrap().sql = None;
         assert!(report.snapshot.tuning.as_ref().unwrap().recommendations[0].script.is_some());
-        let reduced = digest(&report, None, 10, 5).index_advice.unwrap();
+        let reduced = {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                10,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .index_advice
+        .unwrap();
         let native = reduced.create.iter().find(|entry| entry.source == "azure").unwrap();
         assert!(native.sql.is_none(), "raw native scripts cannot restore withheld executable advice");
     }
@@ -912,7 +1222,22 @@ mod tests {
             deadlock("2026-10-11T09:00:00Z", "opposite-order", &["shop.customers", "shop.orders"]),
             deadlock("2026-10-10T20:00:00Z", "key-lookup", &["shop.customers"]),
         ]);
-        let d = digest(&r, None, 5, 5).deadlocks.expect("deadlocks");
+        let d = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                5,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .deadlocks
+        .expect("deadlocks");
         assert_eq!((d.count, d.since_hours, d.new_since), (Some(3), Some(48.0), None));
         assert_eq!(d.latest_at.as_deref(), Some("2026-10-11T11:00:00Z"));
         assert_eq!(d.patterns.len(), 2);
@@ -927,11 +1252,63 @@ mod tests {
         assert_eq!(first.lock_modes, ["U", "S"]);
         assert_eq!(first.fix.as_deref(), Some("Touch rows in the same order"));
         // Compared with a previous digest taken at 10:00: one came after it.
-        let mut previous = digest(&r, None, 5, 5);
+        let mut previous = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                5,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         previous.taken_at = "2026-10-11T10:00:00Z".into();
-        assert_eq!(digest_since(&r, &previous, 5, 5).deadlocks.expect("deadlocks").new_since, Some(1));
+        assert_eq!(
+            {
+                let report: &culprit_core::Report = &r;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_since_in(
+                    report,
+                    &previous,
+                    5,
+                    5,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .deadlocks
+            .expect("deadlocks")
+            .new_since,
+            Some(1)
+        );
         // Capped like the findings.
-        assert_eq!(digest(&r, None, 1, 5).deadlocks.expect("deadlocks").patterns.len(), 1);
+        assert_eq!(
+            {
+                let report: &culprit_core::Report = &r;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_in(
+                    report,
+                    None,
+                    1,
+                    5,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .deadlocks
+            .expect("deadlocks")
+            .patterns
+            .len(),
+            1
+        );
     }
 
     #[test]
@@ -944,7 +1321,22 @@ mod tests {
             message: culprit_core::LocalizedText::raw("Reading deadlocks needs VIEW SERVER STATE."),
             table: None,
         });
-        let d = digest(&r, None, 5, 5).deadlocks.expect("deadlocks");
+        let d = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                5,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .deadlocks
+        .expect("deadlocks");
         assert_eq!((d.count, d.note.as_deref()), (None, Some("Reading deadlocks needs VIEW SERVER STATE.")));
         // A counter without graphs (Postgres): counted, but no count of graphs.
         let mut r = with_deadlocks(Vec::new());
@@ -952,11 +1344,45 @@ mod tests {
             d.counted = Some(3.0);
             d.note = Some("Postgres counts deadlocks; their details are in the server log.".into());
         }
-        let d = digest(&r, None, 5, 5).deadlocks.expect("deadlocks");
+        let d = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                5,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .deadlocks
+        .expect("deadlocks");
         assert_eq!((d.count, d.counted), (None, Some(3.0)));
         assert!(d.note.is_some());
         // Read, and none: zero.
-        assert_eq!(digest(&with_deadlocks(Vec::new()), None, 5, 5).deadlocks.expect("deadlocks").count, Some(0));
+        assert_eq!(
+            {
+                let report: &culprit_core::Report = &with_deadlocks(Vec::new());
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_in(
+                    report,
+                    None,
+                    5,
+                    5,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .deadlocks
+            .expect("deadlocks")
+            .count,
+            Some(0)
+        );
     }
 
     #[test]
@@ -976,7 +1402,22 @@ mod tests {
         before.findings[rising].severity = Severity::Low;
         let rising = before.findings[rising].id.clone();
 
-        let changes = digest(&now, Some(&before), 10, 5).since.expect("changes");
+        let changes = {
+            let report: &culprit_core::Report = &now;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                Some(&before),
+                10,
+                5,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .since
+        .expect("changes");
         assert_eq!(changes.taken_at, "2026-10-10T06:00:00Z");
         assert_eq!(changes.new.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), [gone.id.as_str()]);
         assert_eq!(changes.fixed.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), [old.id.as_str()]);
@@ -993,7 +1434,20 @@ mod tests {
         f.id = "team:policy:one".into();
         f.check = "team:policy".into();
         f.verification_basis = culprit_core::VerificationBasis::Rescan;
-        let previous = digest(&before, None, 100, 0);
+        let previous = {
+            let report: &culprit_core::Report = &before;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::digest_in(
+                report,
+                None,
+                100,
+                0,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         assert_eq!(previous.findings[0].check, "team:policy");
         let mut after = before.clone();
         after.findings.clear();
@@ -1013,9 +1467,48 @@ mod tests {
                 assessed_queries: Vec::new(),
             },
         ];
-        assert!(digest_since(&after, &previous, 100, 0).since.unwrap().fixed.is_empty());
+        assert!(
+            {
+                let report: &culprit_core::Report = &after;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_since_in(
+                    report,
+                    &previous,
+                    100,
+                    0,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .since
+            .unwrap()
+            .fixed
+            .is_empty()
+        );
         after.assessments[1].status = culprit_core::CheckStatus::Assessed;
         after.assessments[1].reason = None;
-        assert_eq!(digest_since(&after, &previous, 100, 0).since.unwrap().fixed.len(), 1);
+        assert_eq!(
+            {
+                let report: &culprit_core::Report = &after;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::digest_since_in(
+                    report,
+                    &previous,
+                    100,
+                    0,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            }
+            .since
+            .unwrap()
+            .fixed
+            .len(),
+            1
+        );
     }
 }

@@ -58,7 +58,12 @@ impl Fixture {
                 context: [("set_options".into(), "00000000000000FB".into())].into(),
                 context_available: true,
                 source_text_bytes: Some((sql.encode_utf16().count() * 2).to_string()),
-                sql: DefinitionPayload::sql(sql, Engine::Mssql),
+                sql: {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
+                },
             }],
         };
         fixture.seal();
@@ -85,7 +90,13 @@ impl Fixture {
             .enumerate()
             .map(|(ordinal, definition)| {
                 let record = TelemetryRecord::QueryDefinition(definition.clone());
-                let exported = ExportedRecord::new(&self.source, &capture, record.clone()).unwrap();
+                let exported = {
+                    let source: &culprit_core::telemetry::CollectionDescription = &self.source;
+                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    culprit_core::telemetry::ExportedRecord::new_in(source, &capture, record.clone(), owner)
+                }
+                .unwrap();
                 assert_eq!(exported.record, record, "the original fixture must already be canonical");
                 QueryStoreDefinitionRecord {
                     reference: DiagnosticEvidenceRef::from_export(
@@ -297,7 +308,15 @@ fn receipt_body_tampering_and_conflicting_original_complete_sql_are_integrity_fa
     let fixture = Fixture::new(&row);
     let rows = fixture.rows();
     let mut changed = fixture.definitions[0].clone();
-    changed.sql = DefinitionPayload::sql("SELECT unrelated FROM dbo.other_table OPTION(RECOMPILE)", Engine::Mssql);
+    changed.sql = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            "SELECT unrelated FROM dbo.other_table OPTION(RECOMPILE)",
+            owner.grammar(),
+        )
+    };
     let tampered = [QueryStoreDefinitionRecord { reference: rows[0].reference.clone(), definition: &changed }];
     assert!(explained(&row, Some(&fixture.context), &fixture.source, &tampered, 1, true).is_err());
     native(&mut row).statement = changed.sql;
@@ -320,7 +339,13 @@ fn a_valid_noncanonical_body_cannot_be_repaired_into_a_redacted_receipt_then_ren
     };
     assert!(noncanonical.is_valid());
     let record = TelemetryRecord::QueryDefinition(noncanonical.clone());
-    let canonical = ExportedRecord::new(&fixture.source, &rows[0].reference.capture, record.clone()).unwrap();
+    let canonical = {
+        let source: &culprit_core::telemetry::CollectionDescription = &fixture.source;
+        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let owner = roster.require(&source.target.engine()).unwrap();
+        culprit_core::telemetry::ExportedRecord::new_in(source, &rows[0].reference.capture, record.clone(), owner)
+    }
+    .unwrap();
     assert_ne!(canonical.record, record);
     assert_eq!(
         DiagnosticEvidenceRef::from_export(&fixture.source, &rows[0].reference.manifest_sha256, &canonical, 0).unwrap(),
@@ -347,11 +372,17 @@ fn one_definition_selection_cannot_merge_different_original_captures_or_reuse_a_
     let mut another = rows[1].reference.capture.clone();
     another.observation_id = "another-original-definition-capture".into();
     another.revision.as_mut().unwrap().sequence = "4".into();
-    let exported = ExportedRecord::new(
-        &fixture.source,
-        &another,
-        TelemetryRecord::QueryDefinition(fixture.definitions[1].clone()),
-    )
+    let exported = {
+        let source: &culprit_core::telemetry::CollectionDescription = &fixture.source;
+        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let owner = roster.require(&source.target.engine()).unwrap();
+        culprit_core::telemetry::ExportedRecord::new_in(
+            source,
+            &another,
+            TelemetryRecord::QueryDefinition(fixture.definitions[1].clone()),
+            owner,
+        )
+    }
     .unwrap();
     rows[1].reference = DiagnosticEvidenceRef::from_export(
         &fixture.source,

@@ -61,8 +61,12 @@ fn malformed_or_edited_reader_metadata_is_unavailable_instead_of_a_healthy_empty
     raw.readers[0].reader_id = 0;
     assert!(matches!(explain(&raw), ProviderAcquisitionReport::Unavailable { .. }));
     let mut raw = summary(false, true);
-    raw.readers[0].work.as_mut().unwrap().templates[0].statement =
-        DefinitionPayload::sql("SELECT private_edit", Engine::Postgres);
+    raw.readers[0].work.as_mut().unwrap().templates[0].statement = {
+        let engine_id = Engine::Postgres;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT private_edit", owner.grammar())
+    };
     assert!(!raw.is_valid());
     assert!(matches!(explain(&raw), ProviderAcquisitionReport::Unavailable { .. }));
 }
@@ -77,7 +81,12 @@ fn saved_current_observation_rereads_without_credentials_and_sharing_withdraws_i
     let decoded: culprit_core::Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let report = explain_snapshot(&decoded).unwrap();
     assert!(matches!(*report, ProviderAcquisitionReport::Available { .. }));
-    let shared = culprit_core::redact::redact_snapshot(&decoded);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &decoded;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert!(matches!(shared.provider_acquisition(), Some(RecordedProviderAcquisition::Unavailable { .. })));
     assert!(matches!(*explain_snapshot(&shared).unwrap(), ProviderAcquisitionReport::Unavailable { .. }));
     assert!(!serde_json::to_string(&shared).unwrap().contains(&raw.observation_id));

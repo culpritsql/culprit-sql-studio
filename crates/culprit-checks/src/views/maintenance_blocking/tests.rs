@@ -82,17 +82,36 @@ impl Pair {
             result: result.clone(),
             observations: vec![obs.clone()],
         };
-        let exported =
-            ExportedRecord::new(&source, &capture("earlier-maintenance-read", "2"), TelemetryRecord::Operational(obs))
-                .unwrap();
+        let exported = {
+            let source: &culprit_core::telemetry::CollectionDescription = &source;
+            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let owner = roster.require(&source.target.engine()).unwrap();
+            culprit_core::telemetry::ExportedRecord::new_in(
+                source,
+                &capture("earlier-maintenance-read", "2"),
+                TelemetryRecord::Operational(obs),
+                owner,
+            )
+        }
+        .unwrap();
         let receipt =
             DiagnosticEvidenceRef::from_export(&source, &digest(b"earlier native progress"), &exported, 0).unwrap();
         let references = rows
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                let exported =
-                    ExportedRecord::new(&later, &capture("later-blocking-read", "3"), row.clone().into()).unwrap();
+                let exported = {
+                    let source: &culprit_core::telemetry::CollectionDescription = &later;
+                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    culprit_core::telemetry::ExportedRecord::new_in(
+                        source,
+                        &capture("later-blocking-read", "3"),
+                        row.clone().into(),
+                        owner,
+                    )
+                }
+                .unwrap();
                 DiagnosticEvidenceRef::from_export(&later, &digest(b"later blocking closure"), &exported, index as u32)
                     .unwrap()
             })

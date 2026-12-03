@@ -27,7 +27,12 @@ fn rows() -> Vec<ExecutionGrantObservation> {
     waiter.queue.next_candidate = Some(true);
     let mut rebuild = observation("rebuild", ExecutionGrantState::Granted);
     associated(&mut rebuild);
-    rebuild.request.as_mut().unwrap().statement = DefinitionPayload::sql(REBUILD, Engine::Mssql);
+    rebuild.request.as_mut().unwrap().statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(REBUILD, owner.grammar())
+    };
     let mut rows = vec![waiter, rebuild];
     for row in &mut rows {
         row.resource = Some(NativeIdentity::new("2").qualified("resource_semaphore_id", "0"));
@@ -86,8 +91,18 @@ fn a_rebuild_reservation_is_original_same_resource_context_without_a_cause_or_al
 #[test]
 fn a_rebuild_waiting_for_memory_is_affected_and_never_supplies_a_reserved_peer() {
     let mut rows = rows();
-    rows[0].request.as_mut().unwrap().statement = DefinitionPayload::sql(REBUILD, Engine::Mssql);
-    rows[1].request.as_mut().unwrap().statement = DefinitionPayload::sql("SELECT 1", Engine::Mssql);
+    rows[0].request.as_mut().unwrap().statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(REBUILD, owner.grammar())
+    };
+    rows[1].request.as_mut().unwrap().statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
+    };
     let report = report(&rows, SourceState::Collected);
     assert!(entry(&report, &rows[0]).explanation.contains(&t!("view.request_memory.maintenance.waiting")));
     for entry in &report.entries {
@@ -201,15 +216,34 @@ fn unavailable_changed_or_command_only_statements_cannot_classify_a_reserved_reb
             "command" => {
                 let request = rebuild.request.as_mut().unwrap();
                 request.command = Some("ALTER INDEX".into());
-                request.statement = DefinitionPayload::sql("SELECT 1", Engine::Mssql);
+                request.statement = {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
+                };
             }
             "multiple" => {
-                rebuild.request.as_mut().unwrap().statement =
-                    DefinitionPayload::sql(&format!("{REBUILD}; SELECT 1"), Engine::Mssql)
+                rebuild.request.as_mut().unwrap().statement = {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                        &format!("{REBUILD}; SELECT 1"),
+                        owner.grammar(),
+                    )
+                }
             }
             "other-maintenance" => {
-                rebuild.request.as_mut().unwrap().statement =
-                    DefinitionPayload::sql("UPDATE STATISTICS dbo.orders", Engine::Mssql)
+                rebuild.request.as_mut().unwrap().statement = {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                        "UPDATE STATISTICS dbo.orders",
+                        owner.grammar(),
+                    )
+                }
             }
             _ => unreachable!(),
         }

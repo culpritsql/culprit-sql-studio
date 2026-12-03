@@ -118,7 +118,15 @@ fn checked_context(row: &mut TaskSpaceObservation) {
     let mut grant = crate::views::request_memory::tests::observation("61", ExecutionGrantState::Granted);
     crate::views::request_memory::tests::associated(&mut grant);
     let mut request = grant.request.unwrap();
-    request.statement = DefinitionPayload::sql("SELECT unrelated_context FROM dbo.orders", culprit_core::Engine::Mssql);
+    request.statement = {
+        let engine_id = culprit_core::Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            "SELECT unrelated_context FROM dbo.orders",
+            owner.grammar(),
+        )
+    };
     row.task.session_id = request.key.session.id.clone();
     row.statement_identity = request.statement_identity.clone();
     row.request = Some(request);
@@ -141,8 +149,15 @@ fn checked_or_changed_current_sql_never_selects_the_allocating_mechanism_or_a_ma
         matches!(&checked.current_request.as_ref().unwrap().statement, DefinitionPayload::Available { text, .. } if text.contains("unrelated_context"))
     );
 
-    row.request.as_mut().unwrap().statement =
-        DefinitionPayload::sql("ALTER INDEX ix_orders ON dbo.orders REBUILD", culprit_core::Engine::Mssql);
+    row.request.as_mut().unwrap().statement = {
+        let engine_id = culprit_core::Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            "ALTER INDEX ix_orders ON dbo.orders REBUILD",
+            owner.grammar(),
+        )
+    };
     let maintenance = entry(&row);
     assert_eq!(maintenance.activity, checked.activity);
     assert_eq!(maintenance.investigation, checked.investigation);

@@ -33,8 +33,26 @@ fn configuration_renders_six_native_fields_and_retains_limits_without_changing_f
     let mut without = input.clone();
     without.tables[0].mssql = None;
     assert_eq!(
-        serde_json::to_value(crate::analyze(input).findings).unwrap(),
-        serde_json::to_value(crate::analyze(without).findings).unwrap()
+        serde_json::to_value(
+            {
+                let snapshot = input;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }
+            .findings
+        )
+        .unwrap(),
+        serde_json::to_value(
+            {
+                let snapshot = without;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }
+            .findings
+        )
+        .unwrap()
     );
 }
 #[test]

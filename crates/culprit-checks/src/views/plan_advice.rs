@@ -414,8 +414,30 @@ mod tests {
                 let s = workload(engine, hours, 0.1);
                 let q = &s.queries()[0];
                 let p = q.plan.as_ref().unwrap();
-                assert!(!culprit_plans::insights::insights(p).is_empty(), "{engine:?}");
-                let reading = query_plan_insights(&s, q, p);
+                assert!(
+                    !{
+                        let plan: &culprit_core::Plan = p;
+                        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                        culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
+                    }
+                    .is_empty(),
+                    "{engine:?}"
+                );
+                let reading = {
+                    let snapshot: &culprit_core::Snapshot = &s;
+                    let plan: &culprit_core::Plan = p;
+                    assert_eq!(snapshot.server.engine, plan.engine);
+                    let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                    crate::query_plan_insights_in(
+                        snapshot,
+                        q,
+                        culprit_plans::insights::PlanInput::Resolved(view),
+                        Some(culprit_core::EngineAccess::admitted(owner)),
+                    )
+                };
                 assert!(!reading.items.is_empty(), "a structural warning must remain visible");
                 assert!(reading.items.iter().all(|i| i.severity == Severity::Low && i.fix_sql.is_none()));
                 assert!(reading.note.unwrap().contains("table size or call volume grows"));
@@ -429,7 +451,20 @@ mod tests {
         let mut s = workload(Engine::Mssql, 24.0, 500.0);
         let read = |s: &Snapshot| {
             let q = &s.queries()[0];
-            query_plan_insights(s, q, q.plan.as_ref().unwrap())
+            {
+                let snapshot: &culprit_core::Snapshot = s;
+                let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
+                assert_eq!(snapshot.server.engine, plan.engine);
+                let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                crate::query_plan_insights_in(
+                    snapshot,
+                    q,
+                    culprit_plans::insights::PlanInput::Resolved(view),
+                    Some(culprit_core::EngineAccess::admitted(owner)),
+                )
+            }
         };
         assert!(read(&s).items.iter().any(|i| i.severity > Severity::Low && i.fix_sql.is_some()));
         let q = &mut s.workload.as_mut().unwrap().queries[0];
@@ -446,7 +481,20 @@ mod tests {
         n.rows_read = Some(200.0);
         n.est_rows = 1.0;
         let q = &s.queries()[0];
-        let reading = query_plan_insights(&s, q, q.plan.as_ref().unwrap());
+        let reading = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
+            assert_eq!(snapshot.server.engine, plan.engine);
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            crate::query_plan_insights_in(
+                snapshot,
+                q,
+                culprit_plans::insights::PlanInput::Resolved(view),
+                Some(culprit_core::EngineAccess::admitted(owner)),
+            )
+        };
         assert!(reading.note.unwrap().contains("low current cost does not establish that the access path will scale"));
         assert!(reading.items.iter().all(|i| i.fix_sql.is_none()));
         let q = &mut s.workload.as_mut().unwrap().queries[0];
@@ -456,7 +504,25 @@ mod tests {
         n.table_rows = Some(1_000_000.0);
         n.rows_read = Some(1_000_000.0);
         let q = &s.queries()[0];
-        assert!(query_plan_insights(&s, q, q.plan.as_ref().unwrap()).items.iter().any(|i| i.severity > Severity::Low));
+        assert!(
+            {
+                let snapshot: &culprit_core::Snapshot = &s;
+                let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
+                assert_eq!(snapshot.server.engine, plan.engine);
+                let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                crate::query_plan_insights_in(
+                    snapshot,
+                    q,
+                    culprit_plans::insights::PlanInput::Resolved(view),
+                    Some(culprit_core::EngineAccess::admitted(owner)),
+                )
+            }
+            .items
+            .iter()
+            .any(|i| i.severity > Severity::Low)
+        );
     }
 
     #[test]
@@ -487,14 +553,40 @@ mod tests {
             impact_pct: 99.0,
         });
         let q = &s.queries()[0];
-        let reading = query_plan_insights(&s, q, q.plan.as_ref().unwrap());
+        let reading = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
+            assert_eq!(snapshot.server.engine, plan.engine);
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            crate::query_plan_insights_in(
+                snapshot,
+                q,
+                culprit_plans::insights::PlanInput::Resolved(view),
+                Some(culprit_core::EngineAccess::admitted(owner)),
+            )
+        };
         let i = reading.items.iter().find(|i| i.rule == "missing-index-hint").unwrap();
         assert!(i.fix_sql.is_none());
         assert_eq!(i.severity, Severity::Low);
         assert!(i.fix.contains("ix_orders_status") && i.fix.contains("payload"), "{}", i.fix);
         s.indexes[0].filter = Some("is_deleted = 0".into());
         let q = &s.queries()[0];
-        let reading = query_plan_insights(&s, q, q.plan.as_ref().unwrap());
+        let reading = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
+            assert_eq!(snapshot.server.engine, plan.engine);
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            crate::query_plan_insights_in(
+                snapshot,
+                q,
+                culprit_plans::insights::PlanInput::Resolved(view),
+                Some(culprit_core::EngineAccess::admitted(owner)),
+            )
+        };
         let i = reading.items.iter().find(|i| i.rule == "missing-index-hint").unwrap();
         assert!(i.fix_sql.as_deref().unwrap().contains("CREATE"), "unproven filtered coverage cannot suppress advice");
         assert!(!i.fix_sql.as_deref().unwrap().contains("payload"));
@@ -514,7 +606,20 @@ mod tests {
             });
         }
         let q = &s.queries()[0];
-        let found = query_plan_insights(&s, q, q.plan.as_ref().unwrap());
+        let found = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
+            assert_eq!(snapshot.server.engine, plan.engine);
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            crate::query_plan_insights_in(
+                snapshot,
+                q,
+                culprit_plans::insights::PlanInput::Resolved(view),
+                Some(culprit_core::EngineAccess::admitted(owner)),
+            )
+        };
         let hints: Vec<_> = found.items.iter().filter(|i| i.rule == "missing-index-hint").collect();
         // Core keeps the strongest request per operator. Its identity must survive that choice, rather than
         // retrieving the first request that happens to name the same table.
@@ -531,8 +636,26 @@ mod tests {
         let s = workload(Engine::Mssql, 24.0, 0.1);
         let q = &s.queries()[0];
         let mut p = q.plan.clone().unwrap();
-        p.insights = Some(query_plan_insights(&s, q, &p));
-        let redacted = culprit_plans::redact_plan(&p);
+        p.insights = Some({
+            let snapshot: &culprit_core::Snapshot = &s;
+            let plan: &culprit_core::Plan = &p;
+            assert_eq!(snapshot.server.engine, plan.engine);
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            crate::query_plan_insights_in(
+                snapshot,
+                q,
+                culprit_plans::insights::PlanInput::Resolved(view),
+                Some(culprit_core::EngineAccess::admitted(owner)),
+            )
+        });
+        let redacted = {
+            let plan: &culprit_core::Plan = &p;
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            culprit_plans::redact_plan_in(view)
+        };
         let reading = redacted.insights.unwrap();
         assert!(!reading.items.is_empty());
         assert!(reading.items.iter().all(|i| i.severity == Severity::Low && i.fix_sql.is_none()));
@@ -550,7 +673,20 @@ mod tests {
             reason: Some(culprit_core::LocalizedText::raw("Index definitions unavailable")),
         });
         let q = &s.queries()[0];
-        let found = query_plan_insights(&s, q, q.plan.as_ref().unwrap());
+        let found = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
+            assert_eq!(snapshot.server.engine, plan.engine);
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            crate::query_plan_insights_in(
+                snapshot,
+                q,
+                culprit_plans::insights::PlanInput::Resolved(view),
+                Some(culprit_core::EngineAccess::admitted(owner)),
+            )
+        };
         assert!(!found.items.is_empty());
         assert!(found.items.iter().all(|i| i.severity == Severity::Low && i.fix_sql.is_none()));
         assert!(found.items.iter().any(|i| i.fix.contains("definitions were unavailable")));
@@ -561,8 +697,23 @@ mod tests {
         let mut s = workload(Engine::Mssql, 24.0, 500.0);
         let t = s.tables.iter_mut().find(|t| t.schema == "shop" && t.name == "orders").unwrap();
         t.rows = Some(2_000_000.0);
-        let report = crate::analyze(s);
-        let advice = crate::index_advice(&report);
+        let report = {
+            let snapshot = s;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let advice = {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let c = advice.candidates.iter().find(|c| c.table == "orders").unwrap();
         assert_eq!(c.table_rows, Some(2_000_000.0));
         assert!(c.reason.contains("1.0M") && c.reason.contains("2.0M"), "{}", c.reason);
@@ -583,7 +734,22 @@ mod tests {
         s.columns.push(dotted);
         let q = &s.queries()[0];
         let mut plan = q.plan.clone().unwrap();
-        let mut insight = query_plan_insights(&s, q, &plan).items[0].clone();
+        let mut insight = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let plan: &culprit_core::Plan = &plan;
+            assert_eq!(snapshot.server.engine, plan.engine);
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            crate::query_plan_insights_in(
+                snapshot,
+                q,
+                culprit_plans::insights::PlanInput::Resolved(view),
+                Some(culprit_core::EngineAccess::admitted(owner)),
+            )
+        }
+        .items[0]
+            .clone();
         let mut seek = plan.root.clone();
         seek.id = 401;
         seek.index = Some(index.name);
@@ -633,7 +799,20 @@ mod tests {
 
     fn read(s: &Snapshot) -> PlanInsights {
         let q = &s.queries()[0];
-        query_plan_insights(s, q, q.plan.as_ref().unwrap())
+        {
+            let snapshot: &culprit_core::Snapshot = s;
+            let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
+            assert_eq!(snapshot.server.engine, plan.engine);
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            crate::query_plan_insights_in(
+                snapshot,
+                q,
+                culprit_plans::insights::PlanInput::Resolved(view),
+                Some(culprit_core::EngineAccess::admitted(owner)),
+            )
+        }
     }
 
     fn hint(s: &mut Snapshot, table: &str, equality: &[&str], include: &[&str]) {
@@ -791,7 +970,22 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         s.indexes.last_mut().unwrap().name = "ix_orders_status".into();
         let q = &s.queries()[0];
         let mut plan = q.plan.clone().unwrap();
-        let mut insight = query_plan_insights(&s, q, &plan).items[0].clone();
+        let mut insight = {
+            let snapshot: &culprit_core::Snapshot = &s;
+            let plan: &culprit_core::Plan = &plan;
+            assert_eq!(snapshot.server.engine, plan.engine);
+            let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+            crate::query_plan_insights_in(
+                snapshot,
+                q,
+                culprit_plans::insights::PlanInput::Resolved(view),
+                Some(culprit_core::EngineAccess::admitted(owner)),
+            )
+        }
+        .items[0]
+            .clone();
         let mut seek = plan.root.clone();
         seek.id = 401;
         seek.index = Some("ix_orders_status".into());
@@ -841,7 +1035,19 @@ verify: Compare a newly compiled plan, lookup counts, reads and time under equiv
             plan.root.children.push(child);
         }
         same(
-            culprit_plans::view::plan_view(&plan, None).time_note.as_deref().unwrap_or("-"),
+            {
+                let plan: &culprit_core::Plan = &plan;
+                let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+                let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
+                culprit_plans::view::with_insights_in(
+                    culprit_plans::insights::PlanInput::Resolved(view),
+                    None,
+                    plan.insights.as_ref(),
+                )
+            }
+            .time_note
+            .as_deref()
+            .unwrap_or("-"),
             r#"Only recorded operator times contribute; untimed steps have no measured share."#,
         );
     }

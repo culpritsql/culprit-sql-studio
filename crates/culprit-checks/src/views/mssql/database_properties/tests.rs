@@ -67,7 +67,12 @@ fn persisted_raw_properties_reanalyze_to_the_same_report_and_sharing_keeps_an_ex
     let restored: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let after = explain_snapshot(&restored).unwrap().unwrap();
     assert_eq!(serde_json::to_value(before).unwrap(), serde_json::to_value(after).unwrap());
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert!(culprit_core::facts::mssql::database_properties(&shared).is_none());
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-collation-canary"));
     assert!(!serde_json::to_string(&shared).unwrap().contains("91487244-730d-4b83-8e49-d482241c7288"));

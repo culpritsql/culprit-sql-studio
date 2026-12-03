@@ -99,11 +99,13 @@ fn original_counter_roster_survives_partial_read_without_fabricated_zero_or_heal
         coverage: StateSourceCoverage::collected(original.source.to_string(), 1),
         observations: vec![],
     };
-    let report = super::explain(&snapshot, false).unwrap();
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::Engine::Mysql).unwrap());
+    let report = super::explain_in(&snapshot, false, access).unwrap();
     assert!(report.entries.is_empty());
     assert_eq!(report.source_state, Some(SourceState::Partial));
     assert_eq!(snapshot.coverage.records, 1);
-    assert!(super::explain(&snapshot, true).is_err());
+    assert!(super::explain_in(&snapshot, true, access).is_err());
 }
 
 #[test]
@@ -261,5 +263,8 @@ fn report_for(
         },
         observations: observations.iter().map(|row| (*row).clone()).collect(),
     };
-    super::explain(&snapshot, true)
+    let id = context.target.engine();
+    let roster = culprit_core::Roster::new([id]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    super::explain_in(&snapshot, true, access)
 }

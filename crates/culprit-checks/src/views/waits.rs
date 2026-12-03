@@ -4,8 +4,6 @@
 use std::collections::BTreeMap;
 
 use culprit_core::engines::WaitPolicyPeriod;
-#[cfg(test)]
-use culprit_core::waits::category_info;
 use culprit_core::waits::{category_info_in, category_key};
 use culprit_core::{ActivityReport, QueryStat, Snapshot, WaitCategory, WaitQuery, WaitScope, WaitsReport, format, t};
 
@@ -396,7 +394,13 @@ mod tests {
     #[test]
     fn activity_weights_never_become_query_time_or_borrow_the_workload_period() {
         let mut snapshot = sampled_activity();
-        let report = explain(&snapshot).unwrap();
+        let report = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap();
         assert!(report.total_ms.is_none() && report.categories.is_empty());
         assert_eq!(report.scope, WaitScope::Sampled);
         let activity = report.activity.unwrap();
@@ -413,7 +417,18 @@ mod tests {
             q.executions *= 100_000.0;
             q.mean_time_ms *= 100_000.0;
         }
-        assert_eq!(activity, explain(&snapshot).unwrap().activity.unwrap());
+        assert_eq!(
+            activity,
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .unwrap()
+            .activity
+            .unwrap()
+        );
         let encoded = serde_json::to_value(&activity).unwrap();
         let query = &encoded["categories"][0]["queries"][0];
         assert!(query.get("share_of_query").is_none() && query.get("executions").is_none());
@@ -428,10 +443,32 @@ mod tests {
         history.events.push(invalid);
         history.events[0].category = "lock".into();
         history.events[0].weighted_observations = 1e12;
-        let activity = explain(&snapshot).unwrap().activity.unwrap();
+        let activity = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap()
+        .activity
+        .unwrap();
         assert!(activity.period.partial && activity.period.weighted_observations.is_finite());
-        let report = crate::analyze(snapshot);
-        let dashboard = crate::dashboard(&report);
+        let report = {
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
+        let dashboard = {
+            let report: &culprit_core::Report = &report;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::dashboard_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let tile = dashboard.tiles.iter().find(|t| t.key == culprit_core::TileKey::Waits).unwrap();
         assert_eq!(tile.status, culprit_core::TileStatus::Info);
         assert!(tile.takeaway.contains("sample weight"));
@@ -442,14 +479,20 @@ mod tests {
         let mut snapshot = snapshot_with(Engine::Mssql);
         snapshot.waits = vec![wait("Memory", "RESOURCE_SEMAPHORE", 600_000.0)];
         snapshot.workload.as_mut().unwrap().queries[0].waits = vec![wait("Lock", "Lock", 0.0)];
-        let report = explain(&snapshot).unwrap();
+        let report = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap();
         assert_eq!(report.scope, WaitScope::SinceStartup);
         assert!(report.source.starts_with("Server totals"));
     }
 
     #[test]
     fn accumulated_waits_above_elapsed_keep_exact_totals_and_a_named_average_on_every_engine() {
-        for engine in Engine::ALL {
+        for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
             let mut snapshot = snapshot_with(Engine::Mssql);
             snapshot.server.engine = engine;
             snapshot.waits = vec![wait("Lock", "native-lock", 6_000.0)];
@@ -461,7 +504,13 @@ mod tests {
                 classes: vec![culprit_core::telemetry::WaitClass::Lock],
                 complete: true,
             });
-            let report = explain(&snapshot).unwrap();
+            let report = {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .unwrap();
             assert_eq!(report.total_ms, Some(6_000.0), "{engine:?}");
             let category = &report.categories[0];
             assert_eq!((category.wait_ms, category.share), (6_000.0, 1.0));
@@ -487,7 +536,13 @@ mod tests {
             let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
             query.waits = snapshot.waits.clone();
             query.waits_coverage = coverage;
-            let report = explain(&snapshot).unwrap();
+            let report = {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .unwrap();
             assert_eq!(report.categories.len(), 1);
             assert_eq!(report.categories[0].queries.len(), 1);
             assert_eq!(report.categories[0].queries[0].wait_ms, 6_000.0);
@@ -505,7 +560,13 @@ mod tests {
         let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
         query.executions = 0.0;
         query.waits = snapshot.waits.clone();
-        let report = explain(&snapshot).unwrap();
+        let report = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap();
         let row = &report.categories[0].queries[0];
         assert_eq!(row.wait_ms, 6_000.0);
         assert_eq!(row.mean_recorded_ms, None);
@@ -520,7 +581,13 @@ mod tests {
         query.total_time_ms = 1_000.0;
         query.cpu_time_ms = None;
         query.waits = snapshot.waits.clone();
-        let report = explain(&snapshot).unwrap();
+        let report = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap();
         assert_eq!(report.total_ms, Some(6_000.0));
         assert_eq!(report.categories.len(), 1);
         assert!(!report.categories.iter().any(|category| category.key == "cpu" || category.key == "other"));
@@ -536,7 +603,13 @@ mod tests {
         let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
         query.executions = 2.0;
         query.waits = vec![wait("Parallelism", "native-workers", 120_000.0)];
-        let report = explain(&snapshot).unwrap();
+        let report = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap();
         assert_eq!(report.total_ms, Some(17_700.0));
         let category = &report.categories[0];
         assert_eq!(category.wait_ms, 17_700.0);
@@ -557,7 +630,13 @@ mod tests {
         w.queries[0].rows = Some(w.queries[0].executions * 80_000.0);
         w.queries[0].waits = vec![wait("Network", "Network IO", 500.0)];
         w.queries[1].waits = vec![wait("Lock", "Lock", 300.0), wait("Network", "Network IO", 100.0)];
-        let report = explain(&snapshot).unwrap();
+        let report = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap();
         assert_eq!(report.scope, WaitScope::Window);
         assert_eq!(report.categories[0].key, "network");
         assert_eq!(report.categories[0].label, "Sending results");
@@ -586,7 +665,13 @@ mod tests {
             wait("Lock", "wait/lock/table/sql/handler", 100.0),
         ];
         mysql.workload.as_mut().unwrap().queries[0].waits = vec![wait("Lock", "Lock", 80.0)];
-        let report = explain(&mysql).unwrap();
+        let report = {
+            let snapshot: &culprit_core::Snapshot = &mysql;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap();
         assert_eq!(report.scope, WaitScope::SinceStartup);
         let rows = report.categories.iter().find(|c| c.key == "rows").unwrap();
         assert!(rows.queries.is_empty() && rows.attribution.as_deref().unwrap().contains("server-wide"));
@@ -596,7 +681,13 @@ mod tests {
         let mut pg = snapshot_with(Engine::Postgres);
         pg.waits = vec![wait("Other", "statement time", 1000.0)];
         pg.settings.retain(|s| s.name != "track_io_timing");
-        let report = explain(&pg).unwrap();
+        let report = {
+            let snapshot: &culprit_core::Snapshot = &pg;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap();
         assert_eq!(report.scope, WaitScope::Statements);
         assert!(report.notes.iter().any(|n| n.contains("track_io_timing")));
     }
@@ -607,12 +698,36 @@ mod tests {
     fn the_io_timing_note_follows_the_setting() {
         let mut pg = snapshot_with(Engine::Postgres);
         pg.waits = vec![wait("Other", "statement time", 1000.0)];
-        assert!(!explain(&pg).unwrap().notes.iter().any(|n| n.contains("track_io_timing")), "it is on in the demo");
+        assert!(
+            !{
+                let snapshot: &culprit_core::Snapshot = &pg;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .unwrap()
+            .notes
+            .iter()
+            .any(|n| n.contains("track_io_timing")),
+            "it is on in the demo"
+        );
         for s in pg.settings.iter_mut().filter(|s| s.name == "track_io_timing") {
             s.value = "off".into();
         }
-        pg.server.set_platform(Some(culprit_core::Platform::AmazonRds));
-        let notes = explain(&pg).unwrap().notes;
+        {
+            let server = &mut pg.server;
+            let roster = culprit_core::Roster::new([server.engine]).unwrap();
+            let owner = roster.require(&server.engine).unwrap();
+            server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
+        };
+        let notes = {
+            let snapshot: &culprit_core::Snapshot = &pg;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap()
+        .notes;
         let note = notes.iter().find(|n| n.contains("track_io_timing")).unwrap();
         assert!(note.contains("DB parameter group") && !note.contains("ALTER SYSTEM"), "{note}");
     }
@@ -628,7 +743,17 @@ mod tests {
             }
         };
         set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "OFF");
-        let note = |s: &Snapshot| explain(s).unwrap().notes.join(" ");
+        let note = |s: &Snapshot| {
+            {
+                let snapshot: &culprit_core::Snapshot = s;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .unwrap()
+            .notes
+            .join(" ")
+        };
         assert!(note(&s).contains("WAIT_STATS_CAPTURE_MODE = ON"));
         set(&mut s, "query_store_options.actual_state_desc", "READ_CAPTURE_SECONDARY");
         set(&mut s, "query_store_options.wait_stats_capture_mode_desc", "ON");
@@ -654,14 +779,21 @@ mod tests {
     // C19: SQL Server's Memory category holds allocations as well as grants; worker admission is separate from CPU.
     #[test]
     fn category_labels_say_what_they_hold() {
-        let (label, meaning) = category_info("memory", Engine::Mssql);
+        let (label, meaning) = {
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::waits::category_info_in("memory", owner.spec())
+        };
         assert_eq!(label, "Memory");
         assert!(meaning.contains("RESOURCE_SEMAPHORE") && meaning.contains("CMEMTHREAD"));
-        for engine in Engine::ALL {
-            assert!(!category_info("cpu", engine).1.contains("THREADPOOL"));
-            let (label, meaning) = category_info("workers", engine);
+        let roster = culprit_core::builtin_roster();
+        for owner in roster.engines() {
+            let profile = owner.spec();
+            assert!(!culprit_core::waits::category_info_in("cpu", profile).1.contains("THREADPOOL"));
+            let (label, meaning) = culprit_core::waits::category_info_in("workers", profile);
             assert_eq!(label, "Execution workers");
-            if engine.spec().unavailable_wait_categories().is_some() {
+            if owner.id() == Engine::Clickhouse {
                 assert_eq!(meaning, t!("core.engines.clickhouse.waits"));
             } else {
                 assert!(meaning.contains("execution worker") && meaning.contains("CPU"));
@@ -673,7 +805,15 @@ mod tests {
     fn nothing_to_explain_is_none() {
         let mut snapshot = snapshot_with(Engine::Mssql);
         snapshot.waits.clear();
-        assert!(explain(&snapshot).is_none());
+        assert!(
+            {
+                let snapshot: &culprit_core::Snapshot = &snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .is_none()
+        );
     }
 }
 
@@ -712,7 +852,13 @@ mod log_governance_tests {
             tasks: Some(1.0),
             mechanism: None,
         });
-        let report = explain(&snapshot).unwrap();
+        let report = {
+            let snapshot: &culprit_core::Snapshot = &snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+        }
+        .unwrap();
         assert_eq!(report.scope, WaitScope::SinceStartup);
         let governance = report.categories.iter().find(|row| row.key == "log-governance").unwrap();
         assert_eq!(governance.mechanisms.len(), 7);
@@ -732,8 +878,9 @@ mod log_governance_tests {
 
     #[test]
     fn a_forged_mechanism_or_another_engines_same_named_wait_cannot_supply_typed_subtotals() {
-        for engine in Engine::ALL.into_iter().filter(|engine| engine.spec().wait_sampling().is_some()) {
-            let mut snapshot = snapshot_with(engine);
+        let roster = culprit_core::builtin_roster();
+        for owner in roster.engines().filter(|owner| owner.spec().wait_sampling().is_some()) {
+            let mut snapshot = snapshot_with(owner.id());
             snapshot.waits = vec![WaitStat {
                 category: "Log Governance".into(),
                 wait_type: Some("WRITELOG".into()),
@@ -741,7 +888,8 @@ mod log_governance_tests {
                 tasks: None,
                 mechanism: culprit_core::native_spec(Engine::Mssql).native_wait_mechanism("RBIO_RG_STORAGE"),
             }];
-            let report = explain(&snapshot).unwrap();
+            let report =
+                crate::views::waits::explain_in(&snapshot, culprit_core::EngineAccess::admitted(owner)).unwrap();
             assert!(report.categories.iter().all(|row| row.mechanisms.is_empty()));
         }
     }

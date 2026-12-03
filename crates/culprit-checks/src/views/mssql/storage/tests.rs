@@ -79,7 +79,12 @@ fn saved_storage_reanalysis_is_identical_and_sharing_withholds_private_originals
     let restored: Snapshot = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let replay = explain_snapshot(&restored).unwrap().unwrap();
     assert_eq!(serde_json::to_value(original).unwrap(), serde_json::to_value(replay).unwrap());
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert!(culprit_core::facts::mssql::storage_read(&shared).is_none());
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-native-file-guid-canary"));
     assert!(

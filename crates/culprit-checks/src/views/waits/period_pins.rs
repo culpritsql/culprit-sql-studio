@@ -1,17 +1,22 @@
-use super::{explain, snapshot_with};
+use super::snapshot_with;
 use culprit_core::{Capability, Engine, Platform, Pressure, WaitScope, WaitStat};
 
 #[test]
 fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
     culprit_core::i18n::scope("en", || {
-        for engine in Engine::ALL {
+        for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
             let fixture = match engine {
                 Engine::Sqlite | Engine::Clickhouse => Engine::Mssql,
                 engine => engine,
             };
             let mut snapshot = snapshot_with(fixture);
             snapshot.server.engine = engine;
-            snapshot.server.set_platform(None);
+            {
+                let server = &mut snapshot.server;
+                let roster = culprit_core::Roster::new([server.engine]).unwrap();
+                let owner = roster.require(&server.engine).unwrap();
+                server.set_platform_in(None, owner).unwrap()
+            };
             snapshot.server.capabilities.clear();
             snapshot.pressure = None;
             let wait =
@@ -19,7 +24,13 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
             snapshot.waits = vec![wait.clone()];
             let mut workload = snapshot.workload.take().unwrap();
             let assert_source = |snapshot: &_, scope, source: &str| {
-                let report = explain(snapshot).unwrap();
+                let report = {
+                    let snapshot: &culprit_core::Snapshot = snapshot;
+                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+                }
+                .unwrap();
                 assert_eq!((report.scope, report.source.as_str()), (scope, source), "{engine:?}");
             };
 
@@ -28,10 +39,20 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     let server = "Server totals since SQL Server started";
                     let database = "Database totals from sys.dm_db_wait_stats";
                     assert_source(&snapshot, WaitScope::SinceStartup, server);
-                    snapshot.server.set_platform(Some(Platform::AzureSqlManagedInstance));
+                    {
+                        let server = &mut snapshot.server;
+                        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+                        let owner = roster.require(&server.engine).unwrap();
+                        server.set_platform_in(Some(Platform::AzureSqlManagedInstance), owner).unwrap()
+                    };
                     snapshot.pressure = Some(Pressure { uptime_hours: Some(0.5), ..Default::default() });
                     assert_source(&snapshot, WaitScope::SinceStartup, &format!("{server} 30 minutes ago"));
-                    snapshot.server.set_platform(Some(Platform::AzureSqlDatabase));
+                    {
+                        let server = &mut snapshot.server;
+                        let roster = culprit_core::Roster::new([server.engine]).unwrap();
+                        let owner = roster.require(&server.engine).unwrap();
+                        server.set_platform_in(Some(Platform::AzureSqlDatabase), owner).unwrap()
+                    };
                     assert_source(&snapshot, WaitScope::SinceStartup, &format!("{database} over 30 minutes"));
                     snapshot.pressure = None;
                     assert_source(&snapshot, WaitScope::SinceStartup, database);

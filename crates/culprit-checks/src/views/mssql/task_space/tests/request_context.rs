@@ -146,8 +146,15 @@ fn sql_is_redacted_again_without_mutating_the_original_point_or_choosing_a_cause
     assert!(encoded.contains("current_task_context"));
     assert!(!encoded.contains("current-secret-canary") && !encoded.contains("9264"));
     let mut other = row.clone();
-    other.request.as_mut().unwrap().statement =
-        DefinitionPayload::sql("ALTER INDEX ix_orders ON dbo.orders REBUILD", culprit_core::Engine::Mssql);
+    other.request.as_mut().unwrap().statement = {
+        let engine_id = culprit_core::Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            "ALTER INDEX ix_orders ON dbo.orders REBUILD",
+            owner.grammar(),
+        )
+    };
     let other = entry(&other);
     assert_eq!(other.activity, report.entries[0].activity);
     assert_eq!(other.investigation, report.entries[0].investigation);

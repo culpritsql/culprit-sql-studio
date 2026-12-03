@@ -67,7 +67,15 @@ fn exact_counter_changes_above_double_precision_are_not_lifetime_count_or_memory
 #[test]
 fn a_native_statement_directive_is_independent_of_the_lifetime_average_cost() {
     let mut row = current("12");
-    native(&mut row).statement = DefinitionPayload::sql("SELECT id FROM dbo.orders OPTION (RECOMPILE)", Engine::Mssql);
+    native(&mut row).statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            "SELECT id FROM dbo.orders OPTION (RECOMPILE)",
+            owner.grammar(),
+        )
+    };
     native(&mut row).origin = StatementOrigin::Application;
     native(&mut row).average_duration_us = 1.0;
     let report = compared(&row, &baseline(&observation("2")));
@@ -274,7 +282,12 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         database: previous.context.as_ref().and_then(|context| context.target.database().cloned()),
     });
     snapshot.compilations_before = Some(previous);
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     let json = serde_json::to_string(&shared).unwrap();
     for secret in ["private-host.invalid", "native-logical-database", "private-prior-report"] {
         assert!(!json.contains(secret), "{secret}");
@@ -287,6 +300,14 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
     assert_eq!(report.entries[0].compilations, "1");
     assert_eq!(
         serde_json::to_value(&shared).unwrap(),
-        serde_json::to_value(culprit_core::redact::redact_snapshot(&shared)).unwrap()
+        serde_json::to_value({
+            let snapshot: &culprit_core::Snapshot = &shared;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            culprit_core::redact::redact_snapshot_in(
+                &culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap(),
+            )
+            .unwrap()
+        })
+        .unwrap()
     );
 }

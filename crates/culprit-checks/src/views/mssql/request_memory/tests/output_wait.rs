@@ -234,7 +234,11 @@ fn another_native_resource_cannot_become_a_waiting_peer_of_the_output_wait_holde
 
 #[test]
 fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
-    for engine in culprit_core::Engine::ALL.into_iter().filter(|engine| *engine != culprit_core::Engine::Mssql) {
+    for engine in culprit_core::builtin_roster()
+        .engines()
+        .map(culprit_core::ResolvedEngine::id)
+        .filter(|engine| *engine != culprit_core::Engine::Mssql)
+    {
         let mut native_context = context();
         let CollectionTarget::Database(database) = &mut native_context.target else { panic!() };
         database.engine = engine;

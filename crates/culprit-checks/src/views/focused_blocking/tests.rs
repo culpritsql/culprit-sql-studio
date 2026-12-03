@@ -8,7 +8,12 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
     for row in [&mut waiter, &mut owner] {
         row.scope = ActivityScopeBasis::SessionDatabase;
         row.statement = match &row.statement {
-            DefinitionPayload::Available { text, .. } => DefinitionPayload::sql(text, Engine::Postgres),
+            DefinitionPayload::Available { text, .. } => {
+                let engine_id = Engine::Postgres;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                culprit_core::telemetry::DefinitionPayload::sql_with_grammar(text, owner.grammar())
+            }
             _ => unreachable!(),
         };
     }
@@ -37,10 +42,22 @@ pub(crate) fn evidence(qualified_original: bool) -> (CollectionDescription, Vec<
         }),
     };
     assert!(waiter.is_valid(), "original fixture request: {waiter:?}");
-    let exported = ExportedRecord::new(&source, &capture, waiter.clone().into()).unwrap();
+    let exported = {
+        let source: &culprit_core::telemetry::CollectionDescription = &source;
+        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let owner = roster.require(&source.target.engine()).unwrap();
+        culprit_core::telemetry::ExportedRecord::new_in(source, &capture, waiter.clone().into(), owner)
+    }
+    .unwrap();
     assert!(exported.record.is_valid(), "canonical fixture request: {:?}", exported.record);
     assert_eq!(
-        ExportedRecord::new(&source, &capture, exported.record.clone()).unwrap(),
+        {
+            let source: &culprit_core::telemetry::CollectionDescription = &source;
+            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let owner = roster.require(&source.target.engine()).unwrap();
+            culprit_core::telemetry::ExportedRecord::new_in(source, &capture, exported.record.clone(), owner)
+        }
+        .unwrap(),
         exported,
         "export must be an idempotent boundary before the original receipt is constructed"
     );

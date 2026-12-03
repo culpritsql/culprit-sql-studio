@@ -26,7 +26,12 @@ pub(in crate::views) fn current(session: &str, sql: &str) -> ActivityObservation
         query_hash: None,
         statement_identity: Some(NativeIdentity::new(format!("statement-{session}"))),
         client: None,
-        statement: DefinitionPayload::sql(sql, Engine::Mssql),
+        statement: {
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
+        },
     }
 }
 
@@ -381,7 +386,7 @@ fn bounded_related_references_keep_exact_totals_and_do_not_choose_one_waiter() {
 
 #[test]
 fn all_source_grammars_use_the_same_directional_report_without_native_command_guessing() {
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         let sql = match engine {
             Engine::Mssql => "ALTER INDEX ix ON orders REBUILD",
             Engine::Postgres | Engine::Yugabyte => "REINDEX INDEX ix",
@@ -389,7 +394,12 @@ fn all_source_grammars_use_the_same_directional_report_without_native_command_gu
             Engine::Sqlite => "REINDEX ix",
         };
         let mut row = current("57", sql);
-        row.statement = DefinitionPayload::sql(sql, engine);
+        row.statement = {
+            let engine_id = engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
+        };
         let mut source = frame(1);
         let CollectionTarget::Database(database) = &mut source.target else { unreachable!() };
         database.engine = engine;
@@ -420,7 +430,13 @@ fn receipt(source: &CollectionDescription, row: &ActivityObservation, ordinal: u
             sequence: "1".into(),
         }),
     };
-    let exported = ExportedRecord::new(source, &capture, TelemetryRecord::from(row.clone())).unwrap();
+    let exported = {
+        let source: &culprit_core::telemetry::CollectionDescription = source;
+        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let owner = roster.require(&source.target.engine()).unwrap();
+        culprit_core::telemetry::ExportedRecord::new_in(source, &capture, TelemetryRecord::from(row.clone()), owner)
+    }
+    .unwrap();
     DiagnosticEvidenceRef::from_export(source, &digest(b"original manifest"), &exported, ordinal).unwrap()
 }
 

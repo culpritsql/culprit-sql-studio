@@ -235,15 +235,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_admitted_brief_uses_the_reports_roster_and_owner() {
+    fn a_postgres_brief_matches_the_saved_transcript() {
         let wire: Report = serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
-        let roster = culprit_core::builtin_roster();
-        let report = ResolvedReport::resolve(&wire, &roster).unwrap();
         let finding = &wire.findings[0];
-        assert_eq!(agent_brief_in(&report, finding).unwrap(), agent_brief(&wire, finding));
+        assert_eq!(finding.id, "big-result:9065391607317686058");
+        // The parent transcript records the saved reader's brief. Remove the transcript's
+        // four-space indent and its separator before the next finding.
+        let transcript = include_str!("../../../../../fixtures/golden/pg-demo.report.txt");
+        let (_, finding_text) = transcript.split_once("=== finding big-result:9065391607317686058\n").unwrap();
+        let (_, brief) = finding_text.split_once("\nbrief:\n").unwrap();
+        let (brief, _) = brief.split_once("\n\n=== finding ").unwrap();
+        let expected =
+            brief.lines().map(|line| line.strip_prefix("    ").unwrap_or(line)).collect::<Vec<_>>().join("\n") + "\n";
+        for roster in
+            [culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap(), culprit_core::builtin_roster()]
+        {
+            let report = ResolvedReport::resolve(&wire, &roster).unwrap();
+            assert_eq!(agent_brief_in(&report, finding).unwrap(), expected);
+        }
+    }
 
-        let wrong = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
-        assert_eq!(ResolvedReport::resolve(&wire, &wrong).err(), wrong.resolve(&culprit_core::Engine::Postgres).err());
+    #[test]
+    fn a_brief_renders_a_foreign_plan_only_under_a_roster_admitting_its_owner() {
+        use culprit_core::{Engine, EngineRefusal, Roster};
+
+        let mut wire: Report =
+            serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
+        let mysql: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mysql-demo.json")).unwrap();
+        let mut plan = mysql.queries().iter().find_map(|query| query.plan.clone()).unwrap();
+        plan.root.op = "Fixture foreign plan step".into();
+        let query = &mut wire.snapshot.workload.as_mut().unwrap().queries[0];
+        let mut finding = wire.findings[0].clone();
+        finding.queries = vec![QueryRef { id: query.id.clone(), plan_node: Some(plan.root.id), note: None }];
+        query.plan = Some(plan);
+
+        let both = Roster::new([Engine::Postgres, Engine::Mysql]).unwrap();
+        let report = ResolvedReport::resolve(&wire, &both).unwrap();
+        let brief = agent_brief_in(&report, &finding).unwrap();
+        assert!(brief.contains("`Fixture foreign plan step`"));
+
+        let excluded = Roster::new([Engine::Postgres]).unwrap();
+        assert_eq!(
+            ResolvedReport::resolve(&wire, &excluded).err(),
+            Some(EngineRefusal::UnknownEngine { tag: "mysql".into() })
+        );
+        let wrong = Roster::new([Engine::Sqlite]).unwrap();
+        assert_eq!(
+            ResolvedReport::resolve(&wire, &wrong).err(),
+            Some(EngineRefusal::UnknownEngine { tag: "postgres".into() })
+        );
     }
 
     // A metric that totals a wait is said to the second by what it is, whatever language its label is in.

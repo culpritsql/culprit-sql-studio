@@ -202,7 +202,15 @@ fn native_attention_and_intercepted_informational_errors_never_turn_into_timeout
         database_id: None,
         database: None,
         client: None,
-        statement: DefinitionPayload::sql("SELECT 'message-says-timeout'", culprit_core::Engine::Mssql),
+        statement: {
+            let engine_id = culprit_core::Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                "SELECT 'message-says-timeout'",
+                owner.grammar(),
+            )
+        },
     };
     let first = row.clone();
     row.position = 1;

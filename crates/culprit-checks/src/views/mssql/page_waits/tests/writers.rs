@@ -62,8 +62,15 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
     request.key.session.id = "62".into();
     request.wait = None;
     request.command = Some("INSERT".into());
-    request.statement =
-        DefinitionPayload::sql("INSERT INTO app.orders(payload) VALUES ('private-writer-value')", Engine::Mssql);
+    request.statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            "INSERT INTO app.orders(payload) VALUES ('private-writer-value')",
+            owner.grammar(),
+        )
+    };
     let selected = PageWaitWriterRequest {
         parent: reference(
             NativeRecordIdentity::Activity(request.key.clone()),
@@ -96,7 +103,12 @@ pub(super) fn fixture() -> (PageWaitWriterFocus, NativeReadContext, PageWaitWrit
         request_state: PageWaitRequestState::SameStatement,
         request: Some(request),
         plan_identity: Some(NativeIdentity::new("selected-plan")),
-        plan: DefinitionPayload::plan("<ShowPlanXML/>", Engine::Mssql),
+        plan: {
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::plan_in("<ShowPlanXML/>", owner.plan_policy())
+        },
         relation: PageWriterRelation::TargetObjectWrite,
         binding: None,
     };
@@ -145,7 +157,12 @@ fn add_candidate(
     let request = current.request.as_mut().unwrap();
     request.key = original.key.clone();
     request.statement_identity = Some(original.statement_identity.clone());
-    request.statement = DefinitionPayload::sql(sql, Engine::Mssql);
+    request.statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
+    };
     request.client.as_mut().unwrap().application = Some(format!("application-{session}-{request_id}"));
     if relation == PageWriterRelation::TargetObjectWrite {
         current.binding = Some(
@@ -226,7 +243,15 @@ fn unavailable_plan_or_contemporary_maintenance_does_not_become_a_proven_writer(
     candidate.relation = PageWriterRelation::Unavailable;
     let request = candidate.request.as_mut().unwrap();
     request.command = Some("ALTER INDEX".into());
-    request.statement = DefinitionPayload::sql("ALTER INDEX ix_orders ON app.orders REBUILD", Engine::Mssql);
+    request.statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            "ALTER INDEX ix_orders ON app.orders REBUILD",
+            owner.grammar(),
+        )
+    };
     let report = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
     assert_eq!(report.entries[0].relation, PageWriterRelation::Unavailable);
     assert!(matches!(report.entries[0].maintenance, culprit_core::MaintenanceClassification::Maintenance { .. }));
@@ -244,7 +269,12 @@ fn wrong_source_changed_request_and_injected_payload_are_rejected() {
     changed.candidates[0].request.as_mut().unwrap().key.request.as_mut().unwrap().generation = "next-request".into();
     assert!(explain_writers(&focus, &context, Some(&changed), Some(&source(SourceState::Partial))).is_err());
     let mut changed = row;
-    changed.candidates[0].plan = DefinitionPayload::plan("<different/>", Engine::Mssql);
+    changed.candidates[0].plan = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::plan_in("<different/>", owner.plan_policy())
+    };
     assert!(explain_writers(&focus, &context, Some(&changed), Some(&source(SourceState::Partial))).is_err());
 }
 
@@ -407,7 +437,15 @@ fn guarded_sql_is_redacted_for_presentation_without_rewriting_its_native_proof()
     );
     let original = row.clone();
     let report = explain_writers(&focus, &context, Some(&row), Some(&source(SourceState::Partial))).unwrap();
-    assert_eq!(report.entries[0].sql, Some(DefinitionPayload::sql(text, Engine::Mssql)));
+    assert_eq!(
+        report.entries[0].sql,
+        Some({
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(text, owner.grammar())
+        })
+    );
     assert!(!serde_json::to_string(&report).unwrap().contains("private-unredacted-writer-value"));
     assert_eq!(row, original);
 }

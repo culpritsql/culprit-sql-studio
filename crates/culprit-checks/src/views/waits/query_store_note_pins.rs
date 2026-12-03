@@ -1,4 +1,4 @@
-use super::{explain, snapshot_with};
+use super::snapshot_with;
 use culprit_core::{Engine, LocalizedText, SourceOutcome, SourceState, WaitStat, source_id};
 
 #[test]
@@ -7,7 +7,12 @@ fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settin
         let mut snapshot = snapshot_with(Engine::Mssql);
         snapshot.server.version = "13.0.6300.2".into();
         snapshot.server.product = "SQL Server 2016".into();
-        snapshot.server.set_platform(None);
+        {
+            let server = &mut snapshot.server;
+            let roster = culprit_core::Roster::new([server.engine]).unwrap();
+            let owner = roster.require(&server.engine).unwrap();
+            server.set_platform_in(None, owner).unwrap()
+        };
         snapshot.waits =
             vec![WaitStat { mechanism: None, category: "CPU".into(), wait_type: None, wait_ms: 10.0, tasks: None }];
         snapshot.sources = [("Recorded refusal.", SourceState::Unavailable), ("Later evidence.", SourceState::Empty)]
@@ -19,7 +24,18 @@ fn query_store_notes_use_the_first_saved_source_refusal_before_version_or_settin
             })
             .collect();
 
-        let last_note = |snapshot: &_| explain(snapshot).unwrap().notes.pop().unwrap();
+        let last_note = |snapshot: &_| {
+            {
+                let snapshot: &culprit_core::Snapshot = snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            }
+            .unwrap()
+            .notes
+            .pop()
+            .unwrap()
+        };
         assert_eq!(
             last_note(&snapshot),
             "These are server totals since startup and can't be tied to queries. Recorded refusal."

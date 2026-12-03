@@ -196,7 +196,14 @@ fn healthy_same_context_native_variants_unsupported_flags_and_other_contexts_kee
                     statement.context.identity.sql_handle = row.sql_handle.clone();
                 }
             }
-            "body" => row.statements[0].statement = DefinitionPayload::sql("SELECT other", Engine::Mssql),
+            "body" => {
+                row.statements[0].statement = {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT other", owner.grammar())
+                }
+            }
             "missing-sql" => {
                 for statement in &mut row.statements {
                     statement.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };

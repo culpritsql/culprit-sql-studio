@@ -101,7 +101,12 @@ fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_sour
     let mut snapshot = snapshot();
     replace_target(&mut snapshot, "database");
     let original = serde_json::to_value(snapshot.jobs_fact()).unwrap();
-    let report = crate::analyze(*snapshot);
+    let report = {
+        let snapshot = *snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(report.jobs.is_none());
     assert_eq!(serde_json::to_value(report.snapshot.jobs_fact()).unwrap(), original);
     assert!(report.snapshot.sources.iter().any(|source| source.source == TIMESCALE_JOBS_SOURCE

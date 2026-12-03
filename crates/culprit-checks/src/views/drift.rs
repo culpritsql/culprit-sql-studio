@@ -823,9 +823,23 @@ mod tests {
         index.is_clustered = false;
         index.is_unique = true;
         index.columns = vec!["device_id".into()];
-        assert!(create_sql(&snapshot, &index, snapshot.server.engine.spec()).is_none());
+        assert!(
+            create_sql(&snapshot, &index, {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            })
+            .is_none()
+        );
         index.columns.push("observed_at DESC".into());
-        let sql = create_sql(&snapshot, &index, snapshot.server.engine.spec()).unwrap();
+        let sql = create_sql(&snapshot, &index, {
+            let engine_id = snapshot.server.engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.spec()
+        })
+        .unwrap();
         assert!(
             sql.starts_with("CREATE UNIQUE INDEX")
                 && !sql.contains("CONCURRENTLY")
@@ -851,7 +865,20 @@ mod tests {
 
     #[test]
     fn identical_reports_have_no_drift() {
-        let d = drift(&report("alpha"), &report("prod"));
+        let d = {
+            let previous: &culprit_core::Report = &report("alpha");
+            let current: &culprit_core::Report = &report("prod");
+            let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+            let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+            let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+            let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+            crate::drift_in(
+                previous,
+                current,
+                culprit_core::EngineAccess::admitted(previous_owner),
+                culprit_core::EngineAccess::admitted(current_owner),
+            )
+        };
         assert!(d.items.is_empty(), "{:?}", d.items);
         assert_eq!(d.summary, "No differences in tables, columns, indexes or settings.");
     }
@@ -876,7 +903,20 @@ mod tests {
         let setting = &mut s.settings[0];
         setting.value = format!("{}-changed", setting.value);
 
-        let d = drift(&a, &b);
+        let d = {
+            let previous: &culprit_core::Report = &a;
+            let current: &culprit_core::Report = &b;
+            let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+            let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+            let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+            let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+            crate::drift_in(
+                previous,
+                current,
+                culprit_core::EngineAccess::admitted(previous_owner),
+                culprit_core::EngineAccess::admitted(current_owner),
+            )
+        };
         let missing =
             d.items.iter().find(|i| i.kind == DriftKind::Index && i.presence == DriftPresence::OnlyA).unwrap();
         assert!(missing.subject.ends_with(&dropped.name), "{missing:?}");
@@ -897,7 +937,20 @@ mod tests {
         let a = report("alpha");
         let mut b = report("prod");
         b.snapshot.server.engine = Engine::Postgres;
-        let d = drift(&a, &b);
+        let d = {
+            let previous: &culprit_core::Report = &a;
+            let current: &culprit_core::Report = &b;
+            let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+            let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+            let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+            let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+            crate::drift_in(
+                previous,
+                current,
+                culprit_core::EngineAccess::admitted(previous_owner),
+                culprit_core::EngineAccess::admitted(current_owner),
+            )
+        };
         assert_eq!(d.items.len(), 1);
         assert!(d.summary.contains("same engine"));
     }
@@ -921,7 +974,20 @@ mod tests {
             inheritance_child: false,
         });
 
-        let d = drift(&a, &b);
+        let d = {
+            let previous: &culprit_core::Report = &a;
+            let current: &culprit_core::Report = &b;
+            let previous_roster = culprit_core::Roster::new([previous.snapshot.server.engine]).unwrap();
+            let current_roster = culprit_core::Roster::new([current.snapshot.server.engine]).unwrap();
+            let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
+            let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
+            crate::drift_in(
+                previous,
+                current,
+                culprit_core::EngineAccess::admitted(previous_owner),
+                culprit_core::EngineAccess::admitted(current_owner),
+            )
+        };
         assert!(
             d.items
                 .iter()

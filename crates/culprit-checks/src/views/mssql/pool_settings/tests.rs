@@ -92,7 +92,18 @@ fn captured() -> CapturedPoolSettingsRead {
         .enumerate()
         .map(|(ordinal, row)| {
             CapturedSnapshotPosition::from_export(
-                &ExportedRecord::new(&source, &identity, TelemetryRecord::Setting(row.clone())).unwrap(),
+                &{
+                    let source: &culprit_core::telemetry::CollectionDescription = &source;
+                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    culprit_core::telemetry::ExportedRecord::new_in(
+                        source,
+                        &identity,
+                        TelemetryRecord::Setting(row.clone()),
+                        owner,
+                    )
+                }
+                .unwrap(),
                 ordinal as u32,
             )
             .unwrap()
@@ -167,12 +178,25 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
         &mut snapshot,
         Some(Box::new(RecordedPoolSettingsRead::Captured { read: Box::new(original) })),
     );
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert!(matches!(
         culprit_core::facts::mssql::pool_settings(&shared),
         Some(RecordedPoolSettingsRead::Unavailable { .. })
     ));
-    let rendered = crate::analyze(shared).operational.pool_settings.unwrap();
+    let rendered = {
+        let snapshot = shared;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    }
+    .operational
+    .pool_settings
+    .unwrap();
     assert_eq!(rendered.source_state, SourceState::Unavailable);
     assert!(rendered.target.is_none() && rendered.fields.is_empty() && rendered.context.is_none());
     let serialized = serde_json::to_string(&snapshot).unwrap();

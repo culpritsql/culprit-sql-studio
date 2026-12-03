@@ -20,8 +20,18 @@ fn captured() -> CapturedOperationalRead {
         .iter()
         .enumerate()
         .map(|(ordinal, row)| {
-            let exported =
-                ExportedRecord::new(&read.description, &identity, TelemetryRecord::Operational(row.clone())).unwrap();
+            let exported = {
+                let source: &culprit_core::telemetry::CollectionDescription = &read.description;
+                let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                let owner = roster.require(&source.target.engine()).unwrap();
+                culprit_core::telemetry::ExportedRecord::new_in(
+                    source,
+                    &identity,
+                    TelemetryRecord::Operational(row.clone()),
+                    owner,
+                )
+            }
+            .unwrap();
             CapturedSnapshotPosition::from_export(&exported, ordinal as u32).unwrap()
         })
         .collect();

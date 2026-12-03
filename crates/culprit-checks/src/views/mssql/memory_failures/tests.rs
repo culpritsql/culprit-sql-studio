@@ -158,7 +158,11 @@ fn public_pipeline_preserves_the_captured_custom_sources_partial_qualification()
     let mut custom = source(&captured, SourceState::Partial);
     custom.reason = Some("bounded native read was partial".into());
     snapshot.sources = vec![custom.clone()];
-    let report = crate::analyze(snapshot);
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let memory = report.memory_failures.as_ref().expect("same pure view in the ordinary pipeline");
     assert_eq!(memory.source_state, Some(SourceState::Partial));
     assert_eq!(memory.source_reason.as_deref(), custom.reason_text());
@@ -178,7 +182,11 @@ fn malformed_native_capture_withholds_only_its_derived_view_and_retains_raw_evid
         reason: None,
     };
     snapshot.sources = vec![source(&captured, SourceState::Collected), canonical.clone()];
-    let report = crate::analyze(snapshot);
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(report.memory_failures.is_none());
     assert_eq!(culprit_core::facts::mssql::memory_failures(&report.snapshot), Some(&captured));
     let custom = report.snapshot.sources.iter().find(|source| source.source == captured.source).expect("actual source");

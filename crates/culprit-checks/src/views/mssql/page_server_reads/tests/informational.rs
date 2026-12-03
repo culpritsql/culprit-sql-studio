@@ -2,11 +2,17 @@ use super::*;
 
 fn unresolved(evidence: &mut Evidence, index: usize) {
     evidence.records[index].key.references = StatementReferences::default();
-    let row = ExportedRecord::new(
-        &evidence.source,
-        &evidence.read.capture,
-        TelemetryRecord::QueryRuntime(evidence.records[index].clone()),
-    )
+    let row = {
+        let source: &culprit_core::telemetry::CollectionDescription = &evidence.source;
+        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let owner = roster.require(&source.target.engine()).unwrap();
+        culprit_core::telemetry::ExportedRecord::new_in(
+            source,
+            &evidence.read.capture,
+            TelemetryRecord::QueryRuntime(evidence.records[index].clone()),
+            owner,
+        )
+    }
     .unwrap();
     evidence.references[index] =
         CapturedRecordReference::from_export(&evidence.read, &evidence.source, &row, index as u32).unwrap();

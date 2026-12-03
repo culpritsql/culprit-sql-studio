@@ -7,7 +7,13 @@ fn read(input: &Evidence) -> CachedRuntimeRead {
         .iter()
         .zip(&input.references)
         .map(|(record, reference)| {
-            let exported = ExportedRecord::new(&input.source, &reference.capture, record.clone()).unwrap();
+            let exported = {
+                let source: &culprit_core::telemetry::CollectionDescription = &input.source;
+                let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                let owner = roster.require(&source.target.engine()).unwrap();
+                culprit_core::telemetry::ExportedRecord::new_in(source, &reference.capture, record.clone(), owner)
+            }
+            .unwrap();
             CapturedSnapshotPosition::from_export(&exported, reference.row_ordinal).unwrap()
         })
         .collect();
@@ -96,7 +102,12 @@ fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_name
     culprit_core::facts::mssql::set_cached_runtime(&mut snapshot, Some(Box::new(read(&input))));
     snapshot.identity = None;
     assert!(explain_snapshot(&snapshot).is_err(), "a captured population cannot borrow an unknown scan identity");
-    let unavailable = crate::analyze(snapshot.clone());
+    let unavailable = {
+        let snapshot = snapshot.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(unavailable.completed_spills.is_none());
     assert!(
         unavailable

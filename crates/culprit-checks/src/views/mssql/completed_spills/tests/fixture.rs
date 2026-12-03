@@ -44,7 +44,12 @@ impl Evidence {
             statement: MssqlCachedPayload {
                 source_utf16_bytes: Some((raw.encode_utf16().count() * 2).to_string()),
                 native_sha256: Some(digest(raw.as_bytes())),
-                payload: DefinitionPayload::sql(raw, Engine::Mssql),
+                payload: {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::telemetry::DefinitionPayload::sql_with_grammar(raw, owner.grammar())
+                },
             },
             estimated_plan: MssqlCachedPayload {
                 source_utf16_bytes: None,
@@ -114,7 +119,13 @@ impl Evidence {
             .iter()
             .enumerate()
             .map(|(index, record)| {
-                let row = ExportedRecord::new(&self.source, &capture, record.clone()).unwrap();
+                let row = {
+                    let source: &culprit_core::telemetry::CollectionDescription = &self.source;
+                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    culprit_core::telemetry::ExportedRecord::new_in(source, &capture, record.clone(), owner)
+                }
+                .unwrap();
                 DiagnosticEvidenceRef::from_export(&self.source, &digest(b"original-manifest"), &row, index as u32)
                     .unwrap()
             })

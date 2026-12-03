@@ -205,7 +205,12 @@ fn missing_changed_or_ambiguous_original_bodies_never_acquire_named_options() {
             statement.statement = match case {
                 "restricted" => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted },
                 "not-collected" => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                "changed" | "ambiguous" => DefinitionPayload::sql("SELECT other_column", Engine::Mssql),
+                "changed" | "ambiguous" => {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT other_column", owner.grammar())
+                }
                 _ => statement.statement.clone(),
             };
             if case == "native-bytes" {
@@ -214,7 +219,12 @@ fn missing_changed_or_ambiguous_original_bodies_never_acquire_named_options() {
         }
         if case == "ambiguous" {
             entry.statements.truncate(1);
-            entry.statements[0].statement = DefinitionPayload::sql("SELECT 1", Engine::Mssql);
+            entry.statements[0].statement = {
+                let engine_id = Engine::Mssql;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
+            };
             let mut duplicate = entry.statements[0].clone();
             duplicate.context.identity.plan_generation = "2".into();
             entry.statements.push(duplicate);

@@ -99,8 +99,19 @@ impl Fixture {
                 sequence: "1".into(),
             }),
         };
-        let TelemetryRecord::QueryRuntime(runtime) =
-            ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(runtime)).unwrap().record
+        let TelemetryRecord::QueryRuntime(runtime) = {
+            let source: &culprit_core::telemetry::CollectionDescription = &source;
+            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let owner = roster.require(&source.target.engine()).unwrap();
+            culprit_core::telemetry::ExportedRecord::new_in(
+                source,
+                &capture,
+                TelemetryRecord::QueryRuntime(runtime),
+                owner,
+            )
+        }
+        .unwrap()
+        .record
         else {
             panic!()
         };
@@ -128,7 +139,15 @@ impl Fixture {
             context: Default::default(),
             context_available: false,
             source_text_bytes: None,
-            sql: DefinitionPayload::sql("SELECT id FROM dbo.orders WHERE tenant_id=81724", Engine::Mssql),
+            sql: {
+                let engine_id = Engine::Mssql;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                    "SELECT id FROM dbo.orders WHERE tenant_id=81724",
+                    owner.grammar(),
+                )
+            },
         };
         Self {
             runtime_source: source,
@@ -153,7 +172,13 @@ impl Fixture {
                 sequence: "1".into(),
             }),
         };
-        let exported = ExportedRecord::new(source, &capture, record.clone()).unwrap();
+        let exported = {
+            let source: &culprit_core::telemetry::CollectionDescription = source;
+            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let owner = roster.require(&source.target.engine()).unwrap();
+            culprit_core::telemetry::ExportedRecord::new_in(source, &capture, record.clone(), owner)
+        }
+        .unwrap();
         assert_eq!(exported.record, record, "fixtures must be canonical before receipt construction");
         DiagnosticEvidenceRef::from_export(source, &digest(source.source.as_bytes()), &exported, ordinal).unwrap()
     }
@@ -232,11 +257,17 @@ impl Fixture {
         read: &CapturedReadRef,
         definition_read: &CapturedReadRef,
     ) -> Result<culprit_core::page_server_read_report::PageServerReadReport> {
-        let exported = ExportedRecord::new(
-            &self.runtime_source,
-            &read.capture,
-            TelemetryRecord::QueryRuntime(self.runtime.clone()),
-        )?;
+        let exported = {
+            let source: &culprit_core::telemetry::CollectionDescription = &self.runtime_source;
+            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let owner = roster.require(&source.target.engine()).unwrap();
+            culprit_core::telemetry::ExportedRecord::new_in(
+                source,
+                &read.capture,
+                TelemetryRecord::QueryRuntime(self.runtime.clone()),
+                owner,
+            )
+        }?;
         let reference = CapturedRecordReference::from_export(read, &self.runtime_source, &exported, 0)?;
         let query = self.runtime.key.references.query.as_ref().is_some_and(NativeDefinitionReference::is_resolved);
         let plan = self.runtime.key.references.plan.as_ref();
@@ -395,9 +426,18 @@ fn runtime_identity_absence_retains_page_facts_but_contradictory_present_referen
             sequence: "1".into(),
         }),
     };
-    let exported =
-        ExportedRecord::new(&missing.runtime_source, &capture, TelemetryRecord::QueryRuntime(missing.runtime.clone()))
-            .unwrap();
+    let exported = {
+        let source: &culprit_core::telemetry::CollectionDescription = &missing.runtime_source;
+        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let owner = roster.require(&source.target.engine()).unwrap();
+        culprit_core::telemetry::ExportedRecord::new_in(
+            source,
+            &capture,
+            TelemetryRecord::QueryRuntime(missing.runtime.clone()),
+            owner,
+        )
+    }
+    .unwrap();
     assert!(exported.record_id.is_none(), "an informational position must not be fabricated as a diagnostic ID");
     assert!(
         DiagnosticEvidenceRef::from_export(
@@ -491,7 +531,15 @@ fn origin_and_shortened_verified_sql_remain_separate_from_runtime_causation() {
     let mut fixture = Fixture::new();
     fixture.definitions[0].origin = StatementOrigin::EngineInternal;
     let columns = (0..96).map(|index| format!("retained_context_{index}")).collect::<Vec<_>>().join(", ");
-    fixture.definitions[0].sql = DefinitionPayload::sql(&format!("SELECT id,{columns} FROM dbo.orders"), Engine::Mssql);
+    fixture.definitions[0].sql = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            &format!("SELECT id,{columns} FROM dbo.orders"),
+            owner.grammar(),
+        )
+    };
     let rows = fixture.rows();
     let report = fixture.runtime_report(&rows, 1, true).unwrap();
     let statement = report.entries[0].statement.as_ref().unwrap();

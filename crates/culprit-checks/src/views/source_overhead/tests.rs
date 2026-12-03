@@ -10,7 +10,15 @@ use culprit_core::{
 fn metric(seed: &str, elapsed: f64) -> ReadQueryMetrics {
     ReadQueryMetrics {
         template_id: digest(seed.as_bytes()),
-        statement: DefinitionPayload::sql("SELECT value FROM native_catalog WHERE id=9561", Engine::Postgres),
+        statement: {
+            let engine_id = Engine::Postgres;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                "SELECT value FROM native_catalog WHERE id=9561",
+                owner.grammar(),
+            )
+        },
         completed_tasks: 4,
         failures: 1,
         timeouts: 1,

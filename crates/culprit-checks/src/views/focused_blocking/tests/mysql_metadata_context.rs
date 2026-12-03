@@ -92,7 +92,15 @@ fn a_candidate_cohort_cannot_be_laundered_into_the_existing_reachable_blocking_f
             sequence: "1".into(),
         }),
     };
-    assert!(ExportedRecord::new(&source, &capture, records[0].clone()).is_err());
+    assert!(
+        {
+            let source: &culprit_core::telemetry::CollectionDescription = &source;
+            let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+            let owner = roster.require(&source.target.engine()).unwrap();
+            culprit_core::telemetry::ExportedRecord::new_in(source, &capture, records[0].clone(), owner)
+        }
+        .is_err()
+    );
 }
 
 #[test]

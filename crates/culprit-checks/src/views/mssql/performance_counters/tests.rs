@@ -263,17 +263,32 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     let mut set = sample();
     set.properties.insert("credential_canary".into(), "password=secret_canary /private/canary".into());
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![set]);
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     let report = explain_snapshot(&shared).unwrap().unwrap();
     assert!(report.fields_withheld);
     assert!(report.entries.is_empty());
     assert_eq!(report.observed_counter_rows, 2);
     assert!(!serde_json::to_string(&shared).unwrap().contains("canary"));
-    let again = culprit_core::redact::redact_snapshot(&shared);
+    let again = {
+        let snapshot: &culprit_core::Snapshot = &shared;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert!(explain_snapshot(&again).unwrap().unwrap().fields_withheld);
     let set = &mut snapshot.pressure.as_mut().unwrap().resource_counters.as_mut().unwrap()[0];
     set.counters[0].unit = CounterUnit::Bytes;
-    let refused = culprit_core::redact::redact_snapshot(&snapshot);
+    let refused = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert!(refused.sources.iter().any(|source| source.source == culprit_core::source_id::PERFORMANCE_COUNTERS
         && source.state == SourceState::Unavailable));
     assert!(explain_snapshot(&refused).unwrap().unwrap().entries.is_empty());
@@ -312,7 +327,12 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
     snapshot.sources = vec![outcome(SourceState::Collected)];
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![set]);
     let original = explain_snapshot(&snapshot).unwrap().unwrap();
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     let report = explain_snapshot(&shared).unwrap().unwrap();
     assert!(report.fields_withheld);
     assert!(report.entries.is_empty());
@@ -320,7 +340,12 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
     let actual = &report.ratios.as_ref().unwrap().entries[0].metrics;
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
     assert!(actual.iter().any(|metric| metric.key == "view.counter_ratios.metric.percent"));
-    let again = culprit_core::redact::redact_snapshot(&shared);
+    let again = {
+        let snapshot: &culprit_core::Snapshot = &shared;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert_eq!(
         serde_json::to_value(explain_snapshot(&again).unwrap().unwrap().ratios.unwrap().entries[0].metrics.clone())
             .unwrap(),

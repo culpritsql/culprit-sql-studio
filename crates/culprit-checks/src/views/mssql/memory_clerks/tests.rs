@@ -341,7 +341,11 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
     assert_eq!(report.entries.len(), 1);
     let pressure = snapshot.pressure.as_mut().unwrap();
     pressure.resource_counters.as_mut().unwrap()[0].counters[1].unit = CounterUnit::Bytes;
-    let report = crate::analyze(snapshot);
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(report.memory_clerks.is_none());
     assert!(
         report.snapshot.sources.iter().any(|source| source.source == culprit_core::source_id::MEMORY_CLERKS
@@ -353,13 +357,23 @@ fn snapshot_context_stays_unknown_and_bad_raw_input_produces_an_explicit_pipelin
 fn sharing_withholds_clerk_labels_but_keeps_an_explicit_repeatable_gap() {
     let mut original = snapshot();
     original.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample(0)]);
-    let shared = culprit_core::redact::redact_snapshot(&original);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &original;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert!(!serde_json::to_string(&shared).unwrap().contains("private clerk name"));
     let report = explain_snapshot(&shared).unwrap().unwrap();
     assert_eq!(report.source_state, Some(SourceState::Unavailable));
     assert_eq!(report.observed_rows, 0);
     assert!(report.entries.is_empty());
-    let again = culprit_core::redact::redact_snapshot(&shared);
+    let again = {
+        let snapshot: &culprit_core::Snapshot = &shared;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     let report = explain_snapshot(&again).unwrap().unwrap();
     assert_eq!(report.source_state, Some(SourceState::Unavailable));
     assert!(report.source_reason.is_some());

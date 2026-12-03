@@ -36,8 +36,24 @@ fn observation(plan: &str, options: Option<&str>) -> culprit_core::Observation {
             value: options.map(str::to_owned),
         }],
         statements: vec![
-            CacheEntryStatement { context: statement, statement: DefinitionPayload::sql("SELECT 1", Engine::Mssql) },
-            CacheEntryStatement { context: second, statement: DefinitionPayload::sql("SELECT 2", Engine::Mssql) },
+            CacheEntryStatement {
+                context: statement,
+                statement: {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT 1", owner.grammar())
+                },
+            },
+            CacheEntryStatement {
+                context: second,
+                statement: {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::telemetry::DefinitionPayload::sql_with_grammar("SELECT 2", owner.grammar())
+                },
+            },
         ],
     };
     culprit_core::Observation::sample(

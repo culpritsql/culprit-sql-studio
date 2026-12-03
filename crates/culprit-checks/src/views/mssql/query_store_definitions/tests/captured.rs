@@ -25,7 +25,13 @@ fn rows<'a>(fixture: &'a Fixture, read: &CapturedReadRef) -> Vec<QueryStoreDefin
         .enumerate()
         .map(|(ordinal, definition)| {
             let record = TelemetryRecord::QueryDefinition(definition.clone());
-            let exported = ExportedRecord::new(&fixture.definition_source, &read.capture, record.clone()).unwrap();
+            let exported = {
+                let source: &culprit_core::telemetry::CollectionDescription = &fixture.definition_source;
+                let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                let owner = roster.require(&source.target.engine()).unwrap();
+                culprit_core::telemetry::ExportedRecord::new_in(source, &read.capture, record.clone(), owner)
+            }
+            .unwrap();
             assert_eq!(exported.record, record, "only original canonical records enter the binding");
             QueryStoreDefinitionRecord {
                 reference: DiagnosticEvidenceRef::from_export(
@@ -221,13 +227,18 @@ fn captured_origin_and_unicode_preview_use_the_existing_payload_and_character_li
         definition.origin = origin;
         definition.monitoring_template_id =
             (origin == StatementOrigin::CulpritMonitoring).then(|| digest(b"original-capture-monitoring-template"));
-        definition.sql = DefinitionPayload::sql(
-            &format!(
-                "SELECT 'private-captured-canary' AS secret, [{}] FROM dbo.orders OPTION(RECOMPILE)",
-                "界".repeat(600)
-            ),
-            Engine::Mssql,
-        );
+        definition.sql = {
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                &format!(
+                    "SELECT 'private-captured-canary' AS secret, [{}] FROM dbo.orders OPTION(RECOMPILE)",
+                    "界".repeat(600)
+                ),
+                owner.grammar(),
+            )
+        };
         let expected_template = definition.monitoring_template_id.clone();
         let rows = fixture.rows();
         let report = fixture.runtime_report(&rows, 1, true).unwrap();

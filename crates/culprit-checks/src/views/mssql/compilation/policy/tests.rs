@@ -7,8 +7,15 @@ pub(crate) fn measured_recompile() -> culprit_core::Observation {
     let fact = native(&mut row);
     fact.average_duration_us = 1_000_000.0;
     fact.origin = StatementOrigin::Application;
-    fact.statement =
-        DefinitionPayload::sql("SELECT id FROM dbo.orders WHERE customer_id = 91234 OPTION (RECOMPILE)", Engine::Mssql);
+    fact.statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            "SELECT id FROM dbo.orders WHERE customer_id = 91234 OPTION (RECOMPILE)",
+            owner.grammar(),
+        )
+    };
     row
 }
 
@@ -59,7 +66,12 @@ fn comments_literals_another_statement_and_module_directives_cannot_supply_this_
         "SELECT id FROM dbo.orders",
     ] {
         let mut row = measured_recompile();
-        native(&mut row).statement = DefinitionPayload::sql(sql, Engine::Mssql);
+        native(&mut row).statement = {
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(sql, owner.grammar())
+        };
         assert!(repeated_recompile(native(&mut row)).is_none(), "{sql}");
     }
 }

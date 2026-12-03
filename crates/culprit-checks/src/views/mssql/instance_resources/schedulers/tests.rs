@@ -221,7 +221,12 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_with
     let report = explain_snapshot(&snapshot).unwrap().unwrap();
     assert!(report.context.is_none() && report.read_complete.is_none() && report.native_rows.is_none());
     let original = serde_json::to_value(&snapshot).unwrap();
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert!(explain_snapshot(&shared).is_err());
     let parent = super::super::explain_snapshot(&shared).unwrap().unwrap();
     let withheld = parent.schedulers.as_deref().unwrap();

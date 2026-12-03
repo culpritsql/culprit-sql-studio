@@ -12,6 +12,13 @@ pub(crate) fn observation(session: &str, kind: WaitResourceKind) -> PageWaitObse
         kind,
         native: NativeIdentity::new("7:1:4144").qualified("source", "native-request-wait-resource"),
     };
+    let engine_id = Engine::Mssql;
+    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+    let owner = roster.require(&engine_id).unwrap();
+    let statement = culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+        "SELECT payload FROM app.orders WHERE customer=9264",
+        owner.grammar(),
+    );
     let request=serde_json::from_value(json!({
         "key":{"session":{"id":session,"generation":"native-login-1"},"request":{"id":"0","generation":"native-request-1"}},
         "blocking_status":"known","idle":false,"scope":"request-database","state":"suspended","database":"shop",
@@ -20,7 +27,7 @@ pub(crate) fn observation(session: &str, kind: WaitResourceKind) -> PageWaitObse
         "wait":{"native_type":if kind==WaitResourceKind::MemoryPage {"PAGELATCH_EX"} else {"PAGEIOLATCH_SH"},
             "elapsed_ms":"1","owners":[{"kind":"unknown","native_id":"-5","reason":"untracked-latch"}],
             "identified_resources":[resource.clone()]},
-        "statement":DefinitionPayload::sql("SELECT payload FROM app.orders WHERE customer=9264",Engine::Mssql)
+        "statement":statement
     })).unwrap();
     let row = PageWaitObservation {
         task_wait: None,

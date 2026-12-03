@@ -24,12 +24,19 @@ pub(crate) fn associated(row: &mut ExecutionGrantObservation) {
     row.request_association = RequestGrantAssociation::GenerationChecked;
     row.statement_relationship = GrantStatementRelationship::ObservedCurrentStatement;
     row.scope = Some(MeasurementScope::Database);
+    let engine_id = culprit_core::Engine::Mssql;
+    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+    let owner = roster.require(&engine_id).unwrap();
+    let statement = culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+        "SELECT payload FROM dbo.orders WHERE customer_id=9264",
+        owner.grammar(),
+    );
     row.request = Some(serde_json::from_value(json!({
         "key":{"session":{"id":row.identity.id,"generation":"login-1"},"request":{"id":"0","generation":"request-1"}},
         "blocking_status":"known","idle":false,"scope":"request-database", "state":"running", "database":"db",
         "open_transactions":0,"session_counters":{},"request_counters":{},
         "statement_identity":NativeIdentity::new(format!("statement-{}",row.identity.id)),
-        "statement":DefinitionPayload::sql("SELECT payload FROM dbo.orders WHERE customer_id=9264", culprit_core::Engine::Mssql)
+        "statement":statement
     })).unwrap());
     assert!(row.is_valid());
 }

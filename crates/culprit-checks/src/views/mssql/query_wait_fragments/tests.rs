@@ -58,7 +58,21 @@ fn original(count: usize) -> CapturedQueryHistoryRead {
                 category_description: Some("Native category".into()),
                 outcome_description: Some(if i % 2 == 0 { "Regular".into() } else { "Aborted".into() }),
             };
-            (ExportedRecord::new(&source, &capture, TelemetryRecord::QueryWaits(wait)).unwrap(), i as u32)
+            (
+                {
+                    let source: &culprit_core::telemetry::CollectionDescription = &source;
+                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    culprit_core::telemetry::ExportedRecord::new_in(
+                        source,
+                        &capture,
+                        TelemetryRecord::QueryWaits(wait),
+                        owner,
+                    )
+                }
+                .unwrap(),
+                i as u32,
+            )
         })
         .collect::<Vec<_>>();
     CapturedQueryHistoryRead::from_exports(
@@ -109,8 +123,18 @@ fn native_null_partial_and_empty_are_distinct_from_missing_or_withdrawn_original
     raw.standard_deviation = None;
     raw.category_description = None;
     raw.outcome_description = None;
-    let row =
-        ExportedRecord::new(&read.description, &read.read.capture, TelemetryRecord::QueryWaits(raw.clone())).unwrap();
+    let row = {
+        let source: &culprit_core::telemetry::CollectionDescription = &read.description;
+        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let owner = roster.require(&source.target.engine()).unwrap();
+        culprit_core::telemetry::ExportedRecord::new_in(
+            source,
+            &read.read.capture,
+            TelemetryRecord::QueryWaits(raw.clone()),
+            owner,
+        )
+    }
+    .unwrap();
     read.rows[0] = CapturedQueryHistoryRow {
         reference: read.read.bind(&read.description).unwrap().reference(&row, 0).unwrap(),
         fragment: QueryHistoryFragment::Waits(Box::new(raw)),

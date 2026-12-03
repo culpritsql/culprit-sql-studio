@@ -80,7 +80,21 @@ fn original() -> CapturedQueryHistoryRead {
                 first_execution_at: Some("2020-01-01T00:01:00Z".into()),
                 last_execution_at: Some("2020-01-01T00:59:00Z".into()),
             };
-            (ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(runtime)).unwrap(), i as u32)
+            (
+                {
+                    let source: &culprit_core::telemetry::CollectionDescription = &source;
+                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    culprit_core::telemetry::ExportedRecord::new_in(
+                        source,
+                        &capture,
+                        TelemetryRecord::QueryRuntime(runtime),
+                        owner,
+                    )
+                }
+                .unwrap(),
+                i as u32,
+            )
         })
         .collect::<Vec<_>>();
     CapturedQueryHistoryRead::from_exports(

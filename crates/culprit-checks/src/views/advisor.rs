@@ -1058,7 +1058,16 @@ fn collect_advisor_notes(
 /// them.
 #[cfg(test)]
 fn uses_foreign_key(engine: culprit_core::Engine, text: &str, fk: &culprit_core::ForeignKey) -> bool {
-    uses_foreign_key_in(engine.grammar(), text, fk)
+    uses_foreign_key_in(
+        {
+            let engine_id = engine;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            owner.grammar()
+        },
+        text,
+        fk,
+    )
 }
 
 pub(crate) fn uses_foreign_key_in(
@@ -1199,7 +1208,17 @@ mod tests {
     fn advice_matches_the_findings_on_every_demo() {
         for name in ["mssql-demo.report.json", "pg-demo.report.json", "mysql-demo.report.json"] {
             let r = report(name);
-            let advice = index_advice(&r);
+            let advice = {
+                let report: &culprit_core::Report = &r;
+                let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+                let owner = roster.require(&report.snapshot.server.engine).unwrap();
+                crate::index_advice_in(
+                    report,
+                    culprit_core::EngineAccess::admitted(owner),
+                    culprit_core::CheckEngines::Admitted(&roster).plans(),
+                )
+                .unwrap()
+            };
             let ids: HashSet<&str> = r.findings.iter().map(|f| f.id.as_str()).collect();
             for c in &advice.candidates {
                 assert!(
@@ -1223,32 +1242,82 @@ mod tests {
     #[test]
     fn dropped_tables_and_stopped_queries_get_no_new_index() {
         let mut r = report("mssql-demo.report.json");
-        let before = index_advice(&r);
+        let before = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let first = before.candidates.first().expect("a candidate").clone();
         // Missing current catalog ownership excludes table-only advice before candidate lifecycle pruning.
         r.snapshot
             .tables
             .retain(|t| !(t.schema.eq_ignore_ascii_case(&first.schema) && t.name.eq_ignore_ascii_case(&first.table)));
-        let after = index_advice(&r);
+        let after = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         assert!(after.candidates.iter().all(|c| !(c.schema == first.schema && c.table == first.table)));
         assert!(after.tables.iter().all(|table| !(table.schema == first.schema && table.table == first.table)));
 
         // Every query behind a candidate stopped running: left out too.
         let mut r = report("mssql-demo.report.json");
-        let advice = index_advice(&r);
+        let advice = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let with_finding =
             advice.candidates.iter().find(|c| c.finding_id.is_some()).expect("a linked candidate").clone();
         let id = with_finding.finding_id.clone().unwrap();
         for f in r.findings.iter_mut().filter(|f| f.id == id) {
             f.inactive = true;
         }
-        let after = index_advice(&r);
+        let after = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         assert!(after.candidates.iter().all(|c| c.finding_id.as_deref() != Some(id.as_str())));
     }
 
     #[test]
     fn sql_server_candidates_carry_their_queries_and_requests() {
-        let advice = index_advice(&report("mssql-demo.report.json"));
+        let advice = {
+            let report: &culprit_core::Report = &report("mssql-demo.report.json");
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         let optimizer: Vec<&IndexCandidate> =
             advice.candidates.iter().filter(|c| c.source == CandidateSource::Optimizer).collect();
         assert!(!optimizer.is_empty());
@@ -1282,7 +1351,17 @@ mod tests {
             idx.docdb = Some(culprit_core::signals::DocdbIndex::default());
             idx.counters_since = Some("2026-10-01T12:00:00Z".into());
         }
-        let advice = index_advice(&r);
+        let advice = {
+            let report: &culprit_core::Report = &r;
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::index_advice_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        };
         assert!(
             advice.cleanups.iter().any(|c| c.index == "idx_orders_unfinished_build"),
             "YugabyteDB invalid indexes share IndexState::Invalid cleanup with PostgreSQL"
@@ -1300,7 +1379,17 @@ mod tests {
             Some(culprit_core::PlanAutomaticIndex { table: "orders".into(), columns: vec!["customer_id".into()] });
         q.plan = Some(plan.clone());
         assert!(
-            engine_built(&ambiguous, ambiguous.server.engine.spec(), None).is_empty(),
+            engine_built(
+                &ambiguous,
+                {
+                    let engine_id = ambiguous.server.engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                },
+                None
+            )
+            .is_empty(),
             "ambiguous unqualified table names across schemas must not guess the first schema"
         );
         // Qualifying the object selects the exact schema.
@@ -1310,7 +1399,16 @@ mod tests {
             columns: vec!["customer_id".into()],
         });
         q.plan = Some(plan);
-        let resolved = engine_built(&ambiguous, ambiguous.server.engine.spec(), None);
+        let resolved = engine_built(
+            &ambiguous,
+            {
+                let engine_id = ambiguous.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            },
+            None,
+        );
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].schema, "archive");
     }

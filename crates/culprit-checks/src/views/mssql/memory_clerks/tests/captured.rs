@@ -44,7 +44,18 @@ fn captured() -> CapturedOperationalRead {
         .iter()
         .enumerate()
         .map(|(ordinal, row)| {
-            let row = ExportedRecord::new(&description, &identity, TelemetryRecord::Operational(row.clone())).unwrap();
+            let row = {
+                let source: &culprit_core::telemetry::CollectionDescription = &description;
+                let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                let owner = roster.require(&source.target.engine()).unwrap();
+                culprit_core::telemetry::ExportedRecord::new_in(
+                    source,
+                    &identity,
+                    TelemetryRecord::Operational(row.clone()),
+                    owner,
+                )
+            }
+            .unwrap();
             CapturedSnapshotPosition::from_export(&row, ordinal as u32).unwrap()
         })
         .collect();
@@ -100,7 +111,11 @@ fn captured_and_live_clerk_populations_conflict_instead_of_being_pooled_or_overw
     culprit_core::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured())));
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![sample(8)]);
     assert!(explain_snapshot(&snapshot).is_err());
-    let report = crate::analyze(snapshot);
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(report.memory_clerks.is_none());
     assert!(
         report.snapshot.sources.iter().any(|source| source.source == culprit_core::source_id::MEMORY_CLERKS
@@ -131,7 +146,18 @@ fn changed_original_bytes_or_a_database_target_do_not_gain_captured_clerk_author
         .iter()
         .enumerate()
         .map(|(ordinal, row)| {
-            let row = ExportedRecord::new(&description, &identity, TelemetryRecord::Operational(row.clone())).unwrap();
+            let row = {
+                let source: &culprit_core::telemetry::CollectionDescription = &description;
+                let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                let owner = roster.require(&source.target.engine()).unwrap();
+                culprit_core::telemetry::ExportedRecord::new_in(
+                    source,
+                    &identity,
+                    TelemetryRecord::Operational(row.clone()),
+                    owner,
+                )
+            }
+            .unwrap();
             CapturedSnapshotPosition::from_export(&row, ordinal as u32).unwrap()
         })
         .collect();
@@ -147,13 +173,23 @@ fn sharing_original_capture_keeps_a_repeatable_unavailable_view_without_proof_in
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = None;
     culprit_core::facts::mssql::set_memory_clerks(&mut snapshot, Some(Box::new(captured())));
     let before = serde_json::to_vec(&culprit_core::facts::mssql::memory_clerks(&snapshot)).unwrap();
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let shared = {
+        let snapshot: &culprit_core::Snapshot = &snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     let report = explain_snapshot(&shared).unwrap().unwrap();
     assert_eq!(report.source_state, Some(SourceState::Unavailable));
     assert!(report.entries.is_empty());
     assert!(report.native_rows.is_none());
     assert!(report.context.is_none());
-    let repeated = culprit_core::redact::redact_snapshot(&shared);
+    let repeated = {
+        let snapshot: &culprit_core::Snapshot = &shared;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
+            .unwrap()
+    };
     assert_eq!(explain_snapshot(&repeated).unwrap().unwrap().source_state, Some(SourceState::Unavailable));
     assert_eq!(before, serde_json::to_vec(&culprit_core::facts::mssql::memory_clerks(&snapshot)).unwrap());
 }

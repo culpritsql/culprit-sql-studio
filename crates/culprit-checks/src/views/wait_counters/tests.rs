@@ -106,7 +106,12 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let read = read();
     snapshot.pressure.get_or_insert_with(Default::default).wait_counters = Some(Box::new(read.clone()));
-    let report = crate::analyze(snapshot.clone());
+    let report = {
+        let snapshot = snapshot.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(
         serde_json::to_value(&report.wait_counters.as_ref().unwrap().entries).unwrap(),
         serde_json::to_value(explain(&read, Engine::Mssql).unwrap().entries).unwrap()
@@ -129,8 +134,20 @@ fn saved_scan_pipeline_reuses_the_exact_view_without_borrowing_a_later_probe_or_
     foreign.context =
         Some(ObservationReadContext::Native { context: Box::new(NativeReadContext::from_snapshot(&source).unwrap()) });
     snapshot.pressure.as_mut().unwrap().wait_counters = Some(Box::new(foreign));
+    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    assert_eq!(
+        culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
+        Some(culprit_core::EngineRefusal::UnknownEngine { tag: "postgres".into() }),
+    );
+    // The native namespace check still runs independently of the outer roster refusal.
     assert!(explain_snapshot(&snapshot).is_err());
-    let denied = crate::analyze(snapshot);
+
+    let read = snapshot.pressure.as_mut().unwrap().wait_counters.as_mut().unwrap();
+    let Some(ObservationReadContext::Native { context }) = read.context.as_mut() else { panic!() };
+    context.target =
+        culprit_core::DatabaseIdentity::server(Engine::Mssql, "foreign", "owned.invalid", 1433, None).into();
+    let denied = crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
     assert!(denied.wait_counters.is_none());
     assert!(
         denied

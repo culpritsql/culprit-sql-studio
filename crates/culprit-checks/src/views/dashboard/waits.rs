@@ -267,7 +267,12 @@ mod tests {
                 wait_ms: 6_000.0,
                 tasks: None,
             }];
-            let tile = waits(&snapshot, snapshot.server.engine, snapshot.server.engine.spec());
+            let tile = waits(&snapshot, snapshot.server.engine, {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            });
             assert_eq!(tile.status, TileStatus::Info);
             assert_eq!(tile.metrics[0].value, Some(6_000.0));
             assert!(tile.takeaway.contains("6.0 s of native lock time"), "{}", tile.takeaway);
@@ -277,7 +282,7 @@ mod tests {
 
     #[test]
     fn native_category_totals_never_become_statement_elapsed_or_cpu_time() {
-        for engine in Engine::ALL {
+        for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
             let mut snapshot = crate::waits::snapshot_with(Engine::Mssql);
             snapshot.server.engine = engine;
             snapshot.waits = vec![culprit_core::WaitStat {
@@ -287,7 +292,12 @@ mod tests {
                 wait_ms: 6_000.0,
                 tasks: None,
             }];
-            let tile = waits(&snapshot, snapshot.server.engine, snapshot.server.engine.spec());
+            let tile = waits(&snapshot, snapshot.server.engine, {
+                let engine_id = snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            });
             assert_ne!(tile.metrics[0].label, "Statement execution time", "{engine:?}");
             assert!(
                 !tile.detail.as_deref().is_some_and(|detail| detail.contains("including CPU and unclassified time")),

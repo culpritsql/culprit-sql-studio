@@ -163,7 +163,12 @@ fn statement_titles_are_bounded_without_changing_the_original_complete_payload()
     let mut read = read();
     let text = "SELECT ".to_string() + &"é".repeat(500);
     read.observations[0].context.source_text_bytes = Some((text.encode_utf16().count() * 2).to_string());
-    read.observations[0].statement = DefinitionPayload::sql(&text, Engine::Mssql);
+    read.observations[0].statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(&text, owner.grammar())
+    };
     let report = explain(std::slice::from_ref(&read), &[]).unwrap();
     let Message::Catalog { arguments, .. } = &report.entries[0].title else { panic!() };
     let MessageValue::Text(display) = &arguments["statement"] else { panic!() };

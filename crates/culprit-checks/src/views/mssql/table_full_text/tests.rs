@@ -95,8 +95,26 @@ fn all_tracking_modes_and_partial_source_are_context_without_changing_findings()
         let mut without = input.clone();
         without.tables[0].mssql = None;
         assert_eq!(
-            serde_json::to_value(crate::analyze(input).findings).unwrap(),
-            serde_json::to_value(crate::analyze(without).findings).unwrap()
+            serde_json::to_value(
+                {
+                    let snapshot = input;
+                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                }
+                .findings
+            )
+            .unwrap(),
+            serde_json::to_value(
+                {
+                    let snapshot = without;
+                    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                    let owner = roster.require(&snapshot.server.engine).unwrap();
+                    crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                }
+                .findings
+            )
+            .unwrap()
         );
     }
 }

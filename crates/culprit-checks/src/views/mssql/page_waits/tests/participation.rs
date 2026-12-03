@@ -22,7 +22,15 @@ impl OriginalFrame {
             owner.command = Some(if index == 0 { "INSERT" } else { "SELECT" }.into());
             owner.wait = None;
             owner.statement_identity = Some(NativeIdentity::new(format!("original-owner-statement-{index}")));
-            owner.statement = DefinitionPayload::sql("private owner SQL WHERE secret=8821", Engine::Mssql);
+            owner.statement = {
+                let engine_id = Engine::Mssql;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                    "private owner SQL WHERE secret=8821",
+                    owner.grammar(),
+                )
+            };
             owner.request_counters.as_mut().unwrap().cpu_ms = Some("9007199254740993".into());
             owner
         });
@@ -65,7 +73,18 @@ impl OriginalFrame {
             .iter()
             .enumerate()
             .map(|(ordinal, row)| {
-                let exported = ExportedRecord::new(&source, &capture, TelemetryRecord::from(row.clone())).unwrap();
+                let exported = {
+                    let source: &culprit_core::telemetry::CollectionDescription = &source;
+                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    culprit_core::telemetry::ExportedRecord::new_in(
+                        source,
+                        &capture,
+                        TelemetryRecord::from(row.clone()),
+                        owner,
+                    )
+                }
+                .unwrap();
                 DiagnosticEvidenceRef::from_export(&source, &digest(b"manifest"), &exported, ordinal as u32).unwrap()
             })
             .collect::<Vec<_>>();
@@ -124,7 +143,18 @@ impl OriginalFrame {
             .iter()
             .enumerate()
             .map(|(ordinal, row)| {
-                let exported = ExportedRecord::new(&self.source, &capture, TelemetryRecord::from(row.clone())).unwrap();
+                let exported = {
+                    let source: &culprit_core::telemetry::CollectionDescription = &self.source;
+                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    culprit_core::telemetry::ExportedRecord::new_in(
+                        source,
+                        &capture,
+                        TelemetryRecord::from(row.clone()),
+                        owner,
+                    )
+                }
+                .unwrap();
                 DiagnosticEvidenceRef::from_export(&self.source, &manifest, &exported, ordinal as u32).unwrap()
             })
             .collect();
@@ -249,7 +279,15 @@ fn changed_and_ended_focus_keeps_only_the_authenticated_original_waiter_and_reco
     let mut page = observation("61", WaitResourceKind::MemoryPage);
     let original = OriginalFrame::new(&mut page);
     let retained = original.rows.clone();
-    page.request.statement = DefinitionPayload::sql("SELECT replacement_current_statement_canary", Engine::Mssql);
+    page.request.statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            "SELECT replacement_current_statement_canary",
+            owner.grammar(),
+        )
+    };
     for (request, wait) in [
         (PageWaitRequestState::Missing, PageWaitRelation::Unqualified),
         (PageWaitRequestState::Changed, PageWaitRelation::Unqualified),
@@ -308,11 +346,17 @@ fn recorded_sql_rejects_a_noncanonical_body_and_preserves_the_authenticated_reda
     original.rebind();
     let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
     assert!(original.empty_report(&source, &original.borrowed(), true).is_err());
-    let exported = ExportedRecord::new(
-        &original.source,
-        &original.references[0].capture,
-        TelemetryRecord::from(original.rows[0].clone()),
-    )
+    let exported = {
+        let source: &culprit_core::telemetry::CollectionDescription = &original.source;
+        let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+        let owner = roster.require(&source.target.engine()).unwrap();
+        culprit_core::telemetry::ExportedRecord::new_in(
+            source,
+            &original.references[0].capture,
+            TelemetryRecord::from(original.rows[0].clone()),
+            owner,
+        )
+    }
     .unwrap();
     let TelemetryRecord::Activity(canonical) = exported.record else { unreachable!() };
     original.rows[0] = *canonical;
@@ -322,7 +366,12 @@ fn recorded_sql_rejects_a_noncanonical_body_and_preserves_the_authenticated_reda
     let source = original.empty_focus(&page, PageWaitRequestState::Missing, PageWaitRelation::Unqualified);
     let report = original.empty_report(&source, &original.borrowed(), true).unwrap();
     let incident = report.recorded_incident.unwrap();
-    assert_eq!(incident.sql, DefinitionPayload::sql(text, Engine::Mssql));
+    assert_eq!(incident.sql, {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(text, owner.grammar())
+    });
     assert!(!serde_json::to_string(&incident).unwrap().contains("private-recorded-value-canary"));
     assert_eq!(incident.original, receipt);
     assert_eq!(original.rows[0], body);
@@ -402,7 +451,17 @@ fn copied_focus_and_foreign_receipts_cannot_replace_the_actual_original_waiter()
             "scope" => focus.parent.source_scope_id = digest(b"foreign source scope"),
             "request" => focus.original.key.request.as_mut().unwrap().generation = "reused-native-request".into(),
             "statement" => focus.statement_identity = NativeIdentity::new("different-native-statement"),
-            _ => focus.original.statement = DefinitionPayload::sql("SELECT forged_focus_sql", Engine::Mssql),
+            _ => {
+                focus.original.statement = {
+                    let engine_id = Engine::Mssql;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                        "SELECT forged_focus_sql",
+                        owner.grammar(),
+                    )
+                }
+            }
         }
         assert!(original.empty_report(&changed, &original.borrowed(), true).is_err(), "{field}");
     }
@@ -411,8 +470,15 @@ fn copied_focus_and_foreign_receipts_cannot_replace_the_actual_original_waiter()
 fn paired_task_context() -> (OriginalFrame, CollectionDescription, PageWaitObservation) {
     let mut page = observation("61", WaitResourceKind::MemoryPage);
     let mut original = OriginalFrame::new(&mut page);
-    original.rows[0].statement =
-        DefinitionPayload::sql("SELECT earlier_recorded_request WHERE account=9264", Engine::Mssql);
+    original.rows[0].statement = {
+        let engine_id = Engine::Mssql;
+        let roster = culprit_core::Roster::new([engine_id]).unwrap();
+        let owner = roster.require(&engine_id).unwrap();
+        culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+            "SELECT earlier_recorded_request WHERE account=9264",
+            owner.grammar(),
+        )
+    };
     let wait = original.rows[0].wait.as_mut().unwrap();
     wait.native_type = Some("LCK_M_X".into());
     wait.identified_resources = vec![culprit_core::ObservedWaitResource {
@@ -543,8 +609,15 @@ fn task_recorded_sql_preserves_unavailable_reasons_and_never_uses_later_requeste
         let (mut original, source_description, mut page) = paired_task_context();
         original.rows[0].statement = DefinitionPayload::Unavailable { reason };
         original.rebind();
-        page.request.statement =
-            DefinitionPayload::sql("SELECT later_requester_sql_must_not_be_borrowed", Engine::Mssql);
+        page.request.statement = {
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                "SELECT later_requester_sql_must_not_be_borrowed",
+                owner.grammar(),
+            )
+        };
         let report = explain_tasks(&original, &source_description, &[&page], &original.borrowed(), true).unwrap();
         assert_eq!(report.entries[0].recorded_request.as_ref().unwrap().sql, DefinitionPayload::Unavailable { reason });
         assert!(!serde_json::to_string(&report).unwrap().contains("later_requester_sql_must_not_be_borrowed"));

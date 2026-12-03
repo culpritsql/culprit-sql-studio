@@ -18,7 +18,15 @@ fn input() -> CurrentRequestWorkSnapshot {
         database: "shop".into(),
         scope: ActivityScopeBasis::RequestDatabase,
         statement_identity: mssql_request_statement_identity("AABB", 0, -1, 7).unwrap(),
-        statement: DefinitionPayload::sql("SELECT id FROM orders WHERE id=9264", Engine::Mssql),
+        statement: {
+            let engine_id = Engine::Mssql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                "SELECT id FROM orders WHERE id=9264",
+                owner.grammar(),
+            )
+        },
         work: Box::new(MssqlCurrentRequestWork {
             native_database_id: 7,
             checked_until: "2026-11-15T10:00:00.9Z".into(),

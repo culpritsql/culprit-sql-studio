@@ -93,8 +93,19 @@ impl Evidence {
         let records = records
             .into_iter()
             .map(|runtime| {
-                let TelemetryRecord::QueryRuntime(runtime) =
-                    ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(runtime)).unwrap().record
+                let TelemetryRecord::QueryRuntime(runtime) = {
+                    let source: &culprit_core::telemetry::CollectionDescription = &source;
+                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    culprit_core::telemetry::ExportedRecord::new_in(
+                        source,
+                        &capture,
+                        TelemetryRecord::QueryRuntime(runtime),
+                        owner,
+                    )
+                }
+                .unwrap()
+                .record
                 else {
                     panic!()
                 };
@@ -112,8 +123,18 @@ impl Evidence {
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                let exported =
-                    ExportedRecord::new(&source, &capture, TelemetryRecord::QueryRuntime(row.clone())).unwrap();
+                let exported = {
+                    let source: &culprit_core::telemetry::CollectionDescription = &source;
+                    let roster = culprit_core::Roster::new([source.target.engine()]).unwrap();
+                    let owner = roster.require(&source.target.engine()).unwrap();
+                    culprit_core::telemetry::ExportedRecord::new_in(
+                        source,
+                        &capture,
+                        TelemetryRecord::QueryRuntime(row.clone()),
+                        owner,
+                    )
+                }
+                .unwrap();
                 CapturedRecordReference::from_export(&read, &source, &exported, index as u32).unwrap()
             })
             .collect();

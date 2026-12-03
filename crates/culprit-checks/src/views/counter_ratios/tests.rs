@@ -97,7 +97,11 @@ fn invalid_raw_carrier_is_withheld_with_a_visible_source_problem_by_the_shared_p
     let mut point = sample();
     point.ratios[0].base = Some("unobserved-forged-reference".into());
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![point]);
-    let report = crate::analyze(snapshot);
+    let report = {
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(report.counter_ratios.is_none());
     assert!(report.snapshot.source_problem(&[culprit_core::source_id::PERFORMANCE_COUNTERS]).is_some());
 }

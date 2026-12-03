@@ -11,7 +11,12 @@ use super::*;
 #[test]
 fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
     use culprit_core::{Deadlock, DeadlockPattern, DeadlockReport, i18n};
-    let mut report = crate::analyze(crate::waits::snapshot_with(Engine::Mssql));
+    let mut report = {
+        let snapshot = crate::waits::snapshot_with(Engine::Mssql);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     report.snapshot.deadlocks = Some(DeadlockReport {
         scope: Some(culprit_core::MeasurementScope::Database),
         source: "system_health".into(),
@@ -37,17 +42,41 @@ fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
         ..Default::default()
     });
     let english = i18n::scope("en", || {
-        super::deadlocks::deadlocks(&report, report.snapshot.server.engine.spec(), &|ability| {
-            report.snapshot.server.engine.refused(ability)
-        })
+        super::deadlocks::deadlocks(
+            &report,
+            {
+                let engine_id = report.snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                owner.spec()
+            },
+            &|ability| {
+                let engine_id = report.snapshot.server.engine;
+                let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                let owner = roster.require(&engine_id).unwrap();
+                culprit_core::EngineAccess::admitted(owner).refused(ability)
+            },
+        )
     });
     let ids = |tile: &Tile| tile.items.iter().map(|item| item.id.clone()).collect::<Vec<_>>();
     assert_eq!(english.items.len(), 3);
     for language in ["de", "fr", "es"] {
         let translated = i18n::scope(language, || {
-            super::deadlocks::deadlocks(&report, report.snapshot.server.engine.spec(), &|ability| {
-                report.snapshot.server.engine.refused(ability)
-            })
+            super::deadlocks::deadlocks(
+                &report,
+                {
+                    let engine_id = report.snapshot.server.engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    owner.spec()
+                },
+                &|ability| {
+                    let engine_id = report.snapshot.server.engine;
+                    let roster = culprit_core::Roster::new([engine_id]).unwrap();
+                    let owner = roster.require(&engine_id).unwrap();
+                    culprit_core::EngineAccess::admitted(owner).refused(ability)
+                },
+            )
         });
         assert_eq!(ids(&translated), ids(&english), "{language}");
         assert_ne!(translated.items[0].label, english.items[0].label);
@@ -65,14 +94,49 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
         "ALTER DATABASE CURRENT SET QUERY_STORE = ON;",
     )];
     snapshot.server.missing[0].fix = Some("Instructions mention CREATE TABLE example; without authorizing it.".into());
-    let report = crate::analyze(snapshot.clone());
-    let dashboard = super::dashboard(&report);
+    let report = {
+        let snapshot = snapshot.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
+    let dashboard = {
+        let report: &culprit_core::Report = &report;
+        let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+        let owner = roster.require(&report.snapshot.server.engine).unwrap();
+        crate::dashboard_in(
+            report,
+            culprit_core::EngineAccess::admitted(owner),
+            culprit_core::CheckEngines::Admitted(&roster).plans(),
+        )
+        .unwrap()
+    };
     let tile = dashboard.tile(TileKey::Statistics).unwrap();
     assert_eq!(tile.fix_sql.as_deref(), Some("ALTER DATABASE CURRENT SET QUERY_STORE = ON;"));
     assert!(tile.takeaway.ends_with("La collecte n’est pas disponible."));
     assert_eq!(report.summary.no_workload_capability, Some(Capability::QueryStore));
     snapshot.server.missing[0].action = None;
-    assert!(super::dashboard(&crate::analyze(snapshot)).tile(TileKey::Statistics).unwrap().fix_sql.is_none());
+    assert!(
+        {
+            let report: &culprit_core::Report = &{
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            };
+            let roster = culprit_core::Roster::new([report.snapshot.server.engine]).unwrap();
+            let owner = roster.require(&report.snapshot.server.engine).unwrap();
+            crate::dashboard_in(
+                report,
+                culprit_core::EngineAccess::admitted(owner),
+                culprit_core::CheckEngines::Admitted(&roster).plans(),
+            )
+            .unwrap()
+        }
+        .tile(TileKey::Statistics)
+        .unwrap()
+        .fix_sql
+        .is_none()
+    );
 }
 
 #[test]
@@ -99,7 +163,12 @@ fn a_bucket_holding_a_lower_bound_is_left_out_of_the_comparison() {
 #[test]
 fn the_first_of_equally_severe_findings_leads() {
     use culprit_core::{Category, SubjectKind};
-    let mut report = crate::analyze(crate::waits::snapshot_with(Engine::Mssql));
+    let mut report = {
+        let snapshot = crate::waits::snapshot_with(Engine::Mssql);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let make = |key: &str| {
         let mut f = crate::support::finding(
             "failing-query",
@@ -160,7 +229,12 @@ fn wait_categories_read_mid_sentence() {
 
 #[test]
 fn admitted_dashboard_and_digest_match_saved_entry_output() {
-    let report = crate::analyze(crate::waits::snapshot_with(Engine::Postgres));
+    let report = {
+        let snapshot = crate::waits::snapshot_with(Engine::Postgres);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.resolve(&Engine::Postgres).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
@@ -178,7 +252,12 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
 
 #[test]
 fn refused_plan_dashboard_tile_matches_missing_plan() {
-    let mut r = crate::analyze(crate::waits::snapshot_with(Engine::Mssql));
+    let mut r = {
+        let snapshot = crate::waits::snapshot_with(Engine::Mssql);
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let s = &mut r.snapshot;
     let queries = &mut s.workload.as_mut().unwrap().queries;
     let mut admitted = queries.iter().find(|q| q.plan.is_some()).unwrap().clone();

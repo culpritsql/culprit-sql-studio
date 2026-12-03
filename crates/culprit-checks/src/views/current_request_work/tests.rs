@@ -39,7 +39,15 @@ fn snapshot() -> CurrentRequestWorkSnapshot {
         database: "shop".into(),
         scope: ActivityScopeBasis::RequestDatabase,
         statement_identity,
-        statement: DefinitionPayload::sql("SELECT id FROM orders WHERE id=9264", Engine::Mysql),
+        statement: {
+            let engine_id = Engine::Mysql;
+            let roster = culprit_core::Roster::new([engine_id]).unwrap();
+            let owner = roster.require(&engine_id).unwrap();
+            culprit_core::telemetry::DefinitionPayload::sql_with_grammar(
+                "SELECT id FROM orders WHERE id=9264",
+                owner.grammar(),
+            )
+        },
         work: Box::new(MysqlCurrentRequestWork {
             thread_id: "107".into(),
             statement_event_id: "3".into(),
