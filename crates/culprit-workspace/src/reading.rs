@@ -26,6 +26,11 @@ pub fn open(path: &Path) -> Result<Report> {
     Ok(crate::analysis::reread(input, &[]))
 }
 
+/// Reopen a report with a caller-provided roster, after decoding the saved input.
+pub fn open_in(path: &Path, roster: &culprit_core::Roster) -> Result<Report> {
+    crate::reporting::analyze_file_in(path, roster, &[])
+}
+
 /// Give a report assembled outside the workspace (`culprit_checks::analyze`) the presentation the app adds, without
 /// replacing its findings. Reports returned by Workspace or `open` already have it; clients render those directly.
 pub fn for_reading(mut report: Report) -> Report {
@@ -39,6 +44,16 @@ pub fn for_reading(mut report: Report) -> Report {
 /// The report as plain text: a header, then `=== finding <id>` for each finding in report order (with its agent
 /// brief), then `=== plan <query id>` for each captured plan in workload order. Each line ends without trailing spaces.
 pub fn text(report: &Report) -> String {
+    text_with(report, |finding| Ok(culprit_checks::agent_brief(report, finding)))
+        .expect("legacy transcript has no admission to invalidate")
+}
+
+/// Write the transcript using the report and plan owners supplied by the caller.
+pub fn text_in(report: &culprit_core::ResolvedReport<'_>) -> Result<String> {
+    text_with(report.wire(), |finding| crate::agent_brief_in(report, finding))
+}
+
+fn text_with(report: &Report, brief: impl Fn(&Finding) -> Result<String>) -> Result<String> {
     let mut out = String::new();
     let s = &report.snapshot;
     let _ = writeln!(out, "reading: {} · database {} · scanned {}", s.server.product, s.server.database, s.taken_at);
@@ -51,7 +66,7 @@ pub fn text(report: &Report) -> String {
     }
     let _ = writeln!(out, "findings: {}", report.findings.len());
     for f in &report.findings {
-        finding(&mut out, report, f);
+        finding(&mut out, report, f, &brief(f)?);
     }
     if let Some(w) = &s.workload {
         for q in &w.queries {
@@ -63,10 +78,10 @@ pub fn text(report: &Report) -> String {
     }
     let mut clean: String = out.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
     clean.push('\n');
-    clean
+    Ok(clean)
 }
 
-fn finding(out: &mut String, report: &Report, f: &Finding) {
+fn finding(out: &mut String, report: &Report, f: &Finding, brief: &str) {
     let _ = writeln!(out, "\n=== finding {}", f.id);
     let _ = writeln!(
         out,
@@ -127,7 +142,7 @@ fn finding(out: &mut String, report: &Report, f: &Finding) {
             }
         }
     }
-    block(out, "", "brief", &culprit_checks::agent_brief(report, f));
+    block(out, "", "brief", brief);
 }
 
 fn plan_section(out: &mut String, plan: &Plan, q: Option<&culprit_core::QueryStat>) {

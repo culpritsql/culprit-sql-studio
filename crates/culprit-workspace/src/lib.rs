@@ -107,6 +107,7 @@ pub use provider_registration::{ProviderConstructionPolicy, ProviderRegistration
 pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
+pub use reporting::{resolve_report, resolve_snapshot};
 pub use reports::ReportSummary;
 pub use scan::PopulationReports;
 #[cfg(feature = "collector")]
@@ -742,6 +743,11 @@ impl Workspace {
         self.report_service().index_advice_for(report)
     }
 
+    /// Re-check an independently supplied report before giving index advice.
+    pub fn index_advice_for_in(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
+        self.report_service().index_advice_for_in(report)
+    }
+
     /// Advice for the exact scan displayed by a client, including its workload window. Never falls back to a
     /// different scan; ids must belong to this connection's report directory.
     pub fn index_advice_at(&self, name: &str, report_id: &str) -> Result<culprit_core::IndexAdvice> {
@@ -997,6 +1003,36 @@ pub fn explain_waits(snapshot: &culprit_core::Snapshot) -> Option<culprit_core::
     reporting::explain_waits(snapshot)
 }
 
+/// Compare two reports with each side interpreted under its admitted owner.
+pub fn drift_reports_in(a: &Report, b: &Report, roster: &culprit_core::Roster) -> Result<Drift> {
+    let a_scope = resolve_report(a, roster)?;
+    let b_scope = resolve_report(b, roster)?;
+    reporting::drift_reports_in(&a_scope, &b_scope)
+}
+
+/// The dashboard of an admitted report, without a live read.
+pub fn dashboard_report_in(report: &culprit_core::ResolvedReport<'_>) -> Result<culprit_core::Dashboard> {
+    let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
+    culprit_checks::dashboard_in(report.wire(), engine, plans)
+}
+
+/// Explain waits with the snapshot's admitted policy.
+pub fn explain_waits_in(snapshot: &culprit_core::ResolvedSnapshot<'_>) -> Option<culprit_core::WaitsReport> {
+    culprit_checks::waits::explain_in(snapshot.wire(), culprit_core::EngineAccess::admitted(snapshot.engine()))
+}
+
+/// A finding brief with the report's policy and each captured plan's own policy.
+pub fn agent_brief_in(report: &culprit_core::ResolvedReport<'_>, finding: &culprit_core::Finding) -> Result<String> {
+    let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
+    culprit_checks::agent_brief_in(report.wire(), finding, engine, plans)
+}
+
+/// Index advice for a report that has already been checked.
+pub fn index_advice_in(report: &culprit_core::ResolvedReport<'_>) -> Result<culprit_core::IndexAdvice> {
+    let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
+    culprit_checks::index_advice_in(report.wire(), engine, plans)
+}
+
 /// Native replication facts are explained without I/O; the limit bounds presentation, not evidence examination.
 pub fn explain_replication(
     snapshot: &culprit_core::telemetry::ReplicationSnapshot,
@@ -1057,6 +1093,18 @@ pub fn lint_sql(snapshot: &culprit_core::Snapshot, sql: &str) -> Vec<culprit_cor
 /// Apply all safe DDL auto-fixes recommended by [`lint_sql`] to `sql`, returning `(rewritten_sql, fixes_applied)`.
 pub fn apply_sql_fixes(snapshot: &culprit_core::Snapshot, sql: &str) -> (String, usize) {
     culprit_checks::apply_sql_fixes(snapshot, sql)
+}
+
+/// Lint SQL against a snapshot whose engine was admitted by the caller.
+pub fn lint_sql_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &str) -> Result<Vec<culprit_core::Finding>> {
+    let (engine, plans) = reporting::scope(snapshot.engine(), snapshot.roster());
+    culprit_checks::lint_sql_in(snapshot.wire(), sql, engine, plans)
+}
+
+/// Apply the safe DDL fixes for an admitted snapshot.
+pub fn apply_sql_fixes_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &str) -> Result<(String, usize)> {
+    let (engine, plans) = reporting::scope(snapshot.engine(), snapshot.roster());
+    culprit_checks::apply_sql_fixes_in(snapshot.wire(), sql, engine, plans)
 }
 
 /// Parse and validate a draft before requesting credentials. No provider is opened or row stored.

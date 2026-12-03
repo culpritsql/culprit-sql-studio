@@ -1,7 +1,5 @@
 //! Finding/report/verification wording retains its Checks and report-reanalysis owners.
-use super::{
-    ExportOptions, exported_at, finding_line, node_label, prepared, rows_phrase, server_line, sql_text, stats_line,
-};
+use super::{ExportOptions, ReportExport, exported_at, finding_line, node_label, rows_phrase, server_line, stats_line};
 use culprit_core::{Finding, Metric, Report, Verification, VerifyStatus, format, t};
 use culprit_plans::export::markdown::{cell, code, fence, footer, notes_section, redaction_note, text};
 use std::fmt::Write;
@@ -84,31 +82,36 @@ fn detail(report: &Report, f: Finding) -> culprit_core::DigestDetail {
 
 /// One finding as a PR section: what's happening, the evidence, the query and its plan, the fix and how to verify it.
 pub fn finding_markdown(report: &Report, finding: &Finding, options: &ExportOptions) -> String {
+    finding_document(ReportExport::new(report, None, options).expect("legacy export has no admission"), finding)
+        .expect("legacy export has no admission")
+}
+
+pub fn finding_markdown_in(
+    report: &culprit_core::ResolvedReport<'_>,
+    finding: &Finding,
+    options: &ExportOptions,
+) -> culprit_core::Result<String> {
+    finding_document(ReportExport::new(report.wire(), Some(*report.snapshot()), options)?, finding)
+}
+
+fn finding_document(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
     let mut out = String::new();
-    let shared = options.redact.then(|| super::shared_report(report));
-    finding_section(&mut out, report, shared.as_ref(), finding, options, "##");
+    finding_section(&mut out, &export, finding, "##")?;
     footer(&mut out, Some(&finding.id), &exported_at());
-    out
+    Ok(out)
 }
 
 /// `shared` is the report checked from its redacted snapshot when the export redacts (see `shared_report`).
 fn finding_section(
     out: &mut String,
-    report: &Report,
-    shared: Option<&Report>,
+    export: &ReportExport<'_>,
     finding: &Finding,
-    options: &ExportOptions,
     level: &str,
-) {
+) -> culprit_core::Result<()> {
+    let report = export.report;
     let s = &report.snapshot;
-    let redacted;
-    let finding = match shared {
-        Some(shared) => {
-            redacted = super::shareable(report, shared, finding);
-            &redacted
-        }
-        None => finding,
-    };
+    let options = export.options;
+    let finding = &*export.finding(finding);
     let _ = writeln!(out, "{level} {}\n", text(&finding.title));
     let impact = if finding.impact.label.is_empty() { String::new() } else { format!("**{}**", finding.impact.label) };
     let _ = writeln!(out, "{}\n", finding_line(report, finding, impact));
@@ -119,21 +122,29 @@ fn finding_section(
         }
         let _ = writeln!(out);
     }
-    let engine = s.server.engine;
     let queries: Vec<_> =
         finding.queries.iter().filter_map(|r| s.workload.as_ref()?.query(&r.id).map(|q| (r, q))).take(3).collect();
     for (r, q) in &queries {
         let w = s.workload.as_ref().expect("filtered on workload");
         let _ = writeln!(out, "**{}** · {}\n", t!("engine.export.query", id = code(&q.id)), stats_line(w, q));
-        fence(out, "sql", &sql_text(&q.text, engine, options));
+        fence(out, "sql", &export.sql_text(&q.text));
         if let Some(plan) = &q.plan {
-            let plan = prepared(plan, options);
+            let plan = export.prepare_plan(plan)?;
+            let view = export.plan_view(&plan)?;
             // The step the finding names, else its plan's working step where the finding is about one.
-            if let Some(node) = culprit_checks::finding_step(finding, r, &plan) {
+            if let Some(node) = view.map_or_else(
+                || culprit_checks::finding_step(finding, r, &plan),
+                |view| culprit_checks::finding_step_in(finding, r, view),
+            ) {
                 let step = format!("**{}**", node_label(node));
                 let predicate =
                     node.predicate.as_deref().or(node.seek_predicate.as_deref()).map(|p| code(&format::predicate(p)));
-                let share = plan.weighed().then(|| culprit_checks::finding_step_share(&plan, node));
+                let share = plan.weighed().then(|| {
+                    view.map_or_else(
+                        || culprit_checks::finding_step_share(&plan, node),
+                        |view| culprit_checks::finding_step_share_in(view, node),
+                    )
+                });
                 let mut line = match (share, predicate) {
                     (None, None) => t!("engine.export.md.step.plain", step = step),
                     (None, Some(predicate)) => t!("engine.export.md.step.on", step = step, predicate = predicate),
@@ -181,7 +192,7 @@ fn finding_section(
             let _ = writeln!(out, "{}. {step}", i + 1);
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
-        if culprit_checks::gone_after_rescan(shared.unwrap_or(report), finding) {
+        if culprit_checks::gone_after_rescan(export.shared.as_ref().unwrap_or(report), finding) {
             let command = format!("`culprit verify <connection> {}`", finding.id);
             let _ = writeln!(
                 out,
@@ -202,10 +213,25 @@ fn finding_section(
     if let Some(plan) = queries.first().and_then(|(_, q)| q.plan.as_ref()) {
         notes_section(out, &options.notes, plan);
     }
+    Ok(())
 }
 
 /// Every finding of a scan: a summary table and the top findings in full.
 pub fn report_markdown(report: &Report, options: &ExportOptions) -> String {
+    report_document(ReportExport::new(report, None, options).expect("legacy export has no admission"))
+        .expect("legacy export has no admission")
+}
+
+pub fn report_markdown_in(
+    report: &culprit_core::ResolvedReport<'_>,
+    options: &ExportOptions,
+) -> culprit_core::Result<String> {
+    report_document(ReportExport::new(report.wire(), Some(*report.snapshot()), options)?)
+}
+
+fn report_document(export: ReportExport<'_>) -> culprit_core::Result<String> {
+    let report = export.report;
+    let options = export.options;
     let mut out = String::new();
     let s = &report.snapshot;
     let n = report.findings.len();
@@ -213,22 +239,18 @@ pub fn report_markdown(report: &Report, options: &ExportOptions) -> String {
     let _ =
         writeln!(out, "{}\n", t!("engine.export.md.report_scanned", server = server_line(report), when = &s.taken_at));
     redaction_note(&mut out, options);
-    let shared = options.redact.then(|| super::shared_report(report));
     if report.findings.is_empty() {
         let _ = writeln!(out, "{}\n", t!("engine.export.nothing_stands_out"));
     } else {
         let (finding, impact) = (t!("engine.export.column.finding"), t!("engine.export.column.impact"));
         let _ = writeln!(out, "| | {finding} | {impact} |\n|---|---|---|");
         for f in &report.findings {
-            let title = match &shared {
-                Some(shared) => super::shareable(report, shared, f).title,
-                None => f.title.clone(),
-            };
-            let _ = writeln!(out, "| {} | {} | {} |", severity_dot(f), cell(&title), cell(&f.impact.label));
+            let finding = export.finding(f);
+            let _ = writeln!(out, "| {} | {} | {} |", severity_dot(f), cell(&finding.title), cell(&f.impact.label));
         }
         let _ = writeln!(out);
         for f in report.findings.iter().take(5) {
-            finding_section(&mut out, report, shared.as_ref(), f, options, "###");
+            finding_section(&mut out, &export, f, "###")?;
         }
         if report.findings.len() > 5 {
             let other = report.findings.len() - 5;
@@ -242,7 +264,7 @@ pub fn report_markdown(report: &Report, options: &ExportOptions) -> String {
         }
     }
     footer(&mut out, None, &exported_at());
-    out
+    Ok(out)
 }
 
 fn severity_dot(f: &Finding) -> &'static str {

@@ -2,7 +2,10 @@
 //! provider, connection configuration or secret store. Workload windows and exact report ids stay part of each read.
 
 use crate::{ReportSummary, analysis, export, reports, store::Paths, trends};
-use culprit_core::{Check, CheckEngines, CheckPlans, Drift, EngineAccess, Error, Report, Result, t};
+use culprit_core::{
+    Check, CheckEngines, CheckPlans, Drift, EngineAccess, EngineRefusal, Error, Report, ResolvedReport,
+    ResolvedSnapshot, Result, Roster, Snapshot, t,
+};
 use std::sync::Arc;
 
 pub(crate) struct Reports<'a> {
@@ -36,12 +39,7 @@ impl Reports<'_> {
 
     /// Re-run the checks on a snapshot or report file, so improved checks apply to old scans and shared snapshots.
     pub(crate) fn analyze_file(&self, path: &std::path::Path) -> Result<Report> {
-        let mut input = reports::load_analysis_input(path)?;
-        let engine = self.roster.require(&input.snapshot.server.engine)?;
-        if let Some(dir) = path.parent() {
-            reports::rebase_on_scans_in(dir, &mut input.snapshot, engine);
-        }
-        analysis::admitted(input, self.checks, self.roster, engine)
+        analyze_file_in(path, self.roster, self.checks)
     }
 
     fn view_scope(&self, report: &Report) -> Result<(EngineAccess, CheckPlans<'_>)> {
@@ -86,7 +84,9 @@ impl Reports<'_> {
     pub(crate) fn latest_snapshot(&self, name: &str) -> Result<Option<culprit_core::Snapshot>> {
         let dir = self.reports_dir(name);
         let Some(summary) = reports::latest_summary(&dir, None) else { return Ok(None) };
-        reports::load_snapshot(&dir.join(format!("{}.json", summary.id))).map(Some)
+        let snapshot = reports::load_snapshot(&dir.join(format!("{}.json", summary.id)))?;
+        resolve_snapshot(&snapshot, self.roster)?;
+        Ok(Some(snapshot))
     }
 
     pub(crate) fn report_history(&self, name: &str) -> Result<Vec<ReportSummary>> {
@@ -106,21 +106,12 @@ impl Reports<'_> {
     ) -> Result<culprit_core::Digest> {
         // A digest is posted where the database's data must not go: every report it reads is checked again from its
         // redacted snapshot, so titles, headlines and details can only quote SQL the lexer has already redacted.
-        let recheck = |input: analysis::Input| analysis::shared(input, self.checks);
+        let recheck = |(input, engine)| analysis::shared_in(input, self.checks, self.roster, engine);
         let load = |name: &str, id: &str| {
             let dir = self.reports_dir(name);
-            reports::load_analysis_input(&dir.join(format!("{id}.json"))).map(|mut input| {
-                reports::rebase_on_scans(&dir, &mut input.snapshot);
-                input
-            })
+            load_rebased_input(&dir.join(format!("{id}.json")), self.roster)
         };
-        let load_file = |path: &std::path::Path| -> Result<analysis::Input> {
-            let mut input = reports::load_analysis_input(path)?;
-            if let Some(dir) = path.parent() {
-                reports::rebase_on_scans(dir, &mut input.snapshot);
-            }
-            Ok(input)
-        };
+        let load_file = |path: &std::path::Path| load_rebased_input(path, self.roster);
         let history = match (name, report) {
             (Some(name), None) => reports::list(&self.reports_dir(name))?
                 .into_iter()
@@ -128,7 +119,7 @@ impl Reports<'_> {
                 .collect(),
             _ => Vec::new(),
         };
-        let mut current = match (report, name) {
+        let (mut current, current_engine) = match (report, name) {
             (Some(path), _) => load_file(path)?,
             (None, Some(name)) => {
                 let latest = history.first().ok_or_else(|| no_saved_report(name))?;
@@ -139,6 +130,7 @@ impl Reports<'_> {
                     .with_hint(t!("engine.reporting.digest_nothing_hint")));
             }
         };
+        let (engine, plans) = scope(current_engine, self.roster);
         // Explicit comparisons replace any implicit saved-scan baseline.
         let unbased = current.snapshot.escalations_before.is_none();
         // A previous digest is the baseline a scheduled job keeps: it holds finding ids and titles, no statement text.
@@ -148,17 +140,18 @@ impl Reports<'_> {
             // A digest has table totals but no per-index native owner/reset proof. It cannot establish recent
             // escalations, and an explicit digest must not silently borrow an unrelated saved-scan baseline.
             current.snapshot.escalations_before = None;
-            let current = recheck(current);
-            return Ok(with_details(&current, culprit_checks::digest_since(&current, &previous, top, top_queries)));
+            let current = recheck((current, current_engine))?;
+            let digest = culprit_checks::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
+            return Ok(with_details(&current, digest));
         }
         // The scan before, over the same window: a 7-day scan next to a 24-hour one would show findings coming and
         // going that only the window explains.
         let previous = match (since, name, report) {
-            (Some(path), _, _) => Some(recheck(load_file(path)?)),
+            (Some(path), _, _) => Some(recheck(load_file(path)?)?),
             (None, Some(name), None) => {
                 let window = history.first().and_then(|r| r.window_minutes);
                 match history.iter().skip(1).find(|r| r.window_minutes == window) {
-                    Some(summary) => Some(recheck(load(name, &summary.id)?)),
+                    Some(summary) => Some(recheck(load(name, &summary.id)?)?),
                     None => None,
                 }
             }
@@ -166,7 +159,8 @@ impl Reports<'_> {
         };
         if let Some(previous) = &previous {
             // `previous` has been through the redaction: its location only equals this scan's redacted one.
-            let redacted = culprit_core::redact::redact_snapshot(&current.snapshot);
+            let snapshot = ResolvedSnapshot::open(&current.snapshot, self.roster, current_engine)?;
+            let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
             if unbased || since.is_some() {
                 current.snapshot.escalations_before = previous
                     .snapshot
@@ -180,8 +174,9 @@ impl Reports<'_> {
                     culprit_core::CountBaseline::from_setting(&previous.snapshot, &redacted, trends::EVICTIONS_SETTING);
             }
         }
-        let current = recheck(current);
-        Ok(with_details(&current, culprit_checks::digest(&current, previous.as_ref(), top, top_queries)))
+        let current = recheck((current, current_engine))?;
+        let digest = culprit_checks::digest_in(&current, previous.as_ref(), top, top_queries, engine, plans)?;
+        Ok(with_details(&current, digest))
     }
 
     /// The index advisor's plan for a connection, from its latest saved report re-checked with the current checks (so
@@ -195,6 +190,15 @@ impl Reports<'_> {
     /// The index advisor's plan for a report already in hand (a saved file, a fixture).
     pub(crate) fn index_advice_for(&self, report: Report) -> culprit_core::IndexAdvice {
         culprit_checks::index_advice(&self.reread(report.into()))
+    }
+
+    pub(crate) fn index_advice_for_in(&self, report: Report) -> Result<culprit_core::IndexAdvice> {
+        resolve_report(&report, self.roster)?;
+        let input: analysis::Input = report.into();
+        let engine = self.roster.require(&input.snapshot.server.engine)?;
+        let report = analysis::admitted(input, self.checks, self.roster, engine)?;
+        let (engine, plans) = scope(engine, self.roster);
+        culprit_checks::index_advice_in(&report, engine, plans)
     }
 
     /// Advice for the exact scan displayed by a client, including its workload window. Never falls back to a
@@ -267,6 +271,62 @@ impl Reports<'_> {
     }
 }
 
+pub(crate) fn analyze_file_in(path: &std::path::Path, roster: &Roster, checks: &[Arc<dyn Check>]) -> Result<Report> {
+    let (input, engine) = load_rebased_input(path, roster)?;
+    analysis::admitted(input, checks, roster, engine)
+}
+
+fn load_rebased_input(
+    path: &std::path::Path,
+    roster: &Roster,
+) -> Result<(analysis::Input, culprit_core::ResolvedEngine)> {
+    let mut input = reports::load_analysis_input(path)?;
+    let engine = roster.require(&input.snapshot.server.engine)?;
+    if let Some(dir) = path.parent() {
+        reports::rebase_on_scans_in(dir, &mut input.snapshot, engine);
+    }
+    Ok((input, engine))
+}
+
+fn admission_error(refusal: EngineRefusal) -> Error {
+    culprit_plans::admission::PlanReadError::from(refusal).into_error()
+}
+
+/// Admit the saved snapshot and the owners of its captured plans.
+pub fn resolve_snapshot<'a>(snapshot: &'a Snapshot, roster: &'a Roster) -> Result<ResolvedSnapshot<'a>> {
+    let resolved = ResolvedSnapshot::resolve(snapshot, roster).map_err(admission_error)?;
+    require_plan_owners(snapshot, roster)?;
+    Ok(resolved)
+}
+
+/// Admit the report and the owners of any captured plans that travel with it.
+pub fn resolve_report<'a>(report: &'a Report, roster: &'a Roster) -> Result<ResolvedReport<'a>> {
+    let resolved = ResolvedReport::resolve(report, roster).map_err(admission_error)?;
+    require_plan_owners(&report.snapshot, roster)?;
+    if let Some(evidence) = &report.evidence {
+        resolve_snapshot(&evidence.input, roster)?;
+        if let Some(collected) = &evidence.collected {
+            resolve_snapshot(collected, roster)?;
+        }
+    }
+    Ok(resolved)
+}
+
+pub(crate) fn require_plan_owners(snapshot: &Snapshot, roster: &Roster) -> Result<()> {
+    for query in snapshot.queries() {
+        for plan in
+            query.plan.iter().chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
+        {
+            roster.require(&plan.engine)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn scope(engine: culprit_core::ResolvedEngine, roster: &Roster) -> (EngineAccess, CheckPlans<'_>) {
+    (EngineAccess::admitted(engine), CheckEngines::Admitted(roster).plans())
+}
+
 /// `name` has no saved scan.
 pub(crate) fn no_saved_report(name: &str) -> Error {
     Error::not_found(t!("engine.no_saved_report", name = name)).with_hint(t!("engine.scan_first", name = name))
@@ -298,6 +358,13 @@ fn read_digest(path: &std::path::Path) -> Result<Option<culprit_core::Digest>> {
 pub(crate) fn drift_reports(a: &Report, b: &Report) -> Result<Drift> {
     require_same_drift_engine(a, b, || (a.snapshot.server.engine.label(), b.snapshot.server.engine.label()))?;
     Ok(culprit_checks::drift(a, b))
+}
+
+pub(crate) fn drift_reports_in(a: &ResolvedReport<'_>, b: &ResolvedReport<'_>) -> Result<Drift> {
+    let a_engine = a.snapshot().engine();
+    let b_engine = b.snapshot().engine();
+    require_same_drift_engine(a.wire(), b.wire(), || (a_engine.label(), b_engine.label()))?;
+    Ok(culprit_checks::drift_in(a.wire(), b.wire(), EngineAccess::admitted(a_engine), EngineAccess::admitted(b_engine)))
 }
 
 fn require_same_drift_engine(

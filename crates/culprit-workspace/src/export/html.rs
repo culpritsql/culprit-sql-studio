@@ -1,9 +1,6 @@
 //! Native finding/report pages reuse the pure escaped page/SVG primitives.
 use super::markdown::metric_text;
-use super::{
-    ExportOptions, exported_at, finding_line, node_label, prepared, report_engine_label, rows_phrase, server_line,
-    sql_text, stats_line,
-};
+use super::{ExportOptions, ReportExport, exported_at, finding_line, node_label, rows_phrase, server_line, stats_line};
 use culprit_core::{Finding, Report, Severity, Unit, format, t};
 use culprit_plans::export::html::{notes_html, page};
 use culprit_plans::export::svg::{diagram, escape};
@@ -24,22 +21,15 @@ fn severity(f: &Finding) -> &'static str {
 /// `shared` is the report checked from its redacted snapshot when the export redacts (see `shared_report`).
 fn finding_body(
     out: &mut String,
-    report: &Report,
-    shared: Option<&Report>,
+    export: &ReportExport<'_>,
     finding: &Finding,
-    options: &ExportOptions,
     level: &str,
     index: usize,
-) {
+) -> culprit_core::Result<()> {
+    let report = export.report;
     let s = &report.snapshot;
-    let redacted;
-    let finding = match shared {
-        Some(shared) => {
-            redacted = super::shareable(report, shared, finding);
-            &redacted
-        }
-        None => finding,
-    };
+    let options = export.options;
+    let finding = &*export.finding(finding);
     let _ = write!(out, r#"<section class="finding"><{level}>{}</{level}>"#, escape(&finding.title));
     let _ = write!(
         out,
@@ -69,7 +59,6 @@ fn finding_body(
         }
         out.push_str("</div>");
     }
-    let engine = s.server.engine;
     let queries: Vec<_> =
         finding.queries.iter().filter_map(|r| s.workload.as_ref()?.query(&r.id).map(|q| (r, q))).take(3).collect();
     for (qi, (r, q)) in queries.iter().enumerate() {
@@ -79,12 +68,18 @@ fn finding_body(
             r#"<h2>{}</h2><p class="qmeta">{}</p><pre>{}</pre>"#,
             escape(&t!("engine.export.query", id = &q.id)),
             escape(&stats_line(w, q)),
-            escape(&sql_text(&q.text, engine, options))
+            escape(&export.sql_text(&q.text))
         );
         if let Some(plan) = &q.plan {
-            let plan = prepared(plan, options);
+            let plan = export.prepare_plan(plan)?;
+            let view = export.plan_view(&plan)?;
             // The step the finding names, else its plan's working step where the finding is about one.
-            let focus = culprit_checks::finding_step(finding, r, &plan).map(|n| n.id);
+            let focus = view
+                .map_or_else(
+                    || culprit_checks::finding_step(finding, r, &plan),
+                    |view| culprit_checks::finding_step_in(finding, r, view),
+                )
+                .map(|node| node.id);
             let label = t!("engine.export.page.plan_of_query", id = &q.id);
             let _ = write!(
                 out,
@@ -99,7 +94,12 @@ fn finding_body(
                     .or(node.seek_predicate.as_deref())
                     .map(|p| format!("<code>{}</code>", escape(&format::predicate(p))));
                 // A share only where the plan can state one, and rows only where it estimates them.
-                let share = plan.weighed().then(|| culprit_checks::finding_step_share(&plan, node));
+                let share = plan.weighed().then(|| {
+                    view.map_or_else(
+                        || culprit_checks::finding_step_share(&plan, node),
+                        |view| culprit_checks::finding_step_share_in(view, node),
+                    )
+                });
                 let rows = || escape(&rows_phrase(node));
                 let said = match (share, predicate) {
                     (None, None) => t!("engine.export.page.step.plain", step = step),
@@ -151,7 +151,7 @@ fn finding_body(
             let _ = write!(out, "<li>{}</li>", escape(step));
         }
         // Only where a re-scan can show it gone: not for statements that stopped, nor on running totals.
-        if culprit_checks::gone_after_rescan(shared.unwrap_or(report), finding) {
+        if culprit_checks::gone_after_rescan(export.shared.as_ref().unwrap_or(report), finding) {
             let command = format!("<code>culprit verify &lt;connection&gt; {}</code>", escape(&finding.id));
             let _ = write!(out, "<li>{}</li>", t!("engine.export.page.verify_after", command = command));
         }
@@ -168,24 +168,49 @@ fn finding_body(
         out.push_str(&notes_html(&options.notes, plan));
     }
     out.push_str("</section>");
+    Ok(())
 }
 
 /// One finding as a page: what's happening, the evidence, the query with its plan (the step to look at outlined), the
 /// fix and how to verify it.
 pub fn finding_html(report: &Report, finding: &Finding, options: &ExportOptions) -> String {
+    finding_page(ReportExport::new(report, None, options).expect("legacy export has no admission"), finding)
+        .expect("legacy export has no admission")
+}
+
+pub fn finding_html_in(
+    report: &culprit_core::ResolvedReport<'_>,
+    finding: &Finding,
+    options: &ExportOptions,
+) -> culprit_core::Result<String> {
+    finding_page(ReportExport::new(report.wire(), Some(*report.snapshot()), options)?, finding)
+}
+
+fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culprit_core::Result<String> {
     let mut body = String::new();
-    let shared = options.redact.then(|| super::shared_report(report));
-    let title = match &shared {
-        Some(shared) => super::shareable(report, shared, finding).title,
-        None => finding.title.clone(),
-    };
-    finding_body(&mut body, report, shared.as_ref(), finding, options, "h1", 0);
+    let title = export.finding(finding);
+    finding_body(&mut body, &export, finding, "h1", 0)?;
     let chip = t!("engine.export.page.finding_chip", id = &finding.id);
-    page(&title, &[report_engine_label(report).to_string(), chip], &body, options, &exported_at())
+    Ok(page(&title.title, &[export.label().to_string(), chip], &body, export.options, &exported_at()))
 }
 
 /// Every finding of a scan on one page, highest impact first.
 pub fn report_html(report: &Report, options: &ExportOptions) -> String {
+    report_page(report, None, options).expect("legacy export has no admission")
+}
+
+pub fn report_html_in(
+    report: &culprit_core::ResolvedReport<'_>,
+    options: &ExportOptions,
+) -> culprit_core::Result<String> {
+    report_page(report.wire(), Some(*report.snapshot()), options)
+}
+
+fn report_page(
+    report: &Report,
+    snapshot: Option<culprit_core::ResolvedSnapshot<'_>>,
+    options: &ExportOptions,
+) -> culprit_core::Result<String> {
     let n = report.findings.len();
     let mut body = format!(
         r#"<h1>{}</h1><p class="sub">{}</p>"#,
@@ -195,31 +220,23 @@ pub fn report_html(report: &Report, options: &ExportOptions) -> String {
     if n == 0 {
         let _ = write!(body, "<p>{}</p>", escape(&t!("engine.export.nothing_stands_out")));
     } else {
-        let shared = options.redact.then(|| super::shared_report(report));
+        let export = ReportExport::new(report, snapshot, options)?;
         body.push_str(r#"<ul class="scen" style="margin-top:18px">"#);
         for f in &report.findings {
-            let title = match &shared {
-                Some(shared) => super::shareable(report, shared, f).title,
-                None => f.title.clone(),
-            };
+            let finding = export.finding(f);
             let _ = write!(
                 body,
                 r#"<li><span class="tag">{}</span><div><div class="t"><span class="sev {}"></span>{}</div></div></li>"#,
                 escape(&f.impact.label),
                 severity(f),
-                escape(&title)
+                escape(&finding.title)
             );
         }
         body.push_str("</ul>");
         for (i, f) in report.findings.iter().take(10).enumerate() {
-            finding_body(&mut body, report, shared.as_ref(), f, options, "h1", i + 1);
+            finding_body(&mut body, &export, f, "h1", i + 1)?;
         }
     }
-    page(
-        &t!("engine.export.page.report_title"),
-        &[report_engine_label(report).to_string()],
-        &body,
-        options,
-        &exported_at(),
-    )
+    let label = snapshot.map_or_else(|| report.snapshot.server.name(), |s| s.server().name());
+    Ok(page(&t!("engine.export.page.report_title"), &[label.to_string()], &body, options, &exported_at()))
 }

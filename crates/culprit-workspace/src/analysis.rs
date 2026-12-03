@@ -86,20 +86,37 @@ pub(crate) fn admitted(
     engine: culprit_core::ResolvedEngine,
 ) -> culprit_core::Result<Report> {
     if let Some(collected) = &input.collected {
-        roster.require(&collected.server.engine)?;
+        crate::reporting::resolve_snapshot(collected, roster)?;
     }
     run_with(input, |snapshot| culprit_checks::analyze_admitted(snapshot, extra, roster, engine))
 }
 
-pub(crate) fn shared(mut input: Input, extra: &[Arc<dyn Check>]) -> Report {
+pub(crate) fn shared(input: Input, extra: &[Arc<dyn Check>]) -> Report {
+    let redacted = culprit_core::redact::redact_snapshot(&input.snapshot);
+    run(share_input(input, redacted), extra)
+}
+
+pub(crate) fn shared_in(
+    input: Input,
+    extra: &[Arc<dyn Check>],
+    roster: &culprit_core::Roster,
+    engine: culprit_core::ResolvedEngine,
+) -> culprit_core::Result<Report> {
+    crate::reporting::require_plan_owners(&input.snapshot, roster)?;
+    let snapshot = culprit_core::ResolvedSnapshot::open(&input.snapshot, roster, engine)?;
+    let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
+    admitted(share_input(input, redacted), extra, roster, engine)
+}
+
+fn share_input(mut input: Input, redacted: Snapshot) -> Input {
     // Retaining the unredacted collection would bypass the redaction boundary.
-    *input.snapshot = culprit_core::redact::redact_snapshot(&input.snapshot);
+    *input.snapshot = redacted;
     input.collected = None;
     input.recorded_changes.clear();
     for reference in &mut input.baselines {
         culprit_core::redact::redact_baseline(reference);
     }
-    run(input, extra)
+    input
 }
 
 impl Input {

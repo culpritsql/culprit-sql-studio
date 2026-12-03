@@ -55,3 +55,95 @@ fn selected_reports_need_an_explicit_file_when_no_default_digest_exists() {
     assert_eq!(explicit.measurement.unwrap().population, shared.workload.unwrap().population);
     assert!(explicit.since.is_none());
 }
+
+#[test]
+fn malformed_current_digest_input_wins_over_a_missing_baseline() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_core::builtin_roster());
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
+    let malformed = home.path().join("bad.json");
+    let missing = home.path().join("missing.json");
+    std::fs::write(&malformed, "{").unwrap();
+
+    let expected = reports::load_analysis_input(&malformed).err().unwrap();
+    let actual = service.digest(None, Some(&malformed), Some(&missing), 5, 5).unwrap_err();
+    assert_eq!((actual.code, actual.message, actual.hint), (expected.code, expected.message, expected.hint));
+}
+
+#[test]
+fn scoped_detached_views_keep_their_full_roster_output() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
+    let roster = culprit_core::builtin_roster();
+    let report = crate::reading::open_in(&path, &roster).unwrap();
+    let admitted = resolve_report(&report, &roster).unwrap();
+    let bytes = |value: &serde_json::Value| serde_json::to_vec(value).unwrap();
+    let equal = |a, b| assert!(bytes(&a) == bytes(&b));
+    equal(
+        serde_json::json!(crate::dashboard_report(&report)),
+        serde_json::json!(crate::dashboard_report_in(&admitted).unwrap()),
+    );
+    equal(
+        serde_json::json!(crate::explain_waits(&report.snapshot)),
+        serde_json::json!(crate::explain_waits_in(admitted.snapshot())),
+    );
+    equal(
+        serde_json::json!(crate::drift_reports(&report, &report).unwrap()),
+        serde_json::json!(crate::drift_reports_in(&report, &report, &roster).unwrap()),
+    );
+    let legacy = crate::reading::open(&path).unwrap();
+    assert_eq!(crate::reading::text(&legacy), crate::reading::text_in(&admitted).unwrap());
+}
+
+#[test]
+fn report_views_and_digest_refuse_an_excluded_owner() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let (path, report) = save(&paths, "2026-11-01T10:00:00Z", None);
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(Roster::new([]).unwrap());
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
+    for error in [
+        resolve_report(&report, &roster).err().unwrap(),
+        service.index_advice_for_in(report.clone()).unwrap_err(),
+        crate::reading::open_in(&path, &roster).unwrap_err(),
+        service.digest(None, Some(&path), None, 5, 5).unwrap_err(),
+        crate::drift_reports_in(&report, &report, &roster).unwrap_err(),
+    ] {
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, "Can't tell which database engine this is");
+        assert_eq!(error.hint.as_deref(), Some("mssql"));
+    }
+}
+
+#[test]
+fn report_admission_checks_a_nested_plans_own_engine() {
+    let home = tempfile::tempdir().unwrap();
+    let (_, mut report) = save(&paths(home.path()), "2026-11-01T10:00:00Z", None);
+    let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+    report.snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+    let roster = Roster::new([report.snapshot.server.engine]).unwrap();
+    let error = resolve_report(&report, &roster).err().unwrap();
+    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.message, "Can't tell which database engine this is");
+    assert_eq!(error.hint.as_deref(), Some("postgres"));
+}
+
+#[test]
+fn digest_preserves_single_report_redacted_output() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let (path, _) = save(&paths, "2026-11-01T10:00:00Z", None);
+    let store = crate::store::Store::new(&paths);
+    let roster = Arc::new(culprit_core::builtin_roster());
+    let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
+    let mut input = reports::load_analysis_input(&path).unwrap();
+    reports::rebase_on_scans(path.parent().unwrap(), &mut input.snapshot);
+    let legacy_report = analysis::shared(input, &[]);
+    let legacy = with_details(&legacy_report, culprit_checks::digest(&legacy_report, None, 5, 5));
+    let scoped = service.digest(None, Some(&path), None, 5, 5).unwrap();
+    assert_eq!(serde_json::to_string(&scoped).unwrap(), serde_json::to_string(&legacy).unwrap());
+}

@@ -6,10 +6,10 @@ fn report_labels_use_the_same_product_identity_as_the_model() {
     let mut report: culprit_core::Report =
         serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     report.snapshot.server.product = "PostgreSQL test build with mariadb migration helpers".into();
-    assert_eq!(report_engine_label(&report), "PostgreSQL");
+    assert_eq!(report_label(&report), "PostgreSQL");
     report.snapshot.server.engine = Engine::Mysql;
     report.snapshot.server.product = "MariaDB 11.8.9".into();
-    assert_eq!(report_engine_label(&report), "MariaDB");
+    assert_eq!(report_label(&report), "MariaDB");
 }
 
 #[cfg(feature = "yugabyte")]
@@ -269,4 +269,13 @@ fn sharing_uses_retained_input_and_never_copies_private_archived_evidence() {
     ] {
         assert!(!json.contains(private), "{private} escaped through shared replay evidence");
     }
+}
+
+fn report_label(report: &Report) -> &'static str {
+    let roster = culprit_core::builtin_roster();
+    let snapshot = crate::resolve_snapshot(&report.snapshot, &roster).unwrap();
+    let options = ExportOptions { redact: false, ..Default::default() };
+    let scoped = ReportExport::new(report, Some(snapshot), &options).unwrap().label();
+    assert_eq!(scoped, report.snapshot.server.name());
+    scoped
 }

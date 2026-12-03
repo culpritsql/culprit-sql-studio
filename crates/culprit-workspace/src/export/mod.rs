@@ -2,13 +2,18 @@
 mod html;
 mod markdown;
 pub use culprit_core::export::{ExportFile, ExportFormat, ExportNote, ExportOptions};
-use culprit_core::{Confidence, Environment, Finding, Plan, Report, Severity, t};
+use culprit_core::{
+    Confidence, Environment, Finding, Plan, Report, ResolvedSnapshot, Result, Severity, engines::PlanView, t,
+};
 use culprit_plans::PlanDiff;
 pub use culprit_plans::export::{file_stem, format_plan_tree, native_extension, plan_native, shares_note};
-pub(crate) use culprit_plans::export::{node_label, prepared, rows_phrase, sql_text};
-pub use html::{finding_html, report_html};
+pub(crate) use culprit_plans::export::{node_label, rows_phrase};
+pub use html::{finding_html, finding_html_in, report_html, report_html_in};
 pub(crate) use markdown::finding_detail_shared;
-pub use markdown::{finding_detail, finding_markdown, report_markdown, verification_markdown};
+pub use markdown::{
+    finding_detail, finding_markdown, finding_markdown_in, report_markdown, report_markdown_in, verification_markdown,
+};
+use std::borrow::Cow;
 
 pub(crate) fn shared_report(report: &Report) -> Report {
     crate::analysis::shared(report.clone().into(), &[])
@@ -29,8 +34,64 @@ pub(crate) fn shareable(report: &Report, shared: &Report, finding: &Finding) -> 
     redacted
 }
 
-pub(crate) fn report_engine_label(report: &Report) -> &'static str {
-    report.snapshot.server.name()
+struct ReportExport<'a> {
+    report: &'a Report,
+    shared: Option<Report>,
+    snapshot: Option<ResolvedSnapshot<'a>>,
+    options: &'a ExportOptions,
+}
+
+impl<'a> ReportExport<'a> {
+    fn new(report: &'a Report, snapshot: Option<ResolvedSnapshot<'a>>, options: &'a ExportOptions) -> Result<Self> {
+        let shared = if options.redact {
+            Some(match snapshot {
+                Some(snapshot) => crate::analysis::shared_in(
+                    report.clone().into(),
+                    &[],
+                    snapshot.roster(),
+                    snapshot.roster().require(&report.analysis_input().server.engine)?,
+                )?,
+                None => shared_report(report),
+            })
+        } else {
+            None
+        };
+        Ok(Self { report, shared, snapshot, options })
+    }
+
+    fn finding<'f>(&self, finding: &'f Finding) -> Cow<'f, Finding> {
+        match &self.shared {
+            Some(shared) => Cow::Owned(shareable(self.report, shared, finding)),
+            None => Cow::Borrowed(finding),
+        }
+    }
+
+    fn plan_view<'p>(&self, plan: &'p Plan) -> Result<Option<PlanView<'p>>> {
+        self.snapshot
+            .map(|snapshot| PlanView::open(plan, snapshot.roster().require(&plan.engine)?.plan_policy()))
+            .transpose()
+    }
+
+    fn prepare_plan<'p>(&self, plan: &'p Plan) -> Result<Cow<'p, Plan>> {
+        if let Some(view) = self.plan_view(plan)? {
+            Ok(if self.options.redact { Cow::Owned(culprit_plans::redact_plan_in(view)) } else { Cow::Borrowed(plan) })
+        } else {
+            Ok(culprit_plans::export::prepared(plan, self.options))
+        }
+    }
+
+    fn sql_text(&self, sql: &str) -> String {
+        match self.snapshot {
+            Some(snapshot) if self.options.redact => {
+                culprit_core::redact::redact_sql_for_grammar(sql.trim(), snapshot.engine().grammar())
+            }
+            _ => culprit_plans::export::sql_text(sql, self.report.snapshot.server.engine, self.options),
+        }
+    }
+
+    fn label(&self) -> &'static str {
+        self.snapshot.map_or_else(|| self.report.snapshot.server.name(), |snapshot| snapshot.server().name())
+    }
 }
 
 fn environment_id(environment: Environment) -> String {
