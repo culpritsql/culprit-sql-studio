@@ -222,7 +222,7 @@ impl culprit_core::Check for ReadGate {
         &self,
         _: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         self.pause();
         vec![]

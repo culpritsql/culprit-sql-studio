@@ -436,7 +436,7 @@ impl culprit_core::Check for BlockingAnalysis {
         &self,
         _: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         self.entered.notify_one();
         let release = self.released.lock().unwrap();

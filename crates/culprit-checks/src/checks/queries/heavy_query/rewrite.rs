@@ -43,6 +43,7 @@ pub(super) fn narrowing_above(plan: &Plan, id: u32) -> Narrowing<'_> {
 /// one to add where the index rules allow it.
 pub(super) fn narrowed_later_fix(
     snapshot: &Snapshot,
+    engine: Option<culprit_core::EngineAccess>,
     plan: &Plan,
     table: &str,
     kept: f64,
@@ -69,7 +70,7 @@ pub(super) fn narrowed_later_fix(
                 returned = returned,
                 condition = super::super::plan_warnings::truncate(condition, 140)
             );
-            or_rewrite_fix(snapshot, plan, condition, opening)
+            or_rewrite_fix(snapshot, engine, plan, condition, opening)
         }
         Narrowing::Condition(condition) => advice(t!(
             "check.heavy_query.rewrite.narrowed_condition",
@@ -85,9 +86,15 @@ pub(super) fn narrowed_later_fix(
 }
 
 /// The advice for an OR across tables, after `opening`: the sentence that says where the plan reads and the OR.
-fn or_rewrite_fix(snapshot: &Snapshot, plan: &Plan, condition: &str, opening: String) -> Fix {
+fn or_rewrite_fix(
+    snapshot: &Snapshot,
+    engine: Option<culprit_core::EngineAccess>,
+    plan: &Plan,
+    condition: &str,
+    opening: String,
+) -> Fix {
     let mut fix = vec![opening, t!("check.heavy_query.rewrite.evaluate")];
-    if let Some(sides) = union_sides(snapshot, plan, condition) {
+    if let Some(sides) = union_sides(snapshot, engine, plan, condition) {
         fix.push(t!("check.heavy_query.rewrite.coverage", sides = sides.join("; ")));
     }
     fix.push(t!("check.heavy_query.rewrite.review"));
@@ -96,8 +103,17 @@ fn or_rewrite_fix(snapshot: &Snapshot, plan: &Plan, condition: &str, opening: St
 
 /// Existing index coverage for each branch. Returned rows after joins do not establish a branch's selectivity,
 /// so a rewrite must be evaluated before recommending any new index.
-fn union_sides(snapshot: &Snapshot, plan: &Plan, condition: &str) -> Option<Vec<String>> {
-    if crate::evidence::index_catalog(snapshot).is_some() {
+fn union_sides(
+    snapshot: &Snapshot,
+    engine: Option<culprit_core::EngineAccess>,
+    plan: &Plan,
+    condition: &str,
+) -> Option<Vec<String>> {
+    let catalog = match engine {
+        Some(engine) => crate::evidence::index_catalog_in(snapshot, engine),
+        None => crate::evidence::index_catalog(snapshot),
+    };
+    if catalog.is_some() {
         return None;
     }
     let mut sides = Vec::new();
@@ -139,16 +155,20 @@ pub(crate) fn late_filter_rewrite(
     q: &QueryStat,
     plan: &Plan,
 ) -> Option<culprit_plans::insights::PlanInsight> {
-    late_filter_rewrite_in(snapshot, q, culprit_plans::insights::PlanInput::Saved(plan))
+    late_filter_rewrite_in(snapshot, q, culprit_plans::insights::PlanInput::Saved(plan), None)
 }
 
 pub(crate) fn late_filter_rewrite_in(
     snapshot: &Snapshot,
     q: &QueryStat,
     input: culprit_plans::insights::PlanInput<'_>,
+    engine: Option<culprit_core::EngineAccess>,
 ) -> Option<culprit_plans::insights::PlanInsight> {
     let plan = input.wire();
-    let monitoring = crate::support::is_monitoring_query_in(q, input);
+    let monitoring = match input {
+        culprit_plans::insights::PlanInput::Saved(_) => crate::support::is_monitoring_query(q),
+        culprit_plans::insights::PlanInput::Resolved(_) => crate::support::is_monitoring_query_in(q, input),
+    };
     if monitoring
         || !matches!(kind_of(q), StatementKind::Read | StatementKind::Aggregate)
         || plan.nodes().iter().any(|n| n.kind == NodeKind::Modify)
@@ -176,7 +196,7 @@ pub(crate) fn late_filter_rewrite_in(
         let table = node.object.as_deref()?;
         let fix = match returned {
             Some(returned) => {
-                narrowed_later_fix(snapshot, plan, table, kept, returned, Narrowing::OrAcrossTables(condition))
+                narrowed_later_fix(snapshot, engine, plan, table, kept, returned, Narrowing::OrAcrossTables(condition))
             }
             None => {
                 let opening = t!(
@@ -184,7 +204,7 @@ pub(crate) fn late_filter_rewrite_in(
                     table = table,
                     condition = super::super::plan_warnings::truncate(condition, 140)
                 );
-                or_rewrite_fix(snapshot, plan, condition, opening)
+                or_rewrite_fix(snapshot, engine, plan, condition, opening)
             }
         };
         return Some(culprit_plans::insights::PlanInsight {

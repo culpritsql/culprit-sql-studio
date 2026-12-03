@@ -18,7 +18,7 @@ pub fn over_indexed_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
 
 check!(
     OverIndexedCheck: over_indexed_info, select = roster,
-    decide = over_indexed_tables,
+    decide = over_indexed_tables, policy = admitted,
     render = over_indexed_finding,
     case<'s> = OverIndexed<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::Tables(crate::evidence::TableMeasure::Writes)],
@@ -84,9 +84,9 @@ pub struct OverIndexed<'s> {
     confidence: Confidence,
 }
 
-fn over_indexed_tables(snapshot: &Snapshot) -> Vec<OverIndexed<'_>> {
+fn over_indexed_tables(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<OverIndexed<'_>> {
     // By table and name: MySQL and SQL Server index names are unique only within a table.
-    let redundant: Vec<(&str, &str, &str)> = redundant_indexes(snapshot)
+    let redundant: Vec<(&str, &str, &str)> = crate::indexes::redundant_indexes_in(snapshot, engine)
         .iter()
         .map(|(a, _)| (a.schema.as_str(), a.table.as_str(), a.name.as_str()))
         .collect();

@@ -24,7 +24,7 @@ impl culprit_core::Check for PausedAnalysis {
         &self,
         snapshot: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         if snapshot.id != self.original {
             self.entered.notify_one();

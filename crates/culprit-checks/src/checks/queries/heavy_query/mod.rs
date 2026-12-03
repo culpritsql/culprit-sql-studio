@@ -9,6 +9,7 @@ mod tests;
 use super::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::{engines::ReadUnit, key, t};
+use culprit_plans::insights::PlanInput;
 use fix::*;
 pub(super) use idle::idle_time;
 use idle::{DominantWait, Idle, NOTHING_READS, WaitOn, dominant_wait};
@@ -55,7 +56,7 @@ fn heavy_query_case<'s>(snapshot: &'s Snapshot, heavy: HeavyQuery<'s>) -> Findin
 fn heavy_queries<'a>(
     snapshot: &'a Snapshot,
     engine: culprit_core::EngineAccess,
-    engines: culprit_core::CheckEngines<'_>,
+    plans: culprit_core::CheckPlans<'_>,
 ) -> Vec<HeavyQuery<'a>> {
     let Some(workload) = &snapshot.workload else {
         return Vec::new();
@@ -64,7 +65,7 @@ fn heavy_queries<'a>(
         .queries
         .iter()
         .filter(|q| {
-            let monitoring = match query_plan_input(q, engines.roster()) {
+            let monitoring = match query_plan_input(q, Some(plans)) {
                 Some(plan) => is_monitoring_query_in(q, plan),
                 None => is_monitoring_text(&q.text),
             };
@@ -80,7 +81,7 @@ fn heavy_queries<'a>(
         .into_iter()
         .take(HEAVY_QUERIES)
         .chain(history.into_iter().take(HEAVY_QUERIES))
-        .map(|query| HeavyQuery { query, case: decide_in(snapshot, query, engine.profile(), engines.roster()) })
+        .map(|query| HeavyQuery { query, case: decide_in(snapshot, query, Some(engine), Some(plans)) })
         .collect()
 }
 
@@ -206,21 +207,18 @@ enum Verify {
 /// What a heavy statement's finding concludes, from the evidence alone: nothing here is worded.
 #[cfg(test)]
 fn decide<'a>(snapshot: &'a Snapshot, q: &'a QueryStat) -> HeavyCase<'a> {
-    decide_in(snapshot, q, snapshot.server.engine.spec(), None)
+    decide_in(snapshot, q, None, None)
 }
 
-fn query_plan_input<'a>(
-    q: &'a QueryStat,
-    roster: Option<&culprit_core::Roster>,
-) -> Option<culprit_plans::insights::PlanInput<'a>> {
-    crate::views::plan_advice::plan_input(q.plan.as_ref()?, roster).ok()
+fn query_plan_input<'a>(q: &'a QueryStat, plans: Option<culprit_core::CheckPlans<'_>>) -> Option<PlanInput<'a>> {
+    crate::views::plan_advice::plan_input(q.plan.as_ref()?, plans).ok()
 }
 
 fn decide_in<'a>(
     snapshot: &'a Snapshot,
     q: &'a QueryStat,
-    profile: &'static culprit_core::Profile,
-    roster: Option<&culprit_core::Roster>,
+    engine: Option<culprit_core::EngineAccess>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> HeavyCase<'a> {
     let impact = query_impact(snapshot, &[q]).expect("workload present");
     let scans = snapshot.workload.as_ref().and_then(|w| w.scans_of(q));
@@ -243,9 +241,8 @@ fn decide_in<'a>(
         _ => None,
     };
     let idle = idle_time(snapshot, q);
-    let input = query_plan_input(q, roster);
-    let hot =
-        input.and_then(|p| Some((p.wire(), culprit_plans::insights::working_step_in(p)?))).filter(|_| idle.is_none());
+    let input = query_plan_input(q, plans);
+    let hot = input.and_then(|p| Some((p, culprit_plans::insights::working_step_in(p)?))).filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.
     let cheap_plan = input.is_some_and(|p| culprit_plans::insights::runs_cheaply_in(p, q));
     // A residual filter may explain the reads, but only an actual plan can establish its row counts.
@@ -287,7 +284,7 @@ fn decide_in<'a>(
                     Remedy::Measure { schema: lookups.schema.clone(), table: lookups.table.clone() },
                 )),
                 (None, Some((plan, node))) => {
-                    scan_step(snapshot, plan, node, q, kind).map(|step| (node.id, Remedy::ScanStep(step)))
+                    scan_step(snapshot, engine, plan, node, q, kind).map(|step| (node.id, Remedy::ScanStep(step)))
                 }
                 _ => None,
             };
@@ -296,7 +293,7 @@ fn decide_in<'a>(
                     plan_node = Some(node);
                     (remedy, Shows::CheaperRuns)
                 }
-                None => heavy_remedy(snapshot, hot, per_day_runs, q, kind, cheap_plan),
+                None => heavy_remedy(snapshot, engine, hot, per_day_runs, q, kind, cheap_plan),
             };
             let expect = match (&lookups, &wait) {
                 (Some(_), _) => Expect::Measure,
@@ -321,7 +318,7 @@ fn decide_in<'a>(
         (remedy, verify) = (Remedy::StatisticsMaintenance, Verify::StatisticsRefreshes);
     }
     let mut actionability = culprit_core::Actionability::default();
-    if let Some(rewrite) = input.and_then(|p| late_filter_rewrite_in(snapshot, q, p)) {
+    if let Some(rewrite) = input.and_then(|p| late_filter_rewrite_in(snapshot, q, p, engine)) {
         plan_node = rewrite.nodes.first().copied();
         verify = Verify::Quoted(rewrite.verify.clone());
         remedy = Remedy::Rewrite(rewrite);
@@ -331,9 +328,7 @@ fn decide_in<'a>(
     }
     let lead = match (idle, hot, lookups) {
         (Some(idle), _, _) => Lead::Idle(idle),
-        (None, Some((plan, node)), _) => {
-            Lead::Step { plan, node, share: input.and_then(|input| input.step_share(node)) }
-        }
+        (None, Some((plan, node)), _) => Lead::Step { plan: plan.wire(), node, share: plan.step_share(node) },
         (None, None, Some(lookups)) => Lead::Lookups(lookups),
         _ if cheap_plan && kind == StatementKind::Write => Lead::CheapWrite,
         _ if cheap_plan => Lead::CheapPlan {
@@ -345,7 +340,10 @@ fn decide_in<'a>(
         },
     };
     HeavyCase {
-        read_unit: profile.statement_metrics().reads,
+        read_unit: engine
+            .map_or_else(|| snapshot.server.engine.spec(), culprit_core::EngineAccess::profile)
+            .statement_metrics()
+            .reads,
         impact,
         severity,
         ranked_low,
@@ -374,10 +372,10 @@ pub(crate) fn title_with_cost(
     q: &QueryStat,
     share: f64,
     cost: &str,
-    profile: &'static culprit_core::Profile,
-    roster: Option<&culprit_core::Roster>,
+    engine: Option<culprit_core::EngineAccess>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Option<String> {
-    let case = decide_in(snapshot, q, profile, roster);
+    let case = decide_in(snapshot, q, engine, plans);
     if case.title != TitleForm::Share || (case.impact.share - share).abs() >= 1e-9 {
         return None;
     }

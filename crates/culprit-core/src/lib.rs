@@ -205,7 +205,7 @@ mod warehouse_window;
 mod telemetry_reexports {
     pub use crate::advice::*;
     pub use crate::blocking::{BlockNode, Blocking, BlockingChain, HeadKind, LockWait};
-    pub use crate::check::{Check, CheckAssessment, CheckEngines, CheckEvidence, CheckStatus, Diagnosis};
+    pub use crate::check::{Check, CheckAssessment, CheckEngines, CheckEvidence, CheckPlans, CheckStatus, Diagnosis};
     pub use crate::collected_window::*;
     pub use crate::commit_pipeline::*;
     pub use crate::compilation::CompilationMemory;

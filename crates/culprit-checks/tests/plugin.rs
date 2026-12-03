@@ -25,7 +25,7 @@ impl Check for BigTables {
         &self,
         snapshot: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
         snapshot
             .tables
@@ -74,7 +74,7 @@ impl Check for NeedsQueryStore {
         &self,
         _: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
         panic!("a locked check must never run");
     }
@@ -116,7 +116,7 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
             &self,
             _: &Snapshot,
             _engine: culprit_core::EngineAccess,
-            _engines: culprit_core::CheckEngines<'_>,
+            _plans: culprit_core::CheckPlans<'_>,
         ) -> Vec<Finding> {
             panic!("an impostor must never run");
         }
@@ -179,7 +179,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
             &self,
             snapshot: &Snapshot,
             _engine: culprit_core::EngineAccess,
-            _engines: culprit_core::CheckEngines<'_>,
+            _plans: culprit_core::CheckPlans<'_>,
         ) -> Vec<Finding> {
             snapshot
                 .queries()

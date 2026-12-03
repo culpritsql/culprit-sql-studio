@@ -802,7 +802,11 @@ pub fn runs_cheaply_with(plan: &Plan, runs: &PlanRunContext) -> bool {
 /// Whether the plan's own rule `rule` (`key-lookups`, `big-sort`…) speaks about `node`: what a check asks before
 /// advising the same fix for that step, so the advice and the plan's insight never disagree.
 pub fn has_insight(plan: &Plan, rule: &str, node: &PlanNode) -> bool {
-    insights(plan).iter().any(|i| i.rule == rule && i.nodes.contains(&node.id))
+    has_insight_in(PlanInput::Saved(plan), rule, node)
+}
+
+pub fn has_insight_in(input: PlanInput<'_>, rule: &str, node: &PlanNode) -> bool {
+    insights_in(input).iter().any(|i| i.rule == rule && i.nodes.contains(&node.id))
 }
 
 /// Whether every spill the plan reports is too small to matter: each wrote less than `SPILL_MATERIAL_BYTES`, where the

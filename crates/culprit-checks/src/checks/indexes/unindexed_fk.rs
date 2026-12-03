@@ -48,7 +48,7 @@ fn unindexed_fk_cases(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -
     let mut out: Vec<UnindexedFk> = unindexed
         .iter()
         .filter_map(|(fk, rows)| {
-            rows.filter(|r| *r >= FK_OWN_FINDING_ROWS).map(|r| UnindexedFk::Key(unindexed_key(snapshot, fk, r)))
+            rows.filter(|r| *r >= FK_OWN_FINDING_ROWS).map(|r| UnindexedFk::Key(unindexed_key(snapshot, fk, r, engine)))
         })
         .collect();
     out.extend(unindexed_fk_pattern(snapshot, &unindexed).map(UnindexedFk::Pattern));
@@ -615,6 +615,7 @@ fn is_uuid_text_column(col: &culprit_core::ColumnInfo) -> bool {
 
 /// A foreign key no index serves, on a table large enough for a finding of its own, and what its finding concludes.
 pub struct UnindexedKey<'s> {
+    engine: culprit_core::EngineAccess,
     fk: &'s ForeignKey,
     rows: f64,
     /// The parent's deletes, each a full read of this table, where they come to an amount ([`FK_MEDIUM_PARENT_DELETES_A_DAY`]
@@ -640,7 +641,12 @@ pub struct UnindexedKey<'s> {
     confidence: Confidence,
 }
 
-fn unindexed_key<'s>(snapshot: &'s Snapshot, fk: &'s ForeignKey, rows: f64) -> UnindexedKey<'s> {
+fn unindexed_key<'s>(
+    snapshot: &'s Snapshot,
+    fk: &'s ForeignKey,
+    rows: f64,
+    engine: culprit_core::EngineAccess,
+) -> UnindexedKey<'s> {
     // Queries that go through the key, still running: a plain insert into the child only validates the key against the
     // parent's primary key, which needs no index here.
     let touching: Vec<&QueryStat> =
@@ -692,6 +698,7 @@ fn unindexed_key<'s>(snapshot: &'s Snapshot, fk: &'s ForeignKey, rows: f64) -> U
     // otherwise the ones that name the key with no captured plan to say otherwise, as evidence of the relation in use.
     let listed = if slowed.is_empty() { touching } else { slowed.clone() };
     UnindexedKey {
+        engine,
         fk,
         rows,
         deletes: parent_deletes.filter(|_| measured).zip(counter_days(snapshot)),
@@ -788,7 +795,7 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
         summary.push(t!("check.unindexed_fk.summary.share", share = format::percent(impact.share)));
     }
     if let Some(quiet) = &k.quiet_parent {
-        summary.push(quiet_parent_sentence(snapshot, quiet));
+        summary.push(quiet_parent_sentence(quiet, since_phrase_in(snapshot, k.engine)));
     }
     f.summary = summary.join(" ");
     f.severity = k.severity;
@@ -898,11 +905,11 @@ fn parent_quiet<'s>(snapshot: &'s Snapshot, fk: &'s ForeignKey) -> Option<QuietP
     Some(QuietParent { schema: &fk.ref_schema, table: &fk.ref_table, unchanged: parent.updates == Some(0.0) })
 }
 
-fn quiet_parent_sentence(snapshot: &Snapshot, quiet: &QuietParent<'_>) -> String {
+fn quiet_parent_sentence(quiet: &QuietParent<'_>, since: String) -> String {
     t!(
         "check.unindexed_fk.summary.quiet_parent",
         parent = format!("{}.{}", quiet.schema, quiet.table),
-        since = since_phrase(snapshot),
+        since = since,
         unchanged = if quiet.unchanged { "yes" } else { "no" }
     )
 }
@@ -910,7 +917,7 @@ fn quiet_parent_sentence(snapshot: &Snapshot, quiet: &QuietParent<'_>) -> String
 /// The sentence that says a key's parent table has deleted nothing ([`parent_quiet`]), as the index advisor says it
 /// too.
 pub(crate) fn parent_never_deletes(snapshot: &Snapshot, fk: &ForeignKey) -> Option<String> {
-    parent_quiet(snapshot, fk).map(|quiet| quiet_parent_sentence(snapshot, &quiet))
+    parent_quiet(snapshot, fk).map(|quiet| quiet_parent_sentence(&quiet, since_phrase(snapshot)))
 }
 
 /// A parent table so small (a lookup table) that each of its keys matches a large share of the child's rows: an index

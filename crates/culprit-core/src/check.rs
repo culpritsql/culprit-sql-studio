@@ -1,5 +1,9 @@
 use crate::finding::{CheckInfo, Finding};
-use crate::{Engine, EngineAccess, Roster, engines::CheckSupport, model::Snapshot};
+use crate::{
+    Engine, EngineAccess, Plan, Roster,
+    engines::{CheckSupport, PlanView},
+    model::Snapshot,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -56,6 +60,10 @@ impl<'a> CheckEngines<'a> {
         }
     }
 
+    pub fn plans(self) -> CheckPlans<'a> {
+        CheckPlans(self.roster())
+    }
+
     pub fn where_supported(self, predicate: impl Fn(CheckSupport) -> bool) -> Vec<Engine> {
         match self {
             Self::Saved => Engine::engines_where(predicate),
@@ -71,11 +79,22 @@ impl<'a> CheckEngines<'a> {
     }
 }
 
+/// Bind a check's plan to the admitted plan policy without exposing the roster.
+/// The legacy execution context has no admitted view.
+#[derive(Clone, Copy)]
+pub struct CheckPlans<'a>(Option<&'a Roster>);
+
+impl CheckPlans<'_> {
+    pub fn plan_view<'p>(self, plan: &'p Plan) -> crate::Result<Option<PlanView<'p>>> {
+        self.0.map(|roster| PlanView::open(plan, roster.require(&plan.engine)?.plan_policy())).transpose()
+    }
+}
+
 /// A check is a pure function from a snapshot to findings. It never touches a live connection. Every built-in check is a
 /// [`Diagnosis`], which is a `Check`; an embedder can implement either.
 pub trait Check: Send + Sync {
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo;
-    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess, engines: CheckEngines<'_>) -> Vec<Finding>;
+    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess, plans: CheckPlans<'_>) -> Vec<Finding>;
     /// The extension's version, when its author records one. It never inherits Culprit's own package version.
     fn version(&self) -> Option<&str> {
         None
@@ -92,7 +111,7 @@ impl dyn Check + '_ {
     }
 
     pub fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
-        self.run_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine), CheckEngines::Saved)
+        self.run_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine), CheckEngines::Saved.plans())
     }
 
     pub fn evidence(&self, snapshot: &Snapshot) -> CheckEvidence {
@@ -111,12 +130,8 @@ pub trait Diagnosis: Send + Sync {
     type Case<'s>;
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo;
     /// The cases the snapshot establishes, in the order their findings are listed.
-    fn decide_in<'s>(
-        &self,
-        snapshot: &'s Snapshot,
-        engine: EngineAccess,
-        engines: CheckEngines<'_>,
-    ) -> Vec<Self::Case<'s>>;
+    fn decide_in<'s>(&self, snapshot: &'s Snapshot, engine: EngineAccess, plans: CheckPlans<'_>)
+    -> Vec<Self::Case<'s>>;
     /// One case, worded as a finding.
     fn render<'s>(&self, snapshot: &'s Snapshot, case: Self::Case<'s>) -> Finding;
     /// See [`Check::version`].
@@ -133,8 +148,8 @@ impl<D: Diagnosis> Check for D {
     fn info_in(&self, engines: CheckEngines<'_>) -> CheckInfo {
         Diagnosis::info_in(self, engines)
     }
-    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess, engines: CheckEngines<'_>) -> Vec<Finding> {
-        self.decide_in(snapshot, engine, engines).into_iter().map(|case| self.render(snapshot, case)).collect()
+    fn run_in(&self, snapshot: &Snapshot, engine: EngineAccess, plans: CheckPlans<'_>) -> Vec<Finding> {
+        self.decide_in(snapshot, engine, plans).into_iter().map(|case| self.render(snapshot, case)).collect()
     }
     fn version(&self) -> Option<&str> {
         Diagnosis::version(self)

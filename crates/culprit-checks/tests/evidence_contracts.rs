@@ -86,7 +86,7 @@ impl Check for Policy {
         &self,
         _: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Vec::new()

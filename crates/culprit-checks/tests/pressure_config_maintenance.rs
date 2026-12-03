@@ -49,7 +49,7 @@ impl Check for MaintenanceExtension {
         &self,
         _: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
         vec![self.0.clone()]
     }

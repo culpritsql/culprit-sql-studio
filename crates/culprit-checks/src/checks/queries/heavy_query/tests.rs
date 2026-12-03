@@ -89,7 +89,8 @@ fn scan_fix_on(snapshot: &Snapshot, rows: f64) -> Fix {
     q.rows = Some(rows * q.executions);
     q.plan = Some(plan.clone());
     let scan = plan.nodes().into_iter().find(|n| n.id == 7).expect("the scan of apps");
-    let (remedy, _) = heavy_remedy(snapshot, Some((&plan, scan)), None, &q, statement_kind(&q.text), false);
+    let (remedy, _) =
+        heavy_remedy(snapshot, None, Some((PlanInput::Saved(&plan), scan)), None, &q, statement_kind(&q.text), false);
     remedy.fix(snapshot, &q)
 }
 
@@ -165,6 +166,86 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
         }
     }
     assert!(late_filter_rewrite(&s, &q, &large).is_none());
+}
+
+#[test]
+fn a_fetched_plan_does_not_change_legacy_monitoring_classification() {
+    let snapshot = postgres_demo();
+    let mut query = snapshot.queries()[0].clone();
+    query.text =
+        "SELECT a.id FROM apps a JOIN pg_class s ON s.oid = a.id WHERE a.owner_id = $1 OR s.relname = $2".into();
+    query.plan = None;
+    let mut plan = apps_plan();
+    let join = &mut plan.root.children[0];
+    join.children[0].object = Some("pg_catalog.pg_class".into());
+    join.predicate = Some("(a.owner_id = $1 OR s.relname = $2)".into());
+
+    let insights = crate::query_plan_insights(&snapshot, &query, &plan);
+    assert!(insights.items.iter().any(|item| item.rule == "cross-table-or"), "a fetched plan hid the rewrite");
+}
+
+fn with_rewrite_query(mut snapshot: Snapshot, rows: Option<f64>) -> Snapshot {
+    // The catalog contains the rewrite's index definition without unrelated usage measurements.
+    let mut owner_index = index(&snapshot, "apps", "idx_apps_owner", &["owner_id"]);
+    owner_index.reads = None;
+    snapshot.indexes = vec![owner_index];
+    let workload = snapshot.workload.as_mut().unwrap();
+    let mut query = workload.queries[0].clone();
+    query.text = APPS_QUERY.into();
+    query.executions = 1_000.0;
+    query.rows = rows;
+    query.total_time_ms = 1.0;
+    query.mean_time_ms = 0.001;
+    query.plan_history = None;
+    query.plan = Some(apps_plan());
+    workload.queries = vec![query];
+    snapshot
+}
+
+fn replay_saved_input(
+    snapshot: &Snapshot,
+    roster: &culprit_core::Roster,
+) -> culprit_core::Result<culprit_core::Report> {
+    let saved = serde_json::to_vec(snapshot).unwrap();
+    let input = serde_json::from_slice(&saved).unwrap();
+    // Keep replay preparation and annotation; the fixture isolates plan advice from the other checks.
+    crate::Pipeline::builtin().without_checks().run_admitted(input, roster, roster.require(&snapshot.server.engine)?)
+}
+
+fn rewrite_from_replay(report: &culprit_core::Report) -> &culprit_plans::insights::PlanInsight {
+    let plan = report.snapshot.queries()[0].plan.as_ref().unwrap();
+    assert_eq!(plan.engine, Engine::Postgres);
+    plan.insights.as_ref().unwrap().items.iter().find(|item| item.rule == "cross-table-or").unwrap()
+}
+
+#[test]
+fn admitted_replay_annotates_cross_table_or_with_and_without_row_measurements() {
+    let roster = culprit_core::builtin_roster();
+    for rows in [Some(2_000.0), None] {
+        let snapshot = with_rewrite_query(postgres_demo(), rows);
+        let report = replay_saved_input(&snapshot, &roster).unwrap();
+        let rewrite = rewrite_from_replay(&report);
+        assert_eq!(rewrite.fix.contains("statement returns"), rows.is_some());
+        assert!(rewrite.fix.contains("permission checks"));
+        assert!(rewrite.fix.contains("idx_apps_owner on public.apps leads with owner_id"));
+    }
+}
+
+#[test]
+fn admitted_replay_binds_a_nested_plan_to_its_own_engine() {
+    let sqlite: Snapshot =
+        serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/sqlite-demo.json")))
+            .unwrap();
+    let snapshot = with_rewrite_query(sqlite, None);
+    let full = culprit_core::builtin_roster();
+    let report = replay_saved_input(&snapshot, &full).unwrap();
+    assert_eq!(report.snapshot.server.engine, Engine::Sqlite);
+    assert!(rewrite_from_replay(&report).fix.contains("permission checks"));
+
+    let sqlite_only = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+    let expected = sqlite_only.require(&Engine::Postgres).unwrap_err();
+    let actual = replay_saved_input(&snapshot, &sqlite_only).unwrap_err();
+    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
 }
 
 #[test]
@@ -1438,7 +1519,8 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
         q.rows = Some(2.0 * q.executions);
         q.plan = Some(plan.clone());
         let scan = plan.nodes().into_iter().find(|n| n.id == 7).expect("the scan of apps");
-        let (remedy, _) = heavy_remedy(&s, Some((&plan, scan)), None, &q, statement_kind(&q.text), false);
+        let (remedy, _) =
+            heavy_remedy(&s, None, Some((PlanInput::Saved(&plan), scan)), None, &q, statement_kind(&q.text), false);
         remedy.fix(&s, &q)
     };
     out.push(("scan/narrowed-by-a-condition", fix(narrowed(Some("((a.owner_id)::text = $1)")))));

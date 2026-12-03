@@ -422,12 +422,16 @@ impl culprit_core::Check for AnalysisWitness {
         &self,
         snapshot: &Snapshot,
         engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
         let engine = engine.resolved().expect("admitted analysis used the raw engine id");
         let expected = self.roster.resolve(&Engine::Sqlite).unwrap();
         assert_eq!(snapshot.server.engine, engine.id());
         assert!(std::ptr::eq(engine.spec(), expected.spec()));
+        let plan = snapshot.queries()[0].plan.as_ref().expect("the scan captured a query plan");
+        let view = plans.plan_view(plan).unwrap().expect("admitted analysis supplied a bound plan view");
+        assert_eq!(view.id(), expected.id());
+        assert!(std::ptr::eq(view.policy().grammar(), expected.grammar()));
         self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Vec::new()
     }

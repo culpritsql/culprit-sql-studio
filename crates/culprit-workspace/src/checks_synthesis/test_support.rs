@@ -19,7 +19,7 @@ impl Check for CaptureFinding {
         &self,
         _: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
         (0..if self.many { 150 } else { 1 })
             .map(|number| Finding {

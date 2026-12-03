@@ -36,7 +36,7 @@ impl Check for PopulationDependentFinding {
         &self,
         snapshot: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
         let mut findings =
             <dyn culprit_core::Check>::run(&super::test_support::CaptureFinding { many: false }, snapshot);

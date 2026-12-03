@@ -30,6 +30,19 @@ fn a_fetch_said_in_another_language_is_not_reused() {
 }
 
 #[test]
+fn the_azure_adapter_knows_every_declared_resource_type() {
+    for engine in culprit_core::builtin_roster().engines() {
+        if let Some(resource_type) = engine.spec().connection.azure_resource_type {
+            assert!(
+                super::azure::DatabaseKind::from_resource_type(resource_type).is_some(),
+                "{} declares an unknown Azure resource type: {resource_type}",
+                engine.id()
+            );
+        }
+    }
+}
+
+#[test]
 fn hosts_map_to_cloud_resources() {
     assert_eq!(
         target(&info(Engine::Postgres, "shop-db.abc123.us-east-1.rds.amazonaws.com", None)),

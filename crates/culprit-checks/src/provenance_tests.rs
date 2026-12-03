@@ -46,7 +46,7 @@ impl Check for Extra {
         &self,
         _snapshot: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
         Vec::new()
     }
@@ -144,12 +144,7 @@ fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
             panic!("ownership must be checked before metadata");
         }
 
-        fn run_in(
-            &self,
-            _: &Snapshot,
-            _: culprit_core::EngineAccess,
-            _: culprit_core::CheckEngines<'_>,
-        ) -> Vec<Finding> {
+        fn run_in(&self, _: &Snapshot, _: culprit_core::EngineAccess, _: culprit_core::CheckPlans<'_>) -> Vec<Finding> {
             panic!("wrong-owner analysis cannot execute a check");
         }
 

@@ -70,9 +70,9 @@ pub(crate) fn plan_insights(snapshot: &Snapshot) -> Vec<Finding> {
 fn plan_insight_cases<'s>(
     snapshot: &'s Snapshot,
     engine: culprit_core::EngineAccess,
-    engines: culprit_core::CheckEngines<'_>,
+    plans: culprit_core::CheckPlans<'_>,
 ) -> Vec<PlanInsightCase<'s>> {
-    cases_for_queries_in(snapshot, app_queries_in(snapshot, engine), Some(engine), engines.roster())
+    cases_for_queries_in(snapshot, app_queries_in(snapshot, engine), Some(engine), Some(plans))
 }
 
 /// Rebuild a grouped observation from selected statements while retaining the snapshot's original workload,
@@ -96,7 +96,7 @@ fn cases_for_queries_in<'s>(
     snapshot: &'s Snapshot,
     queries: impl IntoIterator<Item = &'s QueryStat>,
     engine: Option<culprit_core::EngineAccess>,
-    roster: Option<&culprit_core::Roster>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Vec<PlanInsightCase<'s>> {
     let mut out: Vec<PlanInsightCase> = Vec::new();
     for q in queries {
@@ -105,7 +105,7 @@ fn cases_for_queries_in<'s>(
         if impact.share < MIN_SHARE {
             continue;
         }
-        let Ok(input) = crate::views::plan_advice::plan_input(plan, roster) else { continue };
+        let Ok(input) = crate::views::plan_advice::plan_input(plan, plans) else { continue };
         for i in crate::views::plan_advice::catalog_insights_in(snapshot, q, input, engine) {
             let weighed_here = WEIGHED_BY_THE_STATEMENT.contains(&i.rule.as_str());
             if COVERED.contains(&i.rule.as_str()) || (i.severity == Severity::Low && !weighed_here) {

@@ -1,7 +1,7 @@
 use super::*;
 use culprit_core::engines::ReadUnit;
 use culprit_core::{t, wire_name};
-use culprit_plans::insights::PlanInsight;
+use culprit_plans::insights::{PlanInput, PlanInsight};
 
 /// The advice a heavy statement's evidence permits: chosen with the rest of its finding ([`decide`]), worded by
 /// [`Remedy::fix`].
@@ -92,7 +92,8 @@ pub(super) enum KindAdvice {
 /// ([`verify_line`]).
 pub(super) fn heavy_remedy<'a>(
     snapshot: &Snapshot,
-    hot: Option<(&'a Plan, &'a PlanNode)>,
+    engine: Option<culprit_core::EngineAccess>,
+    hot: Option<(PlanInput<'a>, &'a PlanNode)>,
     per_day_runs: Option<f64>,
     q: &QueryStat,
     kind: StatementKind,
@@ -102,20 +103,21 @@ pub(super) fn heavy_remedy<'a>(
     if culprit_core::sql::is_session_statement(&q.text) {
         return (Remedy::Session, Shows::FewerRuns);
     }
-    if let Some((plan, node)) = hot {
-        if let Some(step) = scan_step(snapshot, plan, node, q, kind) {
+    if let Some((input, node)) = hot {
+        let plan = input.wire();
+        if let Some(step) = scan_step(snapshot, engine, plan, node, q, kind) {
             return (Remedy::ScanStep(step), Shows::CheaperRuns);
         }
         // A covering index or a sorted index only where the plan's own rule says the step is worth it: covering a
         // seek that finds a row or two copies the selected columns into the index for nothing.
-        if culprit_plans::insights::has_insight(plan, "key-lookups", node)
-            && let Some(i) = crate::views::plan_advice::catalog_insights(snapshot, q, plan)
+        if culprit_plans::insights::has_insight_in(input, "key-lookups", node)
+            && let Some(i) = crate::views::plan_advice::catalog_insights_in(snapshot, q, input, engine)
                 .into_iter()
                 .find(|i| i.rule == "key-lookups" && i.nodes.contains(&node.id))
         {
             return (Remedy::KeyLookups(i), Shows::CheaperRuns);
         }
-        if culprit_plans::insights::has_insight(plan, "big-sort", node) {
+        if culprit_plans::insights::has_insight_in(input, "big-sort", node) {
             // "Most of the work" only from half of what the plan costs, and a share only where the plan can state one.
             let part = match plan.step_share(node) {
                 Some(share) if share >= 0.5 => Part::Most,
@@ -208,7 +210,14 @@ fn folds_many_rows(q: &QueryStat) -> bool {
 pub(super) enum ScanStep<'a> {
     /// The scan keeps most of its table, yet runs return an order of magnitude fewer rows: a condition later in the
     /// plan narrows them, and the advice is about that condition ([`narrowed_later_fix`]).
-    NarrowedLater { plan: &'a Plan, table: Option<&'a str>, kept: f64, returned: f64, narrowing: Narrowing<'a> },
+    NarrowedLater {
+        plan: &'a Plan,
+        engine: Option<culprit_core::EngineAccess>,
+        table: Option<&'a str>,
+        kept: f64,
+        returned: f64,
+        narrowing: Narrowing<'a>,
+    },
     /// The scan keeps too much for an index, about what the runs return: read less.
     ReadLess { table: Option<&'a str>, kept: f64 },
     /// The filter keeps few rows where the filtered-scan check would suggest an index.
@@ -220,6 +229,7 @@ pub(super) enum ScanStep<'a> {
 /// few rows where the filtered-scan check would suggest an index. None when the plan says none of these.
 pub(super) fn scan_step<'a>(
     snapshot: &Snapshot,
+    engine: Option<culprit_core::EngineAccess>,
     plan: &'a Plan,
     node: &'a PlanNode,
     q: &QueryStat,
@@ -249,7 +259,7 @@ pub(super) fn scan_step<'a>(
                     if returned * culprit_core::MISESTIMATE_FACTOR < k
                         && (kind != StatementKind::Aggregate || !matches!(narrowing, Narrowing::Unseen)) =>
                 {
-                    Some(ScanStep::NarrowedLater { plan, table, kept, returned, narrowing })
+                    Some(ScanStep::NarrowedLater { plan, engine, table, kept, returned, narrowing })
                 }
                 // About as many as the scan keeps: what the caller asks for. Without the rows the runs return,
                 // nothing says so, and nothing is claimed.
@@ -266,8 +276,8 @@ impl ScanStep<'_> {
     pub(super) fn fix(&self, snapshot: &Snapshot) -> Fix {
         let named = |table: Option<&str>| table.map_or_else(|| t!("check.heavy_query.the_table"), str::to_string);
         match *self {
-            ScanStep::NarrowedLater { plan, table, kept, returned, narrowing } => {
-                narrowed_later_fix(snapshot, plan, &named(table), kept, returned, narrowing)
+            ScanStep::NarrowedLater { plan, engine, table, kept, returned, narrowing } => {
+                narrowed_later_fix(snapshot, engine, plan, &named(table), kept, returned, narrowing)
             }
             ScanStep::ReadLess { table, kept } => {
                 advice(t!("check.heavy_query.fix.scan.read_less", table = named(table), kept = format::percent(kept)))

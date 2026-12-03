@@ -17,7 +17,7 @@ pub fn overlapping_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckI
 
 check!(
     OverlappingIndexCheck: overlapping_index_info, select = roster,
-    decide = overlapping_indexes,
+    decide = overlapping_indexes, policy = admitted,
     render = overlapping_index_finding,
     case<'s> = OverlappingIndex<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::IndexHistory],
@@ -30,16 +30,21 @@ check!(
 /// row the other does, so no filter, and it must not be the clustered index (InnoDB's PRIMARY too): seeking that reads
 /// whole rows, which is what the narrow index spares its queries.
 pub(crate) fn overlapping_pairs(snapshot: &Snapshot) -> Vec<(&IndexStat, &IndexStat)> {
+    overlapping_pairs_with(snapshot, || redundant_indexes(snapshot))
+}
+
+fn overlapping_pairs_with<'s>(
+    snapshot: &'s Snapshot,
+    redundant_indexes: impl FnOnce() -> Vec<(&'s IndexStat, &'s IndexStat)>,
+) -> Vec<(&'s IndexStat, &'s IndexStat)> {
     // "Barely read" is a claim about a week of counters, the same as "unused": under it, reads say nothing yet.
     if !crate::indexes::index_usage_covers_all_read_members(snapshot) || !crate::indexes::watched_long_enough(snapshot)
     {
         return Vec::new();
     }
     // By table and name: MySQL and SQL Server index names are unique only within a table.
-    let redundant: Vec<(&str, &str, &str)> = redundant_indexes(snapshot)
-        .iter()
-        .map(|(a, _)| (a.schema.as_str(), a.table.as_str(), a.name.as_str()))
-        .collect();
+    let redundant: Vec<(&str, &str, &str)> =
+        redundant_indexes().iter().map(|(a, _)| (a.schema.as_str(), a.table.as_str(), a.name.as_str())).collect();
     let mut out: Vec<(&IndexStat, &IndexStat)> = Vec::new();
     for a in &snapshot.indexes {
         let plain = |i: &IndexStat| {
@@ -91,6 +96,7 @@ pub(crate) fn overlapping_pairs(snapshot: &Snapshot) -> Vec<(&IndexStat, &IndexS
 /// An index barely read next to a better-used one that leads with the same column ([`overlapping_pairs`]), and what its
 /// finding concludes.
 pub struct OverlappingIndex<'s> {
+    engine: culprit_core::EngineAccess,
     /// The index barely read.
     index: &'s IndexStat,
     /// The index that leads with the same column and holds all its keys.
@@ -107,13 +113,14 @@ pub struct OverlappingIndex<'s> {
     confidence: Confidence,
 }
 
-fn overlapping_indexes(snapshot: &Snapshot) -> Vec<OverlappingIndex<'_>> {
-    overlapping_pairs(snapshot)
+fn overlapping_indexes(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<OverlappingIndex<'_>> {
+    overlapping_pairs_with(snapshot, || crate::indexes::redundant_indexes_in(snapshot, engine))
         .into_iter()
         .map(|(index, wider)| {
             let size = index.size_bytes.unwrap_or(0.0);
             let severity = Severity::Low;
             OverlappingIndex {
+                engine,
                 index,
                 wider,
                 lead: index.key_names()[0],
@@ -154,7 +161,7 @@ fn overlapping_index_finding(snapshot: &Snapshot, o: OverlappingIndex<'_>) -> Fi
             index = &a.name,
             n = o.reads,
             reads = format::count(o.reads),
-            since = since_phrase(snapshot),
+            since = since_phrase_in(snapshot, o.engine),
             wider = &b.name,
             wider_n = o.wider_reads,
             wider_reads = format::count(o.wider_reads)

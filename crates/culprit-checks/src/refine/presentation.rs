@@ -110,9 +110,10 @@ fn decide(
     policy: Policy,
     s: &Snapshot,
     findings: &[Finding],
-    profile: impl Fn() -> &'static culprit_core::Profile,
-    roster: Option<&culprit_core::Roster>,
+    engine: Option<culprit_core::EngineAccess>,
+    plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Vec<Decision> {
+    let profile = || engine.map_or_else(|| s.server.engine.spec(), culprit_core::EngineAccess::profile);
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
         match policy {
@@ -136,7 +137,7 @@ fn decide(
                         .db_time_share
                         .filter(|_| f.facts.refine_role == Some(FindingRole::HeavyQuery))
                         .zip(queries.iter().find(|q| q.id == f.subject.name))
-                        .and_then(|(share, q)| crate::queries::title_with_cost(s, q, share, &cost, profile(), roster));
+                        .and_then(|(share, q)| crate::queries::title_with_cost(s, q, share, &cost, engine, plans));
                     let direct = matches!(
                         f.facts.refine_role,
                         Some(
@@ -193,7 +194,7 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, || s.server.engine.spec(), None)
+        self.apply(s, findings, None, None)
     }
 
     fn refine_traced_in(
@@ -203,7 +204,7 @@ impl Refine for Rule {
         engine: culprit_core::EngineAccess,
         engines: culprit_core::CheckEngines<'_>,
     ) -> Vec<RefinementDecision> {
-        self.apply(s, findings, || engine.profile(), engines.roster())
+        self.apply(s, findings, Some(engine), Some(engines.plans()))
     }
 }
 
@@ -212,10 +213,10 @@ impl Rule {
         &self,
         s: &Snapshot,
         findings: &mut [Finding],
-        profile: impl Fn() -> &'static culprit_core::Profile,
-        roster: Option<&culprit_core::Roster>,
+        engine: Option<culprit_core::EngineAccess>,
+        plans: Option<culprit_core::CheckPlans<'_>>,
     ) -> Vec<RefinementDecision> {
-        let decisions = decide(self.0, s, findings, profile, roster);
+        let decisions = decide(self.0, s, findings, engine, plans);
         let trace = decisions
             .iter()
             .map(|d| RefinementDecision {

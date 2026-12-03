@@ -80,9 +80,9 @@ impl Check for Registered {
         &self,
         snapshot: &Snapshot,
         engine: culprit_core::EngineAccess,
-        engines: culprit_core::CheckEngines<'_>,
+        plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<culprit_core::Finding> {
-        self.0.run_in(snapshot, engine, engines)
+        self.0.run_in(snapshot, engine, plans)
     }
 
     fn evidence_in(&self, snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> culprit_core::CheckEvidence {

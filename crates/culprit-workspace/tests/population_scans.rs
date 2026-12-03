@@ -115,7 +115,7 @@ impl Check for OwnerCheck {
         &self,
         snapshot: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
         assert_eq!(self.0.active.load(Ordering::SeqCst), 0, "analysis must not retain a provider");
         self.0

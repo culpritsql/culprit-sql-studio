@@ -155,7 +155,7 @@ impl Check for Marker {
         &self,
         snapshot: &Snapshot,
         _engine: culprit_core::EngineAccess,
-        _engines: culprit_core::CheckEngines<'_>,
+        _plans: culprit_core::CheckPlans<'_>,
     ) -> Vec<Finding> {
         let report = culprit_checks::analyze(snapshot.clone());
         let mut f = report.findings.into_iter().next().expect("the demo has findings");

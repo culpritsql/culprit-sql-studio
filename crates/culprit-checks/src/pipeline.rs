@@ -230,6 +230,12 @@ impl Pipeline {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn without_checks(mut self) -> Self {
+        self.checks.clear();
+        self
+    }
+
     /// Adds a check after the built-in ones. A check whose id is already taken is ignored, so a plug-in can't replace
     /// a built-in check's findings.
     pub fn with_check(self, check: Arc<dyn Check>) -> Self {
@@ -406,7 +412,7 @@ impl Pipeline {
             if !run {
                 continue;
             }
-            findings.extend(check.run_in(&snapshot, engine, engines));
+            findings.extend(check.run_in(&snapshot, engine, engines.plans()));
         }
         let mut refinement = Vec::new();
         for rule in &self.refine {
@@ -429,8 +435,8 @@ impl Pipeline {
         crate::pressure::grade_findings(&mut snapshot, &findings);
         let summary = crate::summary::summarize_in(&snapshot, &findings, engine);
         match engines {
-            culprit_core::CheckEngines::Admitted(roster) => {
-                crate::views::plan_advice::annotate_admitted_plans(&mut snapshot, engine, roster)?
+            culprit_core::CheckEngines::Admitted(_) => {
+                crate::views::plan_advice::annotate_admitted_plans(&mut snapshot, engine, engines.plans())?
             }
             _ => crate::annotate_plans(&mut snapshot),
         }

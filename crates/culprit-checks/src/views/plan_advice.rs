@@ -1,8 +1,7 @@
 //! A plan's structural observations, checked against the scan's catalog and measured workload. The shape remains
 //! visible when cheap or historical; urgency and executable changes require current supporting evidence.
 
-use culprit_core::engines::PlanView;
-use culprit_core::{EngineAccess, Plan, QueryStat, Severity, Snapshot, t};
+use culprit_core::{CheckPlans, EngineAccess, Plan, QueryStat, Severity, Snapshot, t};
 use culprit_plans::insights::{PlanInput, PlanInsight, PlanInsights};
 
 use crate::{indexes::*, support::*};
@@ -14,29 +13,18 @@ pub fn annotate_plans(snapshot: &mut Snapshot) {
 pub(crate) fn annotate_admitted_plans(
     snapshot: &mut Snapshot,
     engine: EngineAccess,
-    roster: &culprit_core::Roster,
+    plans: CheckPlans<'_>,
 ) -> culprit_core::Result<()> {
-    annotate(snapshot, Some((engine, roster)))
+    annotate(snapshot, Some((engine, plans)))
 }
 
-pub(crate) fn plan_input<'a>(
-    plan: &'a Plan,
-    roster: Option<&culprit_core::Roster>,
-) -> culprit_core::Result<PlanInput<'a>> {
-    match roster {
-        Some(roster) => {
-            let engine = roster.require(&plan.engine)?;
-            Ok(PlanInput::Resolved(PlanView::open(plan, engine.plan_policy())?))
-        }
-        None => Ok(PlanInput::Saved(plan)),
-    }
+pub(crate) fn plan_input<'a>(plan: &'a Plan, plans: Option<CheckPlans<'_>>) -> culprit_core::Result<PlanInput<'a>> {
+    let view = plans.map(|plans| plans.plan_view(plan)).transpose()?.flatten();
+    Ok(view.map_or_else(|| PlanInput::Saved(plan), PlanInput::Resolved))
 }
 
-fn annotate(
-    snapshot: &mut Snapshot,
-    admitted: Option<(EngineAccess, &culprit_core::Roster)>,
-) -> culprit_core::Result<()> {
-    let roster = admitted.map(|(_, roster)| roster);
+fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<'_>)>) -> culprit_core::Result<()> {
+    let plans = admitted.map(|(_, plans)| plans);
     let engine = admitted.map(|(engine, _)| engine);
     let readings: Vec<_> = snapshot
         .queries()
@@ -45,7 +33,7 @@ fn annotate(
             q.plan
                 .as_ref()
                 .map(|p| {
-                    let plan = plan_input(p, roster)?;
+                    let plan = plan_input(p, plans)?;
                     let insights = query_plan_insights_in(snapshot, q, plan, engine);
                     let view = culprit_plans::view::with_insights_in(plan, Some(q), Some(&insights));
                     Ok((insights, view))
@@ -62,7 +50,7 @@ fn annotate(
             if let Some(history) = &mut q.plan_history
                 && let Some(plan) = &mut history.captured_plan
             {
-                let input = plan_input(plan, roster)?;
+                let input = plan_input(plan, plans)?;
                 let insights = retained_insights(input, history.note.text());
                 let view = culprit_plans::view::with_insights_in(input, None, Some(&insights));
                 plan.insights = Some(insights);
@@ -105,7 +93,7 @@ fn query_plan_insights_in(
         return PlanInsights { scan_context: Some(true), items: Vec::new(), note: Some(note) };
     }
     let mut items = catalog_insights_in(snapshot, query, input, engine);
-    if let Some(rewrite) = crate::queries::late_filter_rewrite_in(snapshot, query, input) {
+    if let Some(rewrite) = crate::queries::late_filter_rewrite_in(snapshot, query, input, engine) {
         items.push(rewrite);
     }
     let history = crate::query_is_history(snapshot, query);
@@ -146,10 +134,6 @@ fn query_plan_insights_in(
 }
 
 /// Catalog safety is also used during detection, before the pipeline decides whether a finding is history.
-pub(crate) fn catalog_insights(snapshot: &Snapshot, query: &QueryStat, plan: &Plan) -> Vec<PlanInsight> {
-    catalog_insights_in(snapshot, query, PlanInput::Saved(plan), None)
-}
-
 pub(crate) fn catalog_insights_in(
     snapshot: &Snapshot,
     query: &QueryStat,
