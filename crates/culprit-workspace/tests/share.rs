@@ -40,10 +40,11 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
         kind: PlanHistoryKind::Cache,
         note: LocalizedText::raw("Different measurement period"),
         captured_plan_id: Some("retained".into()),
-        captured_plan: Some(plan("pg-index.json")),
+        captured_plan: Some(plan("mssql-seek.sqlplan")),
     });
+    let mut foreign_snapshot = snapshot.clone();
     let roster = ws.roster();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
     let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
     let report_id = &report.snapshot.id;
@@ -56,6 +57,17 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
         .await
         .unwrap();
     assert_eq!(serde_json::to_vec(&actual).unwrap(), serde_json::to_vec(&expected).unwrap());
+
+    foreign_snapshot.id = "20261110T080002Z".into();
+    foreign_snapshot.workload.as_mut().unwrap().queries[0].plan_history.as_mut().unwrap().captured_plan =
+        Some(plan("pg-index.json"));
+    let foreign = culprit_checks::analyze_admitted(foreign_snapshot, &[], roster, owner).unwrap();
+    let report_id = &foreign.snapshot.id;
+    reports::save(&ws.connection_reports_dir("shop"), &foreign).unwrap();
+    let Err(mismatch) = ws.query_plan_at("shop", &query_id, Some("retained"), Some(report_id)).await else {
+        panic!("an admitted plan must still belong to the saved route");
+    };
+    assert_eq!(mismatch.message, culprit_core::t!("collection.invalid_source"));
 
     let excluded = Workspace::open_in(home.path(), Arc::new(Roster::new([Engine::Mssql]).unwrap()));
     let refusal = excluded

@@ -14,6 +14,7 @@ use std::sync::{
 
 #[derive(Default)]
 struct State {
+    engine: Option<Engine>,
     factories: AtomicUsize,
     writes: AtomicUsize,
     reads: AtomicUsize,
@@ -73,7 +74,7 @@ impl Provider for FixtureProvider {
         Some(self)
     }
     fn engine(&self) -> Engine {
-        Engine::Postgres
+        self.0.engine.unwrap_or(Engine::Postgres)
     }
     fn source_shutdown(&self) -> SourceShutdown {
         if self.0.uncertain.load(Ordering::Acquire) { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
@@ -188,7 +189,7 @@ fn workspace(home: &std::path::Path, state: &Arc<State>) -> Workspace {
 fn workspace_with_roster(home: &std::path::Path, state: &Arc<State>, roster: culprit_core::Roster) -> Workspace {
     let state = state.clone();
     Workspace::open_in(home, Arc::new(roster)).with_provider(
-        Engine::Postgres,
+        state.engine.unwrap_or(Engine::Postgres),
         crate::ProviderRegistration::new(
             Arc::new(move |_, _context| {
                 state.factories.fetch_add(1, Ordering::Relaxed);
@@ -218,23 +219,87 @@ fn add_pilot(workspace: &Workspace) {
 }
 
 #[tokio::test]
+async fn historical_plan_keeps_catalog_marks_without_borrowing_workload_timing() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State { engine: Some(Engine::Mssql), ..Default::default() });
+    let ws = workspace(home.path(), &state);
+    ws.add_connection(NewConnection {
+        name: "history".into(),
+        input: "mssql://reader@fixture.invalid/orders".into(),
+        auth: Some(AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
+    let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
+    query.plan_id = Some("101".into());
+    query.plans.clear();
+    query.plan_history = None;
+    let query_id = query.id.clone();
+    let mut native = culprit_plans::parse_plan(include_str!("../../tests/insights/mssql-grant.sqlplan")).unwrap();
+    native.facts.recorded_execution = None;
+    native.facts.constants_redacted = false;
+    *state.plan.lock().unwrap() = Some(native);
+    let mut report = culprit_checks::analyze(snapshot.clone());
+    report.snapshot = snapshot;
+    let route = ws.connection_service().saved_route("history").unwrap();
+    let (plan, _) = ws.execution_service().query_plan_on(&route, Some(&report), &query_id, Some("99")).await.unwrap();
+    assert_eq!(plan.facts.server_maxdop, Some(0));
+    assert_eq!(plan.facts.cost_threshold_for_parallelism, Some(5.0));
+    let props = serde_json::to_value(&plan.props).unwrap();
+    assert_eq!(props[culprit_plans::insights::SERVER_MAXDOP], "0");
+    assert_eq!(props[culprit_plans::insights::COST_THRESHOLD], "5");
+    assert!(plan.facts.recorded_execution.is_none());
+    assert_eq!(
+        plan.insights.unwrap().note.unwrap(),
+        format!(
+            "{} {}",
+            culprit_core::t!("engine.execution.retained.no_match"),
+            culprit_core::t!("engine.execution.retained.structural")
+        ),
+    );
+}
+
+#[tokio::test]
 async fn fetched_plan_is_admitted_before_contextual_presentation() {
     use crate::execution::CONTEXTUAL_PLAN_ENTERED;
 
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
-    let workspace = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
-    add_pilot(&workspace);
+    let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    add_pilot(&narrow);
     let plan = culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
-    let mut foreign = plan.clone();
-    foreign.engine = Engine::Mysql;
-    *state.plan.lock().unwrap() = Some(foreign);
-    CONTEXTUAL_PLAN_ENTERED.set(false);
-    let error = workspace.query_plan("pilot", "orders", Some("current")).await.unwrap_err();
-    assert_eq!(error.hint.as_deref(), Some("mysql"));
-    assert!(!CONTEXTUAL_PLAN_ENTERED.get());
+    let full = workspace(home.path(), &state);
+    let mut foreign_root = plan.clone();
+    foreign_root.engine = Engine::Mysql;
+    let mut foreign_child = plan.clone();
+    foreign_child.facts.current_type_schema =
+        Some(Box::new(culprit_core::telemetry::MssqlCurrentTypeSchema::unavailable(
+            "2026-01-01T00:00:00Z".into(),
+            culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::Restricted,
+        )));
+    let mut deep = foreign_root.clone();
+    let mut leaf = plan.root.clone();
+    leaf.children.clear();
+    for _ in 0..culprit_core::MAX_PLAN_DEPTH {
+        let mut parent = leaf.clone();
+        parent.children.push(deep.root);
+        deep.root = parent;
+    }
+    let mismatch = Error::invalid(culprit_core::t!("collection.invalid_source"));
+    for (response, expected) in
+        [(foreign_root, mismatch.clone()), (foreign_child, mismatch), (deep, culprit_core::too_deep())]
+    {
+        *state.plan.lock().unwrap() = Some(response);
+        for selected in [&narrow, &full] {
+            CONTEXTUAL_PLAN_ENTERED.set(false);
+            let error = selected.query_plan("pilot", "orders", Some("current")).await.unwrap_err();
+            assert_same_refusal(error, &expected, "fetched plan");
+            assert!(!CONTEXTUAL_PLAN_ENTERED.get());
+        }
+    }
     *state.plan.lock().unwrap() = Some(plan);
-    assert!(workspace.query_plan("pilot", "orders", Some("current")).await.unwrap().view.is_some());
+    assert!(narrow.query_plan("pilot", "orders", Some("current")).await.unwrap().view.is_some());
     assert!(CONTEXTUAL_PLAN_ENTERED.get());
 }
 

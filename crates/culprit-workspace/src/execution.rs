@@ -228,7 +228,7 @@ impl Execution<'_> {
                 self.connections.require_current_route(&route)?;
                 let plan =
                     self.connections.forget_rejected_on(name, Some(&route), provider.explain(sql, mode).await)?;
-                let (mut plan, policy) = self.bind_plan(plan)?;
+                let (mut plan, policy) = self.bind_plan(&route, plan)?;
                 present_explained_plan(&mut plan, policy)?;
                 Ok(plan)
             },
@@ -266,7 +266,7 @@ impl Execution<'_> {
                 Some(&route),
                 provider.explain_hypothetical(sql, indexes).await,
             )?;
-            let (mut plan, policy) = self.bind_plan(plan)?;
+            let (mut plan, policy) = self.bind_plan(&route, plan)?;
             present_explained_plan(&mut plan, policy)?;
             Ok(plan)
         })
@@ -364,7 +364,7 @@ impl Execution<'_> {
             if !retained.matches_request(&request) {
                 return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
             }
-            let (mut plan, policy) = self.bind_plan(retained.plan)?;
+            let (mut plan, policy) = self.bind_plan(route, retained.plan)?;
             // Exact current statement identity is not a proof of the earlier execution's population or schema.
             culprit_checks::present_retained_plan_in(
                 &mut plan,
@@ -552,41 +552,44 @@ impl Execution<'_> {
             culprit_checks::present_retained_plan_in(&mut plan, &note, policy)?;
             return Ok((plan, true));
         }
-        if let Some(snapshot) = snapshot {
-            if let Some(history) = snapshot
-                .queries()
-                .iter()
-                .find(|q| q.id == query_id)
-                .and_then(|q| q.plan_history.as_ref())
-                .filter(|h| h.kind == culprit_core::PlanHistoryKind::Cache && plan_id.is_some())
-            {
+        if let Some(snapshot) = snapshot
+            && let Some(q) = snapshot.queries().iter().find(|q| q.id == query_id)
+        {
+            if let Some(history) = q.plan_history.as_ref().filter(|h| {
+                h.kind == culprit_core::PlanHistoryKind::Cache
+                    && plan_id.is_some()
+                    && h.captured_plan_id.as_deref() == plan_id
+            }) {
                 culprit_checks::present_retained_plan_in(&mut plan, history.note.text(), policy)?;
                 return Ok((plan, true));
             }
+            // Catalog context belongs to the selected query; its workload timings belong to an exact plan.
             let engine = self.reports.roster.require(&snapshot.server.engine)?;
             let admitted = ResolvedSnapshot::open(snapshot, self.reports.roster, engine)?;
             let view = PlanView::open(&plan, policy)?;
-            if let Some(q) = snapshot.queries().iter().find(|q| q.id == query_id)
-                && view.id() == engine.id()
-                && (plan_id.is_none() || q.plan_history_matches_workload())
-                && plan_id.is_none_or(|id| q.plan_id.as_deref() == Some(id) || q.plans.iter().any(|p| p.id == id))
-            {
+            if view.id() == engine.id() {
                 plan = culprit_plans::insights::mark_report_plan_in(view, admitted, q)?;
                 culprit_plans::insights::mark_query_in(&mut plan, &q.text, policy)?;
-                let mut measured = q.clone();
-                if let Some(id) = plan_id {
-                    measured.plan_id = Some(id.into());
+                if plan_id.is_none_or(|id| {
+                    q.plan_history_matches_workload()
+                        && (q.plan_id.as_deref() == Some(id) || q.plans.iter().any(|p| p.id == id))
+                }) {
+                    let mut measured = q.clone();
+                    if let Some(id) = plan_id {
+                        measured.plan_id = Some(id.into());
+                    }
+                    plan.insights = Some(culprit_checks::query_plan_insights_in(
+                        snapshot,
+                        &measured,
+                        plan_input(&plan, policy)?,
+                        Some(EngineAccess::admitted(engine)),
+                    ));
+                    present_plan_in(&mut plan, policy, Some((&measured, engine.plan_policy().read_unit())))?;
+                    return Ok((plan, false));
                 }
-                plan.insights = Some(culprit_checks::query_plan_insights_in(
-                    snapshot,
-                    &measured,
-                    plan_input(&plan, policy)?,
-                    Some(EngineAccess::admitted(engine)),
-                ));
-                present_plan_in(&mut plan, policy, Some((&measured, engine.plan_policy().read_unit())))?;
-                return Ok((plan, false));
+            } else {
+                plan = culprit_plans::insights::mark_plan_in(view, admitted)?;
             }
-            plan = culprit_plans::insights::mark_plan_in(view, admitted)?;
         }
         let mut items = culprit_plans::insights::insights_in(plan_input(&plan, policy)?);
         for i in &mut items {
@@ -609,9 +612,15 @@ impl Execution<'_> {
         Ok((plan, false))
     }
 
-    fn bind_plan(&self, plan: Plan) -> Result<(Plan, PlanPolicy)> {
-        let policy = self.reports.roster.require(&plan.engine)?.plan_policy();
-        Ok((plan, policy))
+    fn bind_plan(&self, route: &SavedRoute, plan: Plan) -> Result<(Plan, PlanPolicy)> {
+        self.connections.require_current_route(route)?;
+        if plan.depth() > culprit_core::MAX_PLAN_DEPTH {
+            return Err(culprit_core::too_deep());
+        }
+        culprit_core::OwnerVisitor::walk(&plan, &mut |owner| *owner == route.stored.engine)
+            .map_err(|_| Error::invalid(t!("collection.invalid_source")))?;
+        let engine = self.reports.roster.require(&route.stored.engine)?;
+        Ok((plan, engine.plan_policy()))
     }
 
     async fn query_plan_from(
@@ -623,7 +632,12 @@ impl Execution<'_> {
     ) -> Result<QueryPlanSelection> {
         let name = route.name.as_str();
         let bind = |plan, from_report| {
-            self.bind_plan(plan).map(|(plan, policy)| QueryPlanSelection { plan, policy, from_report, retained: false })
+            self.bind_plan(route, plan).map(|(plan, policy)| QueryPlanSelection {
+                plan,
+                policy,
+                from_report,
+                retained: false,
+            })
         };
         if let Some(id) = plan_id
             && let Some(history) = report
