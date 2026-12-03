@@ -266,3 +266,39 @@ fn corrupt_connection_metadata_cannot_redirect_a_saved_json_alias_to_a_file() {
     let error = String::from_utf8(failed.stderr).unwrap();
     assert!(error.contains("connections.toml"), "{error}");
 }
+
+#[tokio::test]
+async fn local_json_alias_prefers_the_saved_report_even_when_agent_access_is_off() {
+    let home = home("local-json-alias");
+    let ws = culprit_workspace::Workspace::open_in(&home.0, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let name = "fixture.json";
+    ws.add_connection_in(culprit_workspace::NewConnection {
+        name: name.into(),
+        input: "postgres://reader@fixture.invalid/orders".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    ws.set_agent_access(name, culprit_workspace::AgentAccess::Off).unwrap();
+    let saved: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../fixtures/pg-demo.report.json")).unwrap();
+    culprit_workspace::reports::save(&ws.connection_reports_dir(name), &saved).unwrap();
+    // An invalid file in the request directory would fail if either command fell back.
+    fs::write(home.0.join(name), b"{").unwrap();
+
+    let execute = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_culprit"))
+            .env("CULPRIT_HOME", &home.0)
+            .env("CULPRIT_KEYCHAIN", "off")
+            .current_dir(&home.0)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let findings = execute(&["findings", name, "--json"]);
+    assert!(findings.status.success(), "{}", String::from_utf8_lossy(&findings.stderr));
+    let finding = &saved.findings[0].id;
+    let show = execute(&["show", name, finding, "--json"]);
+    assert!(show.status.success(), "{}", String::from_utf8_lossy(&show.stderr));
+    let agent = call_stdio(&home.0, &[name]).await;
+    assert_eq!(agent.tool_replies[0]["isError"], true);
+}

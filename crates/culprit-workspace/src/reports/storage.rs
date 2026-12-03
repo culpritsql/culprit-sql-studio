@@ -8,6 +8,7 @@ use serde_json::Value;
 type ReadResult<T> = std::result::Result<T, Message>;
 
 const KEY: &str = "_culprit_store";
+pub(super) const OWNER_KEY: &str = "_culprit_owner";
 // Catalog arguments own observation text; imported native events retain their distinct provenance.
 const STORAGE_VERSION: u32 = 7;
 
@@ -169,8 +170,11 @@ fn apply(value: &mut Value, diff: Difference) -> ReadResult<()> {
     Ok(())
 }
 
-pub(super) fn encode(report: &Report) -> serde_json::Result<Vec<u8>> {
+pub(super) fn encode(report: &Report, owner: Option<&str>) -> serde_json::Result<Vec<u8>> {
     let mut value = serde_json::to_value(super::display(report))?;
+    if let Some(owner) = owner {
+        value[OWNER_KEY] = Value::String(owner.into());
+    }
     value["snapshot"] = retained_snapshot(&report.snapshot)?;
     if let Some(e) = &report.evidence {
         let input = retained_snapshot(&e.input)?;
@@ -240,6 +244,9 @@ pub(super) fn decode(bytes: &[u8]) -> ReadResult<Report> {
     let mut value =
         serde_json::from_slice(bytes).map_err(|error| culprit_plans::json_parse_message(&error, Some(bytes)))?;
     expand(&mut value)?;
+    if let Some(object) = value.as_object_mut() {
+        object.remove(OWNER_KEY);
+    }
     check_snapshot_format(&value["snapshot"])?;
     check_evidence_format(&value["evidence"])?;
     let mut report: Report = read_value(value)?;
@@ -353,7 +360,7 @@ mod tests {
             culprit_core::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0)),
         ));
         let report = scope("en", || culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap());
-        let encoded = encode(&report).unwrap();
+        let encoded = encode(&report, None).unwrap();
         let stored: Value = serde_json::from_slice(&encoded).unwrap();
         let note =
             stored["snapshot"]["notes"].as_array().unwrap().iter().find(|n| n["collector"] == "query log").unwrap();
@@ -431,7 +438,7 @@ mod tests {
         };
         assert!(std::sync::Arc::ptr_eq(&raw(&report.snapshot), &raw(&report.evidence.as_ref().unwrap().input)));
         let full = serde_json::to_vec(&report).unwrap();
-        let compact = encode(&report).unwrap();
+        let compact = encode(&report, None).unwrap();
         let decoded = decode(&compact).unwrap();
         assert!(std::sync::Arc::ptr_eq(
             &raw(&decoded.snapshot),
@@ -470,7 +477,7 @@ mod tests {
         let snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
-        let mut value = serde_json::from_slice::<Value>(&encode(&report).unwrap()).unwrap();
+        let mut value = serde_json::from_slice::<Value>(&encode(&report, None).unwrap()).unwrap();
         value["findings"] = serde_json::json!({"obsolete": "finding format"});
         value["summary"] = serde_json::json!("obsolete summary format");
         value["assessments"] = serde_json::json!(false);
@@ -494,7 +501,7 @@ mod tests {
         let mut report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         let evidence = report.evidence.as_mut().unwrap();
         evidence.collected = Some(evidence.input.clone());
-        let value: Value = serde_json::from_slice(&encode(&report).unwrap()).unwrap();
+        let value: Value = serde_json::from_slice(&encode(&report, None).unwrap()).unwrap();
         assert!(value[KEY]["collected"]["changes"].as_array().unwrap().is_empty());
         let replay = analysis_input(value).unwrap();
         let collected = replay.retained.collected.as_ref().unwrap();

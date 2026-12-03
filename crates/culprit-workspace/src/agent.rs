@@ -5,6 +5,13 @@
 //! that exact statement in the desktop app. Requests and decisions are private files in the data directory; a decision
 //! carries a hash of the connection and the SQL, so it can't approve different text than the person saw.
 
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static BEFORE_REPORT_SELECTION: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
+    pub(crate) static REPORT_SELECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -436,29 +443,61 @@ impl AgentRead<'_> {
     }
 
     pub fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Option<Report>> {
+        self.require_visible_grant()?;
         let route = self.admission.route();
-        let directory = self.reports_directory();
-        let reports = self.workspace.report_service();
-        match report_id {
-            Some(id) => reports.report_at_in(&directory, &route.name, id).map(Some),
-            None => reports.latest_in(&directory, window_minutes, None),
-        }
+        let result = self.workspace.report_service().report_on(route, report_id, window_minutes, None);
+        self.finish_visible_read(result)
     }
 
-    /// Select from the same saved report directory regardless of later alias updates.
-    pub fn select_from_report<T>(
+    pub fn select_report_finding(
+        &self,
+        window_minutes: Option<u32>,
+        report_id: Option<&str>,
+        id: &str,
+        missing: Error,
+    ) -> Result<Option<(Report, usize)>> {
+        self.select_saved_report(window_minutes, report_id, |view| view.finding_index(id).ok_or(missing))
+    }
+
+    pub fn select_report_query(
+        &self,
+        window_minutes: Option<u32>,
+        report_id: Option<&str>,
+        id: &str,
+        missing: Error,
+        no_history: Error,
+    ) -> Result<Option<(Report, ())>> {
+        self.select_saved_report(window_minutes, report_id, |view| match view.contains_query(id) {
+            Some(true) => Ok(()),
+            Some(false) => Err(missing),
+            None => Err(no_history),
+        })
+    }
+
+    // Only the two pure selectors above run under the saved-route fence. An embedding callback must
+    // never run while a writer is excluded, even when it never awaits.
+    fn select_saved_report<T>(
         &self,
         window_minutes: Option<u32>,
         report_id: Option<&str>,
         select: impl FnOnce(crate::ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
+        self.require_visible_grant()?;
         let route = self.admission.route();
-        let directory = self.reports_directory();
-        let reports = self.workspace.report_service();
-        match report_id {
-            Some(id) => reports.select_from_report_at(&directory, &route.name, id, select).map(Some),
-            None => reports.select_from_latest(&directory, window_minutes, select),
-        }
+        let routes = self.workspace.connection_service().durable_routes();
+        let result = self.workspace.report_service().select_from_route(route, window_minutes, report_id, |view| {
+            #[cfg(test)]
+            BEFORE_REPORT_SELECTION.with(|hook| {
+                if let Some(hook) = hook.take() {
+                    hook();
+                }
+            });
+            let _current = routes.lock_current(route)?;
+            #[cfg(test)]
+            REPORT_SELECTIONS.with(|count| count.set(count.get() + 1));
+            select(view)
+        });
+        self.finish_visible_read(result)
     }
 
     pub fn index_advice(&self) -> Result<culprit_core::IndexAdvice> {
@@ -477,7 +516,7 @@ impl AgentRead<'_> {
     ) -> Result<culprit_core::export::ExportFile> {
         let name = &self.admission.route().name;
         let (report, index) = self
-            .select_from_report(None, None, |report| crate::share::finding_index(report, name, id))?
+            .select_saved_report(None, None, |report| crate::share::finding_index(report, name, id))?
             .ok_or_else(|| crate::share::not_scanned(name))?;
         crate::share::finding_export(&report, self.workspace.roster(), index, format, options)
     }

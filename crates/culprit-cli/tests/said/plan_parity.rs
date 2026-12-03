@@ -129,7 +129,7 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         queries[0].plan = Some(plan);
         let query_id = queries[0].id.clone();
         let report = culprit_checks::analyze(snapshot);
-        reports::save(&ws.connection_reports_dir(&connection), &report).unwrap();
+        reports::save_for_connection(&ws, &connection, &report).unwrap();
 
         let args = json!({ "connection": connection, "query_id": query_id });
         let result = server.handle("test-agent", "query", args.as_object().unwrap().clone()).await;

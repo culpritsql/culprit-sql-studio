@@ -280,11 +280,11 @@ impl CollectedPopulationScan {
                 }
             }
             let _lock = routes.lock_current(&route)?;
-            let requested = requested.publish()?;
+            let requested = requested.publish(&route.stored)?;
             // A later population's preparation can fail after earlier reports are ready.
             let populations = populations
                 .into_iter()
-                .map(|prepared| prepared.and_then(PreparedScan::publish))
+                .map(|prepared| prepared.and_then(|prepared| prepared.publish(&route.stored)))
                 .collect::<Result<Vec<_>>>()?;
             Ok(PopulationReports { requested, populations, catalog: self.catalog })
         })
@@ -434,8 +434,8 @@ struct PreparedScan {
 }
 
 impl PreparedScan {
-    fn publish(self) -> Result<Box<Report>> {
-        reports::save(&self.dir, &self.report)?;
+    fn publish(self, row: &crate::store::StoredConnection) -> Result<Box<Report>> {
+        reports::save_owned(&self.dir, &self.report, row)?;
         history::keep_scan(&self.dir, &self.report.snapshot, self.previous.as_ref(), &self.changes);
         Ok(self.report)
     }

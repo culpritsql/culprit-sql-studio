@@ -8,6 +8,51 @@ use culprit_core::{
 };
 use std::sync::Arc;
 
+/// A trusted owner's selection of a saved row, regardless of its agent access.
+pub struct LocalSavedReport<'a> {
+    workspace: &'a crate::Workspace,
+    route: crate::connection::SavedRoute,
+}
+
+impl LocalSavedReport<'_> {
+    pub fn report(&self) -> Result<Option<Report>> {
+        let connections = self.workspace.connection_service();
+        connections.require_current_route(&self.route)?;
+        let result = self.workspace.report_service().report_on(&self.route, None, None, None);
+        connections.require_current_route(&self.route)?;
+        result
+    }
+
+    pub fn select<T>(&self, select: impl FnOnce(ReportSelection<'_>) -> Result<T>) -> Result<Option<(Report, T)>> {
+        let connections = self.workspace.connection_service();
+        connections.require_current_route(&self.route)?;
+        let result = self.workspace.report_service().select_from_route(&self.route, None, None, select);
+        connections.require_current_route(&self.route)?;
+        result
+    }
+}
+
+impl crate::Workspace {
+    /// Capture an exact saved alias before deciding whether the input is a local report file.
+    pub fn local_saved_report(&self, alias: &str) -> Result<Option<LocalSavedReport<'_>>> {
+        let route = self.connection_service().optional_saved_route(alias)?;
+        Ok(route.map(|route| LocalSavedReport { workspace: self, route }))
+    }
+}
+
+const ROUTE_REPORT_DENIED: &str = "workspace.report.route_denied";
+
+pub(crate) fn report_route_denied(name: &str) -> Error {
+    culprit_core::locate_error!(crate::store::connection_not_found(name), "workspace.report.route_denied")
+}
+
+impl crate::agent::AgentRead<'_> {
+    /// Distinguish an unavailable saved owner from an invalid selected report or missing selector.
+    pub fn report_scope_denied(error: &Error) -> bool {
+        error.diagnostic().and_then(|d| d.locator()) == Some(ROUTE_REPORT_DENIED)
+    }
+}
+
 /// The identifiers needed to select an item before the complete replayed report is admitted.
 pub struct ReportSelection<'a>(&'a Report);
 
@@ -140,18 +185,34 @@ impl Reports<'_> {
         window: Option<u32>,
         population: Option<&culprit_core::telemetry::NativeIdentity>,
     ) -> Result<Option<(std::path::PathBuf, analysis::Input)>> {
-        let owner = EngineAccess::admitted(self.roster.require(&route.stored.engine)?);
         let directory = self.paths.reports_dir(&route.stored.id);
-        let path = match report_id {
-            Some(id) => report_path_at(&directory, &route.name, id)?,
+        let summary;
+        let selected = match report_id {
+            Some(id) => id,
             None => {
-                let Some(summary) = reports::latest_selected_summary(&directory, window, population)? else {
+                let Some(latest) = reports::latest_selected_summary(&directory, window, population)? else {
                     return Ok(None);
                 };
-                directory.join(format!("{}.json", summary.id))
+                summary = latest;
+                &summary.id
             }
         };
-        let input = reports::load_analysis_input(&path)?;
+        let path = report_path_at(&directory, &route.name, selected)?;
+        let input = reports::load_route_input(&path, selected, route)?;
+        if report_id.is_none()
+            && (window.is_some_and(|window| {
+                input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
+            }) || population.is_some_and(|population| {
+                input.snapshot.options.as_ref().and_then(|options| options.workload_population.as_ref())
+                    != Some(population)
+            }))
+        {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        let engine = self.roster.require(&route.stored.engine).map_err(|error| {
+            if route.agent_requirement().is_some() { report_route_denied(&route.name) } else { error }
+        })?;
+        let owner = EngineAccess::admitted(engine);
         owner.require_owner(input.snapshot.server.engine)?;
         if let Some(collected) = &input.retained.collected {
             owner.require_owner(collected.server.engine)?;
@@ -182,6 +243,28 @@ impl Reports<'_> {
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<(Report, T)> {
         let input = reports::load_analysis_input(path)?;
+        self.select_from_input(path, input, select)
+    }
+
+    pub(crate) fn select_from_route<T>(
+        &self,
+        route: &crate::connection::SavedRoute,
+        window_minutes: Option<u32>,
+        report_id: Option<&str>,
+        select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
+    ) -> Result<Option<(Report, T)>> {
+        let Some((path, input)) = self.route_report_input(route, report_id, window_minutes, None)? else {
+            return Ok(None);
+        };
+        self.select_from_input(&path, input, select).map(Some)
+    }
+
+    fn select_from_input<T>(
+        &self,
+        path: &std::path::Path,
+        input: analysis::Input,
+        select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
+    ) -> Result<(Report, T)> {
         let retained_binding = input.validate_retained_binding();
         let (input, engine) = rebase_input(path, input, self.roster)?;
         let (report, selected) = analysis::admitted_selection(input, self.checks, self.roster, engine, |view| {

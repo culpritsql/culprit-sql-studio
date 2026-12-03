@@ -1145,6 +1145,131 @@ fn saved_lint_publishes_only_an_admitted_snapshot_under_its_current_route() {
     assert!(ws.lint_cache.lock().unwrap().is_none());
 }
 
+#[test]
+fn a_saved_report_refuses_an_invalid_selection_before_engine_admission() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let full = configured(home.path(), &state);
+    let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Sqlite]).unwrap());
+    let directory = full.connection_reports_dir("pilot");
+    let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let report = culprit_checks::analyze(snapshot);
+    crate::reports::save(&directory, &report).unwrap();
+    std::fs::write(directory.join(format!("{}.json", report.snapshot.id)), b"[").unwrap();
+
+    for selected in ["../malformed", report.snapshot.id.as_str()] {
+        let full = full.agent_read("pilot").unwrap().report(None, Some(selected)).unwrap_err();
+        let narrow = narrow.agent_read("pilot").unwrap().report(None, Some(selected)).unwrap_err();
+        assert_same_refusal(narrow, &full, "saved report structure");
+    }
+}
+
+#[test]
+fn a_saved_report_selection_requires_its_granted_owner_and_target() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = configured(home.path(), &Arc::new(State::default()));
+    let own: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let id = own.snapshot.id.as_str();
+    let finding = own.findings[0].id.as_str();
+    let select = |read: &crate::agent::AgentRead<'_>| {
+        read.select_report_finding(None, Some(id), finding, culprit_core::Error::not_found("fixture finding"))
+    };
+
+    let store = crate::store::Store::new(ws.paths());
+    let mut other = store.get("pilot").unwrap();
+    other.id = crate::store::new_connection_id().unwrap();
+    other.host = "other.example.test".into();
+    store.put("other", other).unwrap();
+    crate::reports::save_for_connection(&ws, "other", &own).unwrap();
+    let from = ws.connection_reports_dir("other");
+    let to = ws.connection_reports_dir("pilot");
+    crate::private_fs::create_dir(&to).unwrap();
+    std::fs::copy(from.join(format!("{id}.json")), to.join(format!("{id}.json"))).unwrap();
+    crate::agent::REPORT_SELECTIONS.set(0);
+    assert_same_refusal(
+        select(&ws.agent_read("pilot").unwrap()).unwrap_err(),
+        &crate::store::connection_not_found("pilot"),
+        "copied report",
+    );
+    assert_eq!(crate::agent::REPORT_SELECTIONS.get(), 0);
+
+    crate::reports::save_for_connection(&ws, "pilot", &own).unwrap();
+    assert!(select(&ws.agent_read("pilot").unwrap()).unwrap().is_some());
+    ws.rename_connection("pilot", "renamed").unwrap();
+    assert!(select(&ws.agent_read("renamed").unwrap()).unwrap().is_some());
+    store.update("renamed", |row| row.host = "replacement.example.test".into()).unwrap();
+    assert_same_refusal(
+        select(&ws.agent_read("renamed").unwrap()).unwrap_err(),
+        &crate::store::connection_not_found("renamed"),
+        "retargeted row",
+    );
+    assert_eq!(crate::agent::REPORT_SELECTIONS.get(), 2);
+}
+
+#[test]
+fn format_63_and_atomic_owned_replacements_are_readable_under_the_same_grant() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = configured(home.path(), &Arc::new(State::default()));
+    let mut report: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let id = report.snapshot.id.clone();
+    let directory = ws.connection_reports_dir("pilot");
+    let read = ws.agent_read("pilot").unwrap();
+    let read_exact = || read.report(None, Some(&id)).unwrap().unwrap().snapshot.taken_at;
+    let original_time = report.analysis_input().taken_at.clone();
+
+    crate::reports::save(&directory, &report).unwrap();
+    assert_eq!(read_exact(), original_time);
+    assert!(read.report(None, None).unwrap().is_some());
+    crate::reports::save_for_connection(&ws, "pilot", &report).unwrap();
+    assert_eq!(read_exact(), original_time);
+
+    let path = directory.join(format!("{id}.json"));
+    let original_bytes = std::fs::read(&path).unwrap();
+    report.evidence = None;
+    report.snapshot.taken_at = "2026-12-01T10:00:00Z".into();
+    crate::reports::FAIL_REPORT_WRITE.replace(Some(path.clone()));
+    let failed = crate::reports::save_for_connection(&ws, "pilot", &report);
+    crate::reports::FAIL_REPORT_WRITE.replace(None);
+    assert_eq!(failed.unwrap_err().message, "fixture report write failed");
+    assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+    assert_eq!(read_exact(), original_time);
+
+    crate::reports::save_for_connection(&ws, "pilot", &report).unwrap();
+    assert_eq!(read_exact(), report.snapshot.taken_at);
+}
+
+#[test]
+fn report_selection_never_enters_after_a_concurrent_revocation() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = configured(home.path(), &Arc::new(State::default()));
+    let report: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    crate::reports::save_for_connection(&ws, "pilot", &report).unwrap();
+    let store = crate::store::Store::new(ws.paths());
+    crate::agent::REPORT_SELECTIONS.set(0);
+    crate::agent::BEFORE_REPORT_SELECTION.set(Some(Box::new(move || {
+        std::thread::spawn(move || {
+            store.update("pilot", |row| row.agent = Some(crate::AgentAccess::Off)).unwrap();
+        })
+        .join()
+        .unwrap();
+    })));
+    let error = ws
+        .agent_read("pilot")
+        .unwrap()
+        .select_report_finding(
+            None,
+            Some(&report.snapshot.id),
+            &report.findings[0].id,
+            culprit_core::Error::not_found("fixture finding"),
+        )
+        .unwrap_err();
+    assert_same_refusal(error, &crate::store::connection_not_found("pilot"), "revoked before selection");
+    assert_eq!(crate::agent::REPORT_SELECTIONS.get(), 0);
+}
+
 #[tokio::test]
 async fn stale_plan_grant_does_not_open_the_replacement_provider() {
     let home = tempfile::tempdir().unwrap();
@@ -1494,6 +1619,19 @@ fn lint_reports_corrupt_snapshot_before_admitting_its_saved_engine() {
     }
 }
 
+#[test]
+fn local_mark_cycle_works_when_agent_access_is_off() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = configured(home.path(), &Arc::new(State::default()));
+    let former = ws.agent_read("pilot").unwrap();
+    ws.set_agent_access("pilot", crate::AgentAccess::Off).unwrap();
+    let mark = ws.mark("pilot", "fixture note", None, "owner").unwrap();
+    assert_eq!(ws.marks("pilot").unwrap().iter().map(|mark| &mark.id).collect::<Vec<_>>(), [&mark.id]);
+    assert!(former.mark("an agent note", None, "agent").is_err());
+    assert_eq!(ws.unmark("pilot", &mark.id).unwrap().id, mark.id);
+    assert!(ws.marks("pilot").unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn immediate_consent_withholds_a_dispatched_write_after_route_loss() {
     for saved in [false, true] {
@@ -1555,14 +1693,40 @@ async fn failing_to_issue_the_next_approval_reports_the_completed_statement() {
 }
 
 #[test]
-fn local_mark_cycle_works_when_agent_access_is_off() {
+fn report_structure_is_identical_before_roster_admission() {
     let home = tempfile::tempdir().unwrap();
-    let ws = configured(home.path(), &Arc::new(State::default()));
-    let former = ws.agent_read("pilot").unwrap();
-    ws.set_agent_access("pilot", crate::AgentAccess::Off).unwrap();
-    let mark = ws.mark("pilot", "fixture note", None, "owner").unwrap();
-    assert_eq!(ws.marks("pilot").unwrap().iter().map(|mark| &mark.id).collect::<Vec<_>>(), [&mark.id]);
-    assert!(former.mark("an agent note", None, "agent").is_err());
-    assert_eq!(ws.unmark("pilot", &mark.id).unwrap().id, mark.id);
-    assert!(ws.marks("pilot").unwrap().is_empty());
+    let state = Arc::new(State::default());
+    let full = configured(home.path(), &state);
+    let narrow = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Sqlite]).unwrap());
+    let fixture: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let mut invalid_identity = fixture.clone();
+    let snapshot = match &mut invalid_identity.evidence {
+        Some(evidence) => &mut evidence.input,
+        None => &mut invalid_identity.snapshot,
+    };
+    let mut identity = snapshot.database_identity();
+    identity.database = "other".into();
+    snapshot.identity = Some(identity);
+    let mut mixed = fixture.clone();
+    let input = Box::new(mixed.snapshot.clone());
+    let mut collected = input.clone();
+    collected.taken_at = "2026-03-01T10:00:00Z".into();
+    mixed.evidence =
+        Some(culprit_core::ReportEvidence { input, collected: Some(collected), recorded_changes: Vec::new() });
+    for report in [&invalid_identity, &mixed] {
+        crate::reports::save_for_connection(&full, "pilot", report).unwrap();
+        for ws in [&full, &narrow] {
+            let read = ws.agent_read("pilot").unwrap();
+            let id = Some(report.snapshot.id.as_str());
+            let expected = culprit_core::EngineRefusal::InvalidSource.into();
+            crate::agent::REPORT_SELECTIONS.set(0);
+            let error = read.report(None, id).unwrap_err();
+            assert_same_refusal(error, &expected, "malformed saved report");
+            let error =
+                read.select_report_finding(None, id, "unused", culprit_core::Error::not_found("missing")).unwrap_err();
+            assert_same_refusal(error, &expected, "malformed saved report selection");
+            assert_eq!(crate::agent::REPORT_SELECTIONS.get(), 0);
+        }
+    }
 }

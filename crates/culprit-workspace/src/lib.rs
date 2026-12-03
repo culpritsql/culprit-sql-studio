@@ -115,7 +115,7 @@ pub use request_operation::{EffectReceipt, RequestOperation, RequestSettlement};
 #[cfg(feature = "collector")]
 mod qualification_bindings;
 pub use reply_admission::{admit_progress_reply, admit_window_reply};
-pub use reporting::{ReportSelection, resolve_report, resolve_snapshot};
+pub use reporting::{LocalSavedReport, ReportSelection, resolve_report, resolve_snapshot};
 pub use reports::ReportSummary;
 pub use scan::PopulationReports;
 #[cfg(feature = "collector")]

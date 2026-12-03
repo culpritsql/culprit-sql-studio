@@ -131,7 +131,7 @@ impl Fixture {
     fn seed_baseline(&self) -> String {
         let report: Report =
             serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
-        culprit_workspace::reports::save(&self.server.ws.connection_reports_dir(ALIAS), &report).unwrap();
+        culprit_workspace::reports::save_for_connection(&self.server.ws, ALIAS, &report).unwrap();
         report.snapshot.id
     }
 }

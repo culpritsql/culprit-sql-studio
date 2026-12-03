@@ -143,7 +143,33 @@ fn summary_of(report: &Report) -> ReportSummary {
     }
 }
 
+fn report_route(row: &crate::store::StoredConnection) -> Result<String> {
+    let identity = (&row.id, row.engine, &row.host, row.port, &row.database, &row.user, &row.ssh);
+    let bytes = serde_json::to_vec(&identity).map_err(|error| Error::internal(error.to_string()))?;
+    Ok(culprit_core::telemetry::digest(&bytes))
+}
+
+/// Trusted embeddings can publish an already-collected report to a named saved source.
+pub fn save_for_connection(workspace: &crate::Workspace, name: &str, report: &Report) -> Result<()> {
+    let connections = workspace.connection_service();
+    let route = connections.saved_route(name)?;
+    let routes = connections.durable_routes();
+    let _current = routes.lock_current(&route)?;
+    save_owned(&workspace.paths().reports_dir(&route.stored.id), report, &route.stored)
+}
+
+pub(crate) fn save_owned(dir: &Path, report: &Report, row: &crate::store::StoredConnection) -> Result<()> {
+    if report.snapshot.server.engine != row.engine {
+        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+    }
+    save_report(dir, report, Some(report_route(row)?))
+}
+
 pub fn save(dir: &Path, report: &Report) -> Result<()> {
+    save_report(dir, report, None)
+}
+
+fn save_report(dir: &Path, report: &Report, route: Option<String>) -> Result<()> {
     let summary = summary_of(report);
     let population = summary.workload_population.as_ref();
     let any_path = selected_summary_path(dir, None, population)?;
@@ -151,9 +177,10 @@ pub fn save(dir: &Path, report: &Report) -> Result<()> {
         summary.window_minutes.map(|minutes| selected_summary_path(dir, Some(minutes), population)).transpose()?;
     private_fs::create_dir(dir).map_err(|e| Error::internal(format!("{}: {e}", dir.display())))?;
     let path = dir.join(format!("{}.json", report.snapshot.id));
-    let json = storage::encode(report).map_err(|e| Error::internal(e.to_string()))?;
+    let json = storage::encode(report, route.as_deref()).map_err(|e| Error::internal(e.to_string()))?;
     let _lock = private_fs::lock(&dir.join("latest.json")).map_err(|e| Error::internal(e.to_string()))?;
     crate::RequestOperation::begin_commit()?;
+    // The report and its private route provenance commit in the same rename.
     crate::RequestOperation::record_result(write_atomic(&path, &json), crate::EffectReceipt::PartialReport)?;
     if let Some(counters) = Counters::of(report) {
         let json = serde_json::to_vec(&counters).map_err(|e| Error::internal(e.to_string()))?;
@@ -189,7 +216,16 @@ fn may_replace_latest(old: &ReportSummary, new: &ReportSummary) -> bool {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    #[cfg(test)]
+    if FAIL_REPORT_WRITE.with(|failure| failure.borrow().as_deref() == Some(path)) {
+        return Err(Error::internal("fixture report write failed"));
+    }
     private_fs::write_atomic(path, bytes).map_err(|e| Error::internal(format!("{}: {e}", path.display())))
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FAIL_REPORT_WRITE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
 const COUNTERS_SUFFIX: &str = ".counters.json";
@@ -770,7 +806,49 @@ pub(crate) fn load_snapshot_and_recorded_changes(
 /// file is a saved report or a bare snapshot (`culprit analyze file.json`).
 pub(crate) fn load_analysis_input(path: &Path) -> Result<crate::analysis::Input> {
     let bytes = fs::read(path).map_err(|e| Error::not_found(format!("{}: {e}", path.display())))?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| malformed_report(path, &bytes, &e))?;
+    decode_analysis_input(path, analysis_json(path, &bytes)?)
+}
+
+pub(crate) fn load_route_input(
+    path: &Path,
+    selected_id: &str,
+    route: &crate::connection::SavedRoute,
+) -> Result<crate::analysis::Input> {
+    use std::io::Read;
+    let read = |file: &Path| {
+        private_fs::open_regular(file).and_then(|mut file| {
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })
+    };
+    let bytes = read(path).map_err(|error| Error::not_found(format!("{}: {error}", path.display())))?;
+    let mut value = analysis_json(path, &bytes)?;
+    let owner = value.as_object_mut().and_then(|object| object.remove(storage::OWNER_KEY));
+    let input = decode_analysis_input(path, value)?;
+    if input.snapshot.id != selected_id || !input.snapshot.identity_names_this_database() {
+        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+    }
+    input.validate_retained_binding()?;
+    // Existing format-63 files and the public path-based writer use the selected saved directory as their association.
+    // A report carrying explicit provenance must match it even when read by the owner.
+    if let Some(owner) = owner {
+        let owner = owner
+            .as_str()
+            .filter(|value| culprit_core::telemetry::valid_digest(value))
+            .ok_or(culprit_core::EngineRefusal::InvalidSource)?;
+        if owner != report_route(&route.stored)? {
+            return Err(crate::reporting::report_route_denied(&route.name));
+        }
+    }
+    Ok(input)
+}
+
+fn analysis_json(path: &Path, bytes: &[u8]) -> Result<serde_json::Value> {
+    serde_json::from_slice(bytes).map_err(|error| malformed_report(path, bytes, &error))
+}
+
+fn decode_analysis_input(path: &Path, value: serde_json::Value) -> Result<crate::analysis::Input> {
     if value.get("snapshot").is_some() && value.get("findings").is_some() && value.get("summary").is_some() {
         return storage::analysis_input(value).map_err(|e| not_a_report(path, e));
     }

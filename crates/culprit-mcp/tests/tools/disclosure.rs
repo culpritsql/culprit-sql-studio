@@ -95,7 +95,7 @@ fn disclosure_fixture_with_plan(tag: &str, gate: Option<Arc<ReadGate>>, edit: im
     let factory: culprit_workspace::ProviderFactory =
         Arc::new(move |_, _| Ok(Box::new(LiveReplay { inner: Replay { report: replay.clone() }, gate: gate.clone() })));
     let f = fixture_with_factory(tag, Some(factory));
-    reports::save(&f.ws.connection_reports_dir(CONNECTION), &saved).unwrap();
+    reports::save_for_connection(&f.ws, CONNECTION, &saved).unwrap();
     f
 }
 

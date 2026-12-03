@@ -484,7 +484,7 @@ async fn mysql_plan_parse_error_is_safe_with_stats_access() {
     query.plan_history = None;
     query.plans.clear();
     let id = query.id.clone();
-    reports::save(&f.ws.connection_reports_dir("native-demo"), &saved).unwrap();
+    reports::save_for_connection(&f.ws, "native-demo", &saved).unwrap();
     let s = server(&f, Options::default());
     for tool in ["query_plan", "plan_insights"] {
         let (failed, body) = call(&s, tool, json!({"connection":"native-demo","query_id":id})).await;

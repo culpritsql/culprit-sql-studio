@@ -1026,19 +1026,14 @@ impl CulpritMcp {
             "finding" => {
                 let (a, window) = input.checked(with_window!(FindingArgs))?;
                 let source = self.start_agent_read(&a.connection)?;
-                let select = |report: culprit_workspace::ReportSelection<'_>| {
-                    report.finding_index(&a.id).ok_or_else(|| {
-                        Error::not_found(culprit_core::t!(
-                            "mcp.error.no_finding",
-                            id = &a.id,
-                            connection = &a.connection
-                        ))
-                        .with_hint(culprit_core::t!("mcp.error.no_finding_hint"))
-                    })
-                };
-                let result = source.select_from_report(window, a.report_id.as_deref(), select);
+                let missing =
+                    Error::not_found(culprit_core::t!("mcp.error.no_finding", id = &a.id, connection = &a.connection))
+                        .with_hint(culprit_core::t!("mcp.error.no_finding_hint"));
+                let result = source.select_report_finding(window, a.report_id.as_deref(), &a.id, missing);
                 self.publication_connection(&source, &a.connection)?;
-                let (mut report, index) = result?.ok_or_else(|| not_scanned(&a.connection))?;
+                let (mut report, index) = result
+                    .map_err(|error| saved_report_error(&a.connection, error))?
+                    .ok_or_else(|| not_scanned(&a.connection))?;
                 report.snapshot.environment = source.environment();
                 let admitted = culprit_workspace::resolve_report(&report, self.roster())?;
                 Ok(view::finding_in(&admitted, &report.findings[index])?)
@@ -1052,15 +1047,17 @@ impl CulpritMcp {
             "query" => {
                 let (a, window) = input.checked(with_window!(QueryArgs))?;
                 let source = self.start_agent_read(&a.connection)?;
-                let result = source.select_from_report(window, a.report_id.as_deref(), |report| {
-                    match report.contains_query(&a.query_id) {
-                        Some(true) => Ok(()),
-                        Some(false) => Err(view::missing_query(&a.query_id)),
-                        None => Err(view::no_query_history()),
-                    }
-                });
+                let result = source.select_report_query(
+                    window,
+                    a.report_id.as_deref(),
+                    &a.query_id,
+                    view::missing_query(&a.query_id),
+                    view::no_query_history(),
+                );
                 let current = self.publication_connection(&source, &a.connection)?;
-                let (mut report, ()) = result?.ok_or_else(|| not_scanned(&a.connection))?;
+                let (mut report, ()) = result
+                    .map_err(|error| saved_report_error(&a.connection, error))?
+                    .ok_or_else(|| not_scanned(&a.connection))?;
                 report.snapshot.environment = source.environment();
                 Ok(view::query_in(&report, &a.query_id, current.agent_access, self.roster())?)
             }
@@ -1230,7 +1227,7 @@ impl CulpritMcp {
     ) -> Result<Report> {
         let report = source.report(window_minutes, report_id);
         self.publication_connection(source, name)?;
-        let mut report = report?.ok_or_else(|| not_scanned(name))?;
+        let mut report = report.map_err(|error| saved_report_error(name, error))?.ok_or_else(|| not_scanned(name))?;
         report.snapshot.environment = source.environment();
         Ok(report)
     }
@@ -1286,6 +1283,10 @@ fn require_query_grant(name: &str, access: AgentAccess) -> Result<()> {
     }
     Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("mcp.error.agent_access_denied", name = name))
         .with_hint(culprit_core::t!("mcp.error.agent_access_hint", access = access.label(), name = name)))
+}
+
+fn saved_report_error(name: &str, error: Error) -> Error {
+    if AgentRead::report_scope_denied(&error) { hidden_connection(name) } else { error }
 }
 
 fn hidden_connection(name: &str) -> Error {

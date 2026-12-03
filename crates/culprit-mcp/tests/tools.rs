@@ -129,7 +129,7 @@ fn fixture_configured(
     }
     // The saved scan is the demo as today's checks see it, so a replayed scan reports the same findings.
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mssql-demo.report.json");
-    reports::save(&ws.connection_reports_dir("replay-demo"), &ws.analyze_file(&path).unwrap()).unwrap();
+    reports::save_for_connection(&ws, "replay-demo", &ws.analyze_file(&path).unwrap()).unwrap();
     ws.set_agent_access("replay-hidden", AgentAccess::Off).unwrap();
     Fixture { ws: Arc::new(configure(ws)), dir }
 }
@@ -157,7 +157,7 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     collected.workload.as_mut().unwrap().queries[0].plan =
         Some(culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap());
     evidence.collected = Some(collected);
-    reports::save(&full.ws.connection_reports_dir("replay-demo"), &report).unwrap();
+    reports::save_for_connection(&full.ws, "replay-demo", &report).unwrap();
 
     let opened = Arc::new(AtomicUsize::new(0));
     let count = opened.clone();
@@ -506,7 +506,7 @@ async fn query_caps_the_disclosed_parameters_after_applying_the_current_grant() 
     let q = saved.snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.id == "263").unwrap();
     let private = "private-value".repeat(8192);
     q.parameters = Some(format!("@p = N'{private}'"));
-    reports::save(&f.ws.connection_reports_dir("replay-demo"), &saved).unwrap();
+    reports::save_for_connection(&f.ws, "replay-demo", &saved).unwrap();
     let s = server(&f, Options::default());
     let args = json!({"connection":"replay-demo","query_id":"263"});
     let (failed, masked) = call(&s, "query", args.clone()).await;

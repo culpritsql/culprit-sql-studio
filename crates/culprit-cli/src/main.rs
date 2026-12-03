@@ -671,14 +671,14 @@ pub(crate) fn fail_code(report: &Report, fail_on: Option<SeverityArg>) -> u8 {
 pub(crate) fn load(ws: &Workspace, connection: &str, path: Option<&PathBuf>) -> culprit_core::Result<Report> {
     match select_report_source(ws, connection, path.map(PathBuf::as_path))? {
         ReportSource::File(path) => ws.analyze_file(path),
-        ReportSource::Saved(source) => source.report(None, None)?.ok_or_else(|| no_saved_report(connection)),
+        ReportSource::Saved(source) => source.report()?.ok_or_else(|| no_saved_report(connection)),
         ReportSource::Alias => ws.latest_report(connection, None)?.ok_or_else(|| no_saved_report(connection)),
     }
 }
 
 pub(crate) enum ReportSource<'a> {
     File(&'a std::path::Path),
-    Saved(Box<culprit_workspace::agent::AgentRead<'a>>),
+    Saved(Box<culprit_workspace::LocalSavedReport<'a>>),
     Alias,
 }
 
@@ -691,7 +691,7 @@ pub(crate) fn select_report_source<'a>(
         return Ok(ReportSource::File(path));
     }
     if connection.to_ascii_lowercase().ends_with(".json") {
-        return Ok(ws.agent_read_if(connection, |_| true)?.map_or_else(
+        return Ok(ws.local_saved_report(connection)?.map_or_else(
             || ReportSource::File(std::path::Path::new(connection)),
             |source| ReportSource::Saved(Box::new(source)),
         ));

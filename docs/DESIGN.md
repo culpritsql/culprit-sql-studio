@@ -77,6 +77,9 @@ For a recorded query incident, the fleet collector attaches an automatic focused
 - Saved connections also live in the sidebar, grouped by environment, so switching is one click from anywhere.
 - Any saved connection, imported, discovered or added by hand, can be removed from its card's footer after an inline confirmation (Escape cancels). Removing forgets its metadata and this device's scratch editor tabs, and leaves the workspace if it was open. Culprit attempts to delete a saved keychain password. If deletion fails, a dialog identifies the keychain account for manual cleanup even if retiring saved reports also fails. A connection the CLI already removed simply leaves the list.
 - Saved reports outlive a removed connection, like `culprit conn rm`, but never another connection that takes its name: adding, importing, discovering or renaming into the name first moves the old reports to `reports/.removed/`, so the card and the first open show only this database's scans. A connection saved without a password never reads one from the keychain, so a password left under a reused name can't reach another server.
+- A saved scan records which saved connection and target produced it. A rename keeps access to those reports.
+  If a saved ID is edited to point at a different target, its old reports remain available as local files.
+  The new connection cannot publish them to an agent as reports from that target.
 - Secrets live in the OS keychain. Connection metadata lives in `~/.config/culprit/connections.toml`, shared with the CLI.
 - Culprit keeps keychain account ownership in the private `connections.credentials.json` beside the connection file.
   A separate private `connections.credential-key` authenticates the records. The registry holds account identifiers,
