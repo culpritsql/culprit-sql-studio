@@ -17,6 +17,7 @@ pub fn hot_updates_info() -> CheckInfo {
 check!(
     HotUpdatesCheck: hot_updates_info,
     decide = cold_updates,
+    policy = admitted,
     render = hot_updates_finding,
     case<'s> = ColdUpdates<'s>,
     evidence = &[Evidence::IndexCatalog, Evidence::Tables(crate::evidence::TableMeasure::HotUpdates)],
@@ -27,6 +28,7 @@ pub(super) const COLD_UPDATES_MEDIUM_PER_DAY: f64 = 1_000_000.0;
 
 /// A table with indexes where fewer than half of 10,000 or more updates were HOT.
 pub struct ColdUpdates<'s> {
+    access: EngineAccess,
     table: &'s TableStat,
     updates: f64,
     hot: f64,
@@ -46,7 +48,7 @@ pub struct ColdUpdates<'s> {
     room: bool,
 }
 
-fn cold_updates(snapshot: &Snapshot) -> Vec<ColdUpdates<'_>> {
+fn cold_updates(snapshot: &Snapshot, access: EngineAccess) -> Vec<ColdUpdates<'_>> {
     let mut cases: Vec<ColdUpdates<'_>> = snapshot
         .tables
         .iter()
@@ -82,6 +84,7 @@ fn cold_updates(snapshot: &Snapshot) -> Vec<ColdUpdates<'_>> {
             let medium_threshold =
                 if !referencing.is_empty() { COLD_UPDATES_MEDIUM_PER_DAY / 10.0 } else { COLD_UPDATES_MEDIUM_PER_DAY };
             ColdUpdates {
+                access,
                 table: t,
                 updates,
                 hot,
@@ -178,9 +181,12 @@ fn hot_updates_finding(_: &Snapshot, cold: ColdUpdates<'_>) -> Finding {
         } else {
             t!("check.hot_updates.fix.indexed_column")
         },
-        sql: cold
-            .room
-            .then(|| format!("ALTER TABLE {} SET (fillfactor = 85);", qualified(Engine::Postgres, &t.schema, &t.name))),
+        sql: cold.room.then(|| {
+            format!(
+                "ALTER TABLE {} SET (fillfactor = 85);",
+                qualified_in(cold.access.profile().dialect(), &t.schema, &t.name)
+            )
+        }),
         cost: None,
     });
     f.verify = vec![t!("check.hot_updates.verify")];

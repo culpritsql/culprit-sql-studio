@@ -75,7 +75,7 @@ fn scan_groups_for<'s>(
 ) -> Vec<ScanGroup<'s>> {
     let mut groups: Vec<ScanGroup> = Vec::new();
     for q in queries {
-        let Some(plan) = crate::queries::check_query_plan(q, plans).map(|p| p.wire()) else { continue };
+        let Some(plan) = crate::support::check_query_plan(q, plans).map(|p| p.wire()) else { continue };
         if query_impact(snapshot, &[q]).is_none_or(|i| i.share < 0.005) {
             continue;
         }

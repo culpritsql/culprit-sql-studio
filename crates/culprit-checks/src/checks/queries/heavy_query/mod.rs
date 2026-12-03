@@ -14,7 +14,7 @@ use culprit_plans::insights::PlanInput;
 use fix::*;
 pub(super) use idle::idle_time;
 use idle::{DominantWait, Idle, NOTHING_READS, WaitOn, dominant_wait};
-pub(crate) use idle::{IdleKind, idle_kind};
+pub(crate) use idle::{IdleKind, idle_kind_in};
 use rewrite::{Narrowing, narrowed_later_fix, narrowing_above};
 pub(crate) use rewrite::{late_filter_rewrite, late_filter_rewrite_in};
 
@@ -66,7 +66,7 @@ fn heavy_queries<'a>(
         .queries
         .iter()
         .filter(|q| {
-            let monitoring = check_monitoring_query(q, check_query_plan(q, Some(plans)));
+            let monitoring = is_monitoring_query_for_check(q, plans);
             !monitoring && heavy_share(snapshot, q) >= HEAVY_SHARE
         })
         .collect();
@@ -245,7 +245,7 @@ fn decide_in<'a>(
     // A residual filter may explain the reads, but only an actual plan can establish its row counts.
     let lookups = reads_for_nothing
         .filter(|_| hot.is_none() && idle.is_none())
-        .and_then(|(reads, returns)| residual_read(input?.wire(), reads, returns));
+        .and_then(|(reads, returns)| residual_read(input?, reads, returns));
     // Costed under the bar every step's share needs, yet not cheap because a step reads a whole table.
     let whole_scan = q
         .plan
@@ -382,7 +382,7 @@ pub(crate) fn title_with_cost(
             handle = &handle,
             tense = tense,
             cost = cost,
-            idle = idle.title_tail(snapshot.server.engine)
+            idle = idle.title_tail(case.profile)
         ),
         _ => t!("check.heavy_query.title.cost", handle = &handle, tense = tense, cost = cost),
     })
@@ -417,7 +417,7 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
                 tense = tense,
                 share = &share,
                 time = &time,
-                idle = idle.title_tail(snapshot.server.engine)
+                idle = idle.title_tail(case.profile)
             ),
             _ => t!("check.heavy_query.title.share", handle = &handle, tense = tense, share = &share, time = &time),
         },
@@ -516,7 +516,7 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
         }),
     }];
     match &case.lead {
-        Lead::Idle(idle) => summary.push(idle.evidence(snapshot, q, read_unit)),
+        Lead::Idle(idle) => summary.push(idle.evidence(snapshot, q, case.profile)),
         Lead::Step { plan, node, share } => {
             // Rows-examined measurements describe what the step reads when it is the plan's only table.
             let examined = q.reads_per_execution().filter(|_| rows_examined);
@@ -550,7 +550,7 @@ fn render(snapshot: &Snapshot, q: &QueryStat, case: &HeavyCase) -> Finding {
         Lead::Unexplained => {}
     }
     if let Some(wait) = &case.wait {
-        summary.push(wait.sentence(snapshot, q));
+        summary.push(wait.sentence(snapshot, q, case.profile));
     }
     if let Some((table, event, names)) = &case.triggers {
         summary.push(t!(

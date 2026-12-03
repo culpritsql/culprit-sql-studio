@@ -172,10 +172,6 @@ fn query_quiet(snapshot: &Snapshot, q: &QueryStat) -> Option<(f64, String)> {
 /// Once `q` stopped (see `query_stopped`), the statement that may have replaced it: one still running that writes the
 /// same table the same way (an insert into it, for an insert), and wasn't already running before `q` began; the one
 /// that runs most. Only for writes: many statements read a table, and none of them says it took a read's place.
-pub(crate) fn query_successor<'a>(snapshot: &'a Snapshot, q: &QueryStat) -> Option<&'a QueryStat> {
-    query_successor_in(snapshot, q, snapshot.server.engine.spec())
-}
-
 pub(crate) fn query_successor_in<'a>(
     snapshot: &'a Snapshot,
     q: &QueryStat,

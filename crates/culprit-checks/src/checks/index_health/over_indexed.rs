@@ -52,8 +52,12 @@ impl IndexWrites {
 
 /// [`measured_writes`] without the updates that maintain no index: PostgreSQL's HOT updates change no indexed column
 /// and stay on their page, so they write no index entry at all.
-pub(crate) fn index_writes(snapshot: &Snapshot, t: &culprit_core::TableStat) -> Option<IndexWrites> {
-    index_writes_for(snapshot, t, snapshot.server.engine.spec().index_write_accounting())
+pub(crate) fn index_writes_in(
+    snapshot: &Snapshot,
+    t: &culprit_core::TableStat,
+    profile: &culprit_core::Profile,
+) -> Option<IndexWrites> {
+    index_writes_for(snapshot, t, profile.index_write_accounting())
 }
 
 fn index_writes_for(
@@ -116,12 +120,12 @@ fn over_indexed_tables(snapshot: &Snapshot, engine: culprit_core::EngineAccess) 
         if writes < MANY_WRITES_A_DAY {
             continue;
         }
-        let measured = counters_measure_a_day(snapshot, w.days);
+        let measured = counters_measure_a_day_in(snapshot, w.days, profile);
         let idle: Vec<&IndexStat> = secondary
             .iter()
             .copied()
             .filter(|i| {
-                is_unused(snapshot, i)
+                crate::indexes::is_unused_in(snapshot, i, profile)
                     || redundant.contains(&(i.schema.as_str(), i.table.as_str(), i.name.as_str()))
                     || (i.is_disabled
                         && i.maintained == Some(true)
@@ -162,15 +166,15 @@ fn over_indexed_finding(snapshot: &Snapshot, o: OverIndexed<'_>) -> Finding {
         "check.over_indexed.title",
         table = &t.name,
         count = &count,
-        how_many = how_many(snapshot, total, days, w.unit())
+        how_many = how_many_in(snapshot, total, days, w.unit(), o.access)
     );
-    let index_writes = |noun: &str| how_many(snapshot, total * o.secondary as f64, days, noun);
+    let index_writes = |noun: &str| how_many_in(snapshot, total * o.secondary as f64, days, noun, o.access);
     let upkeep = match o.upkeep {
         IndexWriteAccounting::Statements => t!(
             "check.over_indexed.summary.upkeep_statements",
             table = &table_name,
             count = &count,
-            how_many = how_many(snapshot, total, days, w.unit())
+            how_many = how_many_in(snapshot, total, days, w.unit(), o.access)
         ),
         IndexWriteAccounting::NonHotRows => t!(
             "check.over_indexed.summary.upkeep_entries",

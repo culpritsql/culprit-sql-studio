@@ -56,6 +56,7 @@ enum Differ {
 
 /// Single-use plans filling the plan cache, and where the setting that keeps a stub instead is.
 pub struct SingleUsePlans<'s> {
+    access: culprit_core::EngineAccess,
     cache: &'s culprit_core::PlanCacheUse,
     share: f64,
     /// 'Optimize for ad hoc workloads' is already on.
@@ -103,6 +104,7 @@ fn query_family_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -
         let share = cache.single_use_bytes / cache.total_bytes;
         if cache.single_use_bytes >= 256.0 * 1024.0 * 1024.0 && share >= 0.25 {
             out.push(FamilyCase::SingleUsePlans(SingleUsePlans {
+                access,
                 cache,
                 share,
                 ad_hoc_on: snapshot.setting("optimize for ad hoc workloads").is_some_and(|s| s.value.trim() == "1"),
@@ -257,7 +259,7 @@ fn copies_finding(snapshot: &Snapshot, copies: Copies<'_>) -> Finding {
 }
 
 fn single_use_finding(snapshot: &Snapshot, plans: SingleUsePlans<'_>) -> Finding {
-    let SingleUsePlans { cache, share, ad_hoc_on, severity } = plans;
+    let SingleUsePlans { access, cache, share, ad_hoc_on, severity } = plans;
     let mut f =
         finding("query-family", "plan-cache", Category::Configuration, subject(SubjectKind::Setting, "plan cache"));
     f.facts.workload_dependency = Some(culprit_core::WorkloadDependency::Independent);
@@ -295,7 +297,8 @@ fn single_use_finding(snapshot: &Snapshot, plans: SingleUsePlans<'_>) -> Finding
             cost: None,
         }
     } else {
-        let change = crate::config::server_option(&snapshot.server, "optimize for ad hoc workloads", "1");
+        let change =
+            crate::config::server_option_in(&snapshot.server, "optimize for ad hoc workloads", "1", access.profile());
         let mut summary = vec![t!("check.query_family.plan_cache.fix.stub")];
         if change.sql.is_none() {
             summary.push(change.how);

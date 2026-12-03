@@ -24,13 +24,13 @@ pub(crate) fn json_columns(snapshot: &Snapshot, access: EngineAccess) -> Vec<Jso
                 })
                 .map(|c| c.name.as_str())
                 .collect();
-            (!columns.is_empty()).then_some(JsonColumns { table: t, rows, columns })
+            (!columns.is_empty()).then_some(JsonColumns { access, table: t, rows, columns })
         })
         .collect()
 }
 
 pub(crate) fn json_finding(json: JsonColumns<'_>) -> Finding {
-    let JsonColumns { table: t, rows, columns } = json;
+    let JsonColumns { access, table: t, rows, columns } = json;
     let qual = t.qualified();
     let first_col = columns[0];
     let mut f = finding(
@@ -53,8 +53,9 @@ pub(crate) fn json_finding(json: JsonColumns<'_>) -> Finding {
         culprit_core::key!("check.large_rows.json.metric.column"),
         format!("{}.{first_col} (json)", t.name),
     ));
-    let target = qualified(Engine::Postgres, &t.schema, &t.name);
-    let col_ident = quote(Engine::Postgres, first_col);
+    let dialect = access.profile().dialect();
+    let target = qualified_in(dialect, &t.schema, &t.name);
+    let col_ident = quote_in(dialect, first_col);
     f.fix = Some(Fix {
         summary: t!("check.large_rows.json.fix", columns = columns.join("`, `"), table = &qual),
         sql: Some(format!("ALTER TABLE {target} ALTER COLUMN {col_ident} TYPE jsonb USING {col_ident}::jsonb;")),

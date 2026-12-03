@@ -302,7 +302,25 @@ fn plan_change_sentence(regression: &PlanRegression<'_>, told_elsewhere: Option<
 /// The plan change of `query` as a finding that takes it in says it, naming the statement where that finding is about
 /// several (`named`), where this scan shows one.
 pub(crate) fn plan_regression_timeline(snapshot: &Snapshot, query: &str, named: bool) -> Option<String> {
-    let regression = plan_regressions(snapshot, app_queries(snapshot)).into_iter().find(|r| r.query.id == query)?;
+    plan_regression_timeline_with(snapshot, query, named, app_queries(snapshot))
+}
+
+pub(crate) fn plan_regression_timeline_in(
+    snapshot: &Snapshot,
+    query: &str,
+    named: bool,
+    access: culprit_core::EngineAccess,
+) -> Option<String> {
+    plan_regression_timeline_with(snapshot, query, named, app_queries_in(snapshot, access))
+}
+
+fn plan_regression_timeline_with<'s>(
+    snapshot: &'s Snapshot,
+    query: &str,
+    named: bool,
+    queries: impl Iterator<Item = &'s QueryStat>,
+) -> Option<String> {
+    let regression = plan_regressions(snapshot, queries).into_iter().find(|r| r.query.id == query)?;
     Some(plan_change_sentence(&regression, Some(named)))
 }
 

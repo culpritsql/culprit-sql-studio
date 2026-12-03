@@ -129,7 +129,7 @@ fn new_index_fix_with(
             None => native,
         });
     }
-    Fix { summary, sql: create_index_sql(snapshot, schema, table, keys, include), cost }
+    Fix { summary, sql: create_index_sql_in(snapshot, schema, table, keys, include, profile), cost }
 }
 
 /// What an index to add costs the table's writes, for a fix whose SQL creates it ("this index"). A fix that only says
@@ -141,7 +141,7 @@ pub(crate) fn write_cost(snapshot: &Snapshot, schema: &str, table: &str) -> Opti
 /// [`write_cost`], with the index named as the fix names it: "this index" beside SQL that creates it, "any index you
 /// add" for a fix that only says to add one.
 pub(crate) fn write_cost_of(snapshot: &Snapshot, schema: &str, table: &str, index: &str) -> Option<String> {
-    write_cost_of_with(snapshot, schema, table, index, || since_phrase(snapshot))
+    write_cost_of_with(snapshot, schema, table, index, None)
 }
 
 pub(crate) fn write_cost_in(
@@ -160,7 +160,7 @@ pub(crate) fn write_cost_of_in(
     table: &str,
     index: &str,
 ) -> Option<String> {
-    write_cost_of_with(snapshot, schema, table, index, || since_phrase_in(snapshot, access))
+    write_cost_of_with(snapshot, schema, table, index, Some(access))
 }
 
 fn write_cost_of_with(
@@ -168,17 +168,19 @@ fn write_cost_of_with(
     schema: &str,
     table: &str,
     index: &str,
-    since_phrase: impl FnOnce() -> String,
+    access: Option<culprit_core::EngineAccess>,
 ) -> Option<String> {
     let (writes, days) = measured_writes(snapshot, schema, table)?;
     // Counters that may have been reset since the server started (performance_schema's, with its statements) cover a
     // span nobody knows: no length is said, and no absence claimed before a week of the statements' own counting.
-    let reset = crate::support::counters_may_be_reset(snapshot);
+    let profile = access.map_or_else(|| snapshot.server.engine.spec(), culprit_core::EngineAccess::profile);
+    let reset = counters_may_be_reset_in(snapshot, profile);
     // No writes says the table gets none only after a week of counters (`watched_long_enough`: on counters that may
     // have been reset, a week of the digests'): a weekly job has had its chance to run.
     let name = format!("{schema}.{table}");
-    if writes <= 0.0 && watched_long_enough(snapshot) {
-        return Some(t!("common.write_cost.none", table = name, since = since_phrase(), index = index));
+    if writes <= 0.0 && watched_long_enough_in(snapshot, profile) {
+        let since = access.map_or_else(|| since_phrase(snapshot), |access| since_phrase_in(snapshot, access));
+        return Some(t!("common.write_cost.none", table = name, since = since, index = index));
     }
     if writes <= 0.0 && reset {
         return Some(t!("common.write_cost.none_maybe_reset", table = name, index = index));
@@ -194,7 +196,10 @@ fn write_cost_of_with(
     Some(t!(
         "common.write_cost.some",
         table = name,
-        how_many = how_many(snapshot, writes, days, culprit_core::key!("common.noun.write")),
+        how_many = access.map_or_else(
+            || how_many(snapshot, writes, days, culprit_core::key!("common.noun.write")),
+            |access| how_many_in(snapshot, writes, days, culprit_core::key!("common.noun.write"), access)
+        ),
         index = index
     ))
 }
@@ -215,14 +220,19 @@ pub(crate) fn measured_writes(snapshot: &Snapshot, schema: &str, table: &str) ->
 /// the table's storage. A filtered (partial) index counts: unread, it is only upkeep on every write it matches. No
 /// reads says something only after a week of watching: an index that may be younger than that, or counters that started
 /// less than a week ago (a restart, a failover, a statistics reset), haven't seen a weekly job run yet.
-pub(crate) fn is_unused(snapshot: &Snapshot, i: &IndexStat) -> bool {
+#[cfg(test)]
+fn is_unused(snapshot: &Snapshot, i: &IndexStat) -> bool {
+    is_unused_in(snapshot, i, snapshot.server.engine.spec())
+}
+
+pub(crate) fn is_unused_in(snapshot: &Snapshot, i: &IndexStat, profile: &culprit_core::Profile) -> bool {
     let is_candidate = !i.is_primary_key && !i.is_unique && !i.is_clustered && !i.is_disabled && !is_partition_copy(i);
     is_candidate
         && index_usage_covers_all_read_members(snapshot)
         && i.reads == Some(0.0)
         && i.size_bytes.unwrap_or(0.0) >= 64.0 * 1024.0
         && !too_new(snapshot, i)
-        && watched_long_enough(snapshot)
+        && watched_long_enough_in(snapshot, profile)
 }
 
 /// Local zero or low counts cannot establish that other read-serving members do not use an index.
@@ -235,9 +245,14 @@ pub(crate) const MIN_INDEX_DAYS: f64 = 7.0;
 
 /// Whether the usage counters have counted for a week ([`MIN_INDEX_DAYS`]). Unknown counts as not. On counters
 /// performance_schema may have reset since the server started, the week is the statement digests' own counting
-/// ([`crate::support::watched_days`]), never the server's uptime.
+/// ([`crate::support::watched_days_in`]), never the server's uptime.
+#[cfg(test)]
 pub(crate) fn watched_long_enough(snapshot: &Snapshot) -> bool {
-    crate::support::watched_days(snapshot).is_some_and(|d| d >= MIN_INDEX_DAYS)
+    watched_long_enough_in(snapshot, snapshot.server.engine.spec())
+}
+
+pub(crate) fn watched_long_enough_in(snapshot: &Snapshot, profile: &culprit_core::Profile) -> bool {
+    watched_days_in(snapshot, profile).is_some_and(|d| d >= MIN_INDEX_DAYS)
 }
 
 /// Days since the latest it may have been created, when a scan found reason to think it may be new.
@@ -338,7 +353,9 @@ pub(crate) fn redundant_indexes_in(
             .filter(|b| !a.is_unique || (b.is_unique && same_keys(a, b)))
             .find(|b| makes_redundant(b, a) && (a.is_disabled || !same_keys(a, b) || prefer_drop(a, b)))
             // A read index isn't redundant to one nothing reads: drop the unread one instead (the unused check says so).
-            .filter(|b| a.is_disabled || !(is_unused(snapshot, b) && a.reads.is_some_and(|r| r > 0.0)));
+            .filter(|b| {
+                a.is_disabled || !(is_unused_in(snapshot, b, engine.profile()) && a.reads.is_some_and(|r| r > 0.0))
+            });
         if let Some(b) = keeper {
             out.push((a, b));
         }

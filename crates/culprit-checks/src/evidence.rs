@@ -327,7 +327,7 @@ impl Requirement<'_> {
             Self::IndexHistory if !crate::indexes::index_usage_covers_all_read_members(s) => {
                 insufficient(t!("evidence.index_usage_scope"))
             }
-            Self::IndexHistory if !crate::indexes::watched_long_enough(s) => {
+            Self::IndexHistory if !crate::indexes::watched_long_enough_in(s, engine.profile()) => {
                 insufficient(t!("evidence.index_usage_week"))
             }
             Self::IndexHistory => Available,

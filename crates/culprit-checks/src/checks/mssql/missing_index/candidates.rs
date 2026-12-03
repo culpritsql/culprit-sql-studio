@@ -412,11 +412,35 @@ pub(crate) enum CreateNote<'a> {
 /// disabled one back, point at one that already leads with them, or create a new one. The missing-index finding and
 /// the index advisor both take it from here, so they never disagree.
 pub(crate) fn candidate_fix(snapshot: &Snapshot, c: &Candidate, linked: &[&QueryStat]) -> CandidateFix {
-    candidate_remedy_fix(snapshot, c, linked, &candidate_remedy(snapshot, c, linked))
+    candidate_fix_with(snapshot, c, linked, None)
+}
+
+pub(crate) fn candidate_fix_in(
+    snapshot: &Snapshot,
+    c: &Candidate,
+    linked: &[&QueryStat],
+    access: culprit_core::EngineAccess,
+) -> CandidateFix {
+    candidate_fix_with(snapshot, c, linked, Some(access))
+}
+
+fn candidate_fix_with(
+    snapshot: &Snapshot,
+    c: &Candidate,
+    linked: &[&QueryStat],
+    access: Option<culprit_core::EngineAccess>,
+) -> CandidateFix {
+    let id = access.map_or(snapshot.server.engine, culprit_core::EngineAccess::id);
+    candidate_remedy_fix(snapshot, c, linked, &candidate_remedy(snapshot, c, linked, id), access)
 }
 
 /// [`candidate_fix`]'s decision: which of the table's indexes serves the request, and how.
-pub(crate) fn candidate_remedy<'a>(snapshot: &'a Snapshot, c: &Candidate, linked: &[&QueryStat]) -> Remedy<'a> {
+pub(crate) fn candidate_remedy<'a>(
+    snapshot: &'a Snapshot,
+    c: &Candidate,
+    linked: &[&QueryStat],
+    id: Engine,
+) -> Remedy<'a> {
     let create = |refused: Option<&'a IndexStat>| {
         let note = filtered_bystander(snapshot, c, linked)
             .map(|(i, has)| CreateNote::Bystander(i, has))
@@ -425,7 +449,7 @@ pub(crate) fn candidate_remedy<'a>(snapshot: &'a Snapshot, c: &Candidate, linked
     };
     let Some(existing) = existing_match(snapshot, c, linked) else {
         if let Some((index, overlap, add)) = overlapping_index(snapshot, c, linked)
-            && let Widening::Applicable(_) = widen_index(snapshot, index, &add)
+            && let Widening::Applicable(_) = widen_index_in(snapshot, id, index, &add)
         {
             return Remedy::WidenOverlap { index, seeks: overlap.seeks, missing: overlap.missing, add };
         }
@@ -433,7 +457,7 @@ pub(crate) fn candidate_remedy<'a>(snapshot: &'a Snapshot, c: &Candidate, linked
     };
     // The clustered index holds every column: with its keys in front, the request isn't for columns to include.
     if existing.is_disabled || (!existing.missing_includes(&c.include).is_empty() && !existing.is_clustered) {
-        return match widen_index(snapshot, existing, &c.include) {
+        return match widen_index_in(snapshot, id, existing, &c.include) {
             Widening::Applicable(_) => Remedy::Widen(existing),
             Widening::Refused(_) => create(Some(existing)),
         };
@@ -455,11 +479,13 @@ pub(crate) fn candidate_remedy_fix(
     c: &Candidate,
     linked: &[&QueryStat],
     remedy: &Remedy<'_>,
+    access: Option<culprit_core::EngineAccess>,
 ) -> CandidateFix {
+    let id = access.map_or(snapshot.server.engine, culprit_core::EngineAccess::id);
     let keys = c.keys();
     match remedy {
         Remedy::Widen(existing) => {
-            CandidateFix { fix: widen_fix(snapshot, existing, &c.include), widens: Some(existing.name.clone()) }
+            CandidateFix { fix: widen_fix_in(snapshot, id, existing, &c.include), widens: Some(existing.name.clone()) }
         }
         Remedy::WidenOverlap { index, seeks, missing, add } => {
             let (filtered, filter) = filtered(index);
@@ -487,13 +513,14 @@ pub(crate) fn candidate_remedy_fix(
             CandidateFix {
                 fix: Fix {
                     summary: [summary, t!("check.missing_index.fix.keeps_definition")].join(" "),
-                    ..widen_fix(snapshot, index, add)
+                    ..widen_fix_in(snapshot, id, index, add)
                 },
                 widens: Some(index.name.clone()),
             }
         }
         Remedy::Create { refused, note } => {
-            let mut summary: Vec<String> = refused.iter().map(|i| widen_fix(snapshot, i, &c.include).summary).collect();
+            let mut summary: Vec<String> =
+                refused.iter().map(|i| widen_fix_in(snapshot, id, i, &c.include).summary).collect();
             summary.push(t!(
                 "check.missing_index.fix.create",
                 keys = format::list(&keys),
@@ -534,7 +561,18 @@ pub(crate) fn candidate_remedy_fix(
                 None => {}
             }
             CandidateFix {
-                fix: new_index_fix(snapshot, &c.schema, &c.table, &keys, &c.include, linked, summary.join(" ")),
+                fix: match access {
+                    Some(access) => new_index_fix_in(
+                        snapshot,
+                        access,
+                        (&c.schema, &c.table),
+                        &keys,
+                        &c.include,
+                        linked,
+                        summary.join(" "),
+                    ),
+                    None => new_index_fix(snapshot, &c.schema, &c.table, &keys, &c.include, linked, summary.join(" ")),
+                },
                 widens: None,
             }
         }
@@ -621,6 +659,7 @@ pub(super) fn too_small_finding(
     c: &Candidate,
     linked: &[&QueryStat],
     small: &TooSmall<'_>,
+    access: culprit_core::EngineAccess,
 ) {
     let table_name = format!("{}.{}", c.schema, c.table);
     f.title = t!(
@@ -645,7 +684,7 @@ pub(super) fn too_small_finding(
         written = if small.writes.is_some() { "yes" } else { "no" },
         how_many = small
             .writes
-            .map(|(writes, days)| how_many(snapshot, writes, days, culprit_core::key!("common.noun.write")))
+            .map(|(writes, days)| how_many_in(snapshot, writes, days, culprit_core::key!("common.noun.write"), access))
             .unwrap_or_default()
     )];
     if let Some((i, seeks)) = &small.serving {
@@ -790,7 +829,17 @@ pub(crate) fn drop_large_includes(
     table: &str,
     include: &mut Vec<String>,
 ) -> Option<String> {
-    large_includes_in(snapshot, snapshot.server.engine, schema, table, include).map(|l| l.note(schema, table))
+    drop_large_includes_in(snapshot, snapshot.server.engine, schema, table, include)
+}
+
+pub(crate) fn drop_large_includes_in(
+    snapshot: &Snapshot,
+    id: Engine,
+    schema: &str,
+    table: &str,
+    include: &mut Vec<String>,
+) -> Option<String> {
+    large_includes_in(snapshot, id, schema, table, include).map(|l| l.note(schema, table))
 }
 
 /// Inserts, updates and deletes a day on a table, from the clustered index's update counter (SQL Server) or the

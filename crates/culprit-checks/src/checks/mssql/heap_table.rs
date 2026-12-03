@@ -82,7 +82,7 @@ fn heap_table_finding(snapshot: &Snapshot, heap: HeapTable<'_>) -> Finding {
         Some((total, days)) => t!(
             "check.heap_table.title.forwarded",
             table = &t.name,
-            how_many = how_many(snapshot, total, days, culprit_core::key!("common.noun.time"))
+            how_many = how_many_in(snapshot, total, days, culprit_core::key!("common.noun.time"), heap.access)
         ),
         None => t!("check.heap_table.title.no_clustered_index", table = &t.name, rows = format::count(heap.rows)),
     };

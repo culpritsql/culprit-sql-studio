@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::evidence::Requirement as Evidence;
-use crate::queries::{check_monitoring_query, check_queries_touching};
+use crate::support::{check_monitoring_query, check_queries_touching};
 use culprit_core::t;
 use culprit_plans::insights::PlanInput;
 
@@ -162,7 +162,7 @@ fn scan_heavy_tables<'s>(
         let Some((scans_total, read_total, days)) = full_scans_measured(snapshot, t) else { continue };
         // Judged per day; said per day only over 20 hours of counters, otherwise as counted.
         let (scans, rows_read) = (scans_total / days, read_total / days);
-        let measured = counters_measure_a_day(snapshot, days);
+        let measured = counters_measure_a_day_in(snapshot, days, access.profile());
         if scans < 50.0 || rows_read < 5_000_000.0 {
             continue;
         }
@@ -246,7 +246,7 @@ fn scan_heavy_finding(snapshot: &Snapshot, s: ScanHeavy<'_>) -> Finding {
     f.facts.refine_role = Some(culprit_core::FindingRole::ScanHeavy);
     f.facts.focuses_plan_view = true;
     f.facts.workload_dependency = Some(culprit_core::WorkloadDependency::CurrentStatements);
-    let how_often = how_many(snapshot, s.full_reads, s.days, culprit_core::key!("common.noun.time"));
+    let how_often = how_many_in(snapshot, s.full_reads, s.days, culprit_core::key!("common.noun.time"), s.access);
     let tense = if s.stopped { "past" } else { "present" };
     f.title = if s.measured {
         t!(

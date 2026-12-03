@@ -1,7 +1,7 @@
 //! What the engine already knows: SQL Server's own tuning recommendations, forced plans that stopped applying, and
 //! statements the application sends with literals baked in (so each is compiled and tracked on its own).
 
-pub(crate) use crate::indexes::{is_unused, leading_index, split_object};
+pub(crate) use crate::indexes::{leading_index, split_object};
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
     Capability, Category, Check, CheckInfo, Confidence, Engine, Finding, Fix, ForcedPlan, IndexStat, Metric, NodeKind,

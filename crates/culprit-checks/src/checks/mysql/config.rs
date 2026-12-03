@@ -132,7 +132,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
             if let Some(output) = output.as_deref() {
                 changes.push(("log_output", output));
             }
-            let change = settings_change(&snapshot.server, &changes);
+            let change = settings_change_in(&snapshot.server, &changes, access.profile());
             let mut fix = vec![t!("check.config.slow_query_log.fix"), change.how];
             if !lower_already {
                 fix.push(t!("check.config.slow_query_log.fix_new_connections"));
@@ -169,7 +169,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
             } else {
                 (Severity::High, t!("check.config.performance_schema.summary", server = name))
             };
-            let restart = restart_change(snapshot, &[("performance_schema", "ON")]);
+            let restart = restart_change(snapshot, access, &[("performance_schema", "ON")]);
             // Where it is set ([`restart_change`]): the server configuration file, or a managed service's own control,
             // which needs a reboot.
             let at_next_restart = match snapshot.server.platform().and_then(|p| p.settings_control()) {
@@ -180,7 +180,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                 .join(" "),
                 None => t!("check.config.performance_schema.fix.at_next_restart_my_cnf"),
             };
-            let (fix_summary, sql) = match slow_log_change(snapshot).filter(|_| !logged) {
+            let (fix_summary, sql) = match slow_log_change(snapshot, access).filter(|_| !logged) {
                 Some(now) => (
                     [t!("check.config.performance_schema.fix.slow_log_first"), now.how, at_next_restart].join(" "),
                     match (now.sql, restart.sql) {
@@ -218,7 +218,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
             },
         ),
         Case::DigestsLost { size, lost, untracked_share, room } => {
-            let change = restart_change(snapshot, &[("performance_schema_digests_size", room.as_str())]);
+            let change = restart_change(snapshot, access, &[("performance_schema_digests_size", room.as_str())]);
             let mut f = setting_finding(
                 "performance_schema_digests_size",
                 if untracked_share >= 0.2 { Severity::Medium } else { Severity::Low },
@@ -265,6 +265,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
         Case::DigestLength { truncated } => {
             let change = restart_change(
                 snapshot,
+                access,
                 &[
                     ("max_digest_length", "4096"),
                     ("performance_schema_max_digest_length", "4096"),
@@ -367,7 +368,7 @@ fn buffer_pool_finding(
 
 /// The settings that have the server log slow statements to the table Culprit reads (and, on MariaDB, count index
 /// reads), without a restart, worded where they are set ([`settings_change`]). `None` when it already does.
-fn slow_log_change(snapshot: &Snapshot) -> Option<crate::support::SettingChange> {
+fn slow_log_change(snapshot: &Snapshot, access: EngineAccess) -> Option<crate::support::SettingChange> {
     let mut changes: Vec<(&str, String)> = Vec::new();
     if value(snapshot, &["userstat"]).is_some_and(|v| !is_on(v)) {
         changes.push(("userstat", "ON".into()));
@@ -385,13 +386,17 @@ fn slow_log_change(snapshot: &Snapshot) -> Option<crate::support::SettingChange>
         changes.push(("long_query_time", "0.1".into()));
     }
     let changes: Vec<(&str, &str)> = changes.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    (!changes.is_empty()).then(|| settings_change(&snapshot.server, &changes))
+    (!changes.is_empty()).then(|| settings_change_in(&snapshot.server, &changes, access.profile()))
 }
 
 /// Settings read only at startup: the server configuration (my.cnf) and a restart on a server you manage; the
 /// platform's control and a reboot on a managed one.
-fn restart_change(snapshot: &Snapshot, changes: &[(&str, &str)]) -> crate::support::SettingChange {
-    let managed = settings_change(&snapshot.server, changes);
+fn restart_change(
+    snapshot: &Snapshot,
+    access: EngineAccess,
+    changes: &[(&str, &str)],
+) -> crate::support::SettingChange {
+    let managed = settings_change_in(&snapshot.server, changes, access.profile());
     if managed.sql.is_none() {
         return crate::support::SettingChange {
             how: [managed.how, t!("check.config.reboot_needed")].join(" "),

@@ -24,6 +24,7 @@ check!(
 
 /// A statement that spends a quarter or more of its time, and a second or more in all, compiling with JIT.
 pub struct JitOverhead<'s> {
+    access: EngineAccess,
     q: &'s QueryStat,
     jit: f64,
     /// JIT time against the statement's own time.
@@ -61,7 +62,7 @@ fn jit_overheads(snapshot: &Snapshot, access: EngineAccess) -> Vec<JitOverhead<'
             } else {
                 Severity::Low
             };
-            let case = JitOverhead { q, jit, share, threshold, fix: jit_fix(threshold), severity };
+            let case = JitOverhead { access, q, jit, share, threshold, fix: jit_fix(threshold), severity };
             (case, query_score(snapshot, q, severity))
         })
         .collect();
@@ -123,7 +124,8 @@ fn jit_overhead_finding(snapshot: &Snapshot, case: JitOverhead<'_>) -> Finding {
             cost: Some(t!("check.jit_overhead.fix.role_off_cost")),
         },
         JitFix::Raise { current, target } => {
-            let change = setting_change(&snapshot.server, "jit_above_cost", &format!("{target:.0}"));
+            let change =
+                setting_change_in(&snapshot.server, "jit_above_cost", &format!("{target:.0}"), case.access.profile());
             Fix {
                 summary: t!("check.jit_overhead.fix.raise", current = format::count(current), how = &change.how),
                 sql: Some(match change.sql {

@@ -67,7 +67,7 @@ pub(crate) fn counter_hours(snapshot: &Snapshot) -> Option<f64> {
 }
 
 /// Normalize counters and their periods before checks; queue/cleanup grades then follow the final findings.
-pub(crate) use health::{grade_findings, grade_on_evidence};
+pub(crate) use health::{grade_findings, grade_on_evidence_in};
 
 /// How long the database-level waits (`snapshot.waits`) cover, and whether that is a measured window (Query Store's
 /// intervals) rather than totals since the server started. `None` when unknown or under an hour.

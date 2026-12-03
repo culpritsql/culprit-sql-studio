@@ -330,11 +330,6 @@ pub fn query_refs(queries: &[&QueryStat]) -> Vec<QueryRef> {
     queries.iter().map(|q| QueryRef { id: q.id.clone(), plan_node: None, note: None }).collect()
 }
 
-/// The engine's quoting (`Engine::dialect`).
-pub fn quote(engine: Engine, ident: &str) -> String {
-    quote_in(engine.dialect(), ident)
-}
-
 pub fn quote_in(dialect: &dyn culprit_core::dialect::Dialect, ident: &str) -> String {
     dialect.quote(ident)
 }
@@ -364,19 +359,7 @@ pub fn supports_online_index_in(snapshot: &Snapshot, profile: &culprit_core::Pro
     profile.supports_online_rebuild(profile.server_policy(&snapshot.server))
 }
 
-/// [`create_index_sql`] for an index that holds only the rows `filter` keeps (SQL Server, written as it keeps filters:
-/// `([is_deleted]=(0))`).
-pub fn create_filtered_index_sql(
-    snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
-    keys: &[String],
-    include: &[String],
-    filter: &str,
-) -> Option<String> {
-    create_filtered_index_sql_in(snapshot, schema, table, keys, include, filter, snapshot.server.engine.spec())
-}
-
+/// [`create_index_sql_in`] for an index that holds only the rows `filter` keeps.
 pub fn create_filtered_index_sql_in(
     snapshot: &Snapshot,
     schema: &str,
@@ -390,16 +373,6 @@ pub fn create_filtered_index_sql_in(
 }
 
 /// A new index on `schema.table` in the engine's dialect, online where the server's edition can build it so.
-pub fn create_index_sql(
-    snapshot: &Snapshot,
-    schema: &str,
-    table: &str,
-    keys: &[String],
-    include: &[String],
-) -> Option<String> {
-    create_index_sql_in(snapshot, schema, table, keys, include, snapshot.server.engine.spec())
-}
-
 pub fn create_index_sql_in(
     snapshot: &Snapshot,
     schema: &str,
@@ -460,10 +433,6 @@ fn index_sql(
         if supports_online_index_in(snapshot, profile) { culprit_core::Online::Yes } else { culprit_core::Online::No };
     let index = culprit_core::NewIndex { target: &target, unique: false, name: &name, keys, include, filter, online };
     dialect.create_index_with_keys(&index, key_source)
-}
-
-pub fn drop_index_for_snapshot(snapshot: &Snapshot, schema: &str, table: &str, index: &str) -> String {
-    drop_index_for_snapshot_in(snapshot, schema, table, index, snapshot.server.engine.spec())
 }
 
 pub fn drop_index_for_snapshot_in(
@@ -542,11 +511,7 @@ pub fn counted(noun: &str, n: f64) -> String {
 }
 
 /// [`per_day_is_measured`] for counters of this snapshot: also never on counters that may have been reset since the
-/// server started ([`counters_may_be_reset`]), whose length is unknown.
-pub fn counters_measure_a_day(snapshot: &Snapshot, days: f64) -> bool {
-    counters_measure_a_day_in(snapshot, days, snapshot.server.engine.spec())
-}
-
+/// server started ([`counters_may_be_reset_in`]), whose length is unknown.
 pub fn counters_measure_a_day_in(snapshot: &Snapshot, days: f64, profile: &culprit_core::Profile) -> bool {
     per_day_is_measured(days) && !counters_may_be_reset_in(snapshot, profile)
 }
@@ -560,6 +525,7 @@ const PS_RESET_MINUTES: f64 = 10.0;
 /// scripts and `sys.ps_truncate_all_tables()` truncate the table and index counters with them), or no statement ran
 /// before; either way the counters' length is unknown, so they are named "since the server started or its
 /// performance_schema counters were last reset", with no span and no rate a day.
+#[cfg(test)]
 pub fn counters_may_be_reset(snapshot: &Snapshot) -> bool {
     counters_may_be_reset_in(snapshot, snapshot.server.engine.spec())
 }
@@ -578,9 +544,10 @@ pub fn counters_may_be_reset_in(snapshot: &Snapshot, profile: &culprit_core::Pro
 
 /// Days the usage counters have surely counted, for a claim of absence (an index never read, a table never deleted
 /// from): their age ([`counter_days`]), or, where performance_schema's may have been reset since the server started
-/// ([`counters_may_be_reset`]), the days its statement digests have counted: they start over together, so the server's
+/// ([`counters_may_be_reset_in`]), the days its statement digests have counted: they start over together, so the server's
 /// uptime, which a reset leaves as it was, says nothing about how long the counters have watched.
-pub fn watched_days(snapshot: &Snapshot) -> Option<f64> {
+#[cfg(test)]
+fn watched_days(snapshot: &Snapshot) -> Option<f64> {
     watched_days_in(snapshot, snapshot.server.engine.spec())
 }
 
@@ -1061,7 +1028,8 @@ pub use culprit_core::SettingChange;
 /// it changes nothing else on the instance and needs no parameter group or reboot; the platform's control is the
 /// route for every database. Every check that suggests a setting words it with this, so advice is always something the
 /// reader can run.
-pub fn setting_change(server: &culprit_core::ServerInfo, name: &str, value: &str) -> SettingChange {
+#[cfg(test)]
+fn setting_change(server: &culprit_core::ServerInfo, name: &str, value: &str) -> SettingChange {
     setting_change_in(server, name, value, server.engine.spec())
 }
 
@@ -1098,20 +1066,24 @@ pub fn too_rare_to_catch(snapshot: &Snapshot, waits: f64) -> bool {
         .is_some_and(|w| waits.ceil() / w.measurement_hours() < 1.0)
 }
 
-/// What to find a lock wait's holder with ([`find_lock_holder`]), and the SQL that sets it up where that is SQL.
+/// What to find a lock wait's holder with ([`find_lock_holder_in`]), and the SQL that sets it up where that is SQL.
 pub struct LockHolder {
     pub lead: String,
     pub sql: Option<String>,
 }
 
+#[cfg(test)]
+fn log_next_waits(snapshot: &Snapshot, slow_ms: Option<f64>) -> LockHolder {
+    log_next_waits_in(snapshot, slow_ms, snapshot.server.engine.spec())
+}
+
 /// How to see the next lock waits too rare to catch live ([`too_rare_to_catch`]), and, with `slower_than` (ms), the
 /// next runs slower than that, whatever they waited for: the engine's own log, set the way settings are set on this
 /// server, or what the engine already keeps. "Have the next ones logged instead. …", and its SQL where it has one.
-pub fn log_next_waits(snapshot: &Snapshot, slower_than: Option<f64>) -> LockHolder {
+pub fn log_next_waits_in(snapshot: &Snapshot, slower_than: Option<f64>, profile: &culprit_core::Profile) -> LockHolder {
     let server = &snapshot.server;
     let on = |name: &str| snapshot.setting(name).is_some_and(|s| crate::config::is_on(&s.value));
     use culprit_core::engines::LockCapture;
-    let profile = server.engine.spec();
     match profile.lock_history(profile.server_policy(server)).capture {
         LockCapture::Existing(message) => LockHolder { lead: culprit_core::i18n::t(message, &[]), sql: None },
         LockCapture::LogLockWaits => {
@@ -1144,7 +1116,7 @@ pub fn log_next_waits(snapshot: &Snapshot, slower_than: Option<f64>) -> LockHold
                 }
                 None => t!("support.lock_holder.postgres.logs", on = on, deadlock = deadlock),
             };
-            let change = crate::config::settings_change(server, &changes);
+            let change = crate::config::settings_change_in(server, &changes, profile);
             let lead = [t!("support.lock_holder.logged_instead"), change.how, logs].join(" ");
             LockHolder { lead, sql: change.sql }
         }
@@ -1162,10 +1134,11 @@ pub fn log_next_waits(snapshot: &Snapshot, slower_than: Option<f64>) -> LockHold
             }
             let bar = format::digits(format!("{}", current.filter(|c| *c <= seconds).unwrap_or(seconds)));
             let keeps = |logging: &str| {
-                let keeps =
-                    t!("support.lock_holder.mysql.keeps", logging = logging, bar = &bar, server = server.name());
+                let product = profile.product(&server.product);
+                let name = product.map_or_else(|| profile.label(), |product| product.label);
+                let keeps = t!("support.lock_holder.mysql.keeps", logging = logging, bar = &bar, server = name);
                 // MariaDB writing its slow log to a table counts a statement's whole run as its lock time.
-                if server.product_descriptor().is_some_and(|product| product.slow_log_table_lock_time_counts_run) {
+                if product.is_some_and(|product| product.slow_log_table_lock_time_counts_run) {
                     [keeps, t!("check.config.slow_query_log.fix_cost.mariadb_lock_time")].join(" ")
                 } else {
                     keeps
@@ -1178,7 +1151,7 @@ pub fn log_next_waits(snapshot: &Snapshot, slower_than: Option<f64>) -> LockHold
                 };
             }
             let pairs: Vec<(&str, &str)> = changes.iter().map(|(n, v)| (*n, v.as_str())).collect();
-            let change = crate::config::settings_change(server, &pairs);
+            let change = crate::config::settings_change_in(server, &pairs, profile);
             LockHolder {
                 lead: [t!("support.lock_holder.logged_instead"), change.how, keeps("then")].join(" "),
                 sql: change.sql,
@@ -1187,7 +1160,7 @@ pub fn log_next_waits(snapshot: &Snapshot, slower_than: Option<f64>) -> LockHold
     }
 }
 
-/// Whether [`find_lock_holder`] has what holds `q`'s locks found live, while it waits: it still runs, more than once,
+/// Whether [`find_lock_holder_in`] has what holds `q`'s locks found live, while it waits: it still runs, more than once,
 /// and its waits (`waits`, at least; every run without it) come at least once an hour.
 pub fn catches_live(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) -> bool {
     !crate::ran_once(q)
@@ -1198,13 +1171,15 @@ pub fn catches_live(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) -> b
 /// How to find what holds the locks statement `q` waits for, in the words every check that names a lock wait uses: Live
 /// while it waits, where its waits come at least once an hour (`waits`, at least; every run without it); otherwise the
 /// next ones logged ([`log_next_waits`]); and for a statement that no longer runs, nothing to catch until it comes back.
-pub fn find_lock_holder(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) -> LockHolder {
+pub fn find_lock_holder_in(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    waits: Option<f64>,
+    profile: &culprit_core::Profile,
+) -> LockHolder {
     let rare = too_rare_to_catch(snapshot, waits.unwrap_or(q.executions));
     // What logs the next ones, by name: no settings are given for a statement that ran once or no longer runs.
-    let log = || {
-        let profile = snapshot.server.engine.spec();
-        culprit_core::i18n::t(profile.lock_history(profile.server_policy(&snapshot.server)).label, &[])
-    };
+    let log = || culprit_core::i18n::t(profile.lock_history(profile.server_policy(&snapshot.server)).label, &[]);
     // A statement that ran once is history (`ran_once`): nothing is set up for it unless it runs again.
     if crate::ran_once(q) {
         let window = snapshot
@@ -1227,7 +1202,7 @@ pub fn find_lock_holder(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) 
     if catches_live(snapshot, q, waits) {
         return LockHolder { lead: t!("support.lock_holder.live"), sql: None };
     }
-    let logged = log_next_waits(snapshot, None);
+    let logged = log_next_waits_in(snapshot, None, profile);
     let window = snapshot.workload.as_ref().map(|w| w.window_phrase()).unwrap_or_default();
     let few = match waits {
         Some(n) => t!("support.lock_holder.few_waits", n = n.ceil(), count = format::count(n.ceil()), window = window),

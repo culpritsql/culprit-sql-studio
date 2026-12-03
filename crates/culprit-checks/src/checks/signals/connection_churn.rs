@@ -166,7 +166,7 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
     f.metrics = vec![Metric::said(culprit_core::key!("check.connection_churn.metric.rate"), churn.rate, Unit::Count)];
     let cache_change = churn
         .raise_thread_cache
-        .then(|| setting_change(&snapshot.server, "thread_cache_size", &format!("{THREAD_CACHE:.0}")));
+        .then(|| setting_change_in(&snapshot.server, "thread_cache_size", &format!("{THREAD_CACHE:.0}"), profile));
     f.fix = Some(match spec.map(|s| s.fix) {
         Some(ConnectionChurnFix::Static(key)) => {
             Fix { summary: culprit_core::i18n::t(key, &[]), sql: None, cost: None }

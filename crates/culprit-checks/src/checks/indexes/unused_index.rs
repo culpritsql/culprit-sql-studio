@@ -82,7 +82,7 @@ fn unused_index_cases<'s>(
 ) -> Vec<UnusedIndex<'s>> {
     let profile = access.profile();
     // What the counters have surely watched: on performance_schema counters that may have been reset, the digests' days.
-    let days = crate::support::watched_days(snapshot);
+    let days = watched_days_in(snapshot, profile);
     let mut by_table: Vec<(&str, &str, Vec<&IndexStat>)> = Vec::new();
     for i in unused_indexes_in(snapshot, access) {
         match by_table.iter_mut().find(|(s, t, _)| *s == i.schema && *t == i.table) {
@@ -283,7 +283,7 @@ fn invalid_postgres_indexes<'s>(
 ) -> Vec<InvalidIndex<'s>> {
     let profile = access.profile();
     if profile.inactive_index_state(profile.server_policy(&snapshot.server)) != culprit_core::IndexState::Invalid
-        || !watched_long_enough(snapshot)
+        || !watched_long_enough_in(snapshot, profile)
     {
         return Vec::new();
     }
@@ -381,12 +381,7 @@ fn invalid_finding(snapshot: &Snapshot, v: InvalidIndex<'_>) -> Finding {
     }
     f.fix = Some(Fix {
         summary: t!("check.unused_index.fix.invalid", table = &table_name),
-        sql: Some(
-            v.access
-                .profile()
-                .table_dialect(snapshot.table(&i.schema, &i.table).and_then(|t| t.kind.as_deref()))
-                .drop_index(&i.schema, &i.table, &i.name),
-        ),
+        sql: Some(drop_index_for_snapshot_in(snapshot, &i.schema, &i.table, &i.name, v.access.profile())),
         cost: (v.size > 0.0).then(|| t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
     });
     f.verify = vec![t!("check.unused_index.verify.invalid", index = &i.name, table = &table_name)];
@@ -406,7 +401,8 @@ pub(super) fn unused_indexes_in(snapshot: &Snapshot, engine: culprit_core::Engin
         .indexes
         .iter()
         .filter(|i| {
-            is_unused(snapshot, i) && !redundant.contains(&(i.schema.as_str(), i.table.as_str(), i.name.as_str()))
+            is_unused_in(snapshot, i, engine.profile())
+                && !redundant.contains(&(i.schema.as_str(), i.table.as_str(), i.name.as_str()))
         })
         .filter(|i| !(mysql && backs_foreign_key(snapshot, i).is_some()))
         .collect()

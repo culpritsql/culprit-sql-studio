@@ -581,13 +581,13 @@ fn support_phrases_read_as_english_writes_them() {
         let mut s = crate::waits::snapshot_with(engine);
         let mut q = s.queries()[0].clone();
         q.executions = 50.0;
-        pin(&format!("{engine:?} live"), find_lock_holder(&s, &q, Some(1_000.0)).lead);
-        pin(&format!("{engine:?} rare"), find_lock_holder(&s, &q, Some(1.0)).lead);
-        pin(&format!("{engine:?} rare runs"), find_lock_holder(&s, &q, None).lead);
+        pin(&format!("{engine:?} live"), find_lock_holder_in(&s, &q, Some(1_000.0), s.server.engine.spec()).lead);
+        pin(&format!("{engine:?} rare"), find_lock_holder_in(&s, &q, Some(1.0), s.server.engine.spec()).lead);
+        pin(&format!("{engine:?} rare runs"), find_lock_holder_in(&s, &q, None, s.server.engine.spec()).lead);
         let slow = log_next_waits(&s, Some(2_500.0));
         pin(&format!("{engine:?} slow"), format!("{} | {:?}", slow.lead, slow.sql));
         q.executions = 1.0;
-        pin(&format!("{engine:?} once"), find_lock_holder(&s, &q, None).lead);
+        pin(&format!("{engine:?} once"), find_lock_holder_in(&s, &q, None, s.server.engine.spec()).lead);
         s.server.set_platform(Some(culprit_core::Platform::AmazonRds));
         pin(&format!("{engine:?} rds"), setting_change(&s.server, "max_connections", "200").how);
     }
@@ -621,8 +621,8 @@ fn support_phrases_read_as_english_writes_them() {
     pin("runs few", runs_phrase(&day, 1.0));
     let mut q = day.queries()[0].clone();
     q.executions = 50.0;
-    pin("mysql rare", find_lock_holder(&day, &q, Some(1.0)).lead);
-    pin("mysql rare runs", find_lock_holder(&day, &q, None).lead);
+    pin("mysql rare", find_lock_holder_in(&day, &q, Some(1.0), day.server.engine.spec()).lead);
+    pin("mysql rare runs", find_lock_holder_in(&day, &q, None, day.server.engine.spec()).lead);
     pin("mysql statement_runs", format!("{:?}", statement_runs(&day, &q)));
     pin("mysql runs_of", runs_of(&day, &q));
     let mut slow = day.clone();
@@ -638,8 +638,8 @@ fn support_phrases_read_as_english_writes_them() {
     let mut q = s.queries()[0].clone();
     (q.executions, q.first_seen, q.last_seen) =
         (50.0, Some("2026-10-05T12:00:00Z".into()), Some("2026-10-06T12:00:00Z".into()));
-    pin("stopped rare", find_lock_holder(&s, &q, Some(1.0)).lead);
-    pin("stopped", find_lock_holder(&s, &q, Some(10_000.0)).lead);
+    pin("stopped rare", find_lock_holder_in(&s, &q, Some(1.0), s.server.engine.spec()).lead);
+    pin("stopped", find_lock_holder_in(&s, &q, Some(10_000.0), s.server.engine.spec()).lead);
     pin("stopped runs_of", runs_of(&s, &q));
     pin("stopped statement_runs", format!("{:?}", statement_runs(&s, &q)));
     let mut maria = crate::waits::snapshot_with(Engine::Mysql);

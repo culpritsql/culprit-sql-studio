@@ -129,7 +129,7 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
-        self.apply(s, findings, s.server.engine.spec())
+        self.apply(s, findings, None)
     }
 
     fn refine_traced_in(
@@ -139,7 +139,7 @@ impl Refine for Rule {
         engine: culprit_core::EngineAccess,
         _engines: culprit_core::CheckEngines<'_>,
     ) -> Vec<RefinementDecision> {
-        self.apply(s, findings, engine.profile())
+        self.apply(s, findings, Some(engine))
     }
 }
 
@@ -148,8 +148,9 @@ impl Rule {
         &self,
         s: &Snapshot,
         findings: &mut Vec<Finding>,
-        profile: &culprit_core::Profile,
+        access: Option<culprit_core::EngineAccess>,
     ) -> Vec<RefinementDecision> {
+        let profile = access.map_or_else(|| s.server.engine.spec(), culprit_core::EngineAccess::profile);
         let grammar = profile.grammar();
         let mut trace = Vec::new();
         let mut joined = BTreeSet::new();
@@ -207,7 +208,12 @@ impl Rule {
         }
         for f in findings.iter_mut().filter(|f| joined.contains(&f.id)) {
             let listed = merge::complete_queries(s, f).expect("complete merged query evidence");
-            f.summary = signals::restate_large_rows(s, f, &listed).expect("retained table evidence");
+            f.summary = access
+                .map_or_else(
+                    || signals::restate_large_rows(s, f, &listed),
+                    |access| signals::restate_large_rows_in(s, f, &listed, access.profile()),
+                )
+                .expect("retained table evidence");
             let table = finding_table(f);
             let writers: Vec<_> = listed
                 .iter()

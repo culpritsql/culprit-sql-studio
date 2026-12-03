@@ -139,7 +139,7 @@ fn health<'s>(
 pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) -> Finding {
     match case {
         Case::TrackIoTiming => {
-            let change = setting_change(&snapshot.server, "track_io_timing", "on");
+            let change = setting_change_in(&snapshot.server, "track_io_timing", "on", access.profile());
             let mut f = setting_finding(
                 "track_io_timing",
                 Severity::Low,
@@ -155,7 +155,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
             f
         }
         Case::AutovacuumOff => {
-            let change = setting_change(&snapshot.server, "autovacuum", "on");
+            let change = setting_change_in(&snapshot.server, "autovacuum", "on", access.profile());
             let mut f = setting_finding(
                 "autovacuum",
                 Severity::High,
@@ -191,7 +191,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                             .map(|t| {
                                 format!(
                                     "ALTER TABLE {} SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_analyze_scale_factor = 0.02);",
-                                    crate::support::qualified(Engine::Postgres, &t.schema, &t.name)
+                                    qualified_in(access.profile().dialect(), &t.schema, &t.name)
                                 )
                             })
                             .collect::<Vec<_>>()
@@ -210,7 +210,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
             f
         }
         Case::StatementsNotTracked => {
-            let change = setting_change(&snapshot.server, "pg_stat_statements.track", "top");
+            let change = setting_change_in(&snapshot.server, "pg_stat_statements.track", "top", access.profile());
             setting_finding(
                 "pg_stat_statements.track",
                 Severity::Medium,
@@ -223,7 +223,9 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                 },
             )
         }
-        Case::StatementsEvicted { evicted, since, severity } => statements_evicted(snapshot, &evicted, since, severity),
+        Case::StatementsEvicted { evicted, since, severity } => {
+            statements_evicted(snapshot, &evicted, since, severity, access)
+        }
         Case::SharedBuffers { shared, data, slow_io } => {
             let title = if (shared - 128.0 * 1024.0 * 1024.0).abs() < 1.0 {
                 t!("check.config.shared_buffers.title_default")
@@ -255,7 +257,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                 Some(current) => current.to_string(),
                 None => t!("check.config.wal_buffers.auto_sized"),
             };
-            let change = setting_change(&snapshot.server, "wal_buffers", "64MB");
+            let change = setting_change_in(&snapshot.server, "wal_buffers", "64MB", access.profile());
             let (count, since) = (format::count(full), since_phrase_in(snapshot, access));
             let mut f = setting_finding(
                 "wal_buffers",
@@ -404,12 +406,13 @@ fn statements_evicted(
     evicted: &Evictions,
     since: Option<(&str, f64, f64)>,
     severity: Severity,
+    access: EngineAccess,
 ) -> Finding {
     let Evictions { rounds, max, default, raised_from, per_round, entries, per_day: entries_per_day, since_reset } =
         *evicted;
     let over_scans = since_reset.is_some();
     let room = max.map_or(20_000.0, |m| (m * 2.0).max(20_000.0));
-    let change = setting_change(&snapshot.server, "pg_stat_statements.max", &format!("{room:.0}"));
+    let change = setting_change_in(&snapshot.server, "pg_stat_statements.max", &format!("{room:.0}"), access.profile());
     // An estimate at today's limit where it was never raised; a floor otherwise.
     let estimate = if max.is_some() && raised_from.is_none() { "yes" } else { "no" };
     let workload = snapshot.workload.as_ref();

@@ -36,6 +36,7 @@ check!(
 
 /// What SQL Server's own tuning state establishes, one finding each.
 pub struct TuningCase<'s> {
+    access: EngineAccess,
     finding: TuningFinding<'s>,
     permission: TuningPermission,
 }
@@ -238,7 +239,7 @@ fn tuning_cases<'s>(
             } else {
                 TuningPermission::Native
             };
-            TuningCase { finding, permission }
+            TuningCase { access, finding, permission }
         })
         .collect()
 }
@@ -252,8 +253,8 @@ fn tuning_finding(snapshot: &Snapshot, case: TuningCase<'_>) -> Finding {
         TuningFinding::ForcedScan(scan) => forced_scan_finding(snapshot, scan),
         TuningFinding::ForcedPlans(plans) => forced_plans_finding(snapshot, plans),
         TuningFinding::HintFails(h) => hint_fails_finding(h),
-        TuningFinding::CorrectionNotRunning(plan) => correction_not_running_finding(snapshot, plan),
-        TuningFinding::CorrectionOff(waiting) => correction_off_finding(snapshot, waiting),
+        TuningFinding::CorrectionNotRunning(plan) => correction_not_running_finding(snapshot, plan, case.access),
+        TuningFinding::CorrectionOff(waiting) => correction_off_finding(snapshot, waiting, case.access),
     };
     finding.facts.focuses_plan_view = true;
     match case.permission {
@@ -494,8 +495,8 @@ fn correction_finding() -> Finding {
     f
 }
 
-fn correction_not_running_finding(snapshot: &Snapshot, plan: &AutomaticTuningOption) -> Finding {
-    let db = quote(Engine::Mssql, &snapshot.server.database);
+fn correction_not_running_finding(snapshot: &Snapshot, plan: &AutomaticTuningOption, access: EngineAccess) -> Finding {
+    let db = quote_in(access.profile().dialect(), &snapshot.server.database);
     let mut f = correction_finding();
     f.title = t!("check.tuning_advice.correction_not_running.title");
     f.summary = t!(
@@ -516,8 +517,8 @@ fn correction_not_running_finding(snapshot: &Snapshot, plan: &AutomaticTuningOpt
     f
 }
 
-fn correction_off_finding(snapshot: &Snapshot, waiting: usize) -> Finding {
-    let db = quote(Engine::Mssql, &snapshot.server.database);
+fn correction_off_finding(snapshot: &Snapshot, waiting: usize, access: EngineAccess) -> Finding {
+    let db = quote_in(access.profile().dialect(), &snapshot.server.database);
     let mut f = correction_finding();
     f.title = t!("check.tuning_advice.correction_off.title");
     f.summary = t!("check.tuning_advice.correction_off.summary", n = waiting, count = waiting.to_string());

@@ -78,8 +78,14 @@ pub(crate) fn resource_usage(samples: &[ResourceSample], pick: ResourcePick) -> 
     })
 }
 
-pub(crate) fn grade_on_evidence(snapshot: &mut Snapshot) {
-    let engine = snapshot.server.engine;
+#[cfg(test)]
+pub(super) fn grade_on_evidence(snapshot: &mut Snapshot) {
+    let access = crate::test_engine_access(snapshot);
+    grade_on_evidence_in(snapshot, access);
+}
+
+pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess) {
+    let profile = access.profile();
     let azure = snapshot.server.on(culprit_core::Platform::AzureSqlDatabase);
     let selected = snapshot.options.as_ref().map(|o| o.window_in_minutes());
     let scan_at = epoch(&snapshot.taken_at);
@@ -153,13 +159,12 @@ pub(crate) fn grade_on_evidence(snapshot: &mut Snapshot) {
             s.healthy = Some(explanation);
             s.status = SignalStatus::Info;
         }
-        let measured_in = s.measurement_scope.unwrap_or_else(|| {
-            let profile = engine.spec();
-            profile.signal_scope(profile.server_policy(&snapshot.server), &s.key)
-        });
+        let measured_in = s
+            .measurement_scope
+            .unwrap_or_else(|| profile.signal_scope(profile.server_policy(&snapshot.server), &s.key));
         if measured_in == culprit_core::MeasurementScope::Server {
             if s.measurement_scope != Some(measured_in) {
-                s.label_message = engine.spec().scoped_signal_label(&s.key, s.scope).unwrap_or_else(|| {
+                s.label_message = profile.scoped_signal_label(&s.key, s.scope).unwrap_or_else(|| {
                     let label = s.label_message.clone();
                     culprit_core::message!("health.label.whole_server", label = label)
                 });

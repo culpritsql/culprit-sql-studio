@@ -35,6 +35,7 @@ const LISTED: usize = 5;
 
 /// Azure SQL's recommendation to create an index, weighed against the indexes there and the statements behind it.
 pub struct CreateIndex<'s> {
+    access: EngineAccess,
     r: &'s TuningRecommendation,
     ix: &'s RecommendedIndex,
     /// The statements the scan captured that compare every key with a value, the heaviest first.
@@ -162,7 +163,7 @@ pub(super) fn create_index_advice<'s>(
             // The heavy statement's plan says which index it reads the table through: the engine's own choice.
             let instead = heavy.as_ref().and_then(|h| {
                 let used = indexes_read_through(
-                    crate::queries::check_query_plan(h.query, Some(plans)).map(|p| p.wire()),
+                    crate::support::check_query_plan(h.query, Some(plans)).map(|p| p.wire()),
                     &ix.schema,
                     &ix.table,
                 );
@@ -173,6 +174,7 @@ pub(super) fn create_index_advice<'s>(
         })),
     };
     Some(CreateIndex {
+        access,
         r,
         ix,
         filtering,
@@ -194,6 +196,7 @@ fn returns(rows: f64) -> &'static str {
 }
 
 pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> Finding {
+    let dialect = c.access.profile().dialect();
     let CreateIndex { r, ix, filtering, include, large, heavy, picked, low, advice, .. } = c;
     let table_name = format!("{}.{}", ix.schema, ix.table);
     let columns = format::list(&ix.columns);
@@ -265,7 +268,7 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
     };
     let with_rated = |summary: String| rated.iter().cloned().chain([summary]).collect::<Vec<_>>().join(" ");
     let conditional = low.is_some() && heavy.is_none();
-    let target = qualified(Engine::Mssql, &ix.schema, &ix.table);
+    let target = qualified_in(dialect, &ix.schema, &ix.table);
     let name = ix.name.clone().unwrap_or_else(|| format!("ix_{}_{}", ix.table, ix.columns.join("_")));
     let create = |why: Option<String>| Fix {
         summary: why
@@ -284,14 +287,14 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
         sql: Some(r.script.clone().filter(|_| large.is_empty()).unwrap_or_else(|| {
             format!(
                 "CREATE NONCLUSTERED INDEX {} ON {target} ({}){} WITH (ONLINE = ON);",
-                quote(Engine::Mssql, &name),
-                ix.columns.iter().map(|c| quote(Engine::Mssql, c)).collect::<Vec<_>>().join(", "),
+                quote_in(dialect, &name),
+                ix.columns.iter().map(|c| quote_in(dialect, c)).collect::<Vec<_>>().join(", "),
                 if include.is_empty() {
                     String::new()
                 } else {
                     format!(
                         " INCLUDE ({})",
-                        include.iter().map(|c| quote(Engine::Mssql, c)).collect::<Vec<_>>().join(", ")
+                        include.iter().map(|c| quote_in(dialect, c)).collect::<Vec<_>>().join(", ")
                     )
                 }
             )
@@ -351,7 +354,7 @@ pub(super) fn create_index_finding(snapshot: &Snapshot, c: CreateIndex<'_>) -> F
                 lacking = format::list(lacking),
                 n = lacking.len()
             ));
-            match crate::indexes::widen_index(snapshot, existing, lacking) {
+            match crate::indexes::widen_index_in(snapshot, c.access.id(), existing, lacking) {
                 crate::indexes::Widening::Applicable(fix) => Fix { summary: with_rated(fix.summary), ..fix },
                 crate::indexes::Widening::Refused(why) => create(Some(why)),
             }
@@ -476,9 +479,9 @@ fn statements_filtering_on<'a>(
     }
     let value = |v: &str| (v.len() > 1 && v.starts_with('@')) || crate::indexes::is_literal(v) || v.starts_with("n'");
     let mut found: Vec<&QueryStat> =
-        crate::queries::check_queries_touching(snapshot, &ix.schema, &ix.table, access.grammar(), Some(plans))
+        crate::support::check_queries_touching(snapshot, &ix.schema, &ix.table, access.grammar(), Some(plans))
             .filter(|(q, plan)| {
-                !crate::queries::check_monitoring_query(q, *plan) && !culprit_core::sql::is_session_statement(&q.text)
+                !crate::support::check_monitoring_query(q, *plan) && !culprit_core::sql::is_session_statement(&q.text)
             })
             .map(|(q, _)| q)
             .filter(|q| ix.columns.iter().all(|c| crate::indexes::compared_to(&q.text, &ix.table, c, value)))
@@ -536,7 +539,7 @@ fn picked_elsewhere<'a>(
     h: &HeavyReader<'a>,
     plans: culprit_core::CheckPlans<'_>,
 ) -> Option<PickedElsewhere<'a>> {
-    let plan = crate::queries::check_query_plan(h.query, Some(plans))?.wire();
+    let plan = crate::support::check_query_plan(h.query, Some(plans))?.wire();
     let seek = first_seek(plan, &ix.schema, &ix.table)?;
     let used = seek.index.as_deref()?.trim_matches(['[', ']', '"']).to_string();
     let estimate = seek.est_rows_total();
@@ -652,7 +655,7 @@ pub(super) fn drop_index_advice<'s>(
             && i.table.eq_ignore_ascii_case(&ix.table)
             && i.name.eq_ignore_ascii_case(name)
     })?;
-    if is_unused(snapshot, existing)
+    if crate::indexes::is_unused_in(snapshot, existing, access.profile())
         || crate::indexes::redundant_indexes_in(snapshot, access).iter().any(|(a, _)| std::ptr::eq(*a, existing))
     {
         return None;
@@ -699,10 +702,11 @@ pub(super) fn drop_index_finding(snapshot: &Snapshot, d: DropIndex<'_>) -> Findi
         f.metrics.push(Metric::said(culprit_core::key!("common.metric.reads"), reads, Unit::Count));
     }
     if all_read_members {
-        let target = qualified(Engine::Mssql, &existing.schema, &existing.table);
+        let dialect = access.profile().dialect();
+        let target = qualified_in(dialect, &existing.schema, &existing.table);
         f.fix = Some(Fix {
             summary: t!("check.tuning_advice.drop.fix"),
-            sql: Some(format!("ALTER INDEX {} ON {target} DISABLE;", quote(Engine::Mssql, &existing.name))),
+            sql: Some(format!("ALTER INDEX {} ON {target} DISABLE;", quote_in(dialect, &existing.name))),
             cost: None,
         });
         f.verify = vec![t!("check.tuning_advice.drop.verify", table = &ix.table)];

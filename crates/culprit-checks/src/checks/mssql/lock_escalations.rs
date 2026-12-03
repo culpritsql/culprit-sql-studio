@@ -2,7 +2,7 @@
 
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
-use crate::queries::{check_monitoring_query, check_queries_touching, check_query_plan};
+use crate::support::{check_monitoring_query, check_queries_touching, check_query_plan};
 use culprit_core::Actionability;
 use culprit_core::signals::EscalationBaseline;
 
@@ -251,7 +251,7 @@ fn escalated_tables<'s>(
                     return write_target_in(&q.text, access.grammar())
                         .is_some_and(|target| names_table(&target, schema, table));
                 }
-                crate::support::writes_table(q, access.id(), schema, table)
+                writes_table_in(q, access.grammar(), schema, table)
             };
             let mut writes: Vec<&QueryStat> =
                 app_queries_in(snapshot, access).filter(|q| writes_table(q, &schema, &table)).collect();

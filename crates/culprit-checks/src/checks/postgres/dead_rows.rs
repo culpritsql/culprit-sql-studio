@@ -19,7 +19,7 @@ check!(
     DeadRowsCheck: dead_rows_info,
     decide = dead_rows_cases, policy = admitted,
     render = dead_rows_finding,
-    case<'s> = DeadRows<'s>,
+    case<'s> = (EngineAccess, DeadRows<'s>),
     evidence = &[Evidence::Tables(crate::evidence::TableMeasure::DeadRows), Evidence::Settings],
 );
 
@@ -103,7 +103,7 @@ pub struct Disabled<'s> {
     severity: Severity,
 }
 
-fn dead_rows_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<DeadRows<'_>> {
+fn dead_rows_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<(EngineAccess, DeadRows<'_>)> {
     if access.id() != Engine::Postgres {
         return Vec::new();
     }
@@ -112,7 +112,7 @@ fn dead_rows_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<DeadRows<'_
     let mut out: Vec<DeadRows<'_>> = backlogs.into_iter().map(DeadRows::Backlog).collect();
     out.extend(large_table_autovacuum_scale(snapshot, &behind).into_iter().map(DeadRows::ScaleFactor));
     out.extend(disabled_autovacuum(snapshot, &behind).into_iter().map(DeadRows::Disabled));
-    out
+    out.into_iter().map(|case| (access, case)).collect()
 }
 
 fn backlog<'s>(snapshot: &'s Snapshot, t: &'s TableStat) -> Option<Backlog<'s>> {
@@ -254,15 +254,16 @@ fn disabled_autovacuum<'s>(snapshot: &'s Snapshot, behind: &[String]) -> Vec<Dis
         .collect()
 }
 
-fn dead_rows_finding(_: &Snapshot, case: DeadRows<'_>) -> Finding {
+fn dead_rows_finding(_: &Snapshot, (access, case): (EngineAccess, DeadRows<'_>)) -> Finding {
+    let dialect = access.profile().dialect();
     match case {
-        DeadRows::Backlog(b) => backlog_finding(b),
-        DeadRows::ScaleFactor(s) => scale_factor_finding(s),
-        DeadRows::Disabled(d) => disabled_finding(d),
+        DeadRows::Backlog(b) => backlog_finding(b, dialect),
+        DeadRows::ScaleFactor(s) => scale_factor_finding(s, dialect),
+        DeadRows::Disabled(d) => disabled_finding(d, dialect),
     }
 }
 
-fn backlog_finding(b: Backlog<'_>) -> Finding {
+fn backlog_finding(b: Backlog<'_>, dialect: &dyn culprit_core::dialect::Dialect) -> Finding {
     let t = b.table;
     let table_name = t.qualified();
     let mut f = finding("dead-rows", &table_name, Category::Maintenance, subject(SubjectKind::Table, &table_name));
@@ -305,7 +306,7 @@ fn backlog_finding(b: Backlog<'_>) -> Finding {
     if let Some(tr) = b.trigger {
         f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.trigger"), tr, Unit::Rows));
     }
-    let target = qualified(Engine::Postgres, &t.schema, &t.name);
+    let target = qualified_in(dialect, &t.schema, &t.name);
     f.fix = Some(match b.cause {
         Cause::Held(_) => Fix { summary: t!("check.dead_rows.fix.held"), sql: None, cost: None },
         Cause::RecentVacuum => Fix { summary: t!("check.dead_rows.fix.recent_vacuum"), sql: None, cost: None },
@@ -326,7 +327,7 @@ fn backlog_finding(b: Backlog<'_>) -> Finding {
     f
 }
 
-fn scale_factor_finding(s: ScaleFactor<'_>) -> Finding {
+fn scale_factor_finding(s: ScaleFactor<'_>, dialect: &dyn culprit_core::dialect::Dialect) -> Finding {
     let t = s.table;
     let table_name = t.qualified();
     let mut f = finding(
@@ -359,7 +360,7 @@ fn scale_factor_finding(s: ScaleFactor<'_>) -> Finding {
         f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.dead"), s.dead, Unit::Rows));
     }
     f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.trigger"), s.trigger, Unit::Rows));
-    let target = qualified(Engine::Postgres, &t.schema, &t.name);
+    let target = qualified_in(dialect, &t.schema, &t.name);
     f.fix = Some(Fix {
         summary: t!("check.dead_rows.scale_factor.fix", table = &table_name),
         sql: Some(format!(
@@ -371,7 +372,7 @@ fn scale_factor_finding(s: ScaleFactor<'_>) -> Finding {
     f
 }
 
-fn disabled_finding(d: Disabled<'_>) -> Finding {
+fn disabled_finding(d: Disabled<'_>, dialect: &dyn culprit_core::dialect::Dialect) -> Finding {
     let t = d.table;
     let table_name = t.qualified();
     let param = if d.toast { "toast.autovacuum_enabled" } else { "autovacuum_enabled" };
@@ -398,7 +399,7 @@ fn disabled_finding(d: Disabled<'_>) -> Finding {
     if d.dead > 0.0 {
         f.metrics.push(Metric::said(culprit_core::key!("check.dead_rows.metric.dead"), d.dead, Unit::Rows));
     }
-    let target = qualified(Engine::Postgres, &t.schema, &t.name);
+    let target = qualified_in(dialect, &t.schema, &t.name);
     f.fix = Some(Fix {
         summary: t!("check.dead_rows.disabled.fix", table = &table_name, param = param),
         sql: Some(format!("ALTER TABLE {target} RESET ({param});")),

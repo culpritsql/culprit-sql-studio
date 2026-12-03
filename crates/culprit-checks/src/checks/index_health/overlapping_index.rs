@@ -30,15 +30,24 @@ check!(
 /// row the other does, so no filter, and it must not be the clustered index (InnoDB's PRIMARY too): seeking that reads
 /// whole rows, which is what the narrow index spares its queries.
 pub(crate) fn overlapping_pairs(snapshot: &Snapshot) -> Vec<(&IndexStat, &IndexStat)> {
-    overlapping_pairs_with(snapshot, || redundant_indexes(snapshot))
+    overlapping_pairs_with(snapshot, snapshot.server.engine.spec(), || redundant_indexes(snapshot))
+}
+
+pub(crate) fn overlapping_pairs_in(
+    snapshot: &Snapshot,
+    access: culprit_core::EngineAccess,
+) -> Vec<(&IndexStat, &IndexStat)> {
+    overlapping_pairs_with(snapshot, access.profile(), || crate::indexes::redundant_indexes_in(snapshot, access))
 }
 
 fn overlapping_pairs_with<'s>(
     snapshot: &'s Snapshot,
+    profile: &culprit_core::Profile,
     redundant_indexes: impl FnOnce() -> Vec<(&'s IndexStat, &'s IndexStat)>,
 ) -> Vec<(&'s IndexStat, &'s IndexStat)> {
     // "Barely read" is a claim about a week of counters, the same as "unused": under it, reads say nothing yet.
-    if !crate::indexes::index_usage_covers_all_read_members(snapshot) || !crate::indexes::watched_long_enough(snapshot)
+    if !crate::indexes::index_usage_covers_all_read_members(snapshot)
+        || !crate::indexes::watched_long_enough_in(snapshot, profile)
     {
         return Vec::new();
     }
@@ -58,7 +67,7 @@ fn overlapping_pairs_with<'s>(
         // Rarely read says nothing about an index that may have been created this week.
         if !plain(a)
             || redundant.contains(&(a.schema.as_str(), a.table.as_str(), a.name.as_str()))
-            || is_unused(snapshot, a)
+            || crate::indexes::is_unused_in(snapshot, a, profile)
             || too_new(snapshot, a)
             || a.columns.is_empty()
         {
@@ -114,7 +123,7 @@ pub struct OverlappingIndex<'s> {
 }
 
 fn overlapping_indexes(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec<OverlappingIndex<'_>> {
-    overlapping_pairs_with(snapshot, || crate::indexes::redundant_indexes_in(snapshot, engine))
+    overlapping_pairs_in(snapshot, engine)
         .into_iter()
         .map(|(index, wider)| {
             let size = index.size_bytes.unwrap_or(0.0);

@@ -87,7 +87,7 @@ fn saved_plans_referencing<'a>(
     app_queries_in(snapshot, access)
         .filter(|q| crate::query_stopped(snapshot, q).is_none())
         .filter(|q| {
-            let Some(plan) = crate::queries::check_query_plan(q, Some(plans)).map(|p| p.wire()) else { return false };
+            let Some(plan) = crate::support::check_query_plan(q, Some(plans)).map(|p| p.wire()) else { return false };
             !only_unique_lookups(snapshot, plan, schema, table)
                 && plan_statistics(plan).into_iter().any(|s| {
                     s.schema.eq_ignore_ascii_case(schema)
@@ -282,8 +282,8 @@ fn heavy_reads(
     schema: &str,
     table: &str,
 ) -> bool {
-    crate::queries::check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans)).any(|(q, plan)| {
-        !crate::queries::check_monitoring_query(q, plan)
+    crate::support::check_queries_touching(snapshot, schema, table, access.grammar(), Some(plans)).any(|(q, plan)| {
+        !crate::support::check_monitoring_query(q, plan)
             && first_verb(main_statement(&q.text)).is_some_and(|(_, verb)| verb == "select")
             && query_impact(snapshot, &[q]).is_some_and(|i| {
                 i.share >= crate::queries::MIN_SHARE && amount_severity_of(snapshot, &[q], i.share) >= Severity::Medium

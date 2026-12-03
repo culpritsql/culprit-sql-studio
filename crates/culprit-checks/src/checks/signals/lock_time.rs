@@ -68,6 +68,7 @@ fn lock_time_counts_the_run_for(
 
 /// Material positive lock-wait evidence, without exclusive elapsed-time or ownership assumptions.
 pub struct LockWait<'s> {
+    access: culprit_core::EngineAccess,
     query: &'s QueryStat,
     recorded_ms: f64,
     per_execution_ms: Option<f64>,
@@ -112,6 +113,7 @@ fn lock_waits_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Vec
                 .then(|| recorded_ms / query.executions)
                 .filter(|mean| mean.is_finite());
             Some(LockWait {
+                access: engine,
                 query,
                 recorded_ms,
                 per_execution_ms,
@@ -172,7 +174,7 @@ fn lock_time_finding(snapshot: &Snapshot, wait: LockWait<'_>) -> Finding {
     finding.facts.lock_wait =
         Some(culprit_core::FindingLockWait { ms: wait.recorded_ms, versioning_candidate: wait.versioning_candidate });
     // Catch a representative wait before assigning a resource, blocker or corrective change.
-    let LockHolder { lead, sql } = find_lock_holder(snapshot, query, None);
+    let LockHolder { lead, sql } = find_lock_holder_in(snapshot, query, None, wait.access.profile());
     finding.fix = Some(Fix {
         summary: match (wait.versioning_candidate, catches_live(snapshot, query, None)) {
             (true, true) => t!("check.lock_time.fix.versioning_live"),

@@ -52,6 +52,7 @@ impl TableBloat<'_> {
 
 /// A table estimated 40% or more empty space (100 MB or more), or 30% of a gigabyte or more.
 pub struct Bloated<'s> {
+    access: EngineAccess,
     table: &'s TableStat,
     bloat: f64,
     size: f64,
@@ -83,6 +84,7 @@ pub struct ExpiringPartition {
 
 /// A large single-column B-tree on an append-only table's time column, which a BRIN index could replace.
 pub struct BrinCandidate<'s> {
+    access: EngineAccess,
     table: &'s TableStat,
     index: &'s IndexStat,
     column: &'s str,
@@ -109,7 +111,7 @@ fn table_bloat(snapshot: &Snapshot, access: EngineAccess) -> Vec<TableBloat<'_>>
             // they account for it, VACUUM is the fix, not a rewrite.
             let dead = dead_share(table).filter(|d| *d >= share * DEAD_EXPLAINS_BLOAT);
             let severity = if bloat >= GB && dead.is_none() { Severity::Medium } else { Severity::Low };
-            Bloated { table, bloat, size, share, dead, severity }
+            Bloated { access, table, bloat, size, share, dead, severity }
         })
         .collect();
     bloated.sort_by(|a, b| base_score(b.severity).total_cmp(&base_score(a.severity)));
@@ -132,7 +134,7 @@ fn table_bloat_finding(snapshot: &Snapshot, case: TableBloat<'_>) -> Finding {
 }
 
 fn bloated_finding(b: Bloated<'_>) -> Finding {
-    let Bloated { table: t, bloat, size, share, dead, severity } = b;
+    let Bloated { access, table: t, bloat, size, share, dead, severity } = b;
     let name = t.qualified();
     let mut f = finding("table-bloat", &name, Category::Maintenance, subject(SubjectKind::Table, &name));
     f.title =
@@ -157,7 +159,7 @@ fn bloated_finding(b: Bloated<'_>) -> Finding {
         Metric::said(culprit_core::key!("check.table_bloat.metric.size"), size, Unit::Bytes),
         Metric::said(culprit_core::key!("check.table_bloat.metric.share"), share, Unit::Ratio),
     ];
-    let target = qualified(Engine::Postgres, &t.schema, &t.name);
+    let target = qualified_in(access.profile().dialect(), &t.schema, &t.name);
     f.fix = Some(if dead.is_some() {
         Fix {
             summary: t!("check.table_bloat.fix.vacuum"),
@@ -472,6 +474,7 @@ fn brin_opportunities(snapshot: &Snapshot, access: EngineAccess) -> Vec<BrinCand
                 continue;
             }
             out.push(BrinCandidate {
+                access,
                 table: t,
                 index: idx,
                 column: col_name,
@@ -488,8 +491,18 @@ fn brin_opportunities(snapshot: &Snapshot, access: EngineAccess) -> Vec<BrinCand
 }
 
 fn brin_finding(b: BrinCandidate<'_>) -> Finding {
-    let BrinCandidate { table: t, index: idx, column: col_name, rows, size, index_bytes, inserts, changes, severity } =
-        b;
+    let BrinCandidate {
+        access,
+        table: t,
+        index: idx,
+        column: col_name,
+        rows,
+        size,
+        index_bytes,
+        inserts,
+        changes,
+        severity,
+    } = b;
     let table_qual = t.qualified();
     let mut f = finding(
         "table-bloat",
@@ -520,9 +533,9 @@ fn brin_finding(b: BrinCandidate<'_>) -> Finding {
         Metric::said(culprit_core::key!("check.table_bloat.brin.metric.rows"), rows, Unit::Rows),
         Metric::said(culprit_core::key!("check.table_bloat.brin.metric.inserts"), inserts, Unit::Rows),
     ];
-    let target = qualified(Engine::Postgres, &t.schema, &t.name);
-    let brin_name = quote(Engine::Postgres, &format!("ix_{}_{}_brin", t.name, col_name));
-    let quoted_col = quote(Engine::Postgres, col_name);
+    let target = qualified_in(access.profile().dialect(), &t.schema, &t.name);
+    let brin_name = quote_in(access.profile().dialect(), &format!("ix_{}_{}_brin", t.name, col_name));
+    let quoted_col = quote_in(access.profile().dialect(), col_name);
     f.fix = Some(Fix {
         summary: t!("check.table_bloat.brin.fix", column = col_name, index = &idx.name),
         sql: Some(format!("CREATE INDEX CONCURRENTLY {brin_name} ON {target} USING brin ({quoted_col});")),

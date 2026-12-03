@@ -6,9 +6,7 @@ use culprit_core::{
     SubjectKind, Unit, format,
 };
 
-use crate::indexes::{
-    backs_foreign_key, is_unused, measured_writes, redundant_indexes, same_keys, scan_groups_in, too_new,
-};
+use crate::indexes::{backs_foreign_key, measured_writes, redundant_indexes, same_keys, scan_groups_in, too_new};
 use culprit_core::Check;
 
 use crate::support::*;
@@ -40,6 +38,5 @@ fn hide_index_sql_for(snapshot: &Snapshot, i: &IndexStat, profile: &culprit_core
     {
         return sql;
     }
-    let kind = snapshot.table(&i.schema, &i.table).and_then(|t| t.kind.as_deref());
-    profile.table_dialect(kind).drop_index(&i.schema, &i.table, &i.name)
+    drop_index_for_snapshot_in(snapshot, &i.schema, &i.table, &i.name, profile)
 }

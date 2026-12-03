@@ -1,13 +1,10 @@
 use culprit_core::dialect::GrammarProfile;
 use culprit_core::i18n::LabelPosition;
 use culprit_core::sql::{opaque_identifier_spans, tables_in_for_grammar};
-use culprit_core::{Engine, QueryStat, Snapshot, t};
+use culprit_core::{CheckPlans, Engine, Plan, QueryStat, Snapshot, t};
+use culprit_plans::insights::PlanInput;
 
 /// Queries that touch a table: by plan objects when a plan exists, otherwise by statement text.
-/// With an opaque name, only a relation the lexer can identify supplies evidence.
-pub fn queries_touching<'a>(snapshot: &'a Snapshot, schema: &str, table: &str) -> Vec<&'a QueryStat> {
-    queries_touching_in(snapshot, schema, table, snapshot.server.engine.grammar())
-}
 pub fn queries_touching_in<'a>(
     snapshot: &'a Snapshot,
     schema: &str,
@@ -15,29 +12,41 @@ pub fn queries_touching_in<'a>(
     grammar: &GrammarProfile,
 ) -> Vec<&'a QueryStat> {
     let qualified = format!("{schema}.{table}").to_ascii_lowercase();
-    let table_lower = table.to_ascii_lowercase();
-    snapshot
-        .queries()
-        .iter()
-        .filter(|q| match &q.plan {
-            Some(plan) => plan.nodes().iter().any(|n| {
-                n.object.as_deref().is_some_and(|o| {
-                    let o = o.to_ascii_lowercase().replace(['[', ']', '"'], "");
-                    o == qualified || o.ends_with(&format!(".{qualified}")) || o == table_lower
-                })
-            }),
-            None => {
-                if !mentions_word(&q.text, &table_lower) {
-                    return false;
-                }
-                let Ok(opaque) = opaque_identifier_spans(&q.text, grammar) else { return false };
-                opaque.is_empty()
-                    || tables_in_for_grammar(&q.text, grammar)
-                        .iter()
-                        .any(|name| name == &qualified || name == &table_lower)
-            }
-        })
-        .collect()
+    let table = table.to_ascii_lowercase();
+    snapshot.queries().iter().filter(|q| touches_table(q, q.plan.as_ref(), &qualified, &table, grammar)).collect()
+}
+
+/// Like the saved table relation lookup, with excluded plans following its text branch.
+pub(crate) fn check_queries_touching<'a, 'g, 'p>(
+    snapshot: &'a Snapshot,
+    schema: &str,
+    table: &str,
+    grammar: &'g GrammarProfile,
+    plans: Option<CheckPlans<'p>>,
+) -> impl Iterator<Item = (&'a QueryStat, Option<PlanInput<'a>>)> + use<'a, 'g, 'p> {
+    let qualified = format!("{schema}.{table}").to_ascii_lowercase();
+    let table = table.to_ascii_lowercase();
+    snapshot.queries().iter().filter_map(move |q| {
+        let plan = check_query_plan(q, plans);
+        touches_table(q, plan.map(PlanInput::wire), &qualified, &table, grammar).then_some((q, plan))
+    })
+}
+
+/// With an opaque name, only a relation the lexer can identify supplies evidence.
+fn touches_table(q: &QueryStat, plan: Option<&Plan>, qualified: &str, table: &str, grammar: &GrammarProfile) -> bool {
+    if let Some(plan) = plan {
+        return plan.nodes().iter().any(|node| {
+            node.object.as_deref().is_some_and(|object| {
+                let object = object.to_ascii_lowercase().replace(['[', ']', '"'], "");
+                object == qualified || object.ends_with(&format!(".{qualified}")) || object == table
+            })
+        });
+    }
+    if !mentions_word(&q.text, table) {
+        return false;
+    }
+    let Ok(opaque) = opaque_identifier_spans(&q.text, grammar) else { return false };
+    opaque.is_empty() || tables_in_for_grammar(&q.text, grammar).iter().any(|name| name == qualified || name == table)
 }
 
 /// Whether an object name as an engine writes it (`[app].[orders]`, `"public"."orders"`, `db.dbo.orders`, `orders`)
@@ -137,10 +146,6 @@ pub fn write_target_in(text: &str, grammar: &GrammarProfile) -> Option<String> {
 /// The tables `q` changes rows of, as named: those its plan's modifying steps write, or, with no such step in a
 /// captured plan, the target its INSERT, UPDATE, DELETE or MERGE names ([`write_target`]). A table it only reads (in a
 /// join, a subquery, an EXISTS) isn't one.
-pub fn write_targets(q: &QueryStat, engine: Engine) -> Vec<String> {
-    write_targets_in(q, engine.grammar())
-}
-
 pub fn write_targets_in(q: &QueryStat, grammar: &GrammarProfile) -> Vec<String> {
     write_targets_with(q, || grammar)
 }
@@ -159,18 +164,28 @@ pub(crate) fn write_targets_with<'g>(q: &QueryStat, grammar: impl FnOnce() -> &'
     write_target_in(&q.text, grammar()).into_iter().collect()
 }
 
-/// Whether `q` changes rows of `schema.table` ([`write_targets`]), rather than only reading it.
-pub fn writes_table(q: &QueryStat, engine: Engine, schema: &str, table: &str) -> bool {
-    writes_table_in(q, engine.grammar(), schema, table)
-}
-
+/// Whether `q` changes rows of `schema.table` ([`write_targets_in`]), rather than only reading it.
 pub fn writes_table_in(q: &QueryStat, grammar: &GrammarProfile, schema: &str, table: &str) -> bool {
     write_targets_in(q, grammar).iter().any(|o| names_table(o, schema, table))
 }
 
+/// A preparation step can replace a plan after pipeline admission, and a public check can be
+/// called directly. In either case a plan refused by the roster cannot provide query evidence.
+pub(crate) fn check_query_plan<'a>(q: &'a QueryStat, plans: Option<CheckPlans<'_>>) -> Option<PlanInput<'a>> {
+    crate::views::plan_advice::plan_input(q.plan.as_ref()?, plans).ok()
+}
+
+pub(crate) fn is_monitoring_query_for_check(q: &QueryStat, plans: CheckPlans<'_>) -> bool {
+    check_monitoring_query(q, check_query_plan(q, Some(plans)))
+}
+
+pub(crate) fn check_monitoring_query(q: &QueryStat, plan: Option<PlanInput<'_>>) -> bool {
+    plan.map_or_else(|| is_monitoring_text(&q.text), |plan| is_monitoring_query_in(q, plan))
+}
+
 /// Statements reading the engine's own catalogs (monitoring tools, IDEs, migrations' introspection): real load, but not the application's to fix.
 pub fn is_monitoring_query(q: &QueryStat) -> bool {
-    q.plan.as_ref().map_or_else(|| is_monitoring_text(&q.text), |plan| is_monitoring_statement(&q.text, plan.engine))
+    check_monitoring_query(q, check_query_plan(q, None))
 }
 
 pub fn is_monitoring_query_in(q: &QueryStat, plan: culprit_plans::insights::PlanInput<'_>) -> bool {

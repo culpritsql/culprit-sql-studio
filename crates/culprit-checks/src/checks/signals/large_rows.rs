@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::evidence::Requirement as Evidence;
-use crate::queries::{check_monitoring_query, check_queries_touching};
+use crate::support::{check_monitoring_query, check_queries_touching};
 
 pub fn large_rows_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
@@ -185,6 +185,7 @@ pub struct Growth {
 
 /// A large PostgreSQL table with columns of the legacy text-backed `json` type.
 pub struct JsonColumns<'s> {
+    pub(crate) access: EngineAccess,
     pub(crate) table: &'s TableStat,
     pub(crate) rows: f64,
     pub(crate) columns: Vec<&'s str>,
@@ -293,17 +294,18 @@ fn large_table<'s>(
 
 /// Render the original table evidence with the complete list retained after refinement. No sentence matching.
 pub(crate) fn restate_large_rows(snapshot: &Snapshot, f: &Finding, listed: &[&QueryStat]) -> Option<String> {
+    restate_large_rows_in(snapshot, f, listed, snapshot.server.engine.spec())
+}
+
+pub(crate) fn restate_large_rows_in(
+    snapshot: &Snapshot,
+    f: &Finding,
+    listed: &[&QueryStat],
+    profile: &'static culprit_core::Profile,
+) -> Option<String> {
     let facts = f.facts.large_rows.as_ref()?;
     let table = snapshot.tables.iter().find(|t| t.qualified().eq_ignore_ascii_case(&f.subject.name))?;
-    let case = large_table(
-        snapshot,
-        snapshot.server.engine.spec(),
-        table,
-        facts.rows,
-        facts.size,
-        facts.large,
-        listed.to_vec(),
-    );
+    let case = large_table(snapshot, profile, table, facts.rows, facts.size, facts.large, listed.to_vec());
     Some(large_table_finding(snapshot, case).summary)
 }
 

@@ -62,20 +62,40 @@ impl ParameterizedFilter<'_> {
     /// The DDL for [`Self::remainder`], and the index it rebuilds rather than adds; `None` when nothing is left. The
     /// filter is kept either way: an index keyed on the filter's column would hold every row the filter leaves out.
     pub(crate) fn remainder_sql(&self, snapshot: &Snapshot, remainder: &Remainder) -> Option<(String, Option<String>)> {
+        self.remainder_sql_for(snapshot, remainder, snapshot.server.engine, snapshot.server.engine.spec())
+    }
+
+    pub(crate) fn remainder_sql_in(
+        &self,
+        snapshot: &Snapshot,
+        remainder: &Remainder,
+        access: EngineAccess,
+    ) -> Option<(String, Option<String>)> {
+        self.remainder_sql_for(snapshot, remainder, access.id(), access.profile())
+    }
+
+    fn remainder_sql_for(
+        &self,
+        snapshot: &Snapshot,
+        remainder: &Remainder,
+        id: Engine,
+        profile: &culprit_core::Profile,
+    ) -> Option<(String, Option<String>)> {
         let index = self.index;
         match remainder {
             Remainder::Nothing => None,
             Remainder::Include(columns) => {
-                widen_fix(snapshot, index, columns).sql.map(|sql| (sql, Some(index.name.clone())))
+                widen_fix_in(snapshot, id, index, columns).sql.map(|sql| (sql, Some(index.name.clone())))
             }
             Remainder::Index { keys, include } => Some((
-                create_filtered_index_sql(
+                create_filtered_index_sql_in(
                     snapshot,
                     &index.schema,
                     &index.table,
                     keys,
                     include,
                     index.filter.as_deref()?,
+                    profile,
                 )?,
                 None,
             )),
@@ -226,7 +246,7 @@ pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) 
         c.impact_pct / 100.0,
         Unit::Ratio,
     ));
-    let (summary, sql) = match (&l.remainder, miss.remainder_sql(snapshot, &l.remainder)) {
+    let (summary, sql) = match (&l.remainder, miss.remainder_sql_in(snapshot, &l.remainder, l.access)) {
         (Remainder::Index { include, .. }, Some((sql, _))) => {
             let replaces = index_keys.len() == equality.len()
                 && !index.is_unique

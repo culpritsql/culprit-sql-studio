@@ -77,7 +77,7 @@ fn recent_compilers<'s>(snapshot: &'s Snapshot, plans: culprit_core::CheckPlans<
         .into_iter()
         .filter_map(|case| {
             let query = compilation::workload_query(snapshot, read, case.native)?;
-            if crate::queries::check_monitoring_query(query, crate::queries::check_query_plan(query, Some(plans)))
+            if is_monitoring_query_for_check(query, plans)
                 || case.native.compilations.parse::<u64>().ok()? == 0
                 || case.native.seconds_since_first_compile < 0
                 || ObservationBounds::new(&case.native.first_compile_at().ok()?, &case.native.last_compile_at).is_none()

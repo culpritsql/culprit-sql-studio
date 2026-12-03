@@ -116,8 +116,8 @@ fn unread(
             Some(date) => t!("view.index_notes.new_since", date = date),
             None => t!("view.index_notes.new"),
         }
-    } else if !watched_long_enough(snapshot) {
-        match crate::support::watched_days(snapshot) {
+    } else if !watched_long_enough_in(snapshot, access.profile()) {
+        match watched_days_in(snapshot, access.profile()) {
             Some(_) => t!("view.index_notes.too_soon", since = since),
             None => t!("view.index_notes.unknown_period"),
         }

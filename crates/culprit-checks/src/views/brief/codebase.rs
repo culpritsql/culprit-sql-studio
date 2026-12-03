@@ -719,7 +719,7 @@ fn wait_investigation(s: &Snapshot, finding: &Finding, app: &[&QueryStat], profi
         Some(FindingRole::UnstableQuery | FindingRole::ParameterSensitive) => Some(Waited::SlowRuns),
         // A lock total establishes waiting, not its resource, holder or exclusive cause.
         Some(FindingRole::LockTime) => Some(Waited::Locks),
-        Some(FindingRole::HeavyQuery) => match crate::queries::idle_kind(s, app.first()?)? {
+        Some(FindingRole::HeavyQuery) => match crate::queries::idle_kind_in(s, app.first()?, profile)? {
             IdleKind::Locks => Some(Waited::Locks),
             IdleKind::AppLock => Some(Waited::AppLock),
             IdleKind::Sleep => Some(Waited::Sleep),

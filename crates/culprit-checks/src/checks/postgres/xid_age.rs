@@ -27,6 +27,7 @@ pub(super) const WRAPAROUND: f64 = 2_000_000_000.0;
 
 /// The database's oldest unfrozen transaction ID, old enough that freezing is falling behind.
 pub struct XidAge<'s> {
+    access: EngineAccess,
     /// Its age: the database's, else its oldest table's.
     age: f64,
     /// autovacuum_freeze_max_age, when the age is past it: autovacuum should be freezing and isn't keeping up.
@@ -60,6 +61,7 @@ fn xid_ages(snapshot: &Snapshot, access: EngineAccess) -> Vec<XidAge<'_>> {
     }
     let holders = data_cleanup_holders(snapshot);
     vec![XidAge {
+        access,
         age,
         past_freeze_max: freeze_max.filter(|m| age >= *m),
         holders,
@@ -116,7 +118,10 @@ fn xid_age_finding(snapshot: &Snapshot, xid: XidAge<'_>) -> Finding {
     f.fix = Some(Fix {
         summary: t!("check.xid_age.fix"),
         sql: Some(match xid.oldest {
-            Some(t) => format!("VACUUM (FREEZE, VERBOSE) {};", qualified(Engine::Postgres, &t.schema, &t.name)),
+            Some(t) => format!(
+                "VACUUM (FREEZE, VERBOSE) {};",
+                qualified_in(xid.access.profile().dialect(), &t.schema, &t.name)
+            ),
             None => "VACUUM (FREEZE, VERBOSE);".into(),
         }),
         cost: Some(t!("check.xid_age.fix_cost")),

@@ -11,8 +11,9 @@ mod candidates;
 mod parameterized;
 
 pub(crate) use candidates::{
-    Candidate, LargeIncludes, SCAN_ROWS, asking_queries, candidate_fix, drop_large_includes, fits_index_filter,
-    large_includes_in, merge_candidates, merge_candidates_in, readable_filter, too_small_to_index, writes_per_day,
+    Candidate, LargeIncludes, SCAN_ROWS, asking_queries, candidate_fix, candidate_fix_in, drop_large_includes,
+    drop_large_includes_in, fits_index_filter, large_includes_in, merge_candidates, merge_candidates_in,
+    readable_filter, too_small_to_index, writes_per_day,
 };
 #[cfg(test)]
 #[cfg(test)]
@@ -176,7 +177,7 @@ fn decide<'s>(
         if wide.is_some() {
             c.include.clear();
         }
-        let remedy = candidate_remedy(snapshot, &c, &linked);
+        let remedy = candidate_remedy(snapshot, &c, &linked, access.id());
         Shape::Advice { large, wide, remedy }
     };
     IndexRequest::Request(Request {
@@ -320,7 +321,7 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
         _ => {}
     }
     match &r.shape {
-        Shape::TooSmall(small) => too_small_finding(snapshot, &mut f, c, linked, small),
+        Shape::TooSmall(small) => too_small_finding(snapshot, &mut f, c, linked, small, r.access),
         Shape::Previous => {
             let a = r.asked.as_ref().expect("a request made before the window");
             f.title = t!("check.missing_index.title.previous", table = &c.table, keys = &key_text);
@@ -347,7 +348,8 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
                         "check.missing_index.fix.stopped_written",
                         keys = &key_text,
                         table = &table_name,
-                        how_many = how_many(snapshot, *writes, *days, culprit_core::key!("common.noun.write"))
+                        how_many =
+                            how_many_in(snapshot, *writes, *days, culprit_core::key!("common.noun.write"), r.access)
                     ),
                     None => t!("check.missing_index.fix.stopped"),
                 },
@@ -364,7 +366,7 @@ fn request_finding(snapshot: &Snapshot, r: Request<'_>) -> Finding {
             if let Some(more) = wide {
                 f.caveats.push(t!("check.missing_index.caveat.wide_include", count = more.to_string()));
             }
-            let CandidateFix { fix, widens } = candidate_remedy_fix(snapshot, c, linked, remedy);
+            let CandidateFix { fix, widens } = candidate_remedy_fix(snapshot, c, linked, remedy, Some(r.access));
             // A widen rebuilds an existing index under its own name: the queries seek that one, not a new one.
             f.verify = vec![match (&widens, fix.sql.is_some()) {
                 (Some(name), true) => t!("check.missing_index.verify.rebuilt", index = name),

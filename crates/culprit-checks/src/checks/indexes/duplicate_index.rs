@@ -31,6 +31,7 @@ pub(crate) fn duplicate_index(snapshot: &Snapshot) -> Vec<Finding> {
 
 /// An index another one makes redundant ([`redundant_indexes`]), and what its finding concludes.
 pub struct DuplicateIndex<'s> {
+    engine: culprit_core::EngineAccess,
     /// The index to drop.
     index: &'s IndexStat,
     /// The index that serves its queries, and stays.
@@ -53,6 +54,7 @@ fn duplicate_indexes(snapshot: &Snapshot, engine: culprit_core::EngineAccess) ->
             let size = index.size_bytes.unwrap_or(0.0);
             let severity = if size >= 512.0 * 1024.0 * 1024.0 { Severity::Medium } else { Severity::Low };
             DuplicateIndex {
+                engine,
                 index,
                 keeper,
                 exact,
@@ -61,8 +63,8 @@ fn duplicate_indexes(snapshot: &Snapshot, engine: culprit_core::EngineAccess) ->
                 // once they have counted for a week, with how long.
                 reads: index
                     .reads
-                    .filter(|_| watched_long_enough(snapshot))
-                    .map(|r| (r, crate::support::watched_days(snapshot))),
+                    .filter(|_| watched_long_enough_in(snapshot, engine.profile()))
+                    .map(|r| (r, watched_days_in(snapshot, engine.profile()))),
                 severity,
                 score: base_score(severity) + (size / (1024.0 * 1024.0 * 1024.0)).min(8.0),
                 confidence: if exact { Confidence::High } else { Confidence::Medium },
@@ -114,7 +116,7 @@ fn duplicate_index_finding(snapshot: &Snapshot, d: DuplicateIndex<'_>) -> Findin
     }
     f.fix = Some(Fix {
         summary: t!("check.duplicate_index.fix", index = &a.name, keeper = &b.name),
-        sql: Some(drop_index_for_snapshot(snapshot, &a.schema, &a.table, &a.name)),
+        sql: Some(drop_index_for_snapshot_in(snapshot, &a.schema, &a.table, &a.name, d.engine.profile())),
         cost: Some(t!("check.duplicate_index.fix_cost", size = format::bytes(d.size))),
     });
     f.facts.table = Some(table_name.clone());

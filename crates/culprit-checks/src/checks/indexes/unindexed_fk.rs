@@ -46,9 +46,7 @@ fn unindexed_fk_cases<'s>(
     engine: culprit_core::EngineAccess,
     plans: culprit_core::CheckPlans<'_>,
 ) -> Vec<UnindexedFk<'s>> {
-    let unindexed = unindexed_foreign_keys_with(snapshot, |fk| {
-        crate::evidence::index_catalog_for_table_in(snapshot, &fk.schema, &fk.table, engine).is_none()
-    });
+    let unindexed = unindexed_foreign_keys_in(snapshot, engine);
     let mut out: Vec<UnindexedFk> = unindexed
         .iter()
         .filter_map(|(fk, rows)| {
@@ -156,6 +154,17 @@ pub(crate) fn plan_reads_whole(snapshot: &Snapshot, q: &QueryStat, table: &str, 
     plan_reads_whole_for(snapshot, q, q.plan.as_ref(), table, columns)
 }
 
+pub(crate) fn plan_reads_whole_in(
+    snapshot: &Snapshot,
+    q: &QueryStat,
+    table: &str,
+    columns: &[String],
+    plans: culprit_core::CheckPlans<'_>,
+) -> bool {
+    let plan = check_query_plan(q, Some(plans)).map(|input| input.wire());
+    plan_reads_whole_for(snapshot, q, plan, table, columns)
+}
+
 fn plan_reads_whole_for(
     snapshot: &Snapshot,
     q: &QueryStat,
@@ -235,6 +244,15 @@ pub(crate) fn unindexed_foreign_keys(snapshot: &Snapshot) -> Vec<(&culprit_core:
     // without sharding metadata, leaves the key unjudged.
     unindexed_foreign_keys_with(snapshot, |fk| {
         crate::evidence::index_catalog_for_table(snapshot, &fk.schema, &fk.table).is_none()
+    })
+}
+
+pub(crate) fn unindexed_foreign_keys_in(
+    snapshot: &Snapshot,
+    access: culprit_core::EngineAccess,
+) -> Vec<(&ForeignKey, Option<f64>)> {
+    unindexed_foreign_keys_with(snapshot, |fk| {
+        crate::evidence::index_catalog_for_table_in(snapshot, &fk.schema, &fk.table, access).is_none()
     })
 }
 
@@ -669,7 +687,7 @@ fn unindexed_key<'s>(
         .into_iter()
         .filter(|q| !crate::query_is_history(snapshot, q))
         .collect();
-    let quiet_parent = parent_quiet(snapshot, fk);
+    let quiet_parent = parent_quiet(snapshot, fk, engine.profile());
     // SQLite checks foreign keys only on connections that turn PRAGMA foreign_keys on, which Culprit can't see.
     let profile = engine.profile();
     let sqlite = profile.foreign_keys_opt_in_per_connection();
@@ -703,14 +721,8 @@ fn unindexed_key<'s>(
     // The statements the missing index slows are this finding's (refine folds their heavy-query findings into it), so
     // their database time is its weight too, graded by the same amount rule. Only those whose plan shows it: naming the
     // key in the text isn't enough, since another index can serve the statement or the column can be another table's.
-    let slowed: Vec<&QueryStat> = touching
-        .iter()
-        .copied()
-        .filter(|q| {
-            let plan = crate::queries::check_query_plan(q, Some(plans)).map(|p| p.wire());
-            plan_reads_whole_for(snapshot, q, plan, &fk.table, &fk.columns)
-        })
-        .collect();
+    let slowed: Vec<&QueryStat> =
+        touching.iter().copied().filter(|q| plan_reads_whole_in(snapshot, q, &fk.table, &fk.columns, plans)).collect();
     let impact = query_impact(snapshot, &slowed).filter(|i| i.share >= 0.01);
     if let Some(impact) = &impact {
         score = score_for_share(impact.share).max(score);
@@ -804,7 +816,7 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
         summary.push(t!(
             "check.unindexed_fk.summary.deletes",
             parent = &parent,
-            how_many = how_many(snapshot, deletes, days, culprit_core::key!("common.noun.row")),
+            how_many = how_many_in(snapshot, deletes, days, culprit_core::key!("common.noun.row"), k.engine),
             child = &child
         ));
     }
@@ -843,7 +855,7 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
     f.queries = query_refs(&k.listed.iter().copied().take(5).collect::<Vec<_>>());
     f.fix = Some(Fix {
         summary: t!("check.unindexed_fk.fix", n = fk.columns.len(), child = &child),
-        sql: create_index_sql(snapshot, &fk.schema, &fk.table, &fk.columns, &[]),
+        sql: create_index_sql_in(snapshot, &fk.schema, &fk.table, &fk.columns, &[], k.engine.profile()),
         cost: write_cost_in(snapshot, k.engine, &fk.schema, &fk.table),
     });
     f.facts.advice.disappears_after_rescan = true;
@@ -863,27 +875,26 @@ fn unindexed_key_finding(snapshot: &Snapshot, k: UnindexedKey<'_>) -> Finding {
 /// without an index ([`plan_reads_whole`]) is one it serves; a statement with no captured plan may be, and stays.
 pub(crate) fn through_foreign_key<'a>(snapshot: &'a Snapshot, fk: &culprit_core::ForeignKey) -> Vec<&'a QueryStat> {
     let id = snapshot.server.engine;
-    through_foreign_key_for(snapshot, fk, id, id.grammar(), None)
+    through_foreign_key_for(snapshot, fk, id.grammar(), None)
 }
 
-fn through_foreign_key_in<'a>(
+pub(crate) fn through_foreign_key_in<'a>(
     snapshot: &'a Snapshot,
     fk: &ForeignKey,
     access: culprit_core::EngineAccess,
     plans: culprit_core::CheckPlans<'_>,
 ) -> Vec<&'a QueryStat> {
-    through_foreign_key_for(snapshot, fk, access.id(), access.grammar(), Some(plans))
+    through_foreign_key_for(snapshot, fk, access.grammar(), Some(plans))
 }
 
 fn through_foreign_key_for<'a>(
     snapshot: &'a Snapshot,
     fk: &ForeignKey,
-    id: Engine,
     grammar: &culprit_core::dialect::GrammarProfile,
     plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Vec<&'a QueryStat> {
-    crate::queries::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, plans)
-        .filter(|(q, _)| crate::advisor::uses_foreign_key(id, &q.text, fk))
+    crate::support::check_queries_touching(snapshot, &fk.schema, &fk.table, grammar, plans)
+        .filter(|(q, _)| crate::advisor::uses_foreign_key_in(grammar, &q.text, fk))
         .filter(|(q, plan)| {
             plan.is_none() || plan_reads_whole_for(snapshot, q, plan.map(|p| p.wire()), &fk.table, &fk.columns)
         })
@@ -945,9 +956,13 @@ pub(crate) struct QuietParent<'s> {
 /// Whether a key's parent table has deleted nothing, when PostgreSQL or MySQL counted its deletes for at least a week
 /// ([`watched_long_enough`]): the check that needs the index runs only when a parent row is deleted or its key changes,
 /// so then the index is for joins, not for the check. `None` when it deleted rows, or nobody knows.
-fn parent_quiet<'s>(snapshot: &'s Snapshot, fk: &'s ForeignKey) -> Option<QuietParent<'s>> {
+fn parent_quiet<'s>(
+    snapshot: &'s Snapshot,
+    fk: &'s ForeignKey,
+    profile: &culprit_core::Profile,
+) -> Option<QuietParent<'s>> {
     let parent = snapshot.table(&fk.ref_schema, &fk.ref_table)?;
-    if parent.deletes != Some(0.0) || !watched_long_enough(snapshot) {
+    if parent.deletes != Some(0.0) || !watched_long_enough_in(snapshot, profile) {
         return None;
     }
     Some(QuietParent { schema: &fk.ref_schema, table: &fk.ref_table, unchanged: parent.updates == Some(0.0) })
@@ -965,7 +980,17 @@ fn quiet_parent_sentence(quiet: &QuietParent<'_>, since: String) -> String {
 /// The sentence that says a key's parent table has deleted nothing ([`parent_quiet`]), as the index advisor says it
 /// too.
 pub(crate) fn parent_never_deletes(snapshot: &Snapshot, fk: &ForeignKey) -> Option<String> {
-    parent_quiet(snapshot, fk).map(|quiet| quiet_parent_sentence(&quiet, since_phrase(snapshot)))
+    parent_quiet(snapshot, fk, snapshot.server.engine.spec())
+        .map(|quiet| quiet_parent_sentence(&quiet, since_phrase(snapshot)))
+}
+
+pub(crate) fn parent_never_deletes_in(
+    snapshot: &Snapshot,
+    fk: &ForeignKey,
+    access: culprit_core::EngineAccess,
+) -> Option<String> {
+    parent_quiet(snapshot, fk, access.profile())
+        .map(|quiet| quiet_parent_sentence(&quiet, since_phrase_in(snapshot, access)))
 }
 
 /// A parent table so small (a lookup table) that each of its keys matches a large share of the child's rows: an index
@@ -1125,7 +1150,9 @@ fn pattern_finding(snapshot: &Snapshot, p: UnindexedPattern<'_>) -> Finding {
     let scripts: Vec<String> = p
         .small
         .iter()
-        .filter_map(|(fk, _)| create_index_sql(snapshot, &fk.schema, &fk.table, &fk.columns, &[]))
+        .filter_map(|(fk, _)| {
+            create_index_sql_in(snapshot, &fk.schema, &fk.table, &fk.columns, &[], p.access.profile())
+        })
         .collect();
     f.fix = Some(Fix {
         summary: fix.join(" "),

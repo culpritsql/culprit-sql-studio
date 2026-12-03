@@ -347,7 +347,23 @@ fn step_sentence(snapshot: &Snapshot, regression: &Regression<'_>, told_elsewher
 
 /// The step in `query`'s runs as a finding that takes its regression in says it, where this scan shows one.
 pub(crate) fn regression_timeline(snapshot: &Snapshot, query: &str) -> Option<String> {
-    let regression = regressions(snapshot, app_queries(snapshot)).into_iter().find(|r| r.query.id == query)?;
+    regression_timeline_with(snapshot, query, app_queries(snapshot))
+}
+
+pub(crate) fn regression_timeline_in(
+    snapshot: &Snapshot,
+    query: &str,
+    access: culprit_core::EngineAccess,
+) -> Option<String> {
+    regression_timeline_with(snapshot, query, app_queries_in(snapshot, access))
+}
+
+fn regression_timeline_with<'s>(
+    snapshot: &'s Snapshot,
+    query: &str,
+    queries: impl Iterator<Item = &'s QueryStat>,
+) -> Option<String> {
+    let regression = regressions(snapshot, queries).into_iter().find(|r| r.query.id == query)?;
     Some(step_sentence(snapshot, &regression, true))
 }
 

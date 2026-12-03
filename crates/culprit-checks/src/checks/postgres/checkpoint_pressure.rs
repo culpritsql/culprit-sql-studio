@@ -17,7 +17,7 @@ pub fn checkpoint_pressure_info() -> CheckInfo {
 
 check!(
     CheckpointPressureCheck: checkpoint_pressure_info,
-    decide = requested_checkpoints,
+    decide = requested_checkpoints, policy = admitted,
     render = checkpoint_pressure_finding,
     case<'s> = RequestedCheckpoints<'s>,
     evidence = &[Evidence::Pressure {
@@ -35,6 +35,7 @@ pub(crate) fn checkpoint_pressure(snapshot: &Snapshot) -> Vec<Finding> {
 
 /// The server's checkpoints, many of them requested rather than timed, and the WAL room a confirmed cause would need.
 pub struct RequestedCheckpoints<'s> {
+    access: EngineAccess,
     /// Requested checkpoints, as a percentage of all of them.
     requested: f64,
     /// Checkpoints since the counters were reset.
@@ -45,7 +46,7 @@ pub struct RequestedCheckpoints<'s> {
     proposed: String,
 }
 
-fn requested_checkpoints(snapshot: &Snapshot) -> Vec<RequestedCheckpoints<'_>> {
+fn requested_checkpoints(snapshot: &Snapshot, access: EngineAccess) -> Vec<RequestedCheckpoints<'_>> {
     let (Some(requested), Some(total)) = (
         signal(snapshot, culprit_core::signal_id::CHECKPOINTS_REQUESTED),
         signal(snapshot, culprit_core::signal_id::CHECKPOINTS),
@@ -62,7 +63,7 @@ fn requested_checkpoints(snapshot: &Snapshot) -> Vec<RequestedCheckpoints<'_>> {
     } else {
         format!("{proposed_mb:.0}MB")
     };
-    vec![RequestedCheckpoints { requested, total, current, proposed }]
+    vec![RequestedCheckpoints { access, requested, total, current, proposed }]
 }
 
 fn checkpoint_pressure_finding(snapshot: &Snapshot, c: RequestedCheckpoints<'_>) -> Finding {
@@ -101,7 +102,7 @@ fn checkpoint_pressure_finding(snapshot: &Snapshot, c: RequestedCheckpoints<'_>)
         ),
         Metric::said(culprit_core::key!("check.checkpoint_pressure.metric.checkpoints"), c.total, Unit::Count),
     ];
-    let change = setting_change(&snapshot.server, "max_wal_size", &c.proposed);
+    let change = setting_change_in(&snapshot.server, "max_wal_size", &c.proposed, c.access.profile());
     f.fix = Some(Fix {
         summary: t!("check.checkpoint_pressure.fix", how = change.how),
         sql: None,

@@ -128,7 +128,9 @@ fn log_writes(snapshot: &Snapshot, access: EngineAccess) -> Vec<LogWrites<'_>> {
                 .into_iter()
                 .find_map(|o| snapshot.tables.iter().find(|t| names_table(&o, &t.schema, &t.name)));
             let unread = target.is_some_and(|t| {
-                snapshot.indexes_on(&t.schema, &t.name).any(|i| crate::indexes::is_unused(snapshot, i))
+                snapshot
+                    .indexes_on(&t.schema, &t.name)
+                    .any(|i| crate::indexes::is_unused_in(snapshot, i, access.profile()))
             });
             let large = target.and_then(|t| large_values(t).map(|(average, share)| (t, average, share)));
             let fix = if let Some((table, average, share)) = large {
@@ -245,7 +247,7 @@ fn log_volume_finding(snapshot: &Snapshot, w: LogWrites<'_>) -> Finding {
             fix.extend(drop_unread);
             fix.push(match images {
                 ImagesFix::Compress => {
-                    let change = setting_change(&snapshot.server, "wal_compression", "on");
+                    let change = setting_change_in(&snapshot.server, "wal_compression", "on", w.access.profile());
                     sql = change.sql;
                     t!("check.log_volume.fix.compress_images", how = &change.how)
                 }

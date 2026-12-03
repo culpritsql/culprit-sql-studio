@@ -294,7 +294,7 @@ fn failing_fix(snapshot: &Snapshot, runs: &FailingRuns<'_>) -> Fix {
             // The holder is found the way every check that names a lock wait finds it: Live only for timeouts that come
             // often enough to catch one.
             let holder = matches!(code, ErrorCode::LockWaitTimeout)
-                .then(|| find_lock_holder(snapshot, q, costs.failed.filter(|n| *n > 0.0)));
+                .then(|| find_lock_holder_in(snapshot, q, costs.failed.filter(|n| *n > 0.0), runs.access.profile()));
             let advice = match (code, &holder) {
                 (ErrorCode::LockWaitTimeout, Some(h)) => {
                     t!("check.failing_query.fix.lock_wait_timeout", lead = &h.lead)

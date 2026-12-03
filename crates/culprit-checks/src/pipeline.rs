@@ -139,7 +139,9 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         step("plan operators marked with their index's kind", |snapshot, _| {
             culprit_plans::insights::mark_snapshot_index_kinds(snapshot)
         }),
-        step("health counters graded only on the evidence", |snapshot, _| crate::pressure::grade_on_evidence(snapshot)),
+        step("health counters graded only on the evidence", |snapshot, access| {
+            crate::pressure::grade_on_evidence_in(snapshot, access)
+        }),
         step("MariaDB's lock time unknown where it counts the whole run", |snapshot, engine| {
             lock_time_that_counts_the_run(snapshot, engine)
         }),

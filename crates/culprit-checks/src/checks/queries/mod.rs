@@ -9,57 +9,6 @@ pub(crate) use culprit_core::{
     PlanVariant, PlanWarning, QueryRef, QueryStat, Severity, Snapshot, SubjectKind, Unit, format, t,
 };
 
-use culprit_core::{CheckPlans, dialect::GrammarProfile};
-use culprit_plans::insights::PlanInput;
-
-/// An excluded plan is treated as absent. A preparation step can replace a plan after pipeline admission,
-/// and a caller of a public check can pass a snapshot that never went through the pipeline.
-pub(crate) fn check_query_plan<'a>(q: &'a QueryStat, plans: Option<CheckPlans<'_>>) -> Option<PlanInput<'a>> {
-    crate::views::plan_advice::plan_input(q.plan.as_ref()?, plans).ok()
-}
-
-pub(crate) fn check_monitoring_query(q: &QueryStat, plan: Option<PlanInput<'_>>) -> bool {
-    match plan {
-        Some(PlanInput::Saved(_)) => is_monitoring_query(q),
-        Some(plan) => is_monitoring_query_in(q, plan),
-        None => is_monitoring_text(&q.text),
-    }
-}
-
-/// Like the saved table relation lookup, with excluded plans following its text branch.
-pub(crate) fn check_queries_touching<'a, 'g, 'p>(
-    snapshot: &'a Snapshot,
-    schema: &str,
-    table: &str,
-    grammar: &'g GrammarProfile,
-    plans: Option<CheckPlans<'p>>,
-) -> impl Iterator<Item = (&'a QueryStat, Option<PlanInput<'a>>)> + use<'a, 'g, 'p> {
-    let schema_table = format!("{schema}.{table}").to_ascii_lowercase();
-    let table = table.to_ascii_lowercase();
-    snapshot.queries().iter().filter_map(move |q| {
-        let plan = check_query_plan(q, plans);
-        let touches = match plan {
-            Some(plan) => plan.wire().nodes().iter().any(|node| {
-                node.object.as_deref().is_some_and(|object| {
-                    let object = object.to_ascii_lowercase().replace(['[', ']', '"'], "");
-                    object == schema_table || object.ends_with(&format!(".{schema_table}")) || object == table
-                })
-            }),
-            None => {
-                if !mentions_word(&q.text, &table) {
-                    return None;
-                }
-                let opaque = culprit_core::sql::opaque_identifier_spans(&q.text, grammar).ok()?;
-                opaque.is_empty()
-                    || culprit_core::sql::tables_in_for_grammar(&q.text, grammar)
-                        .iter()
-                        .any(|name| name == &schema_table || name == &table)
-            }
-        };
-        touches.then_some((q, plan))
-    })
-}
-
 mod chatty_query;
 mod heavy_query;
 mod parameter_sensitive;

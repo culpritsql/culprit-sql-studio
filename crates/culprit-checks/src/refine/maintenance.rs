@@ -43,7 +43,12 @@ struct Decision {
     evidence: Evidence,
 }
 
-fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
+fn decide(
+    policy: Policy,
+    s: &Snapshot,
+    findings: &[Finding],
+    dialect: &dyn culprit_core::dialect::Dialect,
+) -> Vec<Decision> {
     let mut out = Vec::new();
     match policy {
         Policy::Compiles => {
@@ -73,7 +78,7 @@ fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
                         .iter()
                         .find(|m| m.is(crate::checks::maintenance::CHANGES_SINCE_UPDATE))
                         .map(|m| m.value);
-                    let target = support::qualified(s.server.engine, table.0, table.1);
+                    let target = support::qualified_in(dialect, table.0, table.1);
                     out.push(Decision { from, into, evidence: Evidence::Statistics { changes, target } });
                 }
             }
@@ -189,7 +194,7 @@ impl Rule {
         findings: &mut Vec<Finding>,
         dialect: &dyn culprit_core::dialect::Dialect,
     ) -> Vec<RefinementDecision> {
-        let decisions = decide(self.0, s, findings);
+        let decisions = decide(self.0, s, findings, dialect);
         let sources: Vec<_> = decisions.iter().map(|d| findings[d.from].clone()).collect();
         let trace = decisions
             .iter()
@@ -296,7 +301,7 @@ mod tests {
     fn cleanup_relationship_uses_the_holder_instead_of_the_title() {
         let (s, mut findings) = slot();
         findings[0].title = "A translated observation without the original prefix".into();
-        let decisions = decide(Policy::Slot, &s, &findings);
+        let decisions = decide(Policy::Slot, &s, &findings, s.server.engine.dialect());
         assert_eq!(decisions.len(), 1);
         let trace = Rule(Policy::Slot).refine_traced(&s, &mut findings);
         assert_eq!(findings.len(), 1);
@@ -309,7 +314,7 @@ mod tests {
         let (mut s, mut findings) = slot();
         s.pressure.as_mut().unwrap().retention.as_mut().unwrap().holders[0].holder = CleanupHolder::Session;
         findings[0].title = "Replication slot consumer_a holds VACUUM back".into();
-        assert!(decide(Policy::Slot, &s, &findings).is_empty());
+        assert!(decide(Policy::Slot, &s, &findings, s.server.engine.dialect()).is_empty());
         Rule(Policy::Slot).refine(&s, &mut findings);
         assert_eq!(findings.len(), 2);
     }
@@ -332,14 +337,14 @@ mod tests {
         let (mut snapshot, findings) = slot();
         snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().sources[0].state =
             culprit_core::SourceState::Partial;
-        assert!(decide(Policy::Slot, &snapshot, &findings).is_empty());
+        assert!(decide(Policy::Slot, &snapshot, &findings, snapshot.server.engine.dialect()).is_empty());
         snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().sources[0].state =
             culprit_core::SourceState::Collected;
         let mut tied = snapshot.pressure.as_ref().unwrap().retention.as_ref().unwrap().holders[0].clone();
         tied.identity = culprit_core::telemetry::NativeIdentity::new("another-slot");
         tied.name = "another-slot".into();
         snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().holders.push(tied);
-        assert!(decide(Policy::Slot, &snapshot, &findings).is_empty());
+        assert!(decide(Policy::Slot, &snapshot, &findings, snapshot.server.engine.dialect()).is_empty());
     }
 
     // The metrics a rule carries or reads are found by what they are, in whatever language they were said.
@@ -387,7 +392,7 @@ mod tests {
             stats.metrics = vec![Metric::said(crate::checks::maintenance::CHANGES_SINCE_UPDATE, 1234.0, Unit::Count)];
             let mut dead = support::finding("dead-rows", "public.orders", Category::Maintenance, table);
             dead.facts.cause = Some(FindingCause::DeadRows);
-            let decided = decide(Policy::Statistics, &s, &[stats, dead]);
+            let decided = decide(Policy::Statistics, &s, &[stats, dead], s.server.engine.dialect());
             assert_eq!(
                 decided[0].evidence,
                 Evidence::Statistics { changes: Some(1234.0), target: "public.orders".into() }
@@ -504,8 +509,13 @@ mod tests {
         base_dead.id = "opaque-cleanup".into();
 
         // Sub-findings (correlated stats, scale-factor tuning) are never absorbed into or by each other.
-        assert!(decide(Policy::Statistics, &s, &[correlated.clone(), base_dead.clone()]).is_empty());
-        assert!(decide(Policy::Statistics, &s, &[base_stats.clone(), scale_factor]).is_empty());
+        assert!(
+            decide(Policy::Statistics, &s, &[correlated.clone(), base_dead.clone()], s.server.engine.dialect())
+                .is_empty()
+        );
+        assert!(
+            decide(Policy::Statistics, &s, &[base_stats.clone(), scale_factor], s.server.engine.dialect()).is_empty()
+        );
 
         // Base stale-stats is absorbed into base dead-rows while correlated stats stays independent.
         let mut findings = vec![correlated, base_stats, base_dead];

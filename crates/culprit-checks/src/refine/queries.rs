@@ -118,11 +118,17 @@ fn add_metrics(target: &mut Finding, source: &Finding) {
 }
 /// The step in the runs a regression finding (`source`) tells, as the finding that takes it in says it ("Query Store's
 /// timeline: until …"): naming the statement where that finding is about several (`named`).
-fn timeline(s: &Snapshot, source: &Finding, named: bool) -> Option<String> {
+fn timeline(s: &Snapshot, source: &Finding, named: bool, access: Option<culprit_core::EngineAccess>) -> Option<String> {
     let query = single(source)?;
     match source.facts.refine_role {
-        Some(FindingRole::Regression) => crate::queries::regression_timeline(s, query),
-        Some(FindingRole::PlanRegression) => crate::queries::plan_regression_timeline(s, query, named),
+        Some(FindingRole::Regression) => access.map_or_else(
+            || crate::queries::regression_timeline(s, query),
+            |access| crate::queries::regression_timeline_in(s, query, access),
+        ),
+        Some(FindingRole::PlanRegression) => access.map_or_else(
+            || crate::queries::plan_regression_timeline(s, query, named),
+            |access| crate::queries::plan_regression_timeline_in(s, query, named, access),
+        ),
         _ => None,
     }
 }
@@ -134,6 +140,27 @@ impl Refine for Rule {
         let _ = self.refine_traced(s, findings);
     }
     fn refine_traced(&self, s: &Snapshot, findings: &mut Vec<Finding>) -> Vec<RefinementDecision> {
+        self.apply(s, findings, None)
+    }
+
+    fn refine_traced_in(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        engine: culprit_core::EngineAccess,
+        _engines: culprit_core::CheckEngines<'_>,
+    ) -> Vec<RefinementDecision> {
+        self.apply(s, findings, Some(engine))
+    }
+}
+
+impl Rule {
+    fn apply(
+        &self,
+        s: &Snapshot,
+        findings: &mut Vec<Finding>,
+        access: Option<culprit_core::EngineAccess>,
+    ) -> Vec<RefinementDecision> {
         let mut trace = Vec::new();
         while let Some(d) = decide(self.0, s, findings) {
             trace.push(merge::trace(self.0.id(), findings, d.from, d.into));
@@ -153,7 +180,7 @@ impl Refine for Rule {
             let target = &mut findings[d.into];
             match d.action {
                 Action::Timeline => {
-                    if let Some(sentence) = timeline(s, &source, false) {
+                    if let Some(sentence) = timeline(s, &source, false, access) {
                         target.summary = format!("{} {sentence}", target.summary.trim_end());
                     }
                     add_metrics(target, &source);
@@ -172,7 +199,7 @@ impl Refine for Rule {
                     let Some(q) = source.queries.first().and_then(|r| s.workload.as_ref()?.query(&r.id)) else {
                         continue;
                     };
-                    let sentence = timeline(s, &source, target.queries.len() > 1);
+                    let sentence = timeline(s, &source, target.queries.len() > 1, access);
                     target.summary = [target.summary.trim_end()]
                         .into_iter()
                         .chain(sentence.as_deref())

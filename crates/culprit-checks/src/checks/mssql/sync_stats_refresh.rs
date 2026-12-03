@@ -33,6 +33,7 @@ check!(
 );
 
 pub struct SyncStatsCase<'s> {
+    access: EngineAccess,
     wait_ms: f64,
     tasks: Option<f64>,
     async_off: bool,
@@ -92,7 +93,7 @@ fn sync_stats_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<SyncStatsC
     } else {
         Severity::Low
     };
-    vec![SyncStatsCase { wait_ms, tasks: db_wait.1, async_off, severity, queries }]
+    vec![SyncStatsCase { access, wait_ms, tasks: db_wait.1, async_off, severity, queries }]
 }
 
 fn sync_stats_finding(snapshot: &Snapshot, case: SyncStatsCase<'_>) -> Finding {
@@ -127,7 +128,7 @@ fn sync_stats_finding(snapshot: &Snapshot, case: SyncStatsCase<'_>) -> Finding {
         .into_iter()
         .map(|(q, ms)| QueryRef { id: q.id.clone(), plan_node: None, note: Some(format::duration(ms)) })
         .collect();
-    let db = quote(Engine::Mssql, &snapshot.server.database);
+    let db = quote_in(case.access.profile().dialect(), &snapshot.server.database);
     f.fix = Some(if case.async_off {
         Fix {
             summary: t!("check.sync_stats_refresh.fix.async_off"),

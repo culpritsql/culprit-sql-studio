@@ -350,7 +350,7 @@ impl<'a> WriteWaits<'a> {
             .reduce(|a, b| a + b)
             .filter(|io| *io < excess * SMALL_RECORDED_IO);
         let stopped = crate::query_stopped(snapshot, q).is_some();
-        let successor = stopped.then(|| crate::refine::query_successor(snapshot, q)).flatten();
+        let successor = stopped.then(|| crate::refine::query_successor_in(snapshot, q, access.profile())).flatten();
         WriteWaits {
             keys,
             key_index,
@@ -476,7 +476,7 @@ impl<'a> WriteWaits<'a> {
         if guidance.query_store_waits_only {
             Some((t!("check.unstable_query.fix.query_store_waits"), None))
         } else if guidance.can_log_slow_waits {
-            let LockHolder { lead, sql } = log_next_waits(snapshot, Some(bar));
+            let LockHolder { lead, sql } = log_next_waits_in(snapshot, Some(bar), profile);
             Some((lead, sql))
         } else {
             None

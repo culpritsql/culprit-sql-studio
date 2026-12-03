@@ -182,7 +182,7 @@ pub(crate) fn catalog_insights_in(
             continue;
         }
         if i.rule == "key-lookups" {
-            lookup_advice(snapshot, query, plan, i);
+            lookup_advice(snapshot, query, plan, i, engine);
             continue;
         }
         let request = match i.rule.as_str() {
@@ -214,7 +214,12 @@ pub(crate) fn catalog_insights_in(
             i.fix = t!("view.plan_advice.index.predicate_unknown");
             continue;
         };
-        let note = drop_large_includes(snapshot, &schema, &table, &mut include);
+        let note = match engine {
+            Some(access) => {
+                crate::indexes::drop_large_includes_in(snapshot, access.id(), &schema, &table, &mut include)
+            }
+            None => drop_large_includes(snapshot, &schema, &table, &mut include),
+        };
         let wide = include.len() > MAX_INCLUDE;
         if wide {
             include.clear();
@@ -244,7 +249,10 @@ pub(crate) fn catalog_insights_in(
             i.fix = t!("view.plan_advice.index.table_gone");
             continue;
         }
-        let fixed = candidate_fix(snapshot, &candidate, &[query]);
+        let fixed = engine.map_or_else(
+            || candidate_fix(snapshot, &candidate, &[query]),
+            |access| crate::indexes::candidate_fix_in(snapshot, &candidate, &[query], access),
+        );
         if fixed.fix.sql.is_none() && fixed.widens.is_some() {
             i.severity = Severity::Low;
             let object = format!("{schema}.{table}");
@@ -267,7 +275,13 @@ pub(crate) fn catalog_insights_in(
     found
 }
 
-fn lookup_advice(snapshot: &Snapshot, query: &QueryStat, plan: &Plan, i: &mut PlanInsight) {
+fn lookup_advice(
+    snapshot: &Snapshot,
+    query: &QueryStat,
+    plan: &Plan,
+    i: &mut PlanInsight,
+    engine: Option<EngineAccess>,
+) {
     let nodes = plan.nodes();
     let Some(lookup) = i.nodes.first().and_then(|id| nodes.iter().find(|n| n.id == *id)) else { return };
     let Some((schema, table)) = lookup.object.as_deref().and_then(split_object) else { return };
@@ -291,7 +305,10 @@ fn lookup_advice(snapshot: &Snapshot, query: &QueryStat, plan: &Plan, i: &mut Pl
         })
         .filter(|s| !s.is_empty() && !s.starts_with("Expr"))
         .collect();
-    let note = drop_large_includes(snapshot, &schema, &table, &mut include);
+    let note = match engine {
+        Some(access) => crate::indexes::drop_large_includes_in(snapshot, access.id(), &schema, &table, &mut include),
+        None => drop_large_includes(snapshot, &schema, &table, &mut include),
+    };
     let unknown = include.iter().any(|name| {
         !snapshot.columns.iter().any(|c| {
             c.schema.eq_ignore_ascii_case(&schema)
@@ -326,7 +343,10 @@ fn lookup_advice(snapshot: &Snapshot, query: &QueryStat, plan: &Plan, i: &mut Pl
                 })
             });
         if let Some(index) = index
-            && let Widening::Applicable(widened) = widen_index(snapshot, index, &include)
+            && let Widening::Applicable(widened) = engine.map_or_else(
+                || widen_index(snapshot, index, &include),
+                |access| crate::indexes::widen_index_in(snapshot, access.id(), index, &include),
+            )
         {
             fix.push(widened.summary);
             i.fix_sql = widened.sql;
@@ -585,7 +605,7 @@ mod tests {
             plan.root.facts_mut().output_columns = Some(output);
             plan.root.props.insert("OutputList".into(), display.into());
             let mut finding = insight.clone();
-            lookup_advice(&s, q, &plan, &mut finding);
+            lookup_advice(&s, q, &plan, &mut finding, None);
             match expected {
                 Some(column) => {
                     assert!(finding.fix_sql.as_deref().is_some_and(|sql| sql.contains(column)), "{finding:?}")
@@ -793,7 +813,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         ] {
             plan.root.facts_mut().output_columns = Some(output.iter().map(|c| c.to_string()).collect());
             let mut finding = insight.clone();
-            lookup_advice(&s, q, &plan, &mut finding);
+            lookup_advice(&s, q, &plan, &mut finding, None);
             out.push(format!("fix: {}\nverify: {}", finding.fix, finding.verify));
         }
         same(

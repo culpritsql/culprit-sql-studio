@@ -80,10 +80,7 @@ fn chatty_queries<'s>(
         .iter()
         // BEGIN and COMMIT around every transaction, a pool's SELECT 1, a SET per checkout: frequent and tiny by
         // nature, and no loop in the application sends them.
-        .filter(|q| {
-            !check_monitoring_query(q, check_query_plan(q, Some(plans)))
-                && !culprit_core::sql::is_session_statement(&q.text)
-        })
+        .filter(|q| !is_monitoring_query_for_check(q, plans) && !culprit_core::sql::is_session_statement(&q.text))
         .filter(|q| {
             // Its share of the runs and its average as every surface states them: over Culprit's scans where they
             // measured it.

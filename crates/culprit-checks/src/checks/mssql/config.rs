@@ -246,7 +246,7 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
             f
         }
         Case::CostThreshold => {
-            let change = server_option(&snapshot.server, "cost threshold for parallelism", "50");
+            let change = server_option_in(&snapshot.server, "cost threshold for parallelism", "50", access.profile());
             setting_finding(
                 "cost-threshold-for-parallelism",
                 Severity::Low,
@@ -349,7 +349,12 @@ pub(crate) fn render(snapshot: &Snapshot, case: Case<'_>, access: EngineAccess) 
                     cost: None,
                 }
             } else {
-                let change = setting_change(&snapshot.server, "max degree of parallelism", &format!("{cap:.0}"));
+                let change = setting_change_in(
+                    &snapshot.server,
+                    "max degree of parallelism",
+                    &format!("{cap:.0}"),
+                    access.profile(),
+                );
                 Fix {
                     summary: [t!("check.config.maxdop.fix_server"), change.how].join(" "),
                     sql: change.sql,

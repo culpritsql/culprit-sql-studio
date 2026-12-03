@@ -806,7 +806,7 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
         let scalar = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
             .expect("an embedding source supplied an explicit native lock timer");
         assert_eq!(scalar.kind(), IdleKind::Locks);
-        let evidence = scalar.evidence(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads);
+        let evidence = scalar.evidence(&snapshot, query, snapshot.server.engine.spec());
         assert!(evidence.contains(&format::duration(query.spread.as_ref().unwrap().lock_ms.unwrap())), "{evidence}");
         assert!(!evidence.contains('%'), "a scalar timer does not qualify an elapsed share: {evidence}");
         assert_eq!(scalar.verify(), Expect::RecordedWait);
@@ -818,7 +818,7 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
             idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).is_none(),
             "worker wait totals cannot become a scalar lock timer"
         );
-        let material = dominant_wait(query).unwrap().sentence(&snapshot, query);
+        let material = dominant_wait(query).unwrap().sentence(&snapshot, query, snapshot.server.engine.spec());
         assert!(
             material.contains("Native.ParallelLock") && material.contains(&format::duration(query.waits[0].wait_ms))
         );
@@ -835,7 +835,7 @@ fn embedded_native_timers_and_declared_read_units_do_not_require_a_provider_iden
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
         let evidence = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
             .unwrap()
-            .evidence(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads);
+            .evidence(&snapshot, query, snapshot.server.engine.spec());
         let verify = verify_line(&snapshot, query, Expect::Measure);
         match engine.spec().statement_metrics().reads {
             ReadUnit::RowsRead => {
@@ -873,8 +873,8 @@ fn recorded_waits_remain_totals_even_when_parallel_waits_exceed_execution_time()
             .expect("partial recorded waits remain positive evidence");
         assert_eq!(idle.kind(), IdleKind::Locks);
         assert_eq!(idle.verify(), Expect::RecordedWait);
-        let title = idle.title_tail(snapshot.server.engine);
-        let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads);
+        let title = idle.title_tail(snapshot.server.engine.spec());
+        let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec());
         for text in [&title, &evidence] {
             assert!(text.contains(&format::duration(wait_ms)), "the native total must not be clipped: {text}");
             assert!(text.contains("Native.SchemaLock"), "{text}");
@@ -884,7 +884,7 @@ fn recorded_waits_remain_totals_even_when_parallel_waits_exceed_execution_time()
         let verify = verify_line(&snapshot, query, idle.verify());
         assert!(verify.contains("equivalent useful work, parameters and load"), "{verify}");
         assert!(!verify.contains("toward what its reads take"), "{verify}");
-        let fix = idle.kind().fix(&snapshot, query).summary;
+        let fix = idle.kind().fix(&snapshot, query, snapshot.server.engine.spec()).summary;
         assert!(fix.contains("lock resource"), "a schema lock is not proof of a row-lock cause: {fix}");
         assert!(!fix.contains("won't shorten"), "{fix}");
     }
@@ -901,7 +901,7 @@ fn material_io_waits_do_not_prove_a_cache_miss_or_an_elapsed_share() {
     let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
     let material = dominant_wait(query).unwrap();
     assert_eq!(material.on, WaitOn::Storage);
-    let sentence = material.sentence(&snapshot, query);
+    let sentence = material.sentence(&snapshot, query, snapshot.server.engine.spec());
     assert!(sentence.contains("Native.TableHandler") && sentence.contains(&format::duration(wait_ms)), "{sentence}");
     assert!(!sentence.contains('%') && !sentence.contains("most of"), "{sentence}");
     assert!(!sentence.contains("cache") && !sentence.contains("wasn't in memory"), "{sentence}");
@@ -936,13 +936,13 @@ fn portable_wait_classes_use_declared_source_wording_and_localized_names_without
             let idle = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads)
                 .expect("the declared native Network wait remains positive evidence");
             assert_eq!(idle.kind(), IdleKind::Client);
-            let title = idle.title_tail(engine);
+            let title = idle.title_tail(engine.spec());
             assert!(title.contains(&expected) && !title.contains("Network"), "{title}");
-            let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads);
+            let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec());
             assert!(evidence.contains(&expected), "{evidence}");
             assert!(!evidence.contains("Query Store"), "{evidence}");
             assert!(!evidence.contains("Network"), "portable English category must not leak: {evidence}");
-            let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query);
+            let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query, snapshot.server.engine.spec());
             assert!(dominant.contains(&expected), "{dominant}");
             assert!(!dominant.contains("Network"), "{dominant}");
         }
@@ -955,9 +955,9 @@ fn actual_native_wait_names_remain_unchanged_when_findings_are_localized() {
         let snapshot = query_store_wait("Network", "Native.ClientWait_17", 0.8);
         let query = snapshot.queries().iter().find(|query| query.id == "10").unwrap();
         let idle = idle_time(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads).unwrap();
-        let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec().statement_metrics().reads);
-        let title = idle.title_tail(snapshot.server.engine);
-        let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query);
+        let evidence = idle.evidence(&snapshot, query, snapshot.server.engine.spec());
+        let title = idle.title_tail(snapshot.server.engine.spec());
+        let dominant = dominant_wait(query).unwrap().sentence(&snapshot, query, snapshot.server.engine.spec());
         assert!(evidence.contains("Native.ClientWait_17"), "{evidence}");
         assert!(title.contains("Native.ClientWait_17"), "{title}");
         assert!(dominant.contains("Native.ClientWait_17"), "{dominant}");

@@ -171,7 +171,7 @@ impl Remedy<'_> {
         plan: Option<&Plan>,
     ) -> Fix {
         match self {
-            Remedy::Idle(kind) => kind.fix(snapshot, q),
+            Remedy::Idle(kind) => kind.fix(snapshot, q, profile),
             Remedy::Measure { schema, table } => measure_fix(profile, schema, table),
             Remedy::ScanStep(step) => step.fix(snapshot),
             Remedy::Session => advice(session_fix(profile, &q.text)),
@@ -579,7 +579,13 @@ fn write_lever(
         .map(|t| {
             snapshot
                 .indexes_on(&t.schema, &t.name)
-                .filter(|i| crate::indexes::is_unused(snapshot, i))
+                .filter(|i| {
+                    crate::indexes::is_unused_in(
+                        snapshot,
+                        i,
+                        access.map_or_else(|| snapshot.server.engine.spec(), culprit_core::EngineAccess::profile),
+                    )
+                })
                 .map(|i| i.name.clone())
                 .collect()
         })
@@ -743,12 +749,17 @@ pub(super) struct ResidualRead<'a> {
     sought: Vec<String>,
     checked: Vec<String>,
     /// The engine of the plan, the pages (rows examined, MySQL) a run reads, and what a run returns.
-    engine: Engine,
+    read_unit: ReadUnit,
     reads: f64,
     returns: Returns,
 }
 
-pub(super) fn residual_read(plan: &Plan, reads: f64, returns: Returns) -> Option<ResidualRead<'_>> {
+pub(super) fn residual_read(input: PlanInput<'_>, reads: f64, returns: Returns) -> Option<ResidualRead<'_>> {
+    let plan = input.wire();
+    let read_unit = match input {
+        PlanInput::Saved(plan) => plan.engine.spec().statement_metrics().reads,
+        PlanInput::Resolved(view) => view.policy().read_unit(),
+    };
     let nodes = plan.nodes();
     let (seek, check) = nodes
         .iter()
@@ -778,17 +789,7 @@ pub(super) fn residual_read(plan: &Plan, reads: f64, returns: Returns) -> Option
         return None;
     }
     let (schema, table) = crate::indexes::split_object(seek.object.as_deref()?)?;
-    Some(ResidualRead {
-        seek,
-        check,
-        schema,
-        table,
-        sought: keys.equality,
-        checked,
-        engine: plan.engine,
-        reads,
-        returns,
-    })
+    Some(ResidualRead { seek, check, schema, table, sought: keys.equality, checked, read_unit, reads, returns })
 }
 
 impl ResidualRead<'_> {
@@ -820,7 +821,7 @@ impl ResidualRead<'_> {
         };
         // What the engine counts a statement's reads in: rows examined (MySQL) or pages.
         let (n, reads, returns) = (self.reads, format::count(self.reads), self.returns.select());
-        let runs = match self.engine.spec().statement_metrics().reads {
+        let runs = match self.read_unit {
             ReadUnit::RowsRead => {
                 t!("check.heavy_query.lookups.runs_rows_read", n = n, reads = reads, returns = returns)
             }
