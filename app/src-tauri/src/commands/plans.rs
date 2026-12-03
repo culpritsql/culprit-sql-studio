@@ -62,7 +62,8 @@ pub(crate) async fn query_progress(
 /// A plan pasted or opened in the Plans view (.sqlplan, EXPLAIN JSON or text, MySQL JSON or tree).
 #[tauri::command]
 pub(crate) async fn parse_plan(ws: Ws<'_>, text: String) -> Result<Plan> {
-    blocking_workspace(ws.inner().clone(), move |ws| {
+    let ws = ws.inner().clone();
+    culprit_workspace::run_blocking(move || {
         let plan = culprit_plans::parse_plan(&text)?;
         ws.roster().require(&plan.engine)?;
         Ok(plan)
@@ -94,7 +95,8 @@ pub(crate) async fn export_plan(
     format: ExportFormat,
     options: ExportOptions,
 ) -> Result<ExportFile> {
-    blocking_workspace(ws.inner().clone(), move |ws| {
+    let ws = ws.inner().clone();
+    culprit_workspace::run_blocking(move || {
         ws.roster().require(&plan.engine)?;
         culprit_workspace::export_plan(&plan, &title, format, &options)
     })
@@ -134,3 +136,6 @@ pub(crate) async fn export_query_plan(
 ) -> Result<ExportFile> {
     ws.export_query_plan_at(&name, &report_id, &query_id, plan_id.as_deref(), format, &options).await
 }
+
+#[cfg(test)]
+mod tests;
