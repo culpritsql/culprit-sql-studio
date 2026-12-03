@@ -87,6 +87,28 @@ impl CollectionDescription {
             && self.partition.is_qualified()
     }
 
+    /// Contradictory observation carriers are invalid independently of native interpretation.
+    pub(super) fn has_conflicting_observation_shape(&self) -> bool {
+        matches!(
+            &self.observation,
+            SourceObservation::Snapshot {
+                header: Some(
+                    SnapshotCaptureHeader::Acquisition { .. }
+                        | SnapshotCaptureHeader::FocusedRequest(_)
+                        | SnapshotCaptureHeader::LocalResource { .. }
+                ),
+                scope: Some(_),
+                ..
+            } | SourceObservation::PagedSnapshot {
+                header: None | Some(PagedCaptureHeader::Acquisition { .. }),
+                scope: Some(_),
+                ..
+            } | SourceObservation::Activity { header: None, scope: Some(_), .. }
+                | SourceObservation::EventHistory { scope: Some(_), .. }
+                | SourceObservation::SampleHistory { header: SampleHistoryHeader::BoundedSource { .. }, scope: None }
+        )
+    }
+
     /// An unknown local member preserves partial native points. It cannot publish complete current heads,
     /// authorize absence, or provide a stable native definition/history namespace.
     pub fn partition_is_consistent(&self) -> bool {
@@ -106,23 +128,7 @@ impl CollectionDescription {
         if !self.partition.is_valid_for(&self.target) {
             return false;
         }
-        if matches!(
-            &self.observation,
-            SourceObservation::Snapshot {
-                header: Some(
-                    SnapshotCaptureHeader::Acquisition { .. }
-                        | SnapshotCaptureHeader::FocusedRequest(_)
-                        | SnapshotCaptureHeader::LocalResource { .. }
-                ),
-                scope: Some(_),
-                ..
-            } | SourceObservation::PagedSnapshot {
-                header: None | Some(PagedCaptureHeader::Acquisition { .. }),
-                scope: Some(_),
-                ..
-            } | SourceObservation::Activity { header: None, scope: Some(_), .. }
-                | SourceObservation::EventHistory { scope: Some(_), .. }
-        ) {
+        if self.has_conflicting_observation_shape() {
             return false;
         }
         if let Some(valid) = super::snapshot_acquisition::source_is_consistent(self) {
@@ -134,11 +140,7 @@ impl CollectionDescription {
         if let SourceObservation::SampleHistory { header, scope: Some(scope) } = &self.observation {
             return scope.is_valid_sample_scope(self, header);
         }
-        if matches!(
-            &self.observation,
-            SourceObservation::SampleHistory { header: SampleHistoryHeader::BoundedSource { .. }, scope: None }
-        ) || self.source == MSSQL_READABLE_RESOURCE_HISTORY_SOURCE
-        {
+        if self.source == MSSQL_READABLE_RESOURCE_HISTORY_SOURCE {
             return false;
         }
         if let SourceObservation::Snapshot { snapshot, header: None, scope: Some(scope) } = &self.observation {

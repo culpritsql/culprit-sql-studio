@@ -422,9 +422,17 @@ mod tests {
         native.replica_id = None;
         ExportedRecord::new_in(&source, &capture, TelemetryRecord::ResourceSample(native.clone()), postgres).unwrap();
         native.replica_role = Some(NativeResourceReplicaRole::MssqlDbResourceStats(MssqlResourceReplicaRole::Primary));
-        let error =
-            ExportedRecord::new_in(&source, &capture, TelemetryRecord::ResourceSample(native), postgres).unwrap_err();
+        let record = TelemetryRecord::ResourceSample(native);
+        let error = ExportedRecord::new_in(&source, &capture, record.clone(), postgres).unwrap_err();
         assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
+
+        let mut unqualified = source;
+        unqualified.partition = SourcePartition::InstanceLocal { member: None, epoch: None };
+        assert!(unqualified.partition.is_valid_for(&unqualified.target));
+        assert!(!unqualified.is_partition_qualified());
+        let error = ExportedRecord::new_in(&unqualified, &capture, record, postgres).unwrap_err();
+        assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.source_partition_valid"));
     }
 
     #[test]

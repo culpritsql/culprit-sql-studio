@@ -555,6 +555,19 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     let exported = ExportedRecord::new_in(&matched, &capture, native_row.clone(), mssql).unwrap();
     assert_eq!(exported.payload_sha256().unwrap(), "b74c0b51481c38f23e8becad52259757707b3a79c9939d3273ddf92139e9514c");
 
+    for mut broken in [matched.clone(), source(pg, SnapshotDataset::CheckConstraints)] {
+        broken.partition = SourcePartition::InstanceLocal { member: None, epoch: Some(String::new()) };
+        assert!(!broken.partition.is_valid_for(&broken.target));
+        let expected = ExportedRecord::new(&broken, &capture, native_row.clone()).err().unwrap();
+        assert_eq!(expected.detail, CollectionStop::InvalidPage.error().detail);
+        for owner in [pg, mssql] {
+            let refused = ExportedRecord::new_in(&broken, &capture, native_row.clone(), owner).err().unwrap();
+            assert_eq!(refused.code, expected.code);
+            assert_eq!(refused.detail, expected.detail);
+            assert_eq!(refused.diagnostic(), expected.diagnostic());
+        }
+    }
+
     let wrong = [
         (source(pg, SnapshotDataset::CheckConstraints), native_row),
         (source(pg, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)), portable_row),
@@ -565,4 +578,67 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
             .and_then(|error| error.diagnostic().and_then(|diagnostic| diagnostic.locator().map(str::to_owned)))
     });
     assert_eq!(refusals.each_ref().map(Option::as_deref), [Some("telemetry.export.owner_matches_capture"); 2]);
+}
+
+#[test]
+fn export_checks_conflicting_observation_carriers_before_admitting_owners() {
+    use crate::{
+        Engine,
+        facts::{EngineFact, MssqlFact},
+    };
+
+    let postgres = crate::Roster::new([Engine::Postgres]).unwrap().require(&Engine::Postgres).unwrap();
+    let mssql = crate::builtin_roster().require(&Engine::Mssql).unwrap();
+    let target: CollectionTarget =
+        crate::DatabaseIdentity::server(Engine::Postgres, "fixture", "fixture.invalid", 5432, None).into();
+    let at = "2026-10-11T12:00:00Z";
+    let until = "2026-10-11T12:00:01Z";
+    let snapshot = StateSnapshotDescription {
+        dataset: SnapshotDataset::Settings,
+        observed_from: at.into(),
+        observed_until: until.into(),
+        records: 0,
+        sources: vec![StateSourceCoverage::collected("settings".into(), 0)],
+    };
+    let foreign_scope = EngineFact::Mssql(MssqlFact::ReadableSecondaryRecoveryScope);
+    let mut source = CollectionDescription {
+        target: target.clone(),
+        partition: SourcePartition::Target,
+        source: "settings".into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::Snapshot {
+            snapshot,
+            header: Some(SnapshotCaptureHeader::Acquisition {
+                execution: Box::new(NativeReadContext {
+                    target,
+                    partition: SourcePartition::Target,
+                    observed_from: at.into(),
+                    observed_until: until.into(),
+                    database_writable: Some(true),
+                }),
+                settings_context: Some(NativeSettingsContext {
+                    format: NativeSettingsFormat::PostgresSettings,
+                    version: "180006".into(),
+                }),
+            }),
+            scope: Some(foreign_scope),
+        },
+    };
+    let capture = CaptureIdentity { observation_id: "fixture".into(), revision: None };
+    let record = TelemetryRecord::QueryRuntime(runtime());
+    let expected = ExportedRecord::new(&source, &capture, record.clone()).unwrap_err();
+    assert_eq!(expected.detail, CollectionStop::InvalidPage.error().detail);
+    for engine in [postgres, mssql] {
+        let error = ExportedRecord::new_in(&source, &capture, record.clone(), engine).unwrap_err();
+        assert_eq!(error.code, expected.code);
+        assert_eq!(error.detail, expected.detail);
+        assert_eq!(error.diagnostic(), expected.diagnostic());
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
+    }
+    assert_eq!(expected.diagnostic().unwrap().locator(), Some("telemetry.export.source_partition_valid"));
+
+    let SourceObservation::Snapshot { header, .. } = &mut source.observation else { unreachable!() };
+    *header = None;
+    let error = ExportedRecord::new_in(&source, &capture, record, postgres).unwrap_err();
+    assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.owner_matches_capture"));
 }

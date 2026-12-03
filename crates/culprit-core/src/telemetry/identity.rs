@@ -135,6 +135,7 @@ impl ExportedRecord {
     }
 
     pub fn new(source: &CollectionDescription, capture: &CaptureIdentity, record: TelemetryRecord) -> Result<Self> {
+        Self::check_source_shape(source, &record)?;
         Self::new_for_profile(source, capture, record, source.target.engine().spec())
     }
 
@@ -145,6 +146,7 @@ impl ExportedRecord {
         record: TelemetryRecord,
         engine: crate::ResolvedEngine,
     ) -> Result<Self> {
+        Self::check_source_shape(source, &record)?;
         if source.target.engine() != engine.id() {
             return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
@@ -155,13 +157,15 @@ impl ExportedRecord {
         Self::new_for_profile(source, capture, record, engine.spec())
     }
 
-    fn new_for_profile(
-        source: &CollectionDescription,
-        capture: &CaptureIdentity,
-        record: TelemetryRecord,
-        profile: &crate::Profile,
-    ) -> Result<Self> {
-        if !source.partition_is_consistent()
+    fn invalid_source_partition() -> crate::Error {
+        crate::locate_error!(super::CollectionStop::InvalidPage.error(), "telemetry.export.source_partition_valid")
+    }
+
+    // Validate the portable partition structure and required qualification before owner admission.
+    // Native acquisition checks remain in partition_is_consistent after the owner walk.
+    fn check_source_shape(source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
+        if source.has_conflicting_observation_shape()
+            || !source.partition.is_valid_for(&source.target)
             || !source.is_partition_qualified()
                 && matches!(
                     record,
@@ -173,7 +177,19 @@ impl ExportedRecord {
                         | TelemetryRecord::Deadlock(_)
                 )
         {
-            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
+            return Err(Self::invalid_source_partition());
+        }
+        Ok(())
+    }
+
+    fn new_for_profile(
+        source: &CollectionDescription,
+        capture: &CaptureIdentity,
+        record: TelemetryRecord,
+        profile: &crate::Profile,
+    ) -> Result<Self> {
+        if !source.partition_is_consistent() {
+            return Err(Self::invalid_source_partition());
         }
         let record = record.for_export(source, profile)?;
         let interval = source
