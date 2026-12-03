@@ -69,6 +69,12 @@ pub(crate) enum RawSpan<'a> {
     Punct(&'a str),
 }
 
+/// A closed comment can contain an apparent inner opener whose star also starts the closer.
+pub(crate) fn has_apparent_inner_block_opener(raw: &str) -> bool {
+    debug_assert!(raw.starts_with("/*") && raw.ends_with("*/"));
+    raw[2..raw.len() - 1].contains("/*")
+}
+
 pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit: impl FnMut(RawSpan<'a>) -> bool) {
     let grammar = options.grammar;
     let bytes = text.as_bytes();

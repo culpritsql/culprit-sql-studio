@@ -1,6 +1,6 @@
 use crate::dialect::GrammarProfile;
 
-use super::scanner::{RawSpan, ScanOptions, scan_spans};
+use super::scanner::{RawSpan, ScanOptions, has_apparent_inner_block_opener, scan_spans};
 
 /// Compare native predicates by spelling. Unsupported or ambiguous token forms require exact text.
 pub fn same_predicate(grammar: &GrammarProfile, a: &str, b: &str) -> bool {
@@ -119,8 +119,8 @@ fn tokens<'a>(grammar: &GrammarProfile, text: &'a str) -> Option<Vec<Token<'a>>>
                 separated = true;
                 return true;
             }
-            RawSpan::BlockComment { body, closed: true, .. }
-                if !body.contains("/*")
+            RawSpan::BlockComment { raw, body, closed: true }
+                if !has_apparent_inner_block_opener(raw)
                     && !body.starts_with(['!', '+'])
                     && !body.starts_with("M!")
                     && !body.starts_with("m!") =>

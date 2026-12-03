@@ -1568,6 +1568,21 @@ fn archive_quote_lookahead_keeps_ambiguous_literal_bytes_masked() {
 }
 
 #[test]
+fn overlapping_comment_openers_stay_masked() {
+    let sql = "SELECT 1 /*+ F60_SENTINEL /*/ + 2";
+    assert_eq!(crate::redact::redact_sql(sql, Engine::Sqlite), "SELECT ? /* … */ + ?");
+    assert_eq!(
+        crate::redact::redact_prose(&format!("Query `{sql}` done"), Engine::Sqlite),
+        "Query `SELECT ? /* … */ + ?` done",
+    );
+}
+
+#[test]
+fn overlapping_comment_openers_prevent_predicate_equivalence() {
+    assert!(!same_predicate(Engine::Sqlite.grammar(), "x /* a /*/ = 1", "x = 1"));
+}
+
+#[test]
 fn grammar_facts_preserve_read_admission() {
     use crate::{ErrorCode, ErrorDetail};
 

@@ -8,7 +8,8 @@ use crate::model::Engine;
 use crate::sql::{
     DoubleQuote, block_comment_end,
     scanner::{
-        RawSpan, ScanOptions, archive_dollar_quote_end, scan_spans, skip_quoted_closed_bytes, skip_quoted_smart_bytes,
+        RawSpan, ScanOptions, archive_dollar_quote_end, has_apparent_inner_block_opener, scan_spans,
+        skip_quoted_closed_bytes, skip_quoted_smart_bytes,
     },
 };
 
@@ -231,8 +232,10 @@ fn mask_line_comment(out: &mut String, kind: LineCommentKind, raw: &str) {
 }
 
 fn mask_block_comment(out: &mut String, raw: &str, body: &str, closed: bool) {
-    let safe_hint =
-        closed && body.trim_start().starts_with('+') && !body.contains(['\'', '"', '$']) && !body.contains("/*");
+    let safe_hint = closed
+        && body.trim_start().starts_with('+')
+        && !body.contains(['\'', '"', '$'])
+        && !has_apparent_inner_block_opener(raw);
     if safe_hint || (closed && body.trim() == "culprit") {
         out.push_str(raw);
     } else {

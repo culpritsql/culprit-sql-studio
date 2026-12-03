@@ -1000,6 +1000,19 @@ fn literal_carriage_returns_withhold_edits_and_crlf_does_not() {
 }
 
 #[test]
+fn trailing_mysql_hash_comment_keeps_its_semicolon() {
+    let mut snapshot = index_targets();
+    snapshot.server.engine = Engine::Mysql;
+    snapshot.tables.truncate(1);
+    snapshot.indexes.truncate(1);
+    snapshot.indexes[0].name = "idx#1".into();
+
+    let sql = "DROP INDEX `idx#1` ON orders # keep; text";
+    let expected = "ALTER TABLE orders DROP INDEX `idx#1`, ALGORITHM=INPLACE, LOCK=NONE; # keep; text";
+    assert_eq!(apply_sql_fixes(&snapshot, sql), (expected.into(), 1));
+}
+
+#[test]
 fn mysql_hash_comments_cannot_supply_lint_statements() {
     let mut snapshot = index_targets();
     snapshot.server.engine = Engine::Mysql;
