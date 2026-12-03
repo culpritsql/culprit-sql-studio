@@ -32,15 +32,23 @@ fn current(sql: &str) -> ActivityObservation {
 
 #[test]
 fn scoped_maintenance_classification_matches_saved_for_each_engine() {
+    let answers = [
+        "OtherStatement",
+        "Maintenance { kind: IndexRebuild }",
+        "Maintenance { kind: Statistics }",
+        "Unresolved { reason: InvalidStatement }",
+    ];
+    let mut expected = [0, 1, 0, 2, 0, 0, 2, 0, 0, 3, 0, 0, 2, 0, 0, 0, 0, 0].into_iter().map(|index| answers[index]);
     for engine in crate::builtin_roster().engines() {
         for sql in ["ANALYZE orders", "ALTER INDEX orders_ix ON dbo.orders REBUILD", "SELECT id FROM orders"] {
             let observation = current(sql);
             assert_eq!(
-                classify_maintenance_for_grammar(engine.grammar(), &observation),
-                classify_maintenance(engine.id(), &observation),
+                format!("{:?}", classify_maintenance_for_grammar(engine.grammar(), &observation)),
+                expected.next().unwrap()
             );
         }
     }
+    assert!(expected.next().is_none());
 }
 
 #[test]

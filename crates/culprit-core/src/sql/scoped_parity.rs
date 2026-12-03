@@ -7,8 +7,51 @@ fn comparable<T>(result: Result<T>) -> std::result::Result<T, serde_json::Value>
 
 #[test]
 fn scoped_lexical_readers_match_saved_entries() {
-    for engine in Engine::ALL {
-        let grammar = engine.grammar();
+    let answers = [
+        r#"Ok([[Word("SELECT"), Punct('1')], [Word("SELECT"), Punct('1')]])"#,
+        r#"Some([[Word("SELECT"), Punct('1')], [Word("SELECT"), Punct('1')]])"#,
+        "Some([])",
+        r#"Ok(Some(["/* note */"]))"#,
+        r#"Ok([[Word("SELECT"), Word("FROM"), Word("orders")], [Word("SELECT"), Word("FROM"), Word("orders")]])"#,
+        "None",
+        r#"Some(["'/* literal */'"])"#,
+        "Ok(Some([]))",
+        r#"Ok([[Word("SELECT"), Quoted("quoted", 34), Word("FROM"), Word("orders")], [Word("SELECT"), Word("FROM"), Word("orders")]])"#,
+        r#"Ok([[Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")], [Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")]])"#,
+        r#"Some([[Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")], [Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")]])"#,
+        "Err(UnclosedQuote)",
+        "Err(UnclosedComment)",
+        r#"Ok([[Word("SELECT"), Quoted("quoted", 34), Word("FROM"), Word("orders")], [Word("SELECT"), Quoted("quoted", 34), Word("FROM"), Word("orders")]])"#,
+        r#"Some([[Word("SELECT"), Quoted("quoted", 34), Word("FROM"), Word("orders")], [Word("SELECT"), Quoted("quoted", 34), Word("FROM"), Word("orders")]])"#,
+        r#"Ok([[Word("SELECT")], [Word("SELECT")]])"#,
+        r#"Some(["$$value$$"])"#,
+        r#"Ok([[Word("SELECT"), Punct('1')], [Word("SELECT"), Punct('1')], [Word("SELECT"), Punct('1')], [Word("SELECT"), Punct('1')]])"#,
+        r#"Some([[Word("SELECT"), Punct('1')], [Word("SELECT"), Punct('1')], [Word("SELECT"), Punct('1')], [Word("SELECT"), Punct('1')]])"#,
+        r#"Ok([[Word("SELECT"), Word("FROM"), Word("orders")], [Word("SELECT"), Word("FROM"), Word("orders")], [Word("SELECT"), Word("FROM"), Word("orders")], [Word("SELECT"), Word("FROM"), Word("orders")]])"#,
+        r#"Ok([[Word("SELECT"), Word("FROM"), Word("orders")], [Word("SELECT"), Word("FROM"), Word("orders")], [Word("SELECT"), Quoted("quoted", 34), Word("FROM"), Word("orders")], [Word("SELECT"), Quoted("quoted", 34), Word("FROM"), Word("orders")]])"#,
+        r#"Ok([[Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")], [Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")], [Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")], [Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")]])"#,
+        r#"Some([[Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")], [Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")], [Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")], [Word("SELECT"), Punct('$'), Punct('$'), Word("value$$")]])"#,
+        r#"Ok([[Word("SELECT"), Punct('1')]])"#,
+        r#"Some([[Word("SELECT"), Punct('1')]])"#,
+        r#"Ok([[Word("SELECT"), Word("FROM"), Word("orders")]])"#,
+        r#"Ok([[Word("SELECT"), Quoted("quoted", 34), Word("FROM"), Word("orders")]])"#,
+        r#"Some([[Word("SELECT"), Quoted("quoted", 34), Word("FROM"), Word("orders")]])"#,
+        r#"Ok([[Word("SELECT")]])"#,
+    ];
+    let mut expected = [
+        0, 1, 2, 3, 3, 4, 5, 6, 7, 7, 8, 5, 5, 7, 7, 0, 1, 2, 7, 7, 9, 10, 2, 7, 7, 11, 5, 5, 11, 7, 12, 5, 5, 12, 7,
+        0, 1, 2, 3, 3, 4, 5, 6, 7, 7, 13, 14, 2, 7, 7, 0, 1, 2, 7, 7, 15, 5, 16, 7, 7, 11, 5, 5, 11, 7, 12, 5, 5, 12,
+        7, 0, 1, 2, 3, 3, 4, 5, 6, 7, 7, 13, 14, 2, 7, 7, 0, 1, 2, 7, 7, 15, 5, 16, 7, 7, 11, 5, 5, 11, 7, 12, 5, 5,
+        12, 7, 17, 18, 2, 3, 3, 19, 5, 6, 7, 7, 20, 5, 5, 7, 7, 17, 18, 2, 7, 7, 21, 22, 2, 7, 7, 11, 5, 5, 11, 7, 12,
+        5, 5, 12, 7, 0, 1, 2, 3, 3, 4, 5, 6, 7, 7, 8, 5, 5, 7, 7, 0, 1, 2, 7, 7, 9, 10, 2, 7, 7, 11, 5, 5, 11, 7, 12,
+        5, 5, 12, 7, 23, 24, 2, 3, 3, 25, 5, 6, 7, 7, 26, 27, 2, 7, 7, 23, 24, 2, 7, 7, 28, 5, 16, 7, 7, 11, 5, 5, 11,
+        7, 12, 5, 5, 12, 7,
+    ]
+    .into_iter()
+    .map(|index| answers[index]);
+    for owner in crate::builtin_roster().engines() {
+        let engine = owner.id();
+        let grammar = owner.grammar();
         for sql in [
             "SELECT 1 /* note */",
             "SELECT '/* literal */' FROM orders",
@@ -18,29 +61,57 @@ fn scoped_lexical_readers_match_saved_entries() {
             "SELECT 'unfinished",
             "SELECT 1 /* unfinished",
         ] {
-            assert_eq!(lexer::readings_for_grammar(sql, grammar), lexer::readings(sql, engine), "{engine:?}: {sql}");
             assert_eq!(
-                lexer::literal_free_readings_for_grammar(sql, grammar),
-                lexer::literal_free_readings(sql, engine),
-                "{engine:?}: {sql}",
+                format!("{:?}", lexer::readings_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
             );
             assert_eq!(
-                lexer::literal_fragments_for_grammar(sql, grammar),
-                lexer::literal_fragments(sql, engine),
-                "{engine:?}: {sql}",
+                format!("{:?}", lexer::literal_free_readings_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
             );
-            assert_eq!(block_comments_for_grammar(sql, grammar), block_comments(sql, engine), "{engine:?}: {sql}");
             assert_eq!(
-                block_comments_in_prefix_for_grammar(sql, grammar),
-                block_comments_in_prefix(sql, engine),
-                "{engine:?}: {sql}",
+                format!("{:?}", lexer::literal_fragments_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
+            );
+            assert_eq!(
+                format!("{:?}", block_comments_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
+            );
+            assert_eq!(
+                format!("{:?}", block_comments_in_prefix_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
             );
         }
     }
+    assert!(expected.next().is_none());
 }
 
 #[test]
 fn scoped_statement_admission_matches_saved_entries() {
+    let answers = [
+        r#"Ok("SELECT * FROM orders")"#,
+        r#"StatementCheck { reads_only: true, verb: "SELECT", warning: None, problem: None, problem_kind: None }"#,
+        r#"Ok("SELECT 'semicolon; in text'")"#,
+        r#"Err(Object {"code": String("invalid_input"), "detail": Object {"statement": String("multiple")}, "hint": String("Run or explain one statement at a time: select it in the editor first."), "message": String("This text holds more than one statement")})"#,
+        r#"StatementCheck { reads_only: false, verb: "", warning: None, problem: Some("This text holds more than one statement"), problem_kind: Some(Multiple) }"#,
+        r#"Ok("UPDATE orders SET status = 'open'")"#,
+        r#"Err(Object {"code": String("permission_denied"), "hint": String("Send a single SELECT: no writes, DDL, procedure calls or locking reads."), "message": String("Only statements that read data run here")})"#,
+        r#"StatementCheck { reads_only: false, verb: "UPDATE", warning: Some("There is no WHERE clause, so this changes every row in the table."), problem: None, problem_kind: None }"#,
+        r#"Err(Object {"code": String("invalid_input"), "detail": Object {"statement": Object {"lexical": String("unclosed-quote")}}, "hint": Null, "message": String("A quoted string or name is never closed")})"#,
+        r#"StatementCheck { reads_only: false, verb: "", warning: None, problem: Some("A quoted string or name is never closed"), problem_kind: Some(Lexical(UnclosedQuote)) }"#,
+        r#"Err(Object {"code": String("invalid_input"), "detail": Object {"statement": String("empty")}, "hint": Null, "message": String("There is no statement to run")})"#,
+        r#"StatementCheck { reads_only: false, verb: "", warning: None, problem: Some("There is no statement to run"), problem_kind: Some(Empty) }"#,
+    ];
+    let mut expected = [0, 0, 1, 2, 2, 1, 3, 3, 4, 5, 6, 7, 8, 8, 9, 10, 10, 11]
+        .into_iter()
+        .cycle()
+        .take(108)
+        .map(|index| answers[index]);
     for owner in crate::builtin_roster().engines() {
         let engine = owner.id();
         let grammar = owner.grammar();
@@ -53,24 +124,65 @@ fn scoped_statement_admission_matches_saved_entries() {
             "/* note */",
         ] {
             assert_eq!(
-                comparable(single_statement_for_grammar(sql, grammar)),
-                comparable(single_statement(sql, engine)),
-                "{engine:?}: {sql}",
+                format!("{:?}", comparable(single_statement_for_grammar(sql, grammar))),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
             );
             assert_eq!(
-                comparable(read_only_statement_for_grammar(sql, owner)),
-                comparable(read_only_statement(sql, engine)),
-                "{engine:?}: {sql}",
+                format!("{:?}", comparable(read_only_statement_for_grammar(sql, owner))),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
             );
-            assert_eq!(check_for_grammar(sql, owner), check(sql, engine), "{engine:?}: {sql}");
+            assert_eq!(format!("{:?}", check_for_grammar(sql, owner)), expected.next().unwrap(), "{engine:?}: {sql}");
         }
     }
+    assert!(expected.next().is_none());
 }
 
 #[test]
 fn scoped_statement_inspection_matches_saved_entries() {
-    for engine in Engine::ALL {
-        let grammar = engine.grammar();
+    let answers = [
+        "false",
+        "None",
+        "[]",
+        "true",
+        "Some(5.0)",
+        "Some(2.0)",
+        r#"["orders"]"#,
+        r#"["shop.orders", "shop.items"]"#,
+        r#"[("o", "shop.orders"), ("i", "shop.items")]"#,
+        r#""[order]""#,
+        r#""[Order Details]""#,
+        r#""[a\"b]""#,
+        r#""[a]]b]""#,
+        r#""\"order\"""#,
+        r#""\"Order Details\"""#,
+        r#""\"a\"\"b\"""#,
+        r#""\"a]b\"""#,
+        r#""`order`""#,
+        r#""`Order Details`""#,
+        r#""`a\"b`""#,
+        r#""`a]b`""#,
+    ];
+    let mut expected = [
+        0, 1, 1, 2, 2, 1, 0, 3, 4, 5, 6, 2, 1, 0, 3, 4, 1, 6, 2, 1, 0, 3, 1, 1, 6, 2, 1, 0, 0, 1, 1, 7, 8, 1, 0, 0, 1,
+        1, 6, 2, 1, 0, 0, 1, 1, 6, 2, 1, 3, 0, 1, 1, 6, 2, 1, 0, 0, 1, 1, 2, 2, 1, 0, 9, 10, 11, 12, 0, 1, 1, 2, 2, 1,
+        0, 3, 4, 5, 6, 2, 1, 0, 3, 4, 1, 6, 2, 1, 0, 3, 1, 1, 6, 2, 1, 0, 0, 1, 1, 7, 8, 1, 0, 0, 1, 1, 6, 2, 1, 0, 0,
+        1, 1, 6, 2, 1, 3, 0, 1, 1, 6, 2, 1, 0, 0, 1, 1, 2, 2, 1, 0, 13, 14, 15, 16, 0, 1, 1, 2, 2, 1, 0, 3, 4, 5, 6, 2,
+        1, 0, 3, 4, 1, 6, 2, 1, 0, 3, 1, 1, 6, 2, 1, 0, 0, 1, 1, 7, 8, 1, 0, 0, 1, 1, 6, 2, 1, 0, 0, 1, 1, 6, 2, 1, 3,
+        0, 1, 1, 6, 2, 1, 0, 0, 1, 1, 2, 2, 1, 0, 13, 14, 15, 16, 0, 1, 1, 2, 2, 1, 0, 3, 4, 5, 6, 2, 1, 0, 3, 4, 5, 6,
+        2, 1, 0, 3, 1, 1, 6, 2, 1, 0, 0, 1, 1, 7, 8, 1, 0, 0, 1, 1, 6, 2, 1, 0, 0, 1, 1, 6, 2, 1, 3, 0, 1, 1, 6, 2, 1,
+        0, 0, 1, 1, 2, 2, 1, 0, 17, 18, 19, 20, 0, 1, 1, 2, 2, 1, 0, 3, 4, 5, 6, 2, 1, 0, 3, 4, 5, 6, 2, 1, 0, 3, 1, 1,
+        6, 2, 1, 0, 0, 1, 1, 7, 8, 1, 0, 0, 1, 1, 6, 2, 1, 0, 0, 1, 1, 6, 2, 1, 3, 0, 1, 1, 6, 2, 1, 0, 0, 1, 1, 2, 2,
+        1, 0, 13, 14, 15, 16, 0, 1, 1, 2, 2, 1, 0, 3, 4, 5, 6, 2, 1, 0, 3, 4, 1, 6, 2, 1, 0, 3, 1, 1, 6, 2, 1, 0, 0, 1,
+        1, 7, 8, 1, 0, 0, 1, 1, 6, 2, 1, 0, 0, 1, 1, 6, 2, 1, 3, 0, 1, 1, 6, 2, 1, 0, 0, 1, 1, 2, 2, 1, 0, 17, 18, 19,
+        20,
+    ]
+    .into_iter()
+    .map(|index| answers[index]);
+    for owner in crate::builtin_roster().engines() {
+        let engine = owner.id();
+        let grammar = owner.grammar();
         for sql in [
             "SELECT 1 /* LIMIT 7 */",
             "SELECT id FROM orders LIMIT 5 OFFSET 2",
@@ -82,26 +194,66 @@ fn scoped_statement_inspection_matches_saved_entries() {
             "UPDATE orders SET seq = seq + 1, total = 0",
             "CREATE INDEX by_id ON orders(id)",
         ] {
-            assert_eq!(has_limit_for_grammar(sql, grammar), has_limit(sql, engine), "{engine:?}: {sql}");
-            assert_eq!(limit_count_for_grammar(sql, grammar), limit_count(sql, engine), "{engine:?}: {sql}");
-            assert_eq!(offset_count_for_grammar(sql, grammar), offset_count(sql, engine), "{engine:?}: {sql}");
-            assert_eq!(tables_in_for_grammar(sql, grammar), tables_in(sql, engine), "{engine:?}: {sql}");
-            assert_eq!(table_aliases_for_grammar(sql, grammar), table_aliases(sql, engine), "{engine:?}: {sql}");
-            assert_eq!(cte_write_target_for_grammar(sql, grammar), cte_write_target(sql, engine), "{engine:?}: {sql}");
             assert_eq!(
-                isolated_counter_update_for_grammar(sql, grammar, "seq"),
-                isolated_counter_update(sql, engine, "seq"),
-                "{engine:?}: {sql}",
+                format!("{:?}", has_limit_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
+            );
+            assert_eq!(
+                format!("{:?}", limit_count_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
+            );
+            assert_eq!(
+                format!("{:?}", offset_count_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
+            );
+            assert_eq!(
+                format!("{:?}", tables_in_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
+            );
+            assert_eq!(
+                format!("{:?}", table_aliases_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
+            );
+            assert_eq!(
+                format!("{:?}", cte_write_target_for_grammar(sql, grammar)),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
+            );
+            assert_eq!(
+                format!("{:?}", isolated_counter_update_for_grammar(sql, grammar, "seq")),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
             );
         }
         for name in ["order", "Order Details", "a\"b", "a]b"] {
-            assert_eq!(grammar.quote_strict(name), crate::dialect::quote_strict(engine, name), "{engine:?}: {name}");
+            assert_eq!(format!("{:?}", grammar.quote_strict(name)), expected.next().unwrap(), "{engine:?}: {name}");
         }
     }
+    assert!(expected.next().is_none());
 }
 
 #[test]
 fn scoped_preview_matches_saved_entry() {
+    let answers = [
+        r#"Ok("SELECT TOP (100) * FROM [app].[orders] ORDER BY [order] DESC")"#,
+        r#"Ok("SELECT TOP (100) * FROM [app].[orders] WHERE (\nstatus = 'open'\n) ORDER BY [order] DESC")"#,
+        r#"Ok("SELECT TOP (100) * FROM [app].[orders] WHERE (\nid > 1 -- note\n) ORDER BY [order] DESC")"#,
+        r#"Err(Object {"code": String("invalid_input"), "detail": Object {"statement": Object {"lexical": String("unclosed-quote")}}, "hint": Null, "message": String("A quoted string or name is never closed")})"#,
+        r#"Ok("SELECT * FROM \"app\".\"orders\" ORDER BY \"order\" DESC LIMIT 100")"#,
+        r#"Ok("SELECT * FROM \"app\".\"orders\" WHERE (\nstatus = 'open'\n) ORDER BY \"order\" DESC LIMIT 100")"#,
+        r#"Ok("SELECT * FROM \"app\".\"orders\" WHERE (\nid > 1 -- note\n) ORDER BY \"order\" DESC LIMIT 100")"#,
+        r#"Ok("SELECT * FROM `app`.`orders` ORDER BY `order` DESC LIMIT 100")"#,
+        r#"Ok("SELECT * FROM `app`.`orders` WHERE (\nstatus = 'open'\n) ORDER BY `order` DESC LIMIT 100")"#,
+        r#"Ok("SELECT * FROM `app`.`orders` WHERE (\nid > 1 -- note\n) ORDER BY `order` DESC LIMIT 100")"#,
+    ];
+    let mut expected = [0, 1, 2, 3, 4, 5, 6, 3, 4, 5, 6, 3, 7, 8, 9, 3, 4, 5, 6, 3, 7, 8, 9, 3]
+        .into_iter()
+        .map(|index| answers[index]);
     let roster = crate::builtin_roster();
     for owner in roster.engines() {
         for filter in [None, Some("status = 'open'"), Some("id > 1 -- note"), Some("id = 'unfinished")] {
@@ -113,12 +265,13 @@ fn scoped_preview_matches_saved_entry() {
                 limit: 100,
             };
             assert_eq!(
-                comparable(table_preview_sql_for_grammar(owner.grammar(), &options)),
-                comparable(table_preview_sql(owner.id(), &options)),
-                "{owner:?}: {filter:?}",
+                format!("{:?}", comparable(table_preview_sql_for_grammar(owner.grammar(), &options))),
+                expected.next().unwrap(),
+                "{owner:?}: {filter:?}"
             );
         }
     }
+    assert!(expected.next().is_none());
 }
 
 #[test]
@@ -147,7 +300,21 @@ fn preview_cannot_receive_grammar_from_an_excluded_or_mismatched_route() {
 #[cfg(feature = "telemetry")]
 #[test]
 fn scoped_maintenance_matches_saved_entry() {
-    for engine in Engine::ALL {
+    let answers = [
+        "Ok(Some(IndexCreate))",
+        "Ok(Some(IndexRebuild))",
+        "Ok(None)",
+        r#"Err(Object {"code": String("invalid_input"), "detail": Object {"statement": Object {"lexical": String("unclosed-quote")}}, "hint": Null, "message": String("A quoted string or name is never closed")})"#,
+        "Ok(Some(Statistics))",
+        "Ok(Some(Vacuum))",
+        r#"Err(Object {"code": String("invalid_input"), "hint": Null, "message": String("The telemetry source returned missing, invalid or unsupported fields.")})"#,
+    ];
+    let mut expected =
+        [0, 1, 2, 2, 2, 3, 0, 2, 4, 5, 2, 3, 0, 2, 4, 5, 2, 3, 0, 2, 6, 2, 2, 3, 0, 2, 4, 5, 2, 3, 2, 2, 2, 2, 2, 3]
+            .into_iter()
+            .map(|index| answers[index]);
+    for owner in crate::builtin_roster().engines() {
+        let engine = owner.id();
         for sql in [
             "CREATE INDEX by_id ON orders(id)",
             "ALTER INDEX by_id ON orders REBUILD",
@@ -157,26 +324,40 @@ fn scoped_maintenance_matches_saved_entry() {
             "SELECT 'unfinished",
         ] {
             assert_eq!(
-                comparable(maintenance_statement_for_grammar(sql, engine.grammar())),
-                comparable(maintenance_statement(sql, engine)),
-                "{engine:?}: {sql}",
+                format!("{:?}", comparable(maintenance_statement_for_grammar(sql, owner.grammar()))),
+                expected.next().unwrap(),
+                "{engine:?}: {sql}"
             );
         }
     }
+    assert!(expected.next().is_none());
 }
 
 #[cfg(feature = "telemetry")]
 #[test]
 fn scoped_write_target_resolution_matches_saved_entry() {
+    let mut expected = [
+        "ec4cd3fd47ecc487eb53304e922a1e54423a513ec47414cbffba2b4e5952a196",
+        "e1a017379113cef2906d6a40f582040e096ed7ab86cef1249978d50f0ba1a73f",
+        "b50fe4f3feafe87fd872e684140d24f7090c4421e3aed3bf8cddf2915919e433",
+        "6307615720e8ac5bb5cdac3d91c8fbeca3dbe5c88a556a1a6a4771c39108eba9",
+        "98c1436becaf578d233b5dca30a6d247df92181e79212f9789d69bb741c7dfab",
+        "7088a5955f8dd9e823f68d29037bc8fc25faeb934cdb7d14576b2b517a3f4aec",
+    ]
+    .into_iter();
     let source: crate::Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    for engine in Engine::ALL {
-        let mut saved = source.clone();
-        saved.server.engine = engine;
-        saved.workload.as_mut().unwrap().queries[0].text =
+    for owner in crate::builtin_roster().engines() {
+        let engine = owner.id();
+        let mut scoped = source.clone();
+        scoped.server.engine = engine;
+        scoped.workload.as_mut().unwrap().queries[0].text =
             "WITH q AS (SELECT id FROM orders) UPDATE orders SET seq = seq + 1".into();
-        let mut scoped = saved.clone();
-        resolve_write_targets_for_grammar(&mut scoped, engine.grammar());
-        resolve_write_targets(&mut saved);
-        assert_eq!(serde_json::to_value(scoped).unwrap(), serde_json::to_value(saved).unwrap(), "{engine:?}");
+        resolve_write_targets_for_grammar(&mut scoped, owner.grammar());
+        assert_eq!(
+            crate::telemetry::digest(&serde_json::to_vec(&serde_json::to_value(scoped).unwrap()).unwrap()),
+            expected.next().unwrap(),
+            "{engine:?}"
+        );
     }
+    assert!(expected.next().is_none());
 }

@@ -934,7 +934,8 @@ mod index_statement_tests {
 
     #[test]
     fn creates_index_matches_legacy_entry() {
-        for engine in Engine::ALL {
+        let mut expected = [true, false, false, true, true].into_iter().cycle().take(30);
+        for owner in crate::builtin_roster().engines() {
             for sql in [
                 "CREATE INDEX sample ON orders (id)",
                 "SELECT 'CREATE INDEX'",
@@ -942,14 +943,25 @@ mod index_statement_tests {
                 "CREATE UNIQUE INDEX sample ON orders (id)",
                 "SELECT 1; CREATE INDEX sample ON orders (id)",
             ] {
-                assert_eq!(creates_index_for_grammar(sql, engine.grammar()), creates_index(sql, engine));
+                assert_eq!(creates_index_for_grammar(sql, owner.grammar()), expected.next().unwrap());
             }
         }
+        assert!(expected.next().is_none());
     }
 
     #[test]
     fn creates_unfiltered_index_matches_legacy_entry() {
-        for engine in Engine::ALL {
+        let mut expected = [
+            [true, false, false, false, true, false], // SQL Server
+            [false, false, false, true, true, false], // PostgreSQL
+            [false, false, false, true, true, false], // YugabyteDB
+            [false, false, false, true, true, false], // MySQL
+            [true, false, false, true, true, false],  // SQLite
+            [false, false, false, true, true, false], // ClickHouse
+        ]
+        .into_iter()
+        .flatten();
+        for owner in crate::builtin_roster().engines() {
             for sql in [
                 "CREATE INDEX sample ON orders ([where])",
                 "CREATE INDEX sample ON orders (id) WHERE id > 0",
@@ -958,11 +970,9 @@ mod index_statement_tests {
                 "/* WHERE id = 1 */ CREATE INDEX sample ON orders (id)",
                 "CREATE INDEX sample ON orders (id) /* unclosed",
             ] {
-                assert_eq!(
-                    creates_unfiltered_index_for_grammar(sql, engine.grammar()),
-                    creates_unfiltered_index(sql, engine),
-                );
+                assert_eq!(creates_unfiltered_index_for_grammar(sql, owner.grammar()), expected.next().unwrap());
             }
         }
+        assert!(expected.next().is_none());
     }
 }

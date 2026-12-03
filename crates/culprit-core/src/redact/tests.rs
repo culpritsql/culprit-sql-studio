@@ -158,7 +158,10 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
     let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     let shared = redact_snapshot_in(&checked).unwrap();
     let output = serde_json::to_string(&shared).unwrap();
-    assert_eq!(output, serde_json::to_string(&redact_snapshot(&snapshot)).unwrap());
+    assert_eq!(
+        crate::telemetry::digest(output.as_bytes()),
+        "0202f60db2b1fd9b6ea1a865747a907518ffa0e5ce38b413ac7a591fa14b7ebb"
+    );
     assert!(!output.contains(CURRENT_PLAN_SAMPLE));
     assert!(!output.contains(RETAINED_PLAN_SAMPLE));
     let current = shared.queries()[0].plan.as_ref().unwrap();
@@ -172,6 +175,7 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
 
 #[test]
 fn scoped_finding_redaction_matches_saved_for_each_engine() {
+    let mut expected = std::iter::repeat_n("4a0c73c27767e01ee5070e49c2019516ea48e445ac50f97acdd912c085306c40", 6);
     let report: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
@@ -186,9 +190,12 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
         query.plan_history.as_mut().unwrap().captured_plan.as_mut().unwrap().engine = engine.id();
         let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
         let scoped = redact_finding_in(&finding, &checked).unwrap();
-        let saved = redact_finding(&finding, engine.id());
-        assert_eq!(serde_json::to_string(&scoped).unwrap(), serde_json::to_string(&saved).unwrap());
+        assert_eq!(
+            crate::telemetry::digest(serde_json::to_string(&scoped).unwrap().as_bytes()),
+            expected.next().unwrap()
+        );
     }
+    assert!(expected.next().is_none());
 }
 
 #[test]
@@ -910,6 +917,11 @@ fn clickhouse_archives_remove_heredocs_escaped_strings_comments_and_raw_insert_p
 
 #[test]
 fn scoped_partition_bounds_use_the_engines_default_quotes() {
+    let mut snapshot_digests = [
+        "5cb0484a264ac7619eb65c036518a60b43067be6529ed78bdea2d40636ed4e91",
+        "ce5d943bce002da93921cfb7aa1065a17e94992fa4974f672e200cdd279a8d41",
+    ]
+    .into_iter();
     let source = r#"partition_bound=FOR VALUES IN ("partition-marker", '2026-10-01')"#;
     let mysql = include_str!("../../../../fixtures/mysql-demo.json");
     let postgres = include_str!("../../../../fixtures/postgres-demo.json");
@@ -926,6 +938,7 @@ fn scoped_partition_bounds_use_the_engines_default_quotes() {
         let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
         let scoped = redact_snapshot_in(&checked).unwrap();
         assert_eq!(scoped.tables[0].storage.as_ref().unwrap().options, [expected]);
-        assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&redact_snapshot(&snapshot)).unwrap());
+        assert_eq!(crate::telemetry::digest(&serde_json::to_vec(&scoped).unwrap()), snapshot_digests.next().unwrap());
     }
+    assert!(snapshot_digests.next().is_none());
 }

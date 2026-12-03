@@ -28,17 +28,7 @@ fn capabilities_are_said_in_each_engines_words() {
     ];
     for (capability, label) in all {
         assert_eq!(capability.label(), label);
-        for engine in [Engine::Mssql, Engine::Yugabyte] {
-            if (capability, engine) != (Capability::Showplan, Engine::Yugabyte) {
-                assert_eq!(capability.label_for(engine), label, "{engine:?}");
-            }
-        }
     }
-    assert_eq!(Capability::Showplan.label_for(Engine::Yugabyte), "Estimated plans (EXPLAIN)");
-    assert_eq!(Capability::Showplan.label_for(Engine::Postgres), "Estimated plans (EXPLAIN)");
-    assert_eq!(Capability::Showplan.label_for(Engine::Mysql), "Estimated plans (EXPLAIN)");
-    assert_eq!(Capability::Showplan.label_for(Engine::Sqlite), "Estimated plans (EXPLAIN QUERY PLAN)");
-    assert_eq!(Capability::QueryStore.label_for(Engine::Sqlite), "Query Store");
     let roster = crate::builtin_roster();
     for (engine, estimated) in [
         (Engine::Mssql, "Estimated plans (SHOWPLAN)"),
@@ -52,7 +42,6 @@ fn capabilities_are_said_in_each_engines_words() {
         for (capability, ordinary) in all {
             let expected = if capability == Capability::Showplan { estimated } else { ordinary };
             assert_eq!(capability.label_for_in(owner.spec()), expected, "{engine:?}");
-            assert_eq!(capability.label_for(engine), expected, "{engine:?}");
         }
     }
 }

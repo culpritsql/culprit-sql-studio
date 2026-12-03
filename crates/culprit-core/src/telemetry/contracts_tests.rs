@@ -270,6 +270,11 @@ fn validation_precedence_export_rejects_foreign_stream_before_reading_row_instan
 
 #[test]
 fn export_refusals_distinguish_payload_identity_and_normalized_row() {
+    let mut expected = [
+        "0fe2af177337badd7bf9da28a994ce150d70759f7608aacb04ba5d4739de5f51",
+        "b5b5e4d857c662d971e3896d033f0e0fe4a63479c971975d11f76c66f44e7948",
+    ]
+    .into_iter();
     let identity = NativeQueryIdentity { query_id: "query".into(), qualifiers: Default::default() };
     let source = CollectionDescription {
         partition: SourcePartition::Target,
@@ -332,9 +337,8 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
     let foreign = roster.require(&crate::Engine::Mysql).unwrap();
     let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
     for record in [TelemetryRecord::QueryDefinition(definition), TelemetryRecord::PlanDefinition(plan)] {
-        let saved = ExportedRecord::new(&source, &capture, record.clone()).unwrap();
         let scoped = ExportedRecord::new_in(&source, &capture, record.clone(), owner).unwrap();
-        assert_eq!(serde_json::to_vec(&saved).unwrap(), serde_json::to_vec(&scoped).unwrap());
+        assert_eq!(crate::telemetry::digest(&serde_json::to_vec(&scoped).unwrap()), expected.next().unwrap());
         assert!(ExportedRecord::new_in(&source, &capture, record, foreign).is_err());
     }
     let mut invalid_instants = runtime();
@@ -375,6 +379,7 @@ fn export_refusals_distinguish_payload_identity_and_normalized_row() {
         assert_eq!(actual, rule);
         assert!(rules.insert(actual.to_owned()), "{actual}");
     }
+    assert!(expected.next().is_none());
 }
 
 #[test]

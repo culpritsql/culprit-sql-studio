@@ -358,13 +358,19 @@ mod grammar_payload_tests {
 
     #[test]
     fn scoped_statement_payload_matches_saved_for_each_engine() {
+        let answers = [
+            r#"Available { text: "SELECT '?', \"quoted\" FROM orders WHERE id = ?", sha256: "1b835cc442d37993e2a16199673d0a497d7c600d52ccca025a83a26362fe5f86", redaction_version: 1 }"#,
+            r#"Available { text: "SELECT '?', \"?\" FROM orders WHERE id = ?", sha256: "cb7cabee5416796af52bdafe0cc35657baad97a0b53da4979dc337c738538033", redaction_version: 1 }"#,
+        ];
+        let mut expected = [0, 0, 0, 1, 0, 0].into_iter().map(|index| answers[index]);
         for owner in crate::builtin_roster().engines() {
             let text = "SELECT 'sample', \"quoted\" FROM orders WHERE id = 42";
             assert_eq!(
-                DefinitionPayload::sql_with_grammar(text, owner.grammar()),
-                DefinitionPayload::sql(text, owner.id()),
-                "{owner:?}",
+                format!("{:?}", DefinitionPayload::sql_with_grammar(text, owner.grammar())),
+                expected.next().unwrap(),
+                "{owner:?}"
             );
         }
+        assert!(expected.next().is_none());
     }
 }

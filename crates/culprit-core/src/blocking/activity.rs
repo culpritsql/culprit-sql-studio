@@ -179,8 +179,10 @@ mod tests {
         assert!(frame.context().has_qualified_local_owner());
 
         let scoped = analyze_activity_in(&frame, reporting).unwrap().unwrap();
-        let saved = analyze_activity(&frame).unwrap().unwrap();
-        assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&saved).unwrap());
+        assert_eq!(
+            crate::telemetry::digest(&serde_json::to_vec(&scoped).unwrap()),
+            "5d5f4282cdd76dda7dea05e361f364fe68d6b9ff8be17a771811fd24f7cb7645"
+        );
         assert_eq!(scoped.chains[0].wait_type.as_deref(), Some("LCK_M_X"));
         let other_words = analyze_activity_with_profile(&frame, declining.spec()).unwrap().unwrap();
         assert!(other_words.chains[0].wait_type.is_none());

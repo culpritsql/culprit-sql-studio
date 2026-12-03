@@ -5,6 +5,10 @@ const LOGIN: &str = "2020-01-01T07:00:00.1533333";
 
 #[test]
 fn scoped_captured_blocking_matches_saved_for_each_engine() {
+    let mut expected = std::iter::repeat_n(
+        r#"Object {"chains": Array [Object {"advice": String("Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action."), "head": String("42"), "head_kind": String("unknown"), "head_ms": Null, "headline": String("Session 42 is reported as a blocker; 1 session waits behind it."), "lock": Null, "longest_wait_ms": Null, "transaction_ms": Null, "tree": Object {"children": Array [Object {"children": Array [], "context": Null, "key": String("5686199873b186f2e6bb5853d2a6b4f28e29ff14de2da4cfa0954a520f94735e"), "lock": Null, "owner": Object {"generation": String("login-1"), "id": String("43"), "kind": String("session")}, "session": String("43"), "waits_for": Null}], "context": Null, "key": String("631e3ca48c5462e61cb554c263a7ae36b3b5bb0be667dc2846d5bf48964a2cae"), "lock": Null, "owner": Object {"generation": String("login-1"), "id": String("42"), "kind": String("session")}, "session": String("42"), "waits_for": Null}, "wait_type": Null, "waiters": Number(1)}], "waiting": Number(1)}"#,
+        6,
+    );
     let head = request("42");
     let mut waiter = request("43");
     blocked(&mut waiter, vec![owner("42")]);
@@ -19,10 +23,10 @@ fn scoped_captured_blocking_matches_saved_for_each_engine() {
             crate::DatabaseIdentity::server(id, "sample", "fixture.invalid", 1433, None).into()
         };
         let frame = ActivityFrameEvidence::new(&source, &borrowed, true).unwrap();
-        let saved = blocking::analyze_activity(&frame).unwrap().unwrap();
         let scoped = blocking::analyze_activity_in(&frame, engine).unwrap().unwrap();
-        assert_eq!(serde_json::to_value(scoped).unwrap(), serde_json::to_value(saved).unwrap());
+        assert_eq!(format!("{:?}", serde_json::to_value(scoped).unwrap()), expected.next().unwrap());
     }
+    assert!(expected.next().is_none());
 }
 
 #[test]

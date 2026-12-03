@@ -154,7 +154,23 @@ mod tests {
 
     #[test]
     fn statement_identifier_prefix_matches_legacy_entry() {
-        for engine in Engine::ALL {
+        let answers = [
+            "None",
+            r#"Some("“sample”")"#,
+            r#"Some("Store")"#,
+            r#"Some("[order]]items]")"#,
+            r#"Some("select")"#,
+            r#"Some("orders")"#,
+            r#"Some("\"a\\\"")"#,
+        ];
+        let mut expected = [
+            0, 0, 0, 1, 0, 2, 3, 4, 5, 5, 5, 1, 6, 2, 0, 4, 5, 5, 5, 1, 6, 2, 0, 4, 5, 0, 5, 1, 0, 2, 0, 4, 0, 0, 0, 1,
+            6, 2, 3, 4, 0, 0, 5, 0, 0, 2, 0, 4,
+        ]
+        .into_iter()
+        .map(|index| answers[index]);
+        for owner in crate::builtin_roster().engines() {
+            let engine = owner.id();
             for sql in [
                 "orders#batch,",
                 "orders@batch,",
@@ -166,20 +182,45 @@ mod tests {
                 "select",
             ] {
                 assert_eq!(
-                    statement_identifier_prefix_for_grammar(engine.grammar(), sql),
-                    engine.statement_identifier_prefix(sql),
-                    "{engine:?}: {sql:?}",
+                    format!("{:?}", statement_identifier_prefix_for_grammar(owner.grammar(), sql)),
+                    expected.next().unwrap(),
+                    "{engine:?}: {sql:?}"
                 );
             }
         }
+        assert!(expected.next().is_none());
     }
 
     #[test]
     fn catalog_identifier_parts_matches_legacy_entry() {
+        let answers = [
+            r#"Some([("Store", true), ("Orders", true)])"#,
+            r#"Some([("Ärenden", true)])"#,
+            "None",
+            r#"Some([("shop", true), ("a.b]c", true)])"#,
+            r#"Some([("select", true)])"#,
+            r#"Some([("shop", true), ("“sample”", true)])"#,
+            r#"Some([("store", false), ("orders", false)])"#,
+            r#"Some([("Ärenden", false)])"#,
+            r#"Some([("shop", false), ("a.b\"c", false)])"#,
+            r#"Some([("shop", false), ("“sample”", false)])"#,
+            r#"Some([("shop", true), ("a.b`c", true)])"#,
+            r#"Some([("shop", true), ("a.b\"c", true)])"#,
+            r#"Some([("Store", false), ("Orders", false)])"#,
+            r#"Some([("shop", false), ("a.b`c", false)])"#,
+            r#"Some([("select", false)])"#,
+        ];
+        let mut expected = [
+            0, 1, 2, 2, 3, 4, 2, 2, 5, 2, 6, 7, 8, 2, 2, 2, 2, 2, 9, 2, 6, 7, 8, 2, 2, 2, 2, 2, 9, 2, 0, 1, 2, 10, 2,
+            4, 2, 2, 5, 2, 0, 1, 11, 10, 3, 4, 2, 2, 5, 2, 12, 7, 8, 13, 2, 14, 2, 2, 2, 2,
+        ]
+        .into_iter()
+        .map(|index| answers[index]);
         let spelling = |parts: Option<Vec<CatalogIdentifier>>| {
             parts.map(|parts| parts.into_iter().map(|p| (p.spelling, p.case_can_be_ambiguous)).collect::<Vec<_>>())
         };
-        for engine in Engine::ALL {
+        for owner in crate::builtin_roster().engines() {
+            let engine = owner.id();
             for sql in [
                 "Store.Orders",
                 "Ärenden",
@@ -193,11 +234,12 @@ mod tests {
                 "shop.orders.",
             ] {
                 assert_eq!(
-                    spelling(catalog_identifier_parts_for_grammar(engine.grammar(), sql)),
-                    spelling(engine.catalog_identifier_parts(sql)),
-                    "{engine:?}: {sql:?}",
+                    format!("{:?}", spelling(catalog_identifier_parts_for_grammar(owner.grammar(), sql))),
+                    expected.next().unwrap(),
+                    "{engine:?}: {sql:?}"
                 );
             }
         }
+        assert!(expected.next().is_none());
     }
 }

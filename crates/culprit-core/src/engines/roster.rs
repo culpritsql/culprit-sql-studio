@@ -226,21 +226,19 @@ mod tests {
     fn builtins_preserve_tags_labels_and_both_orders() {
         let roster = builtin_roster();
         let expected = [
-            (Engine::Mssql, "mssql", "SQL Server"),
-            (Engine::Postgres, "postgres", "PostgreSQL"),
-            (Engine::Yugabyte, "yugabyte", "YugabyteDB"),
-            (Engine::Mysql, "mysql", "MySQL"),
-            (Engine::Sqlite, "sqlite", "SQLite"),
-            (Engine::Clickhouse, "clickhouse", "ClickHouse"),
+            (Engine::Mssql, "mssql", "SQL Server", "Mssql"),
+            (Engine::Postgres, "postgres", "PostgreSQL", "Postgres"),
+            (Engine::Yugabyte, "yugabyte", "YugabyteDB", "Yugabyte"),
+            (Engine::Mysql, "mysql", "MySQL", "Mysql"),
+            (Engine::Sqlite, "sqlite", "SQLite", "Sqlite"),
+            (Engine::Clickhouse, "clickhouse", "ClickHouse", "Clickhouse"),
         ];
         assert_eq!(roster.engines().len(), expected.len());
-        for (engine, (id, tag, label)) in roster.engines().zip(expected) {
+        for (engine, (id, tag, label, debug)) in roster.engines().zip(expected) {
             assert_eq!(engine.id(), id);
             assert_eq!(serde_json::to_string(&engine.id()).unwrap(), format!("\"{tag}\""));
             assert_eq!(engine.to_string(), label);
-            assert_eq!(engine.to_string(), id.to_string());
-            assert_eq!(format!("{engine:?}"), format!("{id:?}"));
-            assert!(std::ptr::eq(engine.spec(), id.spec()));
+            assert_eq!(format!("{engine:?}"), debug);
         }
         let sorted =
             [Engine::Clickhouse, Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite];
@@ -252,7 +250,7 @@ mod tests {
                 assert_eq!(subset.compare(left, right), order);
             }
         }
-        assert_eq!(roster.engines_where(|_| true), expected.map(|(id, _, _)| id));
+        assert_eq!(roster.engines_where(|_| true), expected.map(|(id, ..)| id));
         assert_eq!(
             Roster::new([Engine::Sqlite, Engine::Mssql]).err(),
             Some(RosterBuildError::DeclarationOrder { previous: Engine::Sqlite, next: Engine::Mssql })

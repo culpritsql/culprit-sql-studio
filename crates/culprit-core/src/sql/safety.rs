@@ -380,6 +380,34 @@ mod tests {
 
     #[test]
     fn reads_only_for_grammar_matches_the_admission_corpus() {
+        let mut expected = [
+            [
+                true, false, false, false, false, false, false, false, false, false, false, false, false, true, false,
+                false, true, true, false, false,
+            ], // SQL Server
+            [
+                true, false, false, false, false, false, false, false, false, true, false, false, false, true, false,
+                true, true, true, false, true,
+            ], // PostgreSQL
+            [
+                true, false, false, false, false, false, false, false, false, true, false, false, false, true, false,
+                true, true, true, false, true,
+            ], // YugabyteDB
+            [
+                true, false, false, false, false, false, false, false, true, false, false, false, false, false, false,
+                false, false, false, false, true,
+            ], // MySQL
+            [
+                true, false, false, false, false, true, false, false, false, false, false, false, false, true, false,
+                false, true, true, false, false,
+            ], // SQLite
+            [
+                true, false, false, false, false, false, false, true, true, true, false, false, true, true, false,
+                true, true, true, false, true,
+            ], // ClickHouse
+        ]
+        .into_iter()
+        .flatten();
         for owner in crate::builtin_roster().engines() {
             let engine = owner.id();
             for sql in [
@@ -405,9 +433,10 @@ mod tests {
                 "EXPLAIN QUERY PLAN PRAGMA query_only",
             ] {
                 let scoped = reads_only_for_grammar(sql, owner);
-                assert_eq!(scoped, reads_only(sql, engine), "{engine:?}: {sql:?}");
-                assert_eq!(scoped, read_only_statement(sql, engine).is_ok(), "{engine:?}: {sql:?}");
+                assert_eq!(scoped, expected.next().unwrap(), "{engine:?}: {sql:?}");
+                assert_eq!(scoped, read_only_statement_for_grammar(sql, owner).is_ok(), "{engine:?}: {sql:?}");
             }
         }
+        assert!(expected.next().is_none());
     }
 }
