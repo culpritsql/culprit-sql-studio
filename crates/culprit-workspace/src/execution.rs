@@ -339,6 +339,16 @@ impl Execution<'_> {
         with_plan: bool,
     ) -> Result<culprit_core::QueryProgress> {
         let route = self.connections.saved_route(name)?;
+        self.query_progress_on(route, session, with_plan).await
+    }
+
+    pub(crate) async fn query_progress_on(
+        &self,
+        route: SavedRoute,
+        session: &str,
+        with_plan: bool,
+    ) -> Result<culprit_core::QueryProgress> {
+        let name = route.name.as_str();
         let (_, engine) = self.connections.connection_at_route_in(&route, self.reports.roster)?;
         engine.spec().validate_session_id(session)?;
         let observed = self.connections.observed_provider_at_route_in(&route, self.reports.roster).await?;
