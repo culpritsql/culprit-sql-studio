@@ -307,7 +307,6 @@ core.engines.postgres.wait_not_per_statement.io
 core.engines.postgres.wait_not_per_statement.other
 core.engines.refusal.cant
 core.engines.refusal.operator_progress_hint
-core.engines.runtime_note
 core.engines.sqlite.accepts
 core.engines.sqlite.change_setting
 core.engines.sqlite.index_advice_sources.logged

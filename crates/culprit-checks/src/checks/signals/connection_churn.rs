@@ -59,8 +59,9 @@ fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
         let Some(hours) = p.uptime_hours.filter(|hours| *hours >= 1.0) else { return Vec::new() };
         (rate, hours, None)
     };
-    let engine = snapshot.server.engine;
-    let Some(spec) = engine.spec().connection_churn_spec(&snapshot.server) else {
+    let profile = snapshot.server.engine.spec();
+    let server = profile.server_policy(&snapshot.server);
+    let Some(spec) = profile.connection_churn_spec(server) else {
         return Vec::new();
     };
     let limit = spec.min_per_second;
@@ -79,7 +80,7 @@ fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
     }
     // A count of the whole server's connections is shared: said, with what it counts, but not graded on this
     // database (CLAUDE.md: mark shared counters and don't grade them). PostgreSQL's is this database's own.
-    let shared = engine.spec().signal_scope(&snapshot.server, culprit_core::signal_id::NEW_CONNECTIONS)
+    let shared = profile.signal_scope(server, culprit_core::signal_id::NEW_CONNECTIONS)
         != culprit_core::MeasurementScope::Database;
     let severity = if !shared && rate >= limit * 5.0 && session_length.is_some_and(|s| s <= 1.0) {
         Severity::Medium
@@ -105,7 +106,8 @@ fn new_connections(snapshot: &Snapshot) -> Vec<ConnectionChurn> {
 fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Finding {
     use culprit_core::engines::{ConnectionChurnDetail, ConnectionChurnFix};
     let engine = snapshot.server.engine;
-    let spec = engine.spec().connection_churn_spec(&snapshot.server);
+    let profile = engine.spec();
+    let spec = profile.connection_churn_spec(profile.server_policy(&snapshot.server));
     // Keyed on `server`, never the connection's name: finding ids travel into exports and agent briefs.
     let mut f = finding(
         "connection-churn",

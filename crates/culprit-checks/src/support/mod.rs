@@ -349,7 +349,8 @@ pub fn index_name(table: &str, columns: &[String]) -> String {
 }
 
 pub fn supports_online_index(snapshot: &Snapshot) -> bool {
-    snapshot.server.engine.spec().supports_online_rebuild(&snapshot.server)
+    let profile = snapshot.server.engine.spec();
+    profile.supports_online_rebuild(profile.server_policy(&snapshot.server))
 }
 
 /// [`create_index_sql`] for an index that holds only the rows `filter` keeps (SQL Server, written as it keeps filters:
@@ -579,18 +580,16 @@ enum Counted {
 }
 
 fn counted_since(snapshot: &Snapshot) -> Counted {
+    let profile = snapshot.server.engine.spec();
     if counter_days(snapshot).is_none()
-        && let Some(key) = snapshot.server.engine.spec().unknown_counter_start_key(&snapshot.server)
+        && let Some(key) = profile.unknown_counter_start_key(profile.server_policy(&snapshot.server))
     {
         return Counted::Since(culprit_core::i18n::t(key, &[]));
     }
     // MariaDB's userstat counters run from when userstat was turned on (or flushed), which the server doesn't say —
     // even when server uptime is known!
-    if let Some(key) = snapshot
-        .server
-        .engine
-        .spec()
-        .unknown_counter_start_key(&snapshot.server)
+    if let Some(key) = profile
+        .unknown_counter_start_key(profile.server_policy(&snapshot.server))
         .filter(|k| *k == culprit_core::key!("support.since.userstat"))
     {
         return Counted::Since(culprit_core::i18n::t(key, &[]));
@@ -968,17 +967,19 @@ pub fn lower_set(items: &[String]) -> Vec<String> {
 pub use culprit_core::SettingChange;
 
 /// How to change a server setting where this server runs. On a server you manage it is SQL, as the engine spells it
-/// (`EngineSpec::change_setting`: `ALTER SYSTEM` and a reload on PostgreSQL, `SET PERSIST`/`SET GLOBAL` on MySQL and
+/// (`Profile::change_setting`: `ALTER SYSTEM` and a reload on PostgreSQL, `SET PERSIST`/`SET GLOBAL` on MySQL and
 /// MariaDB…); a managed service refuses those, so there it is the platform's own control (a DB parameter group, server
 /// parameters, database flags) and no SQL. A setting the engine keeps per database, which the database's owner may set
-/// (`EngineSpec::database_setting`: PostgreSQL's `random_page_cost`, `work_mem`), is set for this database first there:
+/// (`Profile::database_setting`: PostgreSQL's `random_page_cost`, `work_mem`), is set for this database first there:
 /// it changes nothing else on the instance and needs no parameter group or reboot; the platform's control is the
 /// route for every database. Every check that suggests a setting words it with this, so advice is always something the
 /// reader can run.
 pub fn setting_change(server: &culprit_core::ServerInfo, name: &str, value: &str) -> SettingChange {
     // A managed service changes server settings in its own control, not with SQL (`Platform::settings_control`).
+    let profile = server.engine.spec();
+    let policy = profile.server_policy(server);
     if let Some(control) = server.platform().and_then(|p| p.settings_control()) {
-        if let Some(mut database) = server.engine.spec().database_setting(server, name, value) {
+        if let Some(mut database) = profile.database_setting(policy, name, value) {
             database.how.push(' ');
             database.how.push_str(&t!("support.setting.every_database", control = control));
             return database;
@@ -988,7 +989,7 @@ pub fn setting_change(server: &culprit_core::ServerInfo, name: &str, value: &str
             sql: None,
         };
     }
-    server.engine.spec().change_setting(server, name, value)
+    profile.change_setting(policy, name, value)
 }
 
 /// Live shows who holds a lock only while someone waits for it: waits that come less than once an hour over the data's
@@ -1015,7 +1016,8 @@ pub fn log_next_waits(snapshot: &Snapshot, slower_than: Option<f64>) -> LockHold
     let server = &snapshot.server;
     let on = |name: &str| snapshot.setting(name).is_some_and(|s| crate::config::is_on(&s.value));
     use culprit_core::engines::LockCapture;
-    match server.engine.spec().lock_history(server).capture {
+    let profile = server.engine.spec();
+    match profile.lock_history(profile.server_policy(server)).capture {
         LockCapture::Existing(message) => LockHolder { lead: culprit_core::i18n::t(message, &[]), sql: None },
         LockCapture::LogLockWaits => {
             let deadlock = match snapshot.setting("deadlock_timeout").map(|s| s.value.trim().to_string()) {
@@ -1104,7 +1106,10 @@ pub fn catches_live(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) -> b
 pub fn find_lock_holder(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) -> LockHolder {
     let rare = too_rare_to_catch(snapshot, waits.unwrap_or(q.executions));
     // What logs the next ones, by name: no settings are given for a statement that ran once or no longer runs.
-    let log = || culprit_core::i18n::t(snapshot.server.engine.spec().lock_history(&snapshot.server).label, &[]);
+    let log = || {
+        let profile = snapshot.server.engine.spec();
+        culprit_core::i18n::t(profile.lock_history(profile.server_policy(&snapshot.server)).label, &[])
+    };
     // A statement that ran once is history (`ran_once`): nothing is set up for it unless it runs again.
     if crate::ran_once(q) {
         let window = snapshot

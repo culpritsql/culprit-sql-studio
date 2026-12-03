@@ -1,7 +1,6 @@
 //! SQL grammar and catalog DDL for scripts Culprit presents to an operator.
 
 pub(crate) mod grammar;
-pub(crate) mod grammar_compat;
 mod identifiers;
 #[cfg(feature = "telemetry")]
 pub(crate) mod maintenance_kind;
@@ -21,7 +20,7 @@ pub use grammar::{
 pub use grammar::{CreateIndexGrammar, MaintenanceGrammar};
 pub(crate) use grammar::{included, unique};
 pub use identifiers::CatalogIdentifier;
-pub(crate) use identifiers::identifier_token_end;
+pub(crate) use identifiers::identifier_token_end_for_grammar;
 #[cfg(feature = "telemetry")]
 pub(crate) use maintenance_kind::MaintenanceKind;
 pub use snapshot_ddl::{TableDdl, TableDdlItem};

@@ -1,7 +1,7 @@
+use crate::Engine;
 use crate::sql::{quoted_end, unquote_identifier};
-use crate::{Engine, SqlSyntax};
 
-use super::{GrammarProfile, grammar_compat};
+use super::GrammarProfile;
 
 /// A statement's identifier component, ready to compare with catalog spelling.
 pub struct CatalogIdentifier {
@@ -75,11 +75,7 @@ impl Engine {
 }
 
 /// The end of the first component, including any compact identifier delimiters.
-pub(crate) fn identifier_token_end(syntax: SqlSyntax, sql: &str) -> Option<usize> {
-    identifier_token_end_for_grammar(grammar_compat::for_syntax(syntax), sql)
-}
-
-fn identifier_token_end_for_grammar(grammar: &GrammarProfile, sql: &str) -> Option<usize> {
+pub(crate) fn identifier_token_end_for_grammar(grammar: &GrammarProfile, sql: &str) -> Option<usize> {
     match identifier_delimiter(grammar, sql) {
         Some(close) => quoted_end(sql.as_bytes(), 0, close, identifier_escapes(grammar, close)).ok(),
         None => Some(sql.find('.').unwrap_or(sql.len())),

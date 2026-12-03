@@ -716,7 +716,8 @@ fn collect_cleanups(scope: &AdvisorScope<'_>, candidates: &[IndexCandidate]) -> 
             finding_id: scope.link(format!("unused-index:{table_name}")),
         });
     }
-    if engine.spec().inactive_index_state(&s.server) == culprit_core::IndexState::Invalid
+    let profile = engine.spec();
+    if profile.inactive_index_state(profile.server_policy(&s.server)) == culprit_core::IndexState::Invalid
         && crate::indexes::watched_long_enough(s)
     {
         for i in s.indexes.iter().filter(|i| {
@@ -876,7 +877,8 @@ fn collect_advisor_notes(scope: &AdvisorScope<'_>, skipped: usize) -> Vec<String
     let engine = s.server.engine;
     let mut notes = Vec::new();
     // Where candidates come from on this engine, as the engine says it (no missing-index requests, no history…).
-    notes.extend(engine.spec().index_advice_sources(&s.server, s.workload.is_some()));
+    let profile = engine.spec();
+    notes.extend(profile.index_advice_sources(profile.server_policy(&s.server), s.workload.is_some()));
     let rewrites: Vec<_> = app_queries(s)
         .filter(|q| !crate::query_is_history(s, q))
         .filter(|q| q.plan.as_ref().is_some_and(|p| crate::queries::late_filter_rewrite(s, q, p).is_some()))

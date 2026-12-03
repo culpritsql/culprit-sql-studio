@@ -178,6 +178,19 @@ def module_surface(syntax):
     return "".join(pieces) + syntax[pos:]
 
 
+def module_item_surface(surface):
+    """Mask parenthesized and bracketed groups on an already brace-masked module surface."""
+    ranges = []
+    end = 0
+    for token in re.finditer(r"[\[(]", surface):
+        if token.start() < end:
+            continue
+        delimiters = PARENTHESES if token[0] == "(" else BRACKETS
+        end = after_balanced(surface, token.end(), delimiters, token[0])
+        ranges.append((token.start(), end))
+    return blank_ranges(surface, ranges)
+
+
 class Module:
     def __init__(self, path, name, body, syntax, offset=0):
         self.path, self.name = path, name
@@ -368,7 +381,8 @@ def import_paths(tree, prefix=""):
 
 
 USE = re.compile(r"\b(pub(?:\s*\([^)]*\))?\s+)?use\s+")
-DECL = re.compile(r"\b(pub(?:\s*\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+(?=fn\b))*"
+# An item keyword cannot be part of a lifetime token such as 'static.
+DECL = re.compile(r"(?<!')\b(pub(?:\s*\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+(?=fn\b))*"
                   r"(mod|fn|struct|enum|type|trait|union|const|static)\s+(\w+)")
 PATH = re.compile(r"\b(?:r#)?\w+(?:\s*::\s*(?:r#)?\w+)*")
 

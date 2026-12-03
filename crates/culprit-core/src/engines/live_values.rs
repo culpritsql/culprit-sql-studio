@@ -1,9 +1,6 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-#[cfg(feature = "telemetry")]
-use crate::model::ServerInfo;
-
 /// How Live labels an already qualified native actor. This formats an identity; it does not discover one.
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -21,15 +18,6 @@ impl SessionIdFormat {
             Self::NativeIdAndGeneration => format!("{id}/{generation}"),
         }
     }
-}
-
-/// Recorded clocks and server metadata used to describe the waits report's period.
-#[cfg(feature = "telemetry")]
-pub struct WaitReportPeriod<'a> {
-    pub server: &'a ServerInfo,
-    /// Normalized workload window, absent when there was no workload.
-    pub workload_hours: Option<f64>,
-    pub uptime_hours: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]

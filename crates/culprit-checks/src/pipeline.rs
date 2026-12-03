@@ -95,9 +95,10 @@ fn preparation() -> Vec<Arc<dyn Prepare>> {
         step("measurement context identifies this database and its clock", measurement_context),
         step("observed runtime groups do not establish complete membership", runtime_populations::qualify),
         step("index availability and maintenance follow the engine", |s| {
+            let profile = s.server.engine.spec();
             for i in &mut s.indexes {
                 i.state = Some(if i.is_disabled {
-                    s.server.engine.spec().inactive_index_state(&s.server)
+                    profile.inactive_index_state(profile.server_policy(&s.server))
                 } else {
                     culprit_core::IndexState::Active
                 });

@@ -489,7 +489,8 @@ fn counter_fix(snapshot: &Snapshot, isolated: bool) -> String {
     if !isolated {
         return t!("check.chatty_query.fix.counter_compound");
     }
-    match snapshot.server.engine.spec().sequence_allocation_advice(&snapshot.server) {
+    let profile = snapshot.server.engine.spec();
+    match profile.sequence_allocation_advice(profile.server_policy(&snapshot.server)) {
         culprit_core::engines::SequenceAllocationAdvice::BatchInserts(batch) => batch,
         culprit_core::engines::SequenceAllocationAdvice::CounterSequence(sequence) => {
             t!("check.chatty_query.fix.counter", sequence = sequence)

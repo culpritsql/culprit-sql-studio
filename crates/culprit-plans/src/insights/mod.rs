@@ -346,7 +346,7 @@ pub fn whole_read_matters(plan: &Plan, n: &PlanNode) -> bool {
     n.table_rows.is_some_and(|rows| rows >= bar) || n.rows_read_total().is_some_and(|rows| rows >= bar)
 }
 
-/// Engine-aware check for whether `object` belongs to the engine's catalog or [`EngineSpec::system_databases`].
+/// Engine-aware check for whether `object` belongs to the engine's catalog or [`culprit_core::Profile::system_databases`].
 pub fn is_engine_system_object(engine: Engine, object: &str) -> bool {
     if is_system_object(object) {
         return true;

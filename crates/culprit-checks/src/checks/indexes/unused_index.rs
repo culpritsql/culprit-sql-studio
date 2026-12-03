@@ -229,8 +229,9 @@ fn unread_finding(snapshot: &Snapshot, u: UnreadIndexes<'_>) -> Finding {
     }
     let sql = u.indexes.iter().map(|i| crate::index_health::hide_index_sql(snapshot, i)).collect::<Vec<_>>().join("\n");
     let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
+    let profile = snapshot.server.engine.spec();
     f.fix = Some(Fix {
-        summary: snapshot.server.engine.spec().unused_index_advice(&snapshot.server, kind),
+        summary: profile.unused_index_advice(profile.server_policy(&snapshot.server), kind),
         sql: Some(sql),
         cost: Some(t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
     });
@@ -259,7 +260,8 @@ fn unread_finding(snapshot: &Snapshot, u: UnreadIndexes<'_>) -> Finding {
 /// `REINDEX CONCURRENTLY` that neither duplicate an active index (`redundant_indexes`) nor serve a scan that
 /// recommends rebuilding them (`disabled_leading_index`).
 fn invalid_postgres_indexes<'s>(snapshot: &'s Snapshot, redundant: &[(&str, &str, &str)]) -> Vec<InvalidIndex<'s>> {
-    if snapshot.server.engine.spec().inactive_index_state(&snapshot.server) != culprit_core::IndexState::Invalid
+    let profile = snapshot.server.engine.spec();
+    if profile.inactive_index_state(profile.server_policy(&snapshot.server)) != culprit_core::IndexState::Invalid
         || !watched_long_enough(snapshot)
     {
         return Vec::new();

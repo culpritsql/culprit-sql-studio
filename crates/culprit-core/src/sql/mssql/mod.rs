@@ -18,8 +18,9 @@ pub use relational_inputs::{
 /// Whether T-SQL explicitly asks to compile a statement on every run with `OPTION (RECOMPILE)`, including a list
 /// with other query hints. Literals, comments and quoted names cannot supply the hint; unreadable text is unknown.
 pub fn has_mssql_recompile_hint(text: &str) -> bool {
-    let (grammar, directive) = crate::dialect::grammar_compat::compilation_directive_grammar();
-    crate::sql::has_compilation_directive(text, grammar, directive)
+    Engine::Mssql.compilation_recheck_directive().is_some_and(|directive| {
+        crate::sql::has_compilation_directive(text, crate::engines::native_filter_grammar(), directive)
+    })
 }
 
 /// The table whose optimizer statistics T-SQL refreshes. Comments and literals cannot name the operation, and

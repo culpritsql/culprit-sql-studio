@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::i18n::{self, CatalogKey};
+use crate::i18n::CatalogKey;
 use crate::{catalog_key, key};
 
 /// What the engine calls finding a statement's plan before running it: SQL Server compiles, the others plan. Messages
@@ -142,40 +142,4 @@ pub struct StatementMetrics {
     pub runtime_note: Cow<'static, str>,
     pub runtime_histogram_note: Option<Cow<'static, str>>,
     pub runtime_cache_note: Option<Cow<'static, str>>,
-}
-
-impl StatementMetrics {
-    /// The words for an engine's planning step, reads, write rows and log, with the run-time note of an engine whose
-    /// statistics are aggregates; its file says what else it keeps.
-    pub(super) fn new(planning: PlanningStep, reads: ReadUnit, write_rows: Option<WriteRows>, log: WriteLog) -> Self {
-        Self {
-            planning,
-            planning_label: planning.label_key().into(),
-            planning_setting: None,
-            compilation_history: false,
-            reads,
-            reads_label: reads.per_run_key().into(),
-            write_rows,
-            write_rows_label: write_rows.map(|rows| i18n::t(rows.per_run_key(), &[]).into()),
-            lock_time: false,
-            log,
-            log_name: log.name_key().into(),
-            log_label: log.written_key().into(),
-            missing_costs_note: None,
-            errors_note: None,
-            runtime_note: key!("core.engines.runtime_note").into(),
-            runtime_histogram_note: None,
-            runtime_cache_note: None,
-        }
-    }
-
-    /// YSQL and PostgreSQL share these statement statistics, without sharing heap or WAL measurements.
-    pub(super) fn pg_stat_statements(log: WriteLog) -> Self {
-        Self {
-            planning_setting: Some("pg_stat_statements.track_planning".into()),
-            missing_costs_note: Some(key!("core.engines.pg_stat_statements.missing_costs_note").into()),
-            runtime_note: key!("core.engines.pg_stat_statements.runtime_note").into(),
-            ..Self::new(PlanningStep::Planning, ReadUnit::Pages, Some(WriteRows::Changed), log)
-        }
-    }
 }

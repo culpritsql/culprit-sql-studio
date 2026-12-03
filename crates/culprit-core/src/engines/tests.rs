@@ -6,19 +6,19 @@ use std::borrow::Cow;
 use super::*;
 
 mod identifiers;
-mod portable_profile_parity;
+pub(super) mod portable_profile_parity;
 
 #[test]
 fn setting_literals_preserve_existing_advice_values() {
     let pg = server(Engine::Postgres, "PostgreSQL", "17", vec![]);
     for value in ["1", "0.1", "1.1", "50", "64", "200", "4096", "20000", "50000", "4194304", ".5", "1."] {
-        let sql = pg.engine.spec().change_setting(&pg, "example.cost", value).sql;
+        let sql = pg.engine.spec().change_setting(pg.engine.spec().server_policy(&pg), "example.cost", value).sql;
         assert_eq!(sql, Some(format!("ALTER SYSTEM SET example.cost = {value};\nSELECT pg_reload_conf();")));
     }
     for value in
         ["on", "ON", "top", "4MB", "64MB", "8GB", "2.5s", "800ms", "TABLE", "FILE,TABLE", "", ".", "1.2.3", "-1", "1e2"]
     {
-        let sql = pg.engine.spec().change_setting(&pg, "application_name", value).sql;
+        let sql = pg.engine.spec().change_setting(pg.engine.spec().server_policy(&pg), "application_name", value).sql;
         assert_eq!(sql, Some(format!("ALTER SYSTEM SET application_name = '{value}';\nSELECT pg_reload_conf();")));
     }
 }
@@ -41,13 +41,18 @@ fn setting_advice_uses_each_engines_public_statement_formatter() {
             Engine::Sqlite => ("foreign_keys", "ON", Some("PRAGMA foreign_keys = ON;")),
             Engine::Clickhouse => ("setting", r"reader's\", None),
         };
-        assert_eq!(engine.spec().change_setting(&info, name, value).sql.as_deref(), expected, "{engine:?}");
+        assert_eq!(
+            engine.spec().change_setting(engine.spec().server_policy(&info), name, value).sql.as_deref(),
+            expected,
+            "{engine:?}"
+        );
     }
     let maria = server(Engine::Mysql, "MariaDB", "11.4-MariaDB", vec![]);
-    let sql = maria.engine.spec().change_setting(&maria, "log_output", "a\0b\u{1a}").sql;
+    let sql =
+        maria.engine.spec().change_setting(maria.engine.spec().server_policy(&maria), "log_output", "a\0b\u{1a}").sql;
     assert_eq!(sql.as_deref(), Some("SET GLOBAL log_output = _utf8mb4 X'6100621a';"));
     let ms = server(Engine::Mssql, "SQL Server", "16", vec![]);
-    let sql = ms.engine.spec().change_setting(&ms, "option", r"reader's\").sql;
+    let sql = ms.engine.spec().change_setting(ms.engine.spec().server_policy(&ms), "option", r"reader's\").sql;
     assert_eq!(sql.as_deref(), Some("EXEC sp_configure 'option', 'reader''s\\';\nRECONFIGURE;"));
 }
 
@@ -56,14 +61,14 @@ fn postgres_setting_advice_withholds_sql_only_where_the_value_cannot_be_written(
     let pg = server(Engine::Postgres, "PostgreSQL", "17", vec![]);
     let spec = pg.engine.spec();
     for change in [
-        spec.change_setting(&pg, "application_name", "x\0y"),
-        spec.database_setting(&pg, "work_mem", "x\0y").unwrap(),
-        spec.change_setting(&pg, "application_name", "x\ny"),
+        spec.change_setting(spec.server_policy(&pg), "application_name", "x\0y"),
+        spec.database_setting(spec.server_policy(&pg), "work_mem", "x\0y").unwrap(),
+        spec.change_setting(spec.server_policy(&pg), "application_name", "x\ny"),
     ] {
         assert!(!change.how.is_empty());
         assert_eq!(change.sql, None);
     }
-    let database_sql = |value| spec.database_setting(&pg, "work_mem", value).unwrap().sql;
+    let database_sql = |value| spec.database_setting(spec.server_policy(&pg), "work_mem", value).unwrap().sql;
     assert_eq!(database_sql("4MB\n").as_deref(), Some("ALTER DATABASE shop SET work_mem = '4MB\n';"));
     assert_eq!(database_sql(r"a\'b").as_deref(), Some(r"ALTER DATABASE shop SET work_mem = E'a\\''b';"));
 }
@@ -301,22 +306,23 @@ fn words(engine: Engine) -> Vec<String> {
         _ => vec![server(engine, label, "16.4", vec![])],
     };
     for (i, s) in servers.iter().enumerate() {
+        let policy = spec.server_policy(s);
         for kind in [None, Some("hypertable"), Some("timescale-chunk")] {
-            line(&format!("unused_index_advice.{i}.{kind:?}"), spec.unused_index_advice(s, kind).to_string());
+            line(&format!("unused_index_advice.{i}.{kind:?}"), spec.unused_index_advice(policy, kind).to_string());
         }
         for (name, value) in [("work_mem", "64MB"), ("max_connections", "200")] {
-            let c = spec.change_setting(s, name, value);
+            let c = spec.change_setting(policy, name, value);
             line(&format!("change_setting.{i}.{name}"), format!("{} | {:?}", c.how, c.sql));
-            let d = spec.database_setting(s, name, value);
+            let d = spec.database_setting(policy, name, value);
             line(&format!("database_setting.{i}.{name}"), format!("{:?}", d.map(|d| (d.how, d.sql))));
         }
         for category in ["io", "lock", "cpu", "memory"] {
-            line(&format!("wait_not_per_statement.{i}.{category}"), spec.wait_not_per_statement(s, category));
+            line(&format!("wait_not_per_statement.{i}.{category}"), spec.wait_not_per_statement(policy, category));
         }
         for workload in [true, false] {
             line(
                 &format!("index_advice_sources.{i}.{workload}"),
-                format!("{:?}", spec.index_advice_sources(s, workload)),
+                format!("{:?}", spec.index_advice_sources(policy, workload)),
             );
         }
     }

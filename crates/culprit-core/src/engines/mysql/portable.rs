@@ -1,0 +1,752 @@
+//! MySQL-family portable policy and grammar.
+
+use super::{Mysql, supports_index_hiding};
+use crate::dialect::grammar::ReadSafetyProfile;
+use crate::dialect::{
+    Backslash::{Escapes, Literal},
+    DashCommentRule, Dialect,
+    DoubleQuote::{Identifier, String as StringQuote},
+    GrammarProfile, IdentifierQuote, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
+};
+#[cfg(feature = "telemetry")]
+use crate::dialect::{CreateIndexGrammar, MaintenanceGrammar, SqlToken as Token};
+use crate::engines::{
+    CheckSupport, CleanupEvidence, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
+    ConstraintValidation, CounterResetBasis, HistogramStrategy, IndexVisibility, IndexWriteAccounting, LockCapture,
+    LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep, ProductDescriptor, ReadUnit, ReferencedKeyLockKind,
+    ReplicaLagKind, SequenceAllocationAdvice, SessionIdFormat, SettingChange, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog,
+    profile::{
+        CapabilityProfile, CatalogProfile, ConnectValues, ConnectionProfile, EvidenceValues, PlanCostInput,
+        PlanProfile, Profile, RefusalKeys, ReportingProfile, ServerPolicyInput, StatementMetricValues, TlsModeValues,
+        TlsValues, TypeParameters, default_missing_connection_signal_reason, default_missing_unfinished_runs_reason,
+        validate_numeric_session_id,
+    },
+};
+#[cfg(feature = "telemetry")]
+use crate::engines::{
+    profile::{WaitPolicyPeriod, storage_file_name},
+    wait_per_unit,
+};
+#[cfg(feature = "telemetry")]
+use crate::maintenance::MaintenanceKind;
+#[cfg(feature = "telemetry")]
+use crate::sql::maintenance::{group_end, invalid, name_end, word};
+use crate::{
+    Ability, Capability, EngineAbilities, Fix, IndexState, MeasurementScope, SessionAction, catalog_key, key, t,
+};
+#[cfg(feature = "telemetry")]
+use crate::{Result, SignalScope, WaitScope};
+
+pub(in crate::engines) const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "mysql",
+    label: "MySQL",
+    plan_format: key!("core.engines.mysql.plan_format"),
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: Some(IndexVisibility::Invisible),
+    allows_set_persist: true,
+    sequence_advice: Some(TextSpec { key: catalog_key!("check.chatty_query.sequence.mysql"), args: &[] }),
+    histogram: Some(HistogramStrategy::AnalyzeUpdateHistogram),
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+};
+
+pub(in crate::engines) const MARIADB_PRODUCT: ProductDescriptor = ProductDescriptor {
+    id: "mariadb",
+    label: "MariaDB",
+    plan_format: key!("core.engines.mysql.mariadb_plan_format"),
+    prefix: Some("MariaDB"),
+    wait_history_override: Some(key!("ui.waits_panel.no_history.mariadb")),
+    index_visibility: Some(IndexVisibility::Ignored),
+    allows_set_persist: false,
+    sequence_advice: Some(TextSpec { key: catalog_key!("check.chatty_query.sequence.mariadb"), args: &[] }),
+    histogram: Some(HistogramStrategy::AnalyzePersistent),
+    slow_log_table_lock_time_counts_run: true,
+    has_userstat_index_counters: true,
+};
+
+pub(in crate::engines) static PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT, MARIADB_PRODUCT];
+
+pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile {
+    connection_options: &[],
+    default_database: "",
+    system_databases: &["information_schema", "mysql", "performance_schema", "sys"],
+    default_port: Some(3306),
+    connection_security: Some(TlsValues {
+        modes: &[
+            TlsModeValues {
+                value: "DISABLED",
+                aliases: &["disable", "false", "off"],
+                label: key!("ui.connection_security.mode.disabled"),
+                description: key!("ui.connection_security.description.disabled"),
+                allows_plaintext: true,
+                verifies_identity: false,
+                certificate_options: false,
+                allows_trust_certificate: false,
+                ca_verifies_certificate: false,
+            },
+            TlsModeValues {
+                value: "PREFERRED",
+                aliases: &["prefer", "allow"],
+                label: key!("ui.connection_security.mode.preferred"),
+                description: key!("ui.connection_security.description.preferred"),
+                allows_plaintext: true,
+                verifies_identity: false,
+                certificate_options: true,
+                allows_trust_certificate: false,
+                ca_verifies_certificate: false,
+            },
+            TlsModeValues {
+                value: "REQUIRED",
+                aliases: &["require", "true", "on"],
+                label: key!("ui.connection_security.mode.required"),
+                description: key!("ui.connection_security.description.required"),
+                allows_plaintext: false,
+                verifies_identity: false,
+                certificate_options: true,
+                allows_trust_certificate: false,
+                ca_verifies_certificate: false,
+            },
+            TlsModeValues {
+                value: "VERIFY_CA",
+                aliases: &[],
+                label: key!("ui.connection_security.mode.verify_ca"),
+                description: key!("ui.connection_security.description.verify_ca"),
+                allows_plaintext: false,
+                verifies_identity: false,
+                certificate_options: true,
+                allows_trust_certificate: false,
+                ca_verifies_certificate: false,
+            },
+            TlsModeValues {
+                value: "VERIFY_IDENTITY",
+                aliases: &["verify-full"],
+                label: key!("ui.connection_security.mode.verify_identity"),
+                description: key!("ui.connection_security.description.verify_identity"),
+                allows_plaintext: false,
+                verifies_identity: true,
+                certificate_options: true,
+                allows_trust_certificate: false,
+                ca_verifies_certificate: false,
+            },
+        ],
+        default_mode: "VERIFY_IDENTITY",
+        local_default_mode: "PREFERRED",
+        mode_option: "ssl-mode",
+        mode_aliases: &["sslmode", "ssl-mode", "ssl_mode"],
+        ca_option: "ssl-ca",
+        ca_aliases: &["sslrootcert", "ssl-ca", "ssl_ca"],
+        trust_certificate_option: None,
+        hostname_option: None,
+    }),
+    session_advice: no_session_advice,
+    connect: ConnectValues {
+        choice: "MySQL / MariaDB",
+        file: false,
+        ssh: true,
+        example: "mysql://app@db.example.com:3306/shop",
+        accepts: key!("core.engines.mysql.accepts"),
+    },
+    session_actions: &[SessionAction::Cancel, SessionAction::Terminate],
+    session_id_format: SessionIdFormat::NativeId,
+    #[cfg(feature = "telemetry")]
+    live_session_id: SessionIdFormat::display,
+    validate_session_id: validate_numeric_session_id,
+    waiting_state: "active",
+    validates_statements_on_server: false,
+    server_read_statements: &["SELECT"],
+    entra_allowed_host_suffixes: &[
+        ".mysql.database.azure.com",
+        ".mysql.database.usgovcloudapi.net",
+        ".mysql.database.chinacloudapi.cn",
+    ],
+    azure_database_label: "Azure Database for MySQL",
+    read_safety: &READ_SAFETY,
+};
+
+pub(in crate::engines) static PLAN: PlanProfile = PlanProfile {
+    plan_work_threshold,
+    parallel_thread_rows_include_leader: None,
+    deadlock_retry_detail: Some(TextSpec {
+        key: catalog_key!("core.deadlock.fix.retry.detail_error"),
+        args: &[("error", "1213")],
+    }),
+    deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.mysql.deadlocks"), args: &[] }),
+    dialect: &Mysql,
+    table_dialects: &[],
+    native_plan_extension: None,
+    native_plan_save_label: key!("ui.plans.share.save_native"),
+    native_plan_save_hint: key!("ui.plans.share.save_native_hint"),
+    at_prefixed_compiled_parameters: false,
+    primary_key_size_note: None,
+    distributed_query_workers: false,
+    plans_may_be_generic: false,
+    plan_omits_filter_predicates: false,
+    supports_plan_trigger_timings: false,
+    deadlock_key_lookup_uses_rcsi: false,
+    deadlock_write_lock_hint_sql: "SELECT … FROM … WHERE … FOR UPDATE;",
+    has_uncosted_plan_sort_and_temp_steps: true,
+    supports_memory_grant_feedback: false,
+    nested_loop_conditions_support_cross_join_inference: false,
+    redact_database_qualifiers: false,
+    preserve_subplan_references: false,
+    redact_function_to_two_parts: false,
+    redact_parameter_type_schema: false,
+    redact_xml_plan: false,
+};
+
+pub(in crate::engines) static CATALOG: CatalogProfile = CatalogProfile {
+    inactive_index_state,
+    hide_index,
+    unused_index_advice,
+    change_setting,
+    default_setting_values: &[],
+    database_setting: no_database_setting,
+    supports_online_rebuild: no_online_rebuild,
+    refresh_statistics,
+    index_advice_sources,
+    metadata_only_type_widening: no_metadata_only_type_widening,
+    force_plan_sql: no_force_plan_sql,
+    is_large_value_column_type: no_large_value_column_type,
+    #[cfg(feature = "telemetry")]
+    table_ddl_generated_column_clauses,
+    #[cfg(feature = "telemetry")]
+    index_clustering_keywords: ["", ""],
+    fk_type_affinity: no_fk_type_affinity,
+};
+
+pub(in crate::engines) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
+    index_write_accounting: IndexWriteAccounting::Changes,
+    uuid_storage: Some(UuidStorage { data_type: "binary(16)", cost_context: "mysql" }),
+    evidence_presentation: EvidenceValues {
+        storage_about: key!("ui.beyond_time.storage.about"),
+        storage_untimed: key!("ui.beyond_time.storage.untimed"),
+        health_empty: key!("ui.health.empty_hint"),
+        generic_plan_context: key!("ui.plan_surface.generic_settings"),
+        statistics_freshness: StatisticsFreshness::PerTable,
+        statistics_absence_known: false,
+        workload_windowed_by_default: false,
+        deadlock_source: key!("ui.deadlocks.source.mysql"),
+        wait_history: key!("ui.waits_panel.no_history.mysql"),
+        deadlock_time_window: true,
+        retained_actual_plans: false,
+    },
+    partition_tail: PartitionTail::FromCatalog,
+    constraint_validation: ConstraintValidation::Unsupported,
+    cleanup_evidence: CleanupEvidence::SharedUndoReadViews,
+    abilities: EngineAbilities {
+        sessions: true,
+        wait_sample: true,
+        deadlocks: true,
+        measures_runs: true,
+        plan_estimates: true,
+        writes: true,
+        periods: true,
+        last_actual_plan: false,
+        operator_progress: false,
+        sign_in: true,
+    },
+    estimated_plans_label: catalog_key!("core.engines.estimated_plans.explain"),
+    advisor_strips_database_prefix: false,
+    foreign_key_requires_backing_index: true,
+    requires_native_index_definition: false,
+    online_index_ddl: OnlineIndexDdlKind::MysqlInplaceLockNone,
+    supports_vacuum_and_not_valid_constraints: false,
+    refusals: &[
+        (
+            Ability::LastActualPlan,
+            RefusalKeys {
+                message: catalog_key!("core.engines.mysql.refusal.last_actual_plan"),
+                hint: Some(catalog_key!("core.engines.mysql.refusal.last_actual_plan_hint")),
+            },
+        ),
+        (
+            Ability::OperatorProgress,
+            RefusalKeys {
+                message: catalog_key!("core.engines.mysql.refusal.operator_progress"),
+                hint: Some(catalog_key!("core.engines.refusal.operator_progress_hint")),
+            },
+        ),
+    ],
+    refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.refusal.cant"), hint: None },
+    check_support: CheckSupport {
+        deadlocks: true,
+        over_indexed: true,
+        index_usage_or_filtered: true,
+        scan_heavy: true,
+        btree_duplicate_or_fk: true,
+        stale_stats: false,
+        config: true,
+        server_posture: true,
+        network_and_backup_posture: true,
+        operational_signals: true,
+        chatty_query: true,
+        query_plans_or_regression: true,
+        failing_query: true,
+        large_rows_or_log_or_planning: false,
+        untrusted_or_query_family: false,
+    },
+    preserves_generated_index_name_case: false,
+    requires_sharding_for_index_catalog: false,
+    counts_per_index_writes: false,
+    foreign_keys_opt_in_per_connection: false,
+    enforces_integer_column_bounds: true,
+    tracks_heap_hot_updates: false,
+    compresses_large_values_out_of_line: false,
+    character_types_share_fk_text_family: false,
+};
+
+pub(in crate::engines) static REPORTING: ReportingProfile = ReportingProfile {
+    unavailable_wait_categories: None,
+    query_family_grouping: None,
+    lock_history,
+    integrity_history_note: None,
+    statement_metrics: StatementMetricValues {
+        planning: PlanningStep::Planning,
+        planning_label: key!("core.engines.planning.planning"),
+        planning_setting: None,
+        compilation_history: false,
+        reads: ReadUnit::RowsExamined,
+        reads_label: key!("common.metric.rows_examined_per_run"),
+        write_rows: None,
+        write_rows_label: None,
+        lock_time: true,
+        log: WriteLog::TransactionLog,
+        log_name: key!("core.engines.log.transaction_log"),
+        log_label: key!("core.engines.log_written.transaction_log"),
+        missing_costs_note: Some(key!("core.engines.mysql.missing_costs_note")),
+        errors_note: None,
+        runtime_note: key!("core.engines.mysql.runtime_note"),
+        runtime_histogram_note: Some(key!("core.engines.mysql.runtime_histogram_note")),
+        runtime_cache_note: None,
+    },
+    wait_sampling: Some(WaitSampling::Counters),
+    signal_scope,
+    #[cfg(feature = "telemetry")]
+    scoped_signal_label,
+    page_size_kb: None,
+    limitation_keys: &[
+        catalog_key!("core.engines.mysql.limitation.digests"),
+        catalog_key!("core.engines.mysql.limitation.innodb_status"),
+        catalog_key!("core.engines.mysql.limitation.products"),
+    ],
+    wait_not_per_statement,
+    #[cfg(feature = "telemetry")]
+    storage_file_label: storage_file_name,
+    missing_storage_latency_reason,
+    missing_connection_signal_reason: default_missing_connection_signal_reason,
+    missing_unfinished_runs_reason: default_missing_unfinished_runs_reason,
+    workload_window_start_is_exact_reset: false,
+    #[cfg(feature = "telemetry")]
+    wait_report_scope_and_source,
+    strips_bracketed_database_prefix: false,
+    rounds_windowed_workload_to_intervals: false,
+    statement_digests_reset_with_table_counters: true,
+    per_node_index_usage_resets: false,
+    counter_reset_basis: CounterResetBasis::ServerRestart,
+    unknown_counter_start_key,
+    many_keys_phrase,
+    bulk_insert_phrase: TextSpec { key: catalog_key!("queries.bulk_insert.mysql"), args: &[] },
+    sequence_allocation_advice,
+    deadlocks_keep_latest_only: true,
+    unstable_query_guidance: UnstableQueryGuidance {
+        verify_log_key: key!("check.unstable_query.verify.slow_query_log"),
+        storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
+        referenced_lock: ReferencedKeyLockKind::Shared,
+        query_store_waits_only: false,
+        can_log_slow_waits: true,
+        storage_comparison: StorageWaitComparison::LogAndStorage,
+    },
+    connection_churn_spec,
+    failing_query_windowed_aborts_without_codes: false,
+    replica_lag_kind: ReplicaLagKind::BinlogRelay,
+    storage_file_grouping: StorageFileGrouping::NamedFiles,
+    connection_slot_uses_processes: Some(false),
+    session_wait_reports_lock_type: false,
+    idle_in_transaction_prevention_advice: TextSpec {
+        key: catalog_key!("core.blocking.advice.prevent.mysql"),
+        args: &[],
+    },
+    reader_lock_rcsi_advice: None,
+    numbers_query_store_plans: false,
+    wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.mysql"), args: &[] },
+    wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.mysql"), args: &[] },
+    explain_aggregate_run_variation: false,
+    compilation_recheck_directive: None,
+    retains_statement_family_entries: false,
+    unqualified_monitoring_relations: &[],
+};
+
+pub(in crate::engines) static PROFILE: Profile = Profile {
+    products: PRODUCTS,
+    connection: &CONNECTION,
+    plan: &PLAN,
+    grammar: &GRAMMAR,
+    catalog: &CATALOG,
+    capabilities: &CAPABILITIES,
+    reporting: &REPORTING,
+};
+
+fn no_session_advice(_: &str) -> Option<String> {
+    None
+}
+
+fn plan_work_threshold(input: PlanCostInput<'_>) -> Option<f64> {
+    let is_mariadb = input.flavor.is_some_and(|flavor| flavor.eq_ignore_ascii_case("MariaDB"))
+        || input.server_version.is_some_and(|version| version.contains("MariaDB"));
+    Some(if is_mariadb && input.has_row_cost_basis {
+        10_000.0
+    } else if is_mariadb {
+        1.0
+    } else {
+        1_000.0
+    })
+}
+
+fn mysql_product(product: &'static ProductDescriptor) -> &'static ProductDescriptor {
+    if PRODUCTS.iter().any(|row| row.id == product.id) { product } else { &PRODUCTS[0] }
+}
+
+fn index_visibility(server: ServerPolicyInput<'_>) -> IndexVisibility {
+    mysql_product(server.product).index_visibility.unwrap_or(IndexVisibility::Invisible)
+}
+
+fn version_pair(version: &str) -> Option<(u32, u32)> {
+    let mut parts = version.split(['.', '-']);
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+}
+
+fn inactive_index_state(server: ServerPolicyInput<'_>) -> IndexState {
+    match index_visibility(server) {
+        IndexVisibility::Ignored => IndexState::Ignored,
+        IndexVisibility::Invisible => IndexState::Invisible,
+    }
+}
+
+fn unused_index_advice(server: ServerPolicyInput<'_>, _: Option<&str>) -> String {
+    let Some(version) = version_pair(server.version) else {
+        return t!("core.engines.mysql.unused_index.unknown_version");
+    };
+    let visibility = index_visibility(server);
+    match (visibility, supports_index_hiding(visibility, version)) {
+        (IndexVisibility::Ignored, true) => t!("core.engines.mysql.unused_index.ignored"),
+        (IndexVisibility::Ignored, false) => t!("core.engines.mysql.unused_index.mariadb_cant_hide"),
+        (IndexVisibility::Invisible, false) => t!("core.engines.mysql.unused_index.mysql_cant_hide"),
+        (IndexVisibility::Invisible, true) => t!("core.engines.mysql.unused_index.invisible"),
+    }
+}
+
+fn hide_index(server: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) -> Option<String> {
+    let version = version_pair(server.version)?;
+    let visibility = index_visibility(server);
+    if !supports_index_hiding(visibility, version) {
+        return None;
+    }
+    let state = match visibility {
+        IndexVisibility::Ignored => "IGNORED",
+        IndexVisibility::Invisible => "INVISIBLE",
+    };
+    Some(format!("ALTER TABLE {} ALTER INDEX {} {state};", Mysql.qualified(&[schema, table]), Mysql.quote(index)))
+}
+
+fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
+    let literal = GRAMMAR.setting_literal(value);
+    if mysql_product(server.product).allows_set_persist && crate::version_at_least(server.version, [8, 0, 0]) {
+        return SettingChange {
+            how: t!("core.engines.mysql.change_setting.persist", name = name, value = value),
+            sql: literal.map(|literal| format!("SET PERSIST {name} = {literal};")),
+        };
+    }
+    SettingChange {
+        how: t!("core.engines.mysql.change_setting.global", name = name, value = value),
+        sql: literal.map(|literal| format!("SET GLOBAL {name} = {literal};")),
+    }
+}
+
+fn no_database_setting(_: ServerPolicyInput<'_>, _: &str, _: &str) -> Option<SettingChange> {
+    None
+}
+
+fn no_online_rebuild(_: ServerPolicyInput<'_>) -> bool {
+    false
+}
+
+fn refresh_statistics(dialect: &dyn Dialect, target: &str) -> Fix {
+    Fix { summary: t!("core.engines.mysql.refresh_statistics"), sql: dialect.refresh_statistics(target), cost: None }
+}
+
+fn index_advice_sources(server: ServerPolicyInput<'_>, _: bool) -> Option<String> {
+    Some(if server.has(Capability::PerformanceSchema) {
+        t!("core.engines.mysql.index_advice_sources.performance_schema", server = server.name())
+    } else {
+        t!("core.engines.mysql.index_advice_sources.logged", server = server.name())
+    })
+}
+
+fn no_metadata_only_type_widening(_: &str, _: TypeParameters, _: &str, _: TypeParameters) -> bool {
+    false
+}
+
+fn no_force_plan_sql(_: &str, _: &str) -> Option<String> {
+    None
+}
+
+fn no_large_value_column_type(_: &str) -> bool {
+    false
+}
+
+#[cfg(feature = "telemetry")]
+fn table_ddl_generated_column_clauses(nullability: &str, _: Option<&str>) -> Option<Vec<String>> {
+    Some(vec!["AUTO_INCREMENT".into(), nullability.into()])
+}
+
+fn no_fk_type_affinity(_: &str) -> Option<&'static str> {
+    None
+}
+
+fn lock_history(_: ServerPolicyInput<'_>) -> LockHistory {
+    LockHistory { capture: LockCapture::SlowQueryLog, label: key!("support.lock_holder.log.mysql") }
+}
+
+fn signal_scope(_: ServerPolicyInput<'_>, key: &str) -> MeasurementScope {
+    if key == "oldest-transaction" { MeasurementScope::Database } else { MeasurementScope::Server }
+}
+
+#[cfg(feature = "telemetry")]
+fn scoped_signal_label(key: &str, scope: SignalScope) -> Option<crate::i18n::Message> {
+    Some(match key {
+        "history-length" => crate::message!("provider.mysql.signal.history_length"),
+        "row-lock-time" => crate::message!("provider.mysql.signal.row_lock_time"),
+        "row-lock-waits" if scope == SignalScope::Sampled => {
+            crate::message!("provider.mysql.signal.row_lock_waits_sampled")
+        }
+        _ => return None,
+    })
+}
+
+fn wait_not_per_statement(server: ServerPolicyInput<'_>, category: &str) -> String {
+    match category {
+        "lock" | "cpu" => t!("core.engines.mysql.wait_not_per_statement.unrecorded"),
+        _ => t!("core.engines.mysql.wait_not_per_statement.server_wide", server = server.name()),
+    }
+}
+
+fn missing_storage_latency_reason(_: bool, has_performance_schema: bool, family: &str) -> String {
+    if !has_performance_schema {
+        t!("view.dashboard.storage.no_performance_schema", family = family)
+    } else {
+        t!("view.dashboard.storage.none")
+    }
+}
+
+#[cfg(feature = "telemetry")]
+fn wait_report_scope_and_source(period: WaitPolicyPeriod<'_>, _: bool) -> (WaitScope, String) {
+    if !period.server.has(Capability::PerformanceSchema) {
+        return (
+            WaitScope::Statements,
+            t!("view.waits.source.slow_log_last", window = crate::last_span(period.workload_hours.unwrap_or_default())),
+        );
+    }
+    let name = period.server.name();
+    (
+        WaitScope::SinceStartup,
+        match period.uptime_hours {
+            Some(uptime) => {
+                let keys = [
+                    catalog_key!("view.waits.source.performance_schema_days_ago"),
+                    catalog_key!("view.waits.source.performance_schema_hours_ago"),
+                    catalog_key!("view.waits.source.performance_schema_minutes_ago"),
+                ];
+                wait_per_unit(uptime, keys, &[("server", crate::i18n::Arg::from(name))])
+            }
+            None => t!("view.waits.source.performance_schema", server = name),
+        },
+    )
+}
+
+fn unknown_counter_start_key(server: ServerPolicyInput<'_>) -> Option<&'static str> {
+    (!server.has(Capability::PerformanceSchema) && server.has(Capability::IndexUsage))
+        .then_some(key!("support.since.userstat"))
+}
+
+fn many_keys_phrase(verb: &str) -> String {
+    t!("queries.many_keys.mysql", verb = verb)
+}
+
+fn sequence_allocation_advice(server: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
+    let advice = mysql_product(server.product).sequence_advice.expect("MySQL-family products declare sequence advice");
+    SequenceAllocationAdvice::CounterSequence(advice.render())
+}
+
+fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
+    Some(ConnectionChurnSpec {
+        min_per_second: 10.0,
+        check_long_session_length: false,
+        check_high_pooled_reuse: false,
+        check_thread_cache: true,
+        detail: ConnectionChurnDetail::MysqlThreadCacheMisses,
+        fix: ConnectionChurnFix::MysqlThreadCache,
+    })
+}
+
+fn mutating_function(_: &str) -> bool {
+    false
+}
+
+pub(in crate::engines) static GRAMMAR: GrammarProfile = GrammarProfile {
+    strict_identifier_quote: IdentifierQuote::BacktickDoubling,
+    modes: &[
+        SqlMode { backslash: Escapes, double_quote: StringQuote },
+        SqlMode { backslash: Literal, double_quote: StringQuote },
+        SqlMode { backslash: Escapes, double_quote: Identifier },
+        SqlMode { backslash: Literal, double_quote: Identifier },
+    ],
+    default_double_quote: StringQuote,
+    default_string_backslash_escapes: true,
+    ansi_quotes_sql_mode: true,
+    accept_bracket_identifiers: false,
+    accept_backtick_identifiers: true,
+    unambiguous_double_quoted_identifiers: false,
+    backtick_identifier_backslash_escapes: false,
+    double_quoted_identifier_backslash_escapes: false,
+    reject_identifier_backslashes_for_catalog_lookup: false,
+    lowercase_bare_catalog_identifiers: false,
+    catalog_identifier_case_may_be_ambiguous: true,
+    statement_word_extra_start: b"@",
+    statement_word_extra_continue: b"@#",
+    predicate_case: PredicateCase::FoldOnlyUnqualified,
+    bare_predicate_keywords: &[],
+    reserved_identifiers: &[],
+    dollar_quoted_strings: false,
+    e_prefixed_string_escapes: false,
+    hash_line_comments: true,
+    read_dash_comment: DashCommentRule::AsciiSpaceOrControlOrEof,
+    span_dash_comment: DashCommentRule::UnicodeWhitespaceOrEof,
+    nested_block_comments: false,
+    executable_comments: true,
+    unclosed_quote_after_separator_is_error: true,
+    fingerprint_named_parameters: b"",
+    fingerprint_dollar_number_parameters: false,
+    fingerprint_fold_unary_sign: false,
+    fingerprint_interval_unit_prefix: Some("sql_tsi_"),
+    insert_format_has_raw_payload: false,
+    setting_text_literal: SettingTextLiteral::HexOnUnsafeBytes,
+    preview_limit: PreviewLimit::TrailingLimit,
+    limit_offset_comma: true,
+    counter_update_last_insert_id: true,
+    implicit_statement_boundary: None,
+    #[cfg(feature = "telemetry")]
+    maintenance: MaintenanceGrammar {
+        classify_non_create,
+        create_index: Some(CreateIndexGrammar {
+            modifiers: &["UNIQUE", "SPATIAL", "FULLTEXT"],
+            or_replace: true,
+            concurrently: false,
+            if_not_exists: true,
+            omitted_name: false,
+            using_before_on: true,
+            only_after_on: false,
+        }),
+    },
+};
+
+pub(in crate::engines) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
+    mutating_function,
+    read_starts: &["SELECT", "WITH", "TABLE", "VALUES", "SHOW", "EXPLAIN", "DESCRIBE", "DESC"],
+    side_effect_functions: &[
+        "get_lock",
+        "release_lock",
+        "release_all_locks",
+        "load_file",
+        "master_pos_wait",
+        "source_pos_wait",
+    ],
+    side_effect_family: mysql_side_effect_family,
+    deny_advisory_function_names: false,
+    deny_explain_pragma: false,
+    deny_next_value_for: true,
+};
+
+fn mysql_side_effect_family(n: &str) -> bool {
+    matches!(n, "setval" | "nextval" | "lastval" | "sleep" | "benchmark")
+        || n.ends_with("_lock")
+        || n.starts_with("release_")
+}
+
+#[cfg(feature = "telemetry")]
+fn classify_non_create(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
+    if word(tokens, 0, "ALTER") && word(tokens, 1, "TABLE") {
+        return added_index(tokens);
+    }
+    let kind = if word(tokens, 0, "OPTIMIZE") {
+        MaintenanceKind::TableOptimize
+    } else if word(tokens, 0, "REPAIR") {
+        MaintenanceKind::TableRepair
+    } else if word(tokens, 0, "ANALYZE") {
+        MaintenanceKind::Statistics
+    } else {
+        return Ok(None);
+    };
+    let at = 1 + usize::from(word(tokens, 1, "NO_WRITE_TO_BINLOG") || word(tokens, 1, "LOCAL"));
+    if !word(tokens, at, "TABLE") {
+        return Err(invalid());
+    }
+    name_end(tokens, at + 1).ok_or_else(invalid)?;
+    Ok(Some(kind))
+}
+
+#[cfg(feature = "telemetry")]
+fn added_index(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
+    let at = name_end(tokens, 2).ok_or_else(invalid)?;
+    if !word(tokens, at, "ADD") {
+        return Ok(None);
+    }
+    let at = at + 1;
+    let at = at + usize::from(["UNIQUE", "FULLTEXT", "SPATIAL"].iter().any(|modifier| word(tokens, at, modifier)));
+    if !word(tokens, at, "INDEX") && !word(tokens, at, "KEY") {
+        return Ok(None);
+    }
+    let mut at = at + 1;
+    if word(tokens, at, "IF") && word(tokens, at + 1, "NOT") && word(tokens, at + 2, "EXISTS") {
+        at += 3;
+    }
+    if tokens.get(at) != Some(&Token::Punct('(')) {
+        at = name_end(tokens, at).ok_or_else(invalid)?;
+    }
+    if word(tokens, at, "USING") {
+        at = name_end(tokens, at + 1).ok_or_else(invalid)?;
+    }
+    group_end(tokens, at).ok_or_else(invalid)?;
+    Ok(Some(MaintenanceKind::IndexCreate))
+}
+
+#[cfg(all(test, feature = "telemetry"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreign_product_uses_mysql_primary_policy() {
+        let input = |product| ServerPolicyInput {
+            product,
+            version: "8.0",
+            edition: None,
+            platform: None,
+            database: "shop",
+            capabilities: &[],
+        };
+        let primary = input(PROFILE.product("").unwrap());
+        let foreign = input(&crate::engines::mssql::PRIMARY_PRODUCT);
+        assert_eq!(PROFILE.inactive_index_state(foreign), PROFILE.inactive_index_state(primary));
+        assert_eq!(
+            PROFILE.hide_index(foreign, "shop", "orders", "ix"),
+            PROFILE.hide_index(primary, "shop", "orders", "ix")
+        );
+        assert_eq!(PROFILE.unused_index_advice(foreign, None), PROFILE.unused_index_advice(primary, None));
+        assert_eq!(
+            PROFILE.change_setting(foreign, "max_connections", "150"),
+            PROFILE.change_setting(primary, "max_connections", "150")
+        );
+        assert_eq!(PROFILE.sequence_allocation_advice(foreign), PROFILE.sequence_allocation_advice(primary));
+    }
+}

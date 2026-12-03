@@ -4,7 +4,6 @@ use ts_rs::TS;
 
 #[cfg(doc)]
 use crate::Engine;
-use crate::catalog_key;
 use crate::i18n::{self, Arg, CatalogKey, StoredCatalogKey};
 
 #[derive(Clone, Copy, Debug)]
@@ -60,11 +59,6 @@ impl Refusal {
     pub(super) fn new(message: CatalogKey<'static>, hint: Option<CatalogKey<'static>>) -> Refusal {
         Refusal { message: i18n::store_catalog_key(message), hint: hint.map(i18n::store_catalog_key) }
     }
-
-    /// "PostgreSQL can't do this (last actual plan)": for an ability an engine has nothing better to say about.
-    pub(super) fn cant() -> Refusal {
-        Refusal::new(catalog_key!("core.engines.refusal.cant"), None)
-    }
 }
 
 /// How a person connects to an engine: the file they choose, or what they paste and how Culprit reads it.
@@ -81,15 +75,4 @@ pub struct Connect {
     pub example: String,
     /// Message key: what Culprit reads, in a sentence.
     pub accepts: String,
-}
-
-impl Connect {
-    pub(super) fn server(choice: &str, example: &str, accepts: &'static str) -> Connect {
-        Connect { choice: choice.into(), file: false, ssh: true, example: example.into(), accepts: accepts.into() }
-    }
-
-    pub(super) fn without_ssh(mut self) -> Connect {
-        self.ssh = false;
-        self
-    }
 }

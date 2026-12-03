@@ -153,7 +153,10 @@ pub(crate) fn grade_on_evidence(snapshot: &mut Snapshot) {
             s.healthy = Some(explanation);
             s.status = SignalStatus::Info;
         }
-        let measured_in = s.measurement_scope.unwrap_or_else(|| engine.spec().signal_scope(&snapshot.server, &s.key));
+        let measured_in = s.measurement_scope.unwrap_or_else(|| {
+            let profile = engine.spec();
+            profile.signal_scope(profile.server_policy(&snapshot.server), &s.key)
+        });
         if measured_in == culprit_core::MeasurementScope::Server {
             if s.measurement_scope != Some(measured_in) {
                 s.label_message = engine.spec().scoped_signal_label(&s.key, s.scope).unwrap_or_else(|| {

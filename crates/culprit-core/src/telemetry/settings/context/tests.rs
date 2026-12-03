@@ -55,7 +55,10 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
         assert!(context.is_valid_for(engine));
         let mut original = server(engine);
         assert!(context.apply_server_metadata(&mut original));
-        assert_eq!(original.product_descriptor().map(|product| product.facts().id), Some(product));
+        assert_eq!(
+            original.product_descriptor().map(|product| product.id),
+            Some(crate::model::wire_name(&product).as_str())
+        );
         assert_eq!(original.product, display);
         assert_eq!(original.database, "selected-original");
         assert!(original.started_at.is_none() && original.edition.is_none() && original.platform.is_none());
@@ -164,7 +167,10 @@ fn retained_settings_preserve_original_product() {
             let valid = NativeSettingsContext { format, version: raw.into() };
             assert_eq!(valid.apply_server_metadata(&mut original), engine == owner, "{format:?} {engine:?}");
             if engine == owner {
-                assert_eq!(original.product_descriptor().map(|product| product.facts().id), Some(expected));
+                assert_eq!(
+                    original.product_descriptor().map(|product| product.id),
+                    Some(crate::model::wire_name(&expected).as_str())
+                );
                 before["product"] = product.into();
                 before["version"] = version.into();
             }

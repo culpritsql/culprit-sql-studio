@@ -682,14 +682,14 @@ fn plan_elapsed_ms(plan: &Plan) -> Option<f64> {
         .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || crate::actual::self_times(plan).is_some()))
 }
 
-fn is_mariadb_plan(plan: &Plan) -> bool {
-    plan.facts().flavor.as_ref().is_some_and(|f| f.eq_ignore_ascii_case("MariaDB"))
-        || plan.facts().server_version.as_ref().is_some_and(|v| v.contains("MariaDB"))
-}
-
 /// Estimated cost of reading ~10,000 rows (`MANY_ROWS`) in each engine's native units, or `None` when uncalibrated.
 pub fn estimated_work_threshold(plan: &Plan) -> Option<f64> {
-    plan.engine.spec().plan_work_threshold(is_mariadb_plan(plan), plan.facts().cost_basis.is_some())
+    let facts = plan.facts();
+    plan.engine.spec().plan_work_threshold(crate::engines::PlanCostInput {
+        flavor: facts.flavor.as_deref(),
+        server_version: facts.server_version.as_deref(),
+        has_row_cost_basis: facts.cost_basis.is_some(),
+    })
 }
 
 /// Whether the plan does real work: a measured run of at least [`MATERIAL_MS`], or, unmeasured, an estimated cost of at

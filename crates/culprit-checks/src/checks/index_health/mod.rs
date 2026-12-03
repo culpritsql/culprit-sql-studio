@@ -28,12 +28,11 @@ pub(crate) const CHECKS: &[&dyn Check] = &[&OverlappingIndexCheck, &OverIndexedC
 /// (keep the definition). An index that is already disabled, hidden or invalid is ready to drop.
 pub(crate) fn hide_index_sql(snapshot: &Snapshot, i: &IndexStat) -> String {
     let server = &snapshot.server;
-    let engine = server.engine;
+    let profile = server.engine.spec();
     if i.is_disabled {
         return drop_index_for_snapshot(snapshot, &i.schema, &i.table, &i.name);
     }
-    engine
-        .spec()
-        .hide_index(server, &i.schema, &i.table, &i.name)
+    profile
+        .hide_index(profile.server_policy(server), &i.schema, &i.table, &i.name)
         .unwrap_or_else(|| drop_index_for_snapshot(snapshot, &i.schema, &i.table, &i.name))
 }

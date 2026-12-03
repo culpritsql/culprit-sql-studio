@@ -568,13 +568,17 @@ class DependencyBoundaryTests(unittest.TestCase):
             calls.append((package, features))
             return {"culprit-collector"} if package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY and features is None else set()
         with patch.object(BOUNDARIES, "dependencies", side_effect=graph), \
+                patch.object(BOUNDARIES, "verify_semantic_boundaries") as semantic, \
                 patch.object(BOUNDARIES, "verify_read_features") as read_features, \
                 patch.object(BOUNDARIES, "verify_english_wasm") as english, \
                 patch.object(BOUNDARIES, "verify_wasm_build_selection") as build_selection, \
                 patch.object(BOUNDARIES, "verify_browser_filters") as filters, \
+                patch.object(BOUNDARIES, "verify_browser_catalog_sources") as catalogs, \
                 patch.object(BOUNDARIES, "tree_output", return_value=[]), \
                 patch.object(BOUNDARIES.subprocess, "run") as run, redirect_stdout(StringIO()):
             BOUNDARIES.main()
+        semantic.assert_called_once_with(strict=True)
+        catalogs.assert_called_once_with()
         read_features.assert_any_call("culprit-app")
         for package in BOUNDARIES.STORES | BOUNDARIES.RECOVERY:
             self.assertIn((package, None), calls)
@@ -768,14 +772,6 @@ class ArchitectureCeilingTests(unittest.TestCase):
         return next(sites for name, owner, _, sites in BOUNDARIES.architecture_ceilings(self.root)
                     if owner == scope and name == rule)
 
-    def verify_portable_signatures(self):
-        crate = self.root / "crates/culprit-core"
-        rust = BOUNDARIES.RustSources(self.root)
-        modules = [module for path, _ in rust.under(crate / "src") for module in rust.modules[path]]
-        engines = next(module for module in modules if module.name == ("engines",))
-        names = BOUNDARIES.RustNames(modules, crate / "Cargo.toml")
-        BOUNDARIES.verify_portable_spec_signatures(self.root, engines, names)
-
     def test_secret_access_ceilings_count_production_sites_once_per_crate_and_method(self):
         from boundary_secrets import ACCESS_CEILINGS, GRAPH_LIMIT
         crate = "crates/culprit-new/"
@@ -957,23 +953,25 @@ class ArchitectureCeilingTests(unittest.TestCase):
         core = "crates/culprit-core/src/"
         self.write(core + "lib.rs", "mod engines;")
         self.write(core + "engines/mod.rs", '''
-            enum Choice {
-                #[cfg_attr(feature="wire", serde(rename(serialize="PostgresWire", deserialize="MysqlWire")))] Shared,
-                #[serde(alias = "SqliteChoice")] Other,
-                #[cfg(feature="mssql")] Neutral,
+            mod native {
+                enum Choice {
+                    #[cfg_attr(feature="wire", serde(rename(serialize="PostgresWire", deserialize="MysqlWire")))] Shared,
+                    #[serde(alias = "SqliteChoice")] Other,
+                    #[cfg(feature="mssql")] Neutral,
+                }
+                pub trait NativeEngineSpec { fn policy(&self) -> Choice; }
             }
             struct Record {
                 #[serde(alias = "mssql_sample")] pub sample: u64,
                 #[serde(rename = "mysqlWire")] pub shared: u64,
                 #[cfg_attr(feature="wire", serde(rename = "Postgres-key"))] pub key: u64,
             }
-            pub trait EngineSpec { fn policy(&self) -> Choice; }
         ''')
         self.write("crates/culprit-warehouse/src/lib.rs", '''
             #[cfg_attr(feature="wire", serde(default="Engine::default"))] struct Record;
             #[doc = "Engine::Mysql"] const HELP: &str = "Engine::Mssql";
         ''')
-        self.assertEqual(len(self.measured("EngineSpec", "engine-named spec result variant")), 2)
+        self.assertEqual(len(self.measured("Profile", "engine-named spec result variant")), 2)
         self.assertEqual(len(self.measured("culprit-core", "engine-prefixed portable field")), 3)
         self.assertEqual(len(self.measured("culprit-warehouse", "Engine:: reference")), 1)
 
@@ -1054,51 +1052,66 @@ class ArchitectureCeilingTests(unittest.TestCase):
                          if scope == "culprit-workspace" for site in sites]
                 self.assertEqual(len(sites), expected, sites)
 
-    def test_portable_spec_accepts_narrow_inputs_and_checks_only_the_portable_trait(self):
+    def test_profile_walk_rejects_qualified_legacy_accessors(self):
+        core = "crates/culprit-core/src/"
+        self.write(core + "lib.rs", "pub mod engines; pub enum DatabaseProduct { Mysql }")
+        self.write(core + "engines/mod.rs", "pub mod profile;")
+        for qualifier in ("const", "unsafe", "async", 'extern "C"'):
+            with self.subTest(qualifier=qualifier):
+                source = self.write(core + "engines/profile.rs", f"""
+                    pub struct Profile {{ field: bool }}
+                    impl Profile {{
+                        pub {qualifier} fn legacy(&self) -> bool {{ true }}
+                    }}
+                """)
+                self.assertEqual(self.measured("Profile", "engine-named spec result variant"), [])
+                source.write_text(source.read_text().replace("-> bool { true }", "-> crate::DatabaseProduct { crate::DatabaseProduct::Mysql }"))
+                with self.assertRaisesRegex(RuntimeError, r"Profile::legacy:.*DatabaseProduct.*outside the profile type allow-list"):
+                    self.measured("Profile", "engine-named spec result variant")
+
+    def test_profile_walks_fields_callback_types_aliases_and_accessor_results(self):
         core = "crates/culprit-core/src/"
         self.write(core + "lib.rs", """
             pub mod engines;
-            pub use engines::{SignalScope, WaitScope};
-            pub mod i18n { pub struct Message; }
+            pub struct ServerInfo;
             pub struct Snapshot;
         """)
-        self.write(core + "engines/mod.rs", '''
-            struct WaitReportPeriod<'a> { uptime: &'a Option<f64> }
-            pub enum WaitScope { Recorded }
-            pub enum SignalScope { Sampled }
-            pub trait EngineSpec {
-                fn wait_report_scope_and_source(&self, period: WaitReportPeriod<'_>, attributed: bool)
-                    -> (crate::WaitScope, String);
-                fn scoped_signal_label(&self, key: &str, scope: crate::SignalScope) -> Option<crate::i18n::Message>;
-                fn live_session_id(&self, id: &str, generation: &str) -> String;
-                fn nested(&self, value: std::option::Option<Vec<(&str, &[crate::WaitScope])>>);
+        self.write(core + "engines/mod.rs", "pub mod profile;")
+        source = self.write(core + "engines/profile.rs", """
+            use crate::ServerInfo;
+            pub struct Profile {
+                pub plan: PlanProfile,
+                pub reporting: ReportingProfile,
             }
-            pub trait NativeEngineSpec {
-                fn wait_report_notes(&self, snapshot: &crate::Snapshot) -> Vec<String>;
+            pub struct PlanProfile { callback: fn(TypeParameters) -> Option<CheckSupport> }
+            pub struct ReportingProfile {}
+            pub struct ServerPolicyInput<'a> { name: &'a str }
+            pub type TypeParameters = Option<(u32, Option<u32>)>;
+            pub struct CheckSupport { detail: Choice }
+            pub enum Choice { Portable, MssqlReview }
+            impl Profile {
+                pub fn server_policy<'a>(&self, server: &'a ServerInfo) -> ServerPolicyInput<'a> {
+                    unimplemented!()
+                }
+                pub fn check(&self, witness: &str) -> Option<CheckSupport> { None }
             }
-        ''')
-        self.verify_portable_signatures()
-
-    def test_portable_spec_rejects_qualified_native_types_and_import_aliases(self):
-        core = "crates/culprit-core/src/"
-        self.write(core + "lib.rs", '''
-            pub mod engines;
-            pub mod model { pub struct Snapshot; pub struct QueryStat; pub struct IndexStat; }
-            pub mod telemetry { pub struct NativeActivityIdentity; }
-        ''')
-        for signature, forbidden in (
-            ("fn wait_report_scope_and_source(&self, snapshot: &crate::model::Snapshot);", "crate::model::Snapshot"),
-            ("fn live_session_id(&self, id: &Actor);", "Actor"),
-            ("fn scoped_signal_label(&self, query: Option<&crate::model::QueryStat>);", "crate::model::QueryStat"),
-            ("fn scoped_signal_label(&self) -> Option<crate::model::IndexStat>;", "crate::model::IndexStat"),
+        """)
+        self.assertEqual(len(self.measured("Profile", "engine-named spec result variant")), 1)
+        original = source.read_text()
+        for old, new, diagnostic in (
+            ("witness: &str", "witness: &crate::Snapshot", "Snapshot is outside the profile type allow-list"),
+            ("fn(TypeParameters)", "fn(crate::Snapshot)", "PlanProfile:.*Snapshot"),
+            ("Option<CheckSupport> { None }",
+             "([u8; { 2 }], Option<crate::Snapshot>) { ([0; 2], None) }", "Profile::check:.*Snapshot"),
+            ("detail: Choice", "detail: crate::Snapshot", "profile type graph reaches crate::Snapshot"),
+            ("detail: Choice", "detail: Missing", "unresolved spec result type Missing"),
+            ("pub reporting: ReportingProfile", "pub reporting: ServerInfo", "Profile:.*ServerInfo"),
         ):
-            with self.subTest(signature=signature):
-                self.write(core + "engines/mod.rs",
-                           "use crate::telemetry::NativeActivityIdentity as Actor; "
-                           "pub trait EngineSpec { " + signature + " }")
-                with self.assertRaisesRegex(RuntimeError, r"(?s)disallowed portable spec signature.*"
-                                            + forbidden):
-                    self.verify_portable_signatures()
+            with self.subTest(diagnostic=diagnostic):
+                source.write_text(original.replace(old, new))
+                with self.assertRaisesRegex(RuntimeError, diagnostic):
+                    self.measured("Profile", "engine-named spec result variant")
+
 
     def test_review_spec_type_identity_imports_and_payload_edges(self):
         core = "crates/culprit-core/src/"
@@ -1112,8 +1125,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
             "namesake": ("SqlSyntax", "enum SqlSyntax { Common } mod unrelated { pub enum SqlSyntax { MssqlReview } }", 0),
         }.items():
             with self.subTest(case=label):
-                self.write(core + "engines/mod.rs", extra + "pub trait EngineSpec { fn policy(&self) -> " + result + "; }")
-                self.assertEqual(len(self.measured("EngineSpec", "engine-named spec result variant")), expected)
+                self.write(core + "engines/mod.rs", "mod native { " + extra + "pub trait NativeEngineSpec { fn policy(&self) -> " + result + "; } }")
+                self.assertEqual(len(self.measured("Profile", "engine-named spec result variant")), expected)
 
     def test_review_engine_all_rejects_decoy_and_ambiguity(self):
         valid = "impl Engine { const ALL: [Self; 1] = [Self::Mysql]; }"
@@ -1197,12 +1210,14 @@ class ArchitectureCeilingTests(unittest.TestCase):
             macro_rules! record {
                 ($name:ident, $row:ident) => { pub struct $name { pub row: $row } };
             }
-            catalog!(Choices, Wrapper(Record) => first, MssqlReview(Record) => second);
-            record!(Record, Choice);
-            pub enum Choice { PostgresChoice }
-            pub trait EngineSpec { fn choices(&self) -> Choices; }
+            mod native {
+                catalog!(Choices, Wrapper(Record) => first, MssqlReview(Record) => second);
+                record!(Record, Choice);
+                pub enum Choice { PostgresChoice }
+                pub trait NativeEngineSpec { fn choices(&self) -> Choices; }
+            }
         """)
-        sites = self.measured("EngineSpec", "engine-named spec result variant")
+        sites = self.measured("Profile", "engine-named spec result variant")
         self.assertEqual({site.split()[-1] for site in sites}, {"Choices::MssqlReview", "Choice::PostgresChoice"})
 
     def test_required_measurement_inputs_fail_loudly(self):
@@ -1218,10 +1233,10 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-core/src/lib.rs", "mod engines;")
         self.write("crates/culprit-model/src/lib.rs", "")
         engines = self.write("crates/culprit-core/src/engines/mod.rs", "trait Unrelated {}")
-        with self.assertRaisesRegex(RuntimeError, "expected one production engines::EngineSpec"):
+        with self.assertRaisesRegex(RuntimeError, "expected one production engines::profile::Profile"):
             list(BOUNDARIES.core_model_ceilings(self.root, strict()))
-        engines.write_text("trait EngineSpec { fn policy(&self) -> Missing; }")
-        with self.assertRaisesRegex(RuntimeError, "unresolved EngineSpec result type Missing"):
+        engines.write_text("mod profile { struct Profile { result: Missing } }")
+        with self.assertRaisesRegex(RuntimeError, "Missing is outside the profile type allow-list"):
             list(BOUNDARIES.core_model_ceilings(self.root, strict()))
         self.write("crates/culprit-cli/Cargo.toml", "[dependencies]")
         with self.assertRaisesRegex(RuntimeError, "no concrete store manifests"):
@@ -1328,7 +1343,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-core/Cargo.toml", '[dependencies]\nculprit-model = { path = "../culprit-model" }')
         self.write("crates/culprit-core/src/lib.rs", "mod engines; pub use culprit_model::*;")
         self.write("crates/culprit-core/src/engines/mod.rs",
-                   "pub trait EngineSpec { fn policy(&self) -> crate::Policy; }")
+                   "mod native { pub trait NativeEngineSpec { fn policy(&self) -> crate::Policy; } }")
         self.write("crates/culprit-model/src/lib.rs", """
             pub struct Policy { pub mssql_state: Choice }
             pub enum Choice { Portable, PostgresOnly }
@@ -1336,7 +1351,7 @@ class ArchitectureCeilingTests(unittest.TestCase):
         fields = self.measured("culprit-core", "engine-prefixed portable field")
         self.assertEqual(len(fields), 1)
         self.assertIn("culprit-model/src/lib.rs:2 Policy.mssql_state", fields[0])
-        variants = self.measured("EngineSpec", "engine-named spec result variant")
+        variants = self.measured("Profile", "engine-named spec result variant")
         self.assertEqual(len(variants), 1)
         self.assertIn("culprit-model/src/lib.rs:3 Choice::PostgresOnly", variants[0])
 
@@ -1391,9 +1406,11 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-core/src/lib.rs", "mod engines; mod model; pub use model::policy::*;")
         self.write("crates/culprit-core/src/model/mod.rs", "pub mod policy;")
         self.write("crates/culprit-core/src/engines/mod.rs", '''
-            pub trait EngineSpec {
-                fn policy(&self, witness: fn() -> Unrelated) -> Option<crate::Wrapper>;
-                fn direct(&self) -> crate::Mode;
+            mod native {
+                pub trait NativeEngineSpec {
+                    fn policy(&self, witness: fn() -> Unrelated) -> Option<crate::Wrapper>;
+                    fn direct(&self) -> crate::Mode;
+                }
             }
         ''')
         model = self.write("crates/culprit-core/src/model/policy.rs", '''
@@ -1476,6 +1493,258 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.assertIn("culprit-cli: 0 direct concrete store", output.getvalue())
 
 
+class ProfileLiteralTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.src = self.root / "crates/culprit-core/src"
+        self.write("lib.rs", "pub mod engines; pub mod dialect; pub struct Snapshot;")
+        self.write("dialect.rs", "pub mod grammar;")
+        self.write("dialect/grammar.rs", "pub struct GrammarProfile; pub struct ReadSafetyProfile;")
+        self.write("engines/mod.rs", "pub mod profile; pub mod products; pub mod native; pub mod mssql;")
+        self.write("engines/profile.rs", """
+            pub struct Profile { plan: &'static PlanProfile }
+            pub struct PlanProfile { threshold: u16 }
+            pub struct ConnectionProfile { read_safety: &'static crate::dialect::grammar::ReadSafetyProfile }
+            pub struct CatalogProfile {}
+            pub struct CapabilityProfile {}
+            pub struct ReportingProfile {}
+        """)
+        self.write("engines/products.rs", "pub struct ProductDescriptor { id: &'static str }")
+        self.write("engines/native.rs", """
+            pub trait NativeEngineSpec { fn read(&self) {} }
+            pub fn native_spec() {}
+        """)
+        self.write("engines/mssql.rs", "pub mod portable;")
+        self.write("engines/mssql/portable.rs", "")
+        self.owner = """
+            use crate::dialect::grammar::{GrammarProfile, ReadSafetyProfile};
+            use crate::engines::{profile::*, products::ProductDescriptor};
+            static PRODUCTS: &[ProductDescriptor] = &[PRODUCT];
+            const PRODUCT: ProductDescriptor = ProductDescriptor { id: "fixture" };
+            static CONNECTION: ConnectionProfile = ConnectionProfile { read_safety: &READ_SAFETY };
+            static PLAN: PlanProfile = PlanProfile { threshold: 1 };
+            static GRAMMAR: GrammarProfile = GrammarProfile {};
+            static CATALOG: CatalogProfile = CatalogProfile {};
+            static CAPABILITIES: CapabilityProfile = CapabilityProfile {};
+            static REPORTING: ReportingProfile = ReportingProfile {};
+            static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {};
+            static PROFILE: Profile = Profile {
+                products: PRODUCTS, connection: &CONNECTION, plan: &PLAN, grammar: &GRAMMAR,
+                catalog: &CATALOG, capabilities: &CAPABILITIES, reporting: &REPORTING,
+            };
+        """
+
+    def write(self, relative, body):
+        path = self.src / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        return path
+
+    def check(self, rule):
+        rust = BOUNDARIES.RustSources(self.root)
+        modules = [module for path, _ in rust.under(self.src) for module in rust.modules[path]]
+        names = BOUNDARIES.RustNames(modules, self.src.parent / "Cargo.toml")
+        rule(self.root, rust, modules, names)
+
+    def test_owner_products_resolve_beside_static_lifetime_callback(self):
+        self.write("engines/mssql/portable.rs", self.owner + """
+            fn product() -> &'static ProductDescriptor { &PRODUCT }
+        """)
+        self.check(BOUNDARIES.verify_profile_owners)
+
+    def test_refuses_absolute_default_impl(self):
+        self.write("engines/mssql/portable.rs", """
+            use crate::engines::profile::PlanProfile;
+            impl ::core::default::Default for PlanProfile {
+                fn default() -> Self { Self { threshold: 1 } }
+            }
+        """)
+        with self.assertRaisesRegex(RuntimeError, "PlanProfile may not implement Default"):
+            self.check(BOUNDARIES.verify_profile_literals)
+
+    def test_refuses_function_local_type_alias_update(self):
+        self.write("engines/mssql/portable.rs", """
+            fn update(base: crate::engines::profile::PlanProfile) {
+                use crate::engines::profile::PlanProfile as Imported;
+                type Policy = Row;
+                type Row = Imported;
+                let _ = Policy { ..base };
+            }
+        """)
+        with self.assertRaisesRegex(RuntimeError, "struct update on PlanProfile"):
+            self.check(BOUNDARIES.verify_profile_literals)
+
+    def test_requires_profile_outside_item_macro_arguments(self):
+        declarations, profile = self.owner.split("static PROFILE:", 1)
+        self.write("engines/mssql/portable.rs", declarations + """
+            macro_rules! item { ($it:item) => { $it }; }
+            item!(static PROFILE:
+        """ + profile + ");")
+        with self.assertRaisesRegex(RuntimeError, "expected one explicit typed PROFILE"):
+            self.check(BOUNDARIES.verify_profile_owners)
+
+    def test_checks_family_module_inline_or_in_an_external_file(self):
+        self.write("engines/mssql/portable.rs", self.owner)
+        engines = self.src / "engines/mod.rs"
+        engines.write_text(engines.read_text() + "pub mod pg_identifiers;")
+        helper = "fn session_reset_advice() { crate::engines::native::native_spec(); }"
+        for root, child in (("pub mod family {" + helper + "}", ""), ("pub mod family;", helper)):
+            with self.subTest(root=root):
+                self.write("engines/pg_identifiers.rs", root)
+                if child:
+                    self.write("engines/pg_identifiers/family.rs", child)
+                with self.assertRaisesRegex(RuntimeError, r"pg_identifiers(?:/family)?\.rs:.*portable profile may not reach"):
+                    self.check(BOUNDARIES.verify_profile_owners)
+
+    def test_refuses_direct_guarded_update(self):
+        self.write("engines/mssql/portable.rs", "use crate::engines::profile::PlanProfile; fn f() { PlanProfile { ..base } }")
+        with self.assertRaisesRegex(RuntimeError, "struct update on PlanProfile"):
+            self.check(BOUNDARIES.verify_profile_literals)
+
+    def test_refuses_qualified_and_aliased_guarded_updates(self):
+        for expression in ("crate::engines::profile::PlanProfile", "Imported", "Alias"):
+            with self.subTest(expression=expression):
+                self.write("engines/mssql/portable.rs", f"""
+                    use crate::engines::profile::PlanProfile as Imported;
+                    type Alias = Imported;
+                    fn f() {{ {expression} {{ threshold: 1, ..base }} }}
+                """)
+                with self.assertRaisesRegex(RuntimeError, "struct update on PlanProfile"):
+                    self.check(BOUNDARIES.verify_profile_literals)
+
+    def test_refuses_a_guarded_literal_in_a_production_consumer(self):
+        crate = self.root / "crates/culprit-consumer"
+        (crate / "src").mkdir(parents=True)
+        (crate / "Cargo.toml").write_text('''[package]
+name = "culprit-consumer"
+[dependencies]
+core_bridge = { package = "culprit-core", path = "../culprit-core" }
+''')
+        (crate / "src/lib.rs").write_text("""
+            use core_bridge::engines::profile::PlanProfile as Foreign;
+            fn f() { Foreign { ..base } }
+        """)
+        rust = BOUNDARIES.RustSources(self.root)
+        list(rust.under(self.root / "crates"))
+        modules = [module for path, _ in rust.under(self.src) for module in rust.modules[path]]
+        names = BOUNDARIES.RustNames(modules, self.src.parent / "Cargo.toml")
+        with self.assertRaisesRegex(RuntimeError, r"culprit-consumer/src/lib.rs:.*struct update on PlanProfile"):
+            BOUNDARIES.verify_profile_consumers(self.root, rust, modules, names)
+
+    def test_refuses_nested_feature_gated_guarded_update(self):
+        self.write("engines/mssql/portable.rs", """
+            use crate::engines::profile::{Profile, PlanProfile};
+            #[cfg(feature = "telemetry")]
+            fn f() { Profile { plan: &PlanProfile { threshold: 1, ..base } } }
+        """)
+        with self.assertRaisesRegex(RuntimeError, "struct update on PlanProfile"):
+            self.check(BOUNDARIES.verify_profile_literals)
+
+    def test_refuses_default_derive(self):
+        self.write("engines/profile.rs", '#[cfg_attr(feature = "telemetry", derive(Clone, Default))] pub struct Profile {}')
+        with self.assertRaisesRegex(RuntimeError, "Profile may not derive Default"):
+            self.check(BOUNDARIES.verify_profile_literals)
+
+    def test_refuses_default_impl_through_alias(self):
+        self.write("engines/mssql/portable.rs", """
+            use core::default::Default as Fill;
+            use crate::engines::profile::PlanProfile as Policy;
+            impl Fill for Policy { fn default() -> Self { unimplemented!() } }
+        """)
+        with self.assertRaisesRegex(RuntimeError, "PlanProfile may not implement Default"):
+            self.check(BOUNDARIES.verify_profile_literals)
+
+    def test_accepts_field_ranges_unguarded_updates_and_test_only_literals(self):
+        self.write("engines/mssql/portable.rs", """
+            use crate::engines::profile::PlanProfile;
+            struct Other { threshold: u16 }
+            fn f() { PlanProfile { threshold: bounds[..end][0] }; Other { ..base }; }
+            #[cfg(test)]
+            fn test_fixture() { PlanProfile { ..base }; }
+        """)
+        self.check(BOUNDARIES.verify_profile_literals)
+
+    def test_requires_explicit_typed_profile_and_product_rows(self):
+        source = self.write("engines/mssql/portable.rs", self.owner)
+        self.check(BOUNDARIES.verify_profile_owners)
+        for replacement, diagnostic in (
+            (self.owner.replace("= Profile {", "= make_profile! {"), "PROFILE must start with an explicit Profile literal"),
+            (self.owner.replace("static PROFILE: Profile", "const PROFILE: Profile"), "explicit typed PROFILE"),
+            (self.owner.replace("&[PRODUCT];", "&[make_product!()];"), "PRODUCT may not|PRODUCTS may not"),
+            (self.owner.replace("read_safety: &READ_SAFETY", "read_safety: &another"), "CONNECTION.read_safety must reference"),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                source.write_text(replacement)
+                with self.assertRaisesRegex(RuntimeError, diagnostic):
+                    self.check(BOUNDARIES.verify_profile_owners)
+
+    def test_rejects_native_and_engine_names_in_owners_but_allows_native_parent(self):
+        self.write("engines/mssql.rs", "pub mod portable; fn native_parent() { super::native::native_spec() }")
+        owner = self.write("engines/mssql/portable.rs", self.owner)
+        self.check(BOUNDARIES.verify_profile_owners)
+        for source in (
+            "fn f() { super::super::native::native_spec(); }",
+            "use crate::engines::native::native_spec as select; fn f() { select(); }",
+            '#[cfg(feature = "telemetry")] fn f(_: &crate::Snapshot) {}',
+            "fn f() { self.read(); }",
+            "fn f() { candidate.spec(); }",
+            "fn f(_: &NativeRuntimePopulationCatalog) {}",
+        ):
+            with self.subTest(source=source):
+                owner.write_text(self.owner + source)
+                with self.assertRaisesRegex(RuntimeError, "portable profile may not reach"):
+                    self.check(BOUNDARIES.verify_profile_owners)
+
+    def test_checks_only_pure_region_of_shared_helper(self):
+        self.write("engines/mssql/portable.rs", self.owner)
+        self.write("lib.rs", (self.src / "lib.rs").read_text() + " pub mod sql;")
+        self.write("sql.rs", "pub mod maintenance;")
+        helper = self.write("sql/maintenance.rs", "fn word() {} fn native_parent(_: crate::Snapshot) {}")
+        self.check(BOUNDARIES.verify_profile_owners)
+        helper.write_text("use crate::Snapshot as Saved; fn word(_: Saved) {}")
+        with self.assertRaisesRegex(RuntimeError, "maintenance.rs:.*Saved"):
+            self.check(BOUNDARIES.verify_profile_owners)
+
+
+    def test_assembly_requires_all_six_production_owner_files(self):
+        names = sorted(BOUNDARIES.ENGINE_VARIANTS)
+        roster = ", ".join(names)
+        all_cases = ", ".join("Self::" + name for name in names)
+        (self.src.parent / "Cargo.toml").write_text('[package]\nname="culprit-core"\nversion="0.1.0"\n')
+        self.write("lib.rs", "pub mod engines; pub mod model; pub mod dialect;")
+        self.write("model/mod.rs", f"pub enum Engine {{ {roster} }} impl Engine {{ const ALL: [Self; 6] = [{all_cases}]; }}")
+        portable_arms = []
+        native_arms = []
+        owners = []
+        for name in names:
+            owner = name.lower()
+            owners.append(f"mod {owner};")
+            portable_arms.append(f"Engine::{name} => &{owner}::portable::PROFILE,")
+            native_arms.append(f"Engine::{name} => &super::{owner}::{name},")
+            parent = self.write(f"engines/{owner}.rs", f"pub mod portable; pub struct {name};")
+            self.write(f"engines/{owner}/portable.rs", self.owner)
+        self.write("engines/mod.rs", """
+            pub mod profile; pub mod products; mod native;
+            use crate::model::Engine;
+            use profile::Profile;
+        """ + "\n".join(owners) + """
+            impl Engine {
+                pub fn spec(self) -> &'static Profile { match self {
+        """ + "\n".join(portable_arms) + "} } }")
+        self.write("engines/native.rs", """
+            use super::Engine;
+            pub trait NativeEngineSpec { fn read(&self) {} }
+            pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec { match engine {
+        """ + "\n".join(native_arms) + "} }")
+        BOUNDARIES.verify_native_spec_boundary(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+        parent.write_text(parent.read_text().replace("pub mod portable;", "#[cfg(test)] pub mod portable;"))
+        with self.assertRaisesRegex(RuntimeError, r"expected six production engine portable.rs owners; missing"):
+            BOUNDARIES.verify_native_spec_boundary(self.root, BOUNDARIES.RustSources(self.root, strict=True))
+
+
+
 class NativeSpecBoundaryTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -1496,12 +1765,13 @@ class NativeSpecBoundaryTests(unittest.TestCase):
             mod second;
             mod native;
             pub use native::{NativeEngineSpec, native_spec};
-            pub trait EngineSpec: Send + Sync { fn policy(&self) -> bool { true } }
+            mod profile { pub struct Profile { enabled: bool } }
+            use profile::Profile;
             impl Engine {
-                pub fn spec(self) -> &'static dyn EngineSpec {
+                pub fn spec(self) -> &'static Profile {
                     match self {
-                        Engine::First => &first::First,
-                        Engine::Second => &second::Second,
+                        Engine::First => &first::portable::PROFILE,
+                        Engine::Second => &second::portable::PROFILE,
                     }
                 }
             }
@@ -1510,7 +1780,7 @@ class NativeSpecBoundaryTests(unittest.TestCase):
             self.write(self.src / f"engines/{owner.lower()}.rs", f"""
                 use super::*;
                 pub(super) struct {owner};
-                impl EngineSpec for {owner} {{}}
+                pub(super) mod portable {{ pub static PROFILE: Profile = Profile {{ enabled: true }}; }}
                 impl NativeEngineSpec for {owner} {{}}
             """)
         self.first = self.src / "engines/first.rs"
@@ -1554,122 +1824,21 @@ class NativeSpecBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "must match every declared Engine exactly once"):
                     BOUNDARIES.verify_native_spec_boundary(self.root)
 
+    def test_portable_selector_requires_the_owner_profile_static(self):
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.replace_in(self.portable, "&first::portable::PROFILE", "&first::First")
+        self.reject("Engine::spec must match every declared Engine exactly once with no fallback arm")
+
     def test_only_core_may_define_the_native_selector(self):
         other = self.root / "crates/culprit-other/src/lib.rs"
         self.write(other, "fn native_spec(engine: Engine) {}")
         with self.assertRaisesRegex(RuntimeError, "expected a single native_spec selector"):
             BOUNDARIES.verify_native_spec_boundary(self.root)
 
-    def test_portable_methods_cannot_reach_the_native_selector_or_a_native_method(self):
-        source = self.portable.read_text()
-        for body in ("crate::engines::native::native_spec(engine);", "self.read();", "resolve(engine);"):
-            with self.subTest(body=body):
-                self.portable.write_text(
-                    "use native::native_spec as resolve; " + source.replace(
-                        "fn policy(&self) -> bool { true }",
-                        "fn policy(&self) -> bool { let engine = Engine::First; " + body + " true }",
-                    )
-                )
-                self.reject("portable EngineSpec reaches the native spec")
-
-    def test_any_portable_method_signature_rejects_a_native_type(self):
-        self.add_portable_method("fn new_policy(&self, _snapshot: &crate::model::Snapshot) -> bool { true }")
-        self.reject(r"(?s)disallowed portable spec signature.*new_policy")
-
-    def add_portable_method(self, declaration):
-        self.replace_in(self.portable, "fn policy(&self)", declaration + " fn policy(&self)")
-
-    def test_portable_signature_refuses_local_alias_parameter(self):
-        self.portable.write_text(self.portable.read_text() + "\ntype View = crate::model::Snapshot;")
-        self.add_portable_method("fn sample(&self, _: &View) {}")
-        self.reject("sample uses type alias View")
-
-    def test_portable_signature_refuses_local_alias_result(self):
-        self.portable.write_text(self.portable.read_text() + "\ntype View = crate::model::Snapshot;")
-        self.add_portable_method("fn sample(&self) -> View { crate::model::Snapshot }")
-        self.reject("sample uses type alias View")
-
-    def test_portable_signature_refuses_generic_bound(self):
-        self.add_portable_method("fn sample<T: AsRef<crate::model::Snapshot>>(&self, _: T) where Self: Sized {}")
-        self.reject("sample uses a method-level generic parameter")
-
-    def test_portable_signature_refuses_where_bound(self):
-        self.add_portable_method("fn sample(&self) where Self: Sized + AsRef<crate::model::Snapshot> {}")
-        self.reject("sample uses a where clause")
-
-    def test_portable_signature_refuses_impl_trait(self):
-        self.add_portable_method("fn sample(&self, _: impl Into<bool>) where Self: Sized {}")
-        self.reject("sample uses impl Trait")
-
-    def test_portable_signature_refuses_associated_type(self):
-        self.add_portable_method("type Input where Self: Sized; fn sample(&self, _: &Self::Input) where Self: Sized {}")
-        for owner in ("First", "Second"):
-            self.replace_in(self.src / f"engines/{owner.lower()}.rs", f"impl EngineSpec for {owner} {{}}",
-                            f"impl EngineSpec for {owner} {{ type Input = crate::model::Snapshot; }}")
-        self.reject("associated type Input is forbidden")
-
-    def test_portable_signature_refuses_nested_native_result(self):
-        self.portable.write_text("use crate::model::WaitMechanism; " + self.portable.read_text())
-        self.add_portable_method("fn sample(&self) -> Option<WaitMechanism> { None }")
-        self.reject("sample uses WaitMechanism, outside the portable type allow-list")
-
-    def test_portable_header_refuses_native_supertrait(self):
-        self.replace_in(self.portable, "Send + Sync", "Send + Sync + NativeEngineSpec")
-        self.reject("forbidden supertrait.*NativeEngineSpec")
-
-    def test_portable_region_refuses_native_call_in_qualified_impl(self):
-        self.replace_in(self.first, "impl EngineSpec for First {}",
-                        "impl crate::engines::EngineSpec for First { fn policy(&self) -> bool { self.read() } }")
-        self.reject(r"first.rs:.*\.read\(")
-
-    def test_portable_region_refuses_native_call_in_aliased_impl(self):
-        self.replace_in(self.first, "impl EngineSpec for First {}",
-                        "use crate::engines::EngineSpec as Portable; "
-                        "impl Portable for First { fn policy(&self) -> bool { self.read() } }")
-        self.reject(r"first.rs:.*\.read\(")
-
-    def test_portable_region_refuses_native_call_in_same_file_helper(self):
-        self.replace_in(self.first, "impl EngineSpec for First {}",
-                        "fn helper() -> bool { native_spec(Engine::First).read() } "
-                        "impl EngineSpec for First { fn policy(&self) -> bool { helper() } }")
-        self.reject(r"first.rs:.*(?:native_spec|\.read\()")
-
-    def test_portable_default_refuses_native_call_in_declaration_file_helper(self):
-        self.replace_in(self.portable, "fn policy(&self) -> bool { true }", "fn policy(&self) -> bool { helper() }")
-        self.replace_in(self.portable, "impl Engine {", "fn helper() -> bool { true } impl Engine {")
-        BOUNDARIES.verify_native_spec_boundary(self.root)
-        self.replace_in(self.portable, "fn helper() -> bool { true }",
-                        "fn helper() -> bool { native_spec(Engine::First).read() }")
-        self.reject(r"portable EngineSpec reaches the native spec at .*engines/mod.rs:.*(?:native_spec|\.read)")
-
-    def test_portable_region_refuses_native_method_item(self):
-        self.replace_in(self.first, "impl EngineSpec for First {}", """
-            fn portable_callback(_: &First) -> bool { true }
-            impl EngineSpec for First {
-                fn policy(&self) -> bool { Some(self).is_some_and(portable_callback) }
-            }
-        """)
-        BOUNDARIES.verify_native_spec_boundary(self.root)
-        self.replace_in(self.first, "is_some_and(portable_callback)", "is_some_and(First::read)")
-        self.reject(r"first.rs:.*::read")
-
-    def test_portable_region_refuses_bare_native_method_name(self):
-        self.replace_in(self.first, "impl EngineSpec for First {}",
-                        "impl EngineSpec for First { fn policy(&self) -> bool { let _callback = read; true } }")
-        self.reject(r"first.rs:.*read")
-
-    def test_portable_region_accepts_native_calls_in_native_impl_and_module_namesakes(self):
-        self.replace_in(self.first, "impl NativeEngineSpec for First {}",
-                        "use super::NativeEngineSpec as Native; "
-                        "use super::native_spec as select; mod read { pub fn other() {} } "
-                        "use self::read::{other}; fn helper() { read::other(); other(); } "
-                        "impl Native for First { fn read(&self) -> bool { select(Engine::Second).read() } }")
-        BOUNDARIES.verify_native_spec_boundary(self.root)
-
     def test_native_selector_rejects_swapped_owners(self):
         self.replace_in(self.native, "Engine::First => &super::first::First,", "Engine::First => &super::second::Second,")
         self.replace_in(self.native, "Engine::Second => &super::second::Second,", "Engine::Second => &super::first::First,")
-        self.reject("Engine::First: Engine::spec selects first::First, native_spec selects second::Second")
+        self.reject("Engine::First: Engine::spec selects first::PROFILE, native_spec selects second::Second")
 
     def test_native_selector_rejects_second_selector_under_another_name(self):
         self.portable.write_text(self.portable.read_text() + """
@@ -1707,13 +1876,6 @@ class NativeSpecBoundaryTests(unittest.TestCase):
         self.replace_in(self.native, "([u8; 16], bool)", "([u8; 16], &'static dyn NativeEngineSpec)")
         self.replace_in(self.native, "([0; 16], true)", "([0; 16], native_spec(_engine))")
         self.reject(r"only native_spec may return a native spec trait object \(type alias\)")
-
-    def test_portable_signature_refuses_snapshot_after_nested_const_block(self):
-        self.replace_in(self.portable, "fn policy(&self) -> bool { true }",
-                        "fn policy(&self) -> ([u8; { 2 }], Option<bool>) { ([0; 2], None) }")
-        BOUNDARIES.verify_native_spec_boundary(self.root)
-        self.replace_in(self.portable, "{ 2 }], Option<bool>", "{ let width = 2; width }], Option<crate::model::Snapshot>")
-        self.reject(r"crate::model::Snapshot, outside the portable type allow-list")
 
     def test_native_selector_refuses_opaque_type_macro(self):
         self.native.write_text(self.native.read_text() + """

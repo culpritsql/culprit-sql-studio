@@ -195,7 +195,7 @@ pub(super) fn unquote_ident(raw: &str) -> String {
 }
 
 /// Whether `table` on `snapshot` supports `CREATE/DROP/REINDEX ... CONCURRENTLY`.
-/// Delegates to [`culprit_core::EngineSpec::table_dialect`] so ordinary PostgreSQL tables require `CONCURRENTLY` while
+/// Delegates to [`culprit_core::Profile::table_dialect`] so ordinary PostgreSQL tables require `CONCURRENTLY` while
 /// TimescaleDB-managed hypertables and chunks (and non-PostgreSQL engines) do not.
 pub(super) fn supports_concurrent_index(snapshot: &Snapshot, table: Option<&TableStat>) -> bool {
     snapshot

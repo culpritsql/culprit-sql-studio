@@ -1,5 +1,5 @@
 use crate::Engine;
-use crate::dialect::grammar_compat::mssql_statement_keywords;
+use crate::engines::mssql_statement_keywords;
 use crate::sql::*;
 
 #[test]

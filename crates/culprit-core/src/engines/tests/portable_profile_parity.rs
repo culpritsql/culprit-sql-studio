@@ -5,8 +5,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    Capability, Error, FileKind, Platform, SignalScope,
+    Capability, Error, FileKind, Fix, Platform, SignalScope,
     dialect::{IndexKeys, NewIndex, Online},
+    i18n::CatalogKey,
 };
 
 const LOCALES: &[(&str, &str)] = &[
@@ -23,27 +24,221 @@ struct Answer {
     value: Value,
 }
 
-// Keep the case inputs and serialized answers stable when changing the dispatch in this adapter.
-struct PortableAnswers {
-    engine: Engine,
-    spec: &'static dyn EngineSpec,
+// Keep case inputs and serialized answers stable when changing the dispatch behind this adapter.
+use crate::dialect::grammar::IdentifierQuote;
+use crate::engines::profile::{PlanCostInput, Profile, TypeParameters, WaitPolicyPeriod};
+
+macro_rules! shared_answers {
+    ($expand:ident $(, $source:ident)?) => {
+        $expand! {
+            $($source;)?
+            label() -> &'static str;
+            connection_option(normalized: &str) -> Option<&'static str>;
+            default_database() -> &'static str;
+            system_databases() -> &'static [&'static str];
+            default_port() -> Option<u16>;
+            connection_security() -> Option<crate::ConnectionSecuritySpec>;
+            session_advice(command: &str) -> Option<String>;
+            connect() -> Connect;
+            session_actions() -> Vec<SessionAction>;
+            session_id_format() -> SessionIdFormat;
+            live_session_id(id: &str, generation: &str) -> String;
+            validate_session_id(session: &str) -> crate::Result<()>;
+            waiting_state() -> &'static str;
+            validates_statements_on_server() -> bool;
+            is_server_read_statement(statement_type: &str) -> bool;
+            entra_allowed_host_suffixes() -> &'static [&'static str];
+            azure_database_label() -> &'static str;
+            mutating_function(name: &str) -> bool;
+            parallel_thread_rows_include_leader() -> Option<bool>;
+            deadlock_retry_detail() -> Option<String>;
+            deadlock_limitation() -> Option<String>;
+            dialect() -> &'static dyn Dialect;
+            table_dialect(kind: Option<&str>) -> &'static dyn Dialect;
+            native_plan_extension() -> Option<&'static str>;
+            native_plan_save_label() -> &'static str;
+            native_plan_save_hint() -> &'static str;
+            at_prefixed_compiled_parameters() -> bool;
+            primary_key_size_note() -> Option<&'static str>;
+            distributed_query_workers() -> bool;
+            plans_may_be_generic() -> bool;
+            plan_omits_filter_predicates() -> bool;
+            supports_plan_trigger_timings() -> bool;
+            deadlock_key_lookup_uses_rcsi() -> bool;
+            deadlock_write_lock_hint_sql() -> &'static str;
+            has_uncosted_plan_sort_and_temp_steps() -> bool;
+            supports_memory_grant_feedback() -> bool;
+            is_reserved_identifier(token: &str) -> bool;
+            default_setting_value(name: &str) -> Option<&'static str>;
+            refresh_statistics(target: &str) -> Fix;
+            metadata_only_type_widening(old_base: &str, old_params: TypeParameters, new_base: &str, new_params: TypeParameters) -> bool;
+            force_plan_sql(query_id: &str, plan_id: &str) -> Option<String>;
+            is_large_value_column_type(data_type: &str) -> bool;
+            table_ddl_generated_column_clauses(nullability: &str, default: Option<&str>) -> Option<Vec<String>>;
+            table_ddl_index_clustering_keyword(is_clustered: bool) -> &'static str;
+            fk_type_affinity(lower_trimmed: &str) -> Option<&'static str>;
+            index_write_accounting() -> IndexWriteAccounting;
+            uuid_storage() -> Option<UuidStorage>;
+            evidence_presentation() -> EvidencePresentation;
+            partition_tail() -> PartitionTail;
+            constraint_validation() -> ConstraintValidation;
+            cleanup_evidence() -> CleanupEvidence;
+            abilities() -> EngineAbilities;
+            estimated_plans_label() -> CatalogKey<'static>;
+            advisor_strips_database_prefix() -> bool;
+            foreign_key_requires_backing_index() -> bool;
+            requires_native_index_definition() -> bool;
+            online_index_ddl() -> OnlineIndexDdlKind;
+            supports_vacuum_and_not_valid_constraints() -> bool;
+            refusal(ability: Ability) -> Refusal;
+            check_support() -> CheckSupport;
+            preserves_generated_index_name_case() -> bool;
+            requires_docdb_sharding_for_index_catalog() -> bool;
+            counts_per_index_writes() -> bool;
+            foreign_keys_opt_in_per_connection() -> bool;
+            enforces_integer_column_bounds() -> bool;
+            tracks_heap_hot_updates() -> bool;
+            compresses_large_values_out_of_line() -> bool;
+            unavailable_wait_categories() -> Option<CatalogKey<'static>>;
+            query_family_grouping() -> Option<QueryFamilyGrouping>;
+            integrity_history_note() -> Option<&'static str>;
+            statement_metrics() -> StatementMetrics;
+            wait_sampling() -> Option<WaitSampling>;
+            scoped_signal_label(key: &str, scope: crate::SignalScope) -> Option<crate::i18n::Message>;
+            page_size_kb() -> Option<u32>;
+            limitation_keys() -> &'static [CatalogKey<'static>];
+            limitations() -> Vec<String>;
+            storage_file_label(kind: crate::FileKind, database: Option<&str>, name: &str) -> String;
+            missing_storage_latency_reason(track_io_timing_off: bool, has_performance_schema: bool, family: &str) -> String;
+            missing_connection_signal_reason(version: &str) -> String;
+            missing_unfinished_runs_reason(is_slow_log: bool, app_log: Option<&str>, family: &str) -> String;
+            workload_window_start_is_exact_reset() -> bool;
+            strips_bracketed_database_prefix() -> bool;
+            rounds_windowed_workload_to_intervals() -> bool;
+            statement_digests_reset_with_table_counters() -> bool;
+            per_node_index_usage_resets() -> bool;
+            counter_reset_basis() -> CounterResetBasis;
+            many_keys_phrase(verb: &str) -> String;
+            bulk_insert_phrase() -> String;
+            deadlocks_keep_latest_only() -> bool;
+            unstable_query_guidance() -> UnstableQueryGuidance;
+            failing_query_windowed_aborts_without_codes() -> bool;
+            replica_lag_kind() -> ReplicaLagKind;
+            storage_file_grouping() -> StorageFileGrouping;
+            connection_slot_uses_processes() -> Option<bool>;
+            session_wait_reports_lock_type() -> bool;
+            idle_in_transaction_prevention_advice() -> String;
+            reader_lock_rcsi_advice() -> Option<String>;
+            numbers_query_store_plans() -> bool;
+            wait_log_category_meaning() -> String;
+            wait_log_category_gist() -> String;
+        }
+    };
 }
 
-impl PortableAnswers {
-    fn new(engine: Engine) -> Self {
-        Self { engine, spec: engine.spec() }
-    }
+macro_rules! server_answers {
+    ($expand:ident $(, $source:ident)?) => {
+        $expand! {
+            $($source;)?
+            inactive_index_state(server: &ServerInfo) -> crate::IndexState;
+            hide_index(server: &ServerInfo, schema: &str, table: &str, index: &str) -> Option<String>;
+            unused_index_advice(server: &ServerInfo, table_kind: Option<&str>) -> String;
+            change_setting(server: &ServerInfo, name: &str, value: &str) -> SettingChange;
+            database_setting(server: &ServerInfo, name: &str, value: &str) -> Option<SettingChange>;
+            supports_online_rebuild(server: &ServerInfo) -> bool;
+            index_advice_sources(server: &ServerInfo, has_workload: bool) -> Option<String>;
+            lock_history(server: &ServerInfo) -> LockHistory;
+            signal_scope(server: &ServerInfo, key: &str) -> crate::MeasurementScope;
+            wait_not_per_statement(server: &ServerInfo, category: &str) -> String;
+            unknown_counter_start_key(server: &ServerInfo) -> Option<&'static str>;
+            sequence_allocation_advice(server: &ServerInfo) -> SequenceAllocationAdvice;
+            connection_churn_spec(server: &ServerInfo) -> Option<ConnectionChurnSpec>;
+        }
+    };
+}
+
+macro_rules! declare_answers {
+    ($($method:ident($($arg:ident: $input:ty),*) -> $output:ty;)*) => {
+        $(fn $method(&self $(, $arg: $input)*) -> $output;)*
+    };
+}
+
+macro_rules! forward_answers {
+    ($source:ident; $($method:ident($($arg:ident: $input:ty),*) -> $output:ty;)*) => {
+        $(
+            fn $method(&self $(, $arg: $input)*) -> $output {
+                $source::$method(self $(, $arg)*)
+            }
+        )*
+    };
+}
+
+macro_rules! profile_server_answers {
+    ($($method:ident($server:ident: &ServerInfo $(, $arg:ident: $input:ty)*) -> $output:ty;)*) => {
+        $(
+            fn $method(&self, $server: &ServerInfo $(, $arg: $input)*) -> $output {
+                Profile::$method(self, self.server_policy($server) $(, $arg)*)
+            }
+        )*
+    };
+}
+
+trait AnswerSource {
+    shared_answers!(declare_answers);
+    server_answers!(declare_answers);
+
+    fn sql_syntax(&self) -> SqlSyntax;
+    fn products(&self) -> Vec<Value>;
+    fn product(&self, recorded: &str) -> Option<Value>;
+    fn plan_work_threshold(
+        &self,
+        flavor: Option<&str>,
+        server_version: Option<&str>,
+        has_row_cost_basis: bool,
+    ) -> Option<f64>;
+    fn wait_report_scope_and_source(
+        &self,
+        server: &ServerInfo,
+        workload_hours: Option<f64>,
+        uptime_hours: Option<f64>,
+        attributed: bool,
+    ) -> (crate::WaitScope, String);
+}
+
+// Use the existing transcript's wire shape without depending on the temporary descriptor method.
+fn product_answer(product: &ProductDescriptor) -> Value {
+    json!({
+        "id": product.id,
+        "label": product.label,
+        "plan_format": product.plan_format,
+        "prefix": product.prefix,
+        "wait_history_override": product.wait_history_override,
+    })
+}
+
+impl AnswerSource for Profile {
+    shared_answers!(forward_answers, Profile);
+    server_answers!(profile_server_answers);
 
     fn sql_syntax(&self) -> SqlSyntax {
-        self.spec.sql_syntax()
+        // Project the grammar under test to the old transcript's five tags. The dedicated G pins exercise
+        // the complete grammar during the assembled switch.
+        let grammar = self.grammar();
+        match grammar.strict_identifier_quote {
+            IdentifierQuote::BracketDoubling => SqlSyntax::Mssql,
+            IdentifierQuote::BacktickBackslash => SqlSyntax::Clickhouse,
+            IdentifierQuote::BacktickDoubling => SqlSyntax::Mysql,
+            IdentifierQuote::DoubleQuoteDoubling if grammar.e_prefixed_string_escapes => SqlSyntax::Postgres,
+            IdentifierQuote::DoubleQuoteDoubling => SqlSyntax::Sqlite,
+        }
     }
 
-    fn products(&self) -> Vec<ProductFacts> {
-        self.spec.products().iter().map(|product| product.facts()).collect()
+    fn products(&self) -> Vec<Value> {
+        Profile::products(self).iter().map(product_answer).collect()
     }
 
-    fn product(&self, recorded: &str) -> Option<ProductFacts> {
-        self.spec.product(recorded).map(|product| product.facts())
+    fn product(&self, recorded: &str) -> Option<Value> {
+        Profile::product(self, recorded).map(product_answer)
     }
 
     fn plan_work_threshold(
@@ -52,9 +247,7 @@ impl PortableAnswers {
         server_version: Option<&str>,
         has_row_cost_basis: bool,
     ) -> Option<f64> {
-        let is_mariadb = flavor.is_some_and(|value| value.eq_ignore_ascii_case("MariaDB"))
-            || server_version.is_some_and(|value| value.contains("MariaDB"));
-        self.spec.plan_work_threshold(is_mariadb, has_row_cost_basis)
+        Profile::plan_work_threshold(self, PlanCostInput { flavor, server_version, has_row_cost_basis })
     }
 
     fn wait_report_scope_and_source(
@@ -64,15 +257,8 @@ impl PortableAnswers {
         uptime_hours: Option<f64>,
         attributed: bool,
     ) -> (crate::WaitScope, String) {
-        self.spec.wait_report_scope_and_source(WaitReportPeriod { server, workload_hours, uptime_hours }, attributed)
-    }
-}
-
-impl std::ops::Deref for PortableAnswers {
-    type Target = dyn EngineSpec;
-
-    fn deref(&self) -> &Self::Target {
-        self.spec
+        let period = WaitPolicyPeriod { server: self.server_policy(server), workload_hours, uptime_hours };
+        Profile::wait_report_scope_and_source(self, period, attributed)
     }
 }
 
@@ -177,8 +363,7 @@ fn dialect_cases(dialect: &dyn Dialect) -> Vec<(String, Value)> {
     cases
 }
 
-fn capture(engine: Engine) -> Vec<Answer> {
-    let spec = PortableAnswers::new(engine);
+fn capture(engine: Engine, spec: &(impl AnswerSource + ?Sized)) -> Vec<Answer> {
     let mut rows = Vec::new();
     let mut record = Recorder { engine, rows: &mut rows };
     macro_rules! answer {
@@ -276,9 +461,9 @@ fn capture(engine: Engine) -> Vec<Answer> {
     answer!(wait_log_category_meaning);
     answer!(wait_log_category_gist);
 
-    record_table_answers(&spec, &mut rows);
-    record_sql_answers(&spec, &mut rows);
-    record_server_answers(&spec, &mut rows);
+    record_table_answers(engine, spec, &mut rows);
+    record_sql_answers(engine, spec, &mut rows);
+    record_server_answers(engine, spec, &mut rows);
     rows
 }
 
@@ -298,8 +483,8 @@ impl Recorder<'_> {
     }
 }
 
-fn record_table_answers(spec: &PortableAnswers, rows: &mut Vec<Answer>) {
-    let mut record = Recorder { engine: spec.engine, rows };
+fn record_table_answers(engine: Engine, spec: &(impl AnswerSource + ?Sized), rows: &mut Vec<Answer>) {
+    let mut record = Recorder { engine, rows };
     for key in [
         "culpritaggregatefreshness",
         "culprit_aggregate_freshness",
@@ -385,8 +570,8 @@ fn record_table_answers(spec: &PortableAnswers, rows: &mut Vec<Answer>) {
     }
 }
 
-fn record_sql_answers(spec: &PortableAnswers, rows: &mut Vec<Answer>) {
-    let mut record = Recorder { engine: spec.engine, rows };
+fn record_sql_answers(engine: Engine, spec: &(impl AnswerSource + ?Sized), rows: &mut Vec<Answer>) {
+    let mut record = Recorder { engine, rows };
     for command in ["", "SELECT", "SET X=1", "reset", "discard", "DISCARD", "reset all"] {
         record.record("session_advice", format!("{command:?}"), spec.session_advice(command));
     }
@@ -548,9 +733,9 @@ fn record_sql_answers(spec: &PortableAnswers, rows: &mut Vec<Answer>) {
     }
 }
 
-fn record_server_answers(spec: &PortableAnswers, rows: &mut Vec<Answer>) {
-    let mut record = Recorder { engine: spec.engine, rows };
-    let servers = server_cases(spec.engine);
+fn record_server_answers(engine: Engine, spec: &(impl AnswerSource + ?Sized), rows: &mut Vec<Answer>) {
+    let mut record = Recorder { engine, rows };
+    let servers = server_cases(engine);
     let native = &servers[0].1;
     let signal_keys = [
         "batch-requests",
@@ -716,7 +901,7 @@ fn setting_parts(change: SettingChange) -> (String, Option<String>) {
 }
 
 fn transcript(locale: &str) -> Vec<Answer> {
-    crate::i18n::scope(locale, || Engine::ALL.into_iter().flat_map(capture).collect())
+    crate::i18n::scope(locale, || Engine::ALL.into_iter().flat_map(|engine| capture(engine, engine.spec())).collect())
 }
 
 fn encode(rows: &[Answer]) -> String {
@@ -732,38 +917,57 @@ fn encode(rows: &[Answer]) -> String {
     json
 }
 
+fn compare_answers(locale: &str, expected: &[Answer], actual: &[Answer]) {
+    for (expected, actual) in expected.iter().zip(actual) {
+        assert_eq!(actual, expected, "{} · {locale} · {} · {}", actual.engine, actual.method, actual.case);
+    }
+    assert_eq!(actual.len(), expected.len(), "case count for {locale}");
+}
+
 #[test]
 fn all_portable_answers_match_baseline() {
     for &(locale, fixture) in LOCALES {
         let expected: Vec<Answer> = serde_json::from_str(fixture).unwrap_or_else(|error| panic!("{locale}: {error}"));
         let actual = transcript(locale);
-        for (expected, actual) in expected.iter().zip(&actual) {
-            assert_eq!(actual, expected, "{} · {locale} · {} · {}", actual.engine, actual.method, actual.case);
-        }
-        assert_eq!(actual.len(), expected.len(), "case count for {locale}");
+        compare_answers(locale, &expected, &actual);
         assert!(encode(&actual) == fixture, "fixture bytes for {locale}");
     }
 }
 
 #[test]
-fn portable_answer_table_covers_trait() {
-    let trait_source = include_str!("../mod.rs")
-        .split_once("pub trait EngineSpec: Send + Sync {\n")
-        .unwrap()
-        .1
-        .split_once("\n}\n")
-        .unwrap()
-        .0;
-    let declared: BTreeSet<_> = trait_source
+fn portable_answer_table_covers_profile_accessors() {
+    // These helpers and post-trait policies have their own callers and pins.
+    const OUTSIDE_TRANSCRIPT: &[&str] = &[
+        "character_types_share_fk_text_family",
+        "compilation_recheck_directive",
+        "explain_aggregate_run_variation",
+        "nested_loop_conditions_support_cross_join_inference",
+        "preserve_subplan_references",
+        "read_safety",
+        "redact_database_qualifiers",
+        "redact_function_to_two_parts",
+        "redact_parameter_type_schema",
+        "redact_xml_plan",
+        "retains_statement_family_entries",
+        "server_policy",
+        "unqualified_monitoring_relations",
+    ];
+    let accessors =
+        include_str!("../profile.rs").split_once("impl Profile {\n").unwrap().1.split_once("\n}\n").unwrap().0;
+    let declared: BTreeSet<_> = accessors
         .lines()
         .filter_map(|line| {
-            let function = line.strip_prefix("    fn ")?;
-            function.split_once('(').map(|(name, _)| name)
+            let function = line.strip_prefix("    pub fn ").or_else(|| line.strip_prefix("    pub(crate) fn "))?;
+            let name = function.split(['(', '<']).next()?;
+            if OUTSIDE_TRANSCRIPT.contains(&name) {
+                return None;
+            }
+            Some(if name == "grammar" { "sql_syntax" } else { name })
         })
         .collect();
     assert_eq!(declared.len(), 118);
     for engine in Engine::ALL {
-        let rows = crate::i18n::scope("en", || capture(engine));
+        let rows = crate::i18n::scope("en", || capture(engine, engine.spec()));
         let covered: BTreeSet<_> = rows.iter().map(|row| row.method.as_str()).collect();
         let unique: BTreeSet<_> = rows.iter().map(|row| (&row.method, &row.case)).collect();
         assert_eq!(covered, declared, "{engine}");

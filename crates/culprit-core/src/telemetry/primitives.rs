@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 pub const MAX_NATIVE_FAILURE_OBSERVATIONS: usize = 4096;
-pub const TIMESCALE_FRESHNESS_OPTION: &str = "culprit_aggregate_freshness";
+pub use crate::engines::TIMESCALE_FRESHNESS_OPTION;
 
 pub fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()

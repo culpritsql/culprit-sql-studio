@@ -65,8 +65,8 @@ pub use dialect::{Dialect, NewIndex, Online, TableDdl, TableDdlItem, quote_stric
 #[cfg(feature = "telemetry")]
 pub use dialect::{snapshot_table_ddls, table_ddl};
 pub use engines::{
-    CleanupEvidence, DatabaseProduct, EngineSpec, PlanningStep, ProductFacts, ProductSpec, ReadUnit, SettingChange,
-    SqlSyntax, WriteLog, WriteRows, ysql_session_target,
+    CleanupEvidence, DatabaseProduct, PlanningStep, ProductFacts, Profile, ReadUnit, SettingChange, SqlSyntax,
+    WriteLog, WriteRows, ysql_session_target,
 };
 pub use engines::{NativeEngineSpec, native_spec};
 pub use error::{Error, ErrorCode, ErrorDetail, Result};

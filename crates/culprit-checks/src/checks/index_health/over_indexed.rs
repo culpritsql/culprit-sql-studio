@@ -107,6 +107,7 @@ fn over_indexed_tables(snapshot: &Snapshot) -> Vec<OverIndexed<'_>> {
             continue;
         }
         let measured = counters_measure_a_day(snapshot, w.days);
+        let profile = snapshot.server.engine.spec();
         let idle: Vec<&IndexStat> = secondary
             .iter()
             .copied()
@@ -117,7 +118,7 @@ fn over_indexed_tables(snapshot: &Snapshot) -> Vec<OverIndexed<'_>> {
                         && i.maintained == Some(true)
                         && !i.is_unique
                         && !too_new(snapshot, i)
-                        && (snapshot.server.engine.spec().inactive_index_state(&snapshot.server)
+                        && (profile.inactive_index_state(profile.server_policy(&snapshot.server))
                             == culprit_core::IndexState::Invalid
                             || i.reads == Some(0.0)))
             })

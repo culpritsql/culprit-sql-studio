@@ -2,23 +2,10 @@
 use super::*;
 use crate::dialect::{IndexKeys, NewIndex, included, unique};
 
+pub(super) mod portable;
+pub use portable::session_target;
+
 pub(super) struct Yugabyte;
-
-const PRIMARY_PRODUCT: ProductDescriptor = ProductDescriptor {
-    id: "yugabyte",
-    label: "YugabyteDB",
-    plan_format: key!("core.engines.yugabyte.plan_format"),
-    prefix: None,
-    wait_history_override: None,
-    index_visibility: None,
-    allows_set_persist: false,
-    sequence_advice: None,
-    histogram: None,
-    slow_log_table_lock_time_counts_run: false,
-    has_userstat_index_counters: false,
-};
-
-const PRODUCTS: &[ProductDescriptor] = &[PRIMARY_PRODUCT];
 
 /// Native TServer identity shared by YSQL read contexts and statement-counter qualification. This is a member
 /// identifier, not a process generation, database identity or proof of cluster-wide visibility.
@@ -33,29 +20,6 @@ pub fn node_member(node: &str) -> Option<crate::telemetry::SharedResourceIdentit
         namespace: NativeIdentity::new("yugabyte-tserver-uuid"),
         native: NativeIdentity::new(node),
     })
-}
-
-/// Parse the node, physical backend and start time that together identify a direct YSQL session. The same parser
-/// guards Workspace routing, provider operations and suggested SQL; a plain PID never identifies a cluster session.
-pub fn session_target(session: &str) -> crate::Result<(String, i32, String)> {
-    let invalid = || crate::Error::invalid(t!("core.engines.yugabyte.session_target"));
-    if session.len() > 160 {
-        return Err(invalid());
-    }
-    let mut parts = session.split('/');
-    let node = parts.next().ok_or_else(invalid)?.replace('-', "").to_ascii_lowercase();
-    let pid = parts.next().and_then(|p| p.parse::<i32>().ok()).filter(|p| *p > 0).ok_or_else(invalid)?;
-    let started = parts.next().ok_or_else(invalid)?;
-    if parts.next().is_some()
-        || node.len() != 32
-        || !node.bytes().all(|b| b.is_ascii_hexdigit())
-        || chrono::DateTime::parse_from_rfc3339(started)
-            .or_else(|_| chrono::DateTime::parse_from_str(started, "%Y-%m-%d %H:%M:%S%.f%#z"))
-            .is_err()
-    {
-        return Err(invalid());
-    }
-    Ok((node, pid, started.to_string()))
 }
 
 impl NativeEngineSpec for Yugabyte {
@@ -215,315 +179,6 @@ impl NativeEngineSpec for Yugabyte {
     }
 }
 
-impl EngineSpec for Yugabyte {
-    fn deadlock_retry_detail(&self) -> Option<String> {
-        Some(t!("core.deadlock.fix.retry.detail_code", code = "SQLSTATE 40P01"))
-    }
-    fn index_write_accounting(&self) -> IndexWriteAccounting {
-        IndexWriteAccounting::Changes
-    }
-    fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {
-        Some(QueryFamilyGrouping::NormalizedValueLists)
-    }
-    fn lock_history(&self, _server: &ServerInfo) -> LockHistory {
-        LockHistory {
-            capture: LockCapture::Existing(key!("support.lock_holder.yugabyte")),
-            label: key!("support.lock_holder.log.yugabyte"),
-        }
-    }
-    fn uuid_storage(&self) -> Option<UuidStorage> {
-        Some(UuidStorage { data_type: "uuid", cost_context: "yugabyte" })
-    }
-    fn default_database(&self) -> &'static str {
-        "yugabyte"
-    }
-    fn default_port(&self) -> Option<u16> {
-        Some(5433)
-    }
-
-    fn session_id_format(&self) -> SessionIdFormat {
-        SessionIdFormat::NativeIdAndGeneration
-    }
-    fn cleanup_evidence(&self) -> CleanupEvidence {
-        CleanupEvidence::Unavailable
-    }
-    fn evidence_presentation(&self) -> EvidencePresentation {
-        EvidencePresentation {
-            storage_about: key!("ui.beyond_time.storage.about").into(),
-            storage_untimed: key!("ui.beyond_time.storage.untimed").into(),
-            health_empty: key!("ui.health.empty_hint").into(),
-            generic_plan_context: key!("ui.plan_surface.generic_settings").into(),
-            statistics_freshness: StatisticsFreshness::Unavailable,
-            statistics_absence_known: false,
-            workload_windowed_by_default: false,
-            deadlock_source: key!("ui.deadlocks.source.yugabyte").into(),
-            wait_history: key!("ui.waits_panel.no_history.yugabyte").into(),
-            deadlock_time_window: false,
-            retained_actual_plans: false,
-        }
-    }
-
-    fn connection_security(&self) -> Option<crate::ConnectionSecuritySpec> {
-        Some(super::postgres::connection_security())
-    }
-
-    fn partition_tail(&self) -> PartitionTail {
-        PartitionTail::FromCatalog
-    }
-    fn products(&self) -> &'static [ProductDescriptor] {
-        PRODUCTS
-    }
-    fn unused_index_advice(&self, _server: &ServerInfo, _table_kind: Option<&str>) -> String {
-        t!("core.engines.yugabyte.unused_index")
-    }
-    fn session_advice(&self, command: &str) -> Option<String> {
-        super::postgres::session_reset_advice(command)
-    }
-    fn constraint_validation(&self) -> ConstraintValidation {
-        ConstraintValidation::Deferred
-    }
-    fn statement_metrics(&self) -> StatementMetrics {
-        StatementMetrics {
-            runtime_note: key!("core.engines.yugabyte.runtime_note").into(),
-            ..StatementMetrics::pg_stat_statements(WriteLog::TransactionLog)
-        }
-    }
-    fn signal_scope(&self, _server: &ServerInfo, key: &str) -> crate::MeasurementScope {
-        if key == "oldest-transaction" { crate::MeasurementScope::Database } else { crate::MeasurementScope::Server }
-    }
-
-    fn wait_sampling(&self) -> Option<WaitSampling> {
-        Some(WaitSampling::Sessions)
-    }
-    fn sql_syntax(&self) -> SqlSyntax {
-        SqlSyntax::Postgres
-    }
-    fn inactive_index_state(&self, _: &ServerInfo) -> crate::IndexState {
-        crate::IndexState::Invalid
-    }
-    fn abilities(&self) -> EngineAbilities {
-        EngineAbilities { deadlocks: false, ..SERVER }
-    }
-    // YSQL asks for one with EXPLAIN, as PostgreSQL does.
-    fn estimated_plans_label(&self) -> CatalogKey<'static> {
-        catalog_key!("core.engines.estimated_plans.explain")
-    }
-    fn session_actions(&self) -> Vec<SessionAction> {
-        vec![SessionAction::Cancel, SessionAction::Terminate]
-    }
-    fn validate_session_id(&self, session: &str) -> crate::Result<()> {
-        session_target(session).map(|_| ())
-    }
-    fn connect(&self) -> Connect {
-        Connect::server(
-            "YugabyteDB",
-            "yugabyte://yugabyte@db.example.com:5433/yugabyte",
-            key!("core.engines.yugabyte.accepts"),
-        )
-    }
-    fn is_reserved_identifier(&self, token: &str) -> bool {
-        super::pg_identifiers::is_reserved(token, super::pg_identifiers::YSQL)
-    }
-
-    fn dialect(&self) -> &'static dyn Dialect {
-        &Yugabyte
-    }
-    fn limitation_keys(&self) -> &'static [CatalogKey<'static>] {
-        &[
-            catalog_key!("core.engines.yugabyte.limitation.storage"),
-            catalog_key!("core.engines.yugabyte.limitation.nodes"),
-            catalog_key!("core.engines.yugabyte.limitation.generic_plans"),
-            catalog_key!("core.engines.yugabyte.limitation.sharding"),
-        ]
-    }
-    fn deadlock_limitation(&self) -> Option<String> {
-        Some(t!("core.engines.yugabyte.deadlocks"))
-    }
-    fn refusal(&self, ability: Ability) -> Refusal {
-        match ability {
-            Ability::Deadlocks => Refusal::new(
-                catalog_key!("core.engines.yugabyte.deadlocks"),
-                Some(catalog_key!("core.engines.yugabyte.refusal.deadlocks_hint")),
-            ),
-            Ability::LastActualPlan => Refusal::new(
-                catalog_key!("core.engines.yugabyte.refusal.last_actual_plan"),
-                Some(catalog_key!("core.engines.yugabyte.refusal.last_actual_plan_hint")),
-            ),
-            Ability::OperatorProgress => Refusal::new(
-                catalog_key!("core.engines.yugabyte.refusal.operator_progress"),
-                Some(catalog_key!("core.engines.yugabyte.refusal.operator_progress_hint")),
-            ),
-            _ => Refusal::new(catalog_key!("core.engines.yugabyte.refusal.other"), None),
-        }
-    }
-    fn mutating_function(&self, name: &str) -> bool {
-        name.starts_with("yb_")
-            && !matches!(
-                name,
-                "yb_servers"
-                    | "yb_servers_metrics"
-                    | "yb_lock_status"
-                    | "yb_table_properties"
-                    | "yb_is_local_table"
-                    | "yb_get_local_tserver_uuid"
-                    | "yb_server_region"
-                    | "yb_server_cloud"
-                    | "yb_server_zone"
-                    | "yb_hash_code"
-                    | "yb_is_database_colocated"
-            )
-    }
-    fn database_setting(&self, server: &ServerInfo, name: &str, value: &str) -> Option<SettingChange> {
-        let name = [
-            "work_mem",
-            "statement_timeout",
-            "lock_timeout",
-            "idle_in_transaction_session_timeout",
-            "default_statistics_target",
-        ]
-        .into_iter()
-        .find(|n| n.eq_ignore_ascii_case(name))?;
-        Some(SettingChange {
-            how: t!("core.engines.yugabyte.database_setting", name = name),
-            sql: Some(format!(
-                "ALTER DATABASE {} SET {name} = '{}';",
-                self.quote(&server.database),
-                value.replace('\'', "''")
-            )),
-        })
-    }
-    fn change_setting(&self, server: &ServerInfo, name: &str, value: &str) -> SettingChange {
-        self.database_setting(server, name, value).unwrap_or_else(|| SettingChange {
-            how: t!("core.engines.yugabyte.change_setting", name = name),
-            sql: None,
-        })
-    }
-    fn refresh_statistics(&self, target: &str) -> Fix {
-        Fix {
-            summary: t!("core.engines.yugabyte.refresh_statistics.summary"),
-            sql: self.dialect().refresh_statistics(target),
-            cost: Some(t!("core.engines.yugabyte.refresh_statistics.cost")),
-        }
-    }
-    fn wait_not_per_statement(&self, _: &ServerInfo, _: &str) -> String {
-        t!("core.engines.yugabyte.wait_not_per_statement")
-    }
-    fn index_advice_sources(&self, _: &ServerInfo, has_workload: bool) -> Option<String> {
-        Some(if has_workload {
-            t!("core.engines.yugabyte.index_advice_sources.workload")
-        } else {
-            t!("core.engines.yugabyte.index_advice_sources.no_workload")
-        })
-    }
-
-    fn requires_native_index_definition(&self) -> bool {
-        true
-    }
-
-    fn check_support(&self) -> CheckSupport {
-        CheckSupport {
-            deadlocks: false,
-            over_indexed: false,
-            index_usage_or_filtered: true,
-            scan_heavy: false,
-            btree_duplicate_or_fk: true,
-            stale_stats: false,
-            config: false,
-            server_posture: false,
-            network_and_backup_posture: true,
-            operational_signals: false,
-            chatty_query: true,
-            query_plans_or_regression: true,
-            failing_query: false,
-            large_rows_or_log_or_planning: false,
-            untrusted_or_query_family: true,
-        }
-    }
-
-    fn primary_key_size_note(&self) -> Option<&'static str> {
-        Some(key!("ui.indexes.yugabyte_pk_size"))
-    }
-    fn per_node_index_usage_resets(&self) -> bool {
-        true
-    }
-    fn counter_reset_basis(&self) -> CounterResetBasis {
-        CounterResetBasis::AlwaysResetTimestamp
-    }
-    fn unknown_counter_start_key(&self, _server: &ServerInfo) -> Option<&'static str> {
-        Some(key!("support.since.cluster_nodes"))
-    }
-    fn requires_docdb_sharding_for_index_catalog(&self) -> bool {
-        true
-    }
-    fn many_keys_phrase(&self, verb: &str) -> String {
-        t!("queries.many_keys.postgres", verb = verb)
-    }
-    fn bulk_insert_phrase(&self) -> String {
-        t!("queries.bulk_insert.postgres")
-    }
-    fn sequence_allocation_advice(&self, _server: &ServerInfo) -> SequenceAllocationAdvice {
-        SequenceAllocationAdvice::CounterSequence(t!("check.chatty_query.sequence.postgres"))
-    }
-    fn is_large_value_column_type(&self, data_type: &str) -> bool {
-        let lower = data_type.to_ascii_lowercase();
-        matches!(lower.as_str(), "text" | "bytea" | "json" | "jsonb" | "xml" | "varchar" | "character varying")
-    }
-    fn unstable_query_guidance(&self) -> UnstableQueryGuidance {
-        UnstableQueryGuidance {
-            verify_log_key: key!("check.unstable_query.verify.server_log"),
-            storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
-            referenced_lock: ReferencedKeyLockKind::KeyShare,
-            query_store_waits_only: false,
-            can_log_slow_waits: true,
-            storage_comparison: StorageWaitComparison::LogAndStorage,
-        }
-    }
-    fn connection_churn_spec(&self, _server: &ServerInfo) -> Option<ConnectionChurnSpec> {
-        Some(ConnectionChurnSpec {
-            min_per_second: 10.0,
-            check_long_session_length: false,
-            check_high_pooled_reuse: false,
-            check_thread_cache: false,
-            detail: ConnectionChurnDetail::Static(key!("check.connection_churn.detail.yugabyte")),
-            fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.yugabyte")),
-        })
-    }
-
-    fn metadata_only_type_widening(
-        &self,
-        old_base: &str,
-        old_params: Option<(u32, Option<u32>)>,
-        new_base: &str,
-        new_params: Option<(u32, Option<u32>)>,
-    ) -> bool {
-        super::postgres::postgres_compatible_type_widening(old_base, old_params, new_base, new_params)
-    }
-
-    #[cfg(feature = "telemetry")]
-    fn wait_report_scope_and_source(
-        &self,
-        _period: WaitReportPeriod<'_>,
-        _attributed: bool,
-    ) -> (crate::WaitScope, String) {
-        (crate::WaitScope::Statements, t!("view.waits.source.yugabyte"))
-    }
-    fn idle_in_transaction_prevention_advice(&self) -> String {
-        t!("core.blocking.advice.prevent.postgres")
-    }
-    fn entra_allowed_host_suffixes(&self) -> &'static [&'static str] {
-        &[]
-    }
-    fn azure_database_label(&self) -> &'static str {
-        "YugabyteDB on Azure"
-    }
-    fn wait_log_category_meaning(&self) -> String {
-        t!("core.waits.category.log.meaning.yugabyte")
-    }
-    fn wait_log_category_gist(&self) -> String {
-        t!("core.waits.category.log.gist.yugabyte")
-    }
-}
-
 #[cfg(feature = "telemetry")]
 fn ysql_native_keys(index: &crate::IndexStat, quote: &dyn Fn(&str) -> String) -> String {
     let bare_column = |column: &str| {
@@ -597,7 +252,7 @@ mod tests {
         let node = "3d2d9e10-555b-4ae2-a683-a8402505e416";
         for started in ["2026-10-23T21:00:00.123456Z", "2026-10-23T21:00:00+03:00", "2026-10-23 21:00:00.123456+00"] {
             let id = format!("{node}/42/{started}");
-            assert!(Yugabyte.validate_session_id(&id).is_ok());
+            assert!(Engine::Yugabyte.spec().validate_session_id(&id).is_ok());
             let (parsed, pid, at) = session_target(&id).unwrap();
             assert_eq!(parsed, node.replace('-', ""));
             assert_eq!(pid, 42);
@@ -618,7 +273,7 @@ mod tests {
             "x/42/2026-10-23T21:00:00Z".into(),
             "x/".repeat(1000),
         ] {
-            assert!(Yugabyte.validate_session_id(&id).is_err(), "{id}");
+            assert!(Engine::Yugabyte.spec().validate_session_id(&id).is_err(), "{id}");
             assert!(Yugabyte.end_session(&id).is_none());
         }
     }

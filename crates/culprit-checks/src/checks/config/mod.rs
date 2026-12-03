@@ -130,8 +130,9 @@ pub(crate) fn settings_change(server: &ServerInfo, changes: &[(&str, &str)]) -> 
     let sql: Vec<String> = each.iter().filter_map(|c| c.sql.clone()).collect();
     // On a managed service a setting kept per database is set with SQL, the others in the platform's control: one
     // sentence can't say both, so each says its own.
+    let profile = server.engine.spec();
     let per_database = server.platform().is_some_and(|p| p.settings_control().is_some())
-        && changes.iter().any(|(n, v)| server.engine.spec().database_setting(server, n, v).is_some());
+        && changes.iter().any(|(n, v)| profile.database_setting(profile.server_policy(server), n, v).is_some());
     if per_database {
         let how: Vec<String> = each.into_iter().map(|c| c.how).collect();
         return SettingChange { how: how.join(" "), sql: (!sql.is_empty()).then(|| sql.join("\n")) };

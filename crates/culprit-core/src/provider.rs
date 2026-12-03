@@ -356,7 +356,7 @@ pub trait Provider: Send + Sync {
         ))
     }
 
-    /// What `interrupt_session` supports on this engine: the engine's own (`EngineSpec::session_actions`) unless this
+    /// What `interrupt_session` supports on this engine: the engine's own (`Profile::session_actions`) unless this
     /// provider can do less.
     fn session_actions(&self) -> Vec<SessionAction> {
         self.engine().spec().session_actions()

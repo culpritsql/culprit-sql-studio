@@ -3709,7 +3709,6 @@
   "core.engines.postgres.wait_not_per_statement.other": "PostgreSQL doesn't time this per statement. {now} samples what sessions wait on.",
   "core.engines.refusal.cant": "{engine} can't do this ({ability, select, sessions {sessions} wait_sample {wait sample} deadlocks {deadlocks} measures_runs {measures runs} plan_estimates {plan estimates} writes {writes} periods {periods} last_actual_plan {last actual plan} operator_progress {operator progress} sign_in {sign in} other {{ability}}})",
   "core.engines.refusal.operator_progress_hint": "Its plan doesn't change while it runs: ask for the plan once.",
-  "core.engines.runtime_note": "The scan includes aggregate run-time statistics rather than individual execution traces.",
   "core.engines.sqlite.accepts": "The database file. Culprit opens it read-only and needs nothing from your app.",
   "core.engines.sqlite.change_setting": "Set {name} to {value} with PRAGMA. If it is a per-connection pragma, the application has to set it each time it opens the file.",
   "core.engines.sqlite.index_advice_sources.logged": "SQLite doesn't record missing-index requests. Candidates come from the indexes it builds for itself on every run of the logged statements, and foreign keys.",

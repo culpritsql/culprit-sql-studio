@@ -30,6 +30,7 @@ pub struct EngineAbilities {
 }
 
 /// One of an engine's [`EngineAbilities`], to ask about it or for the reason it lacks it ([`crate::EngineSpec::refusal`]).
+#[cfg_attr(doc, doc = "\n[`crate::EngineSpec::refusal`]: crate::Profile::refusal")]
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 #[ts(export)]

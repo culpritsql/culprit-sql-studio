@@ -30,7 +30,7 @@ fn every_product_has_a_parseable_comparison_from_its_native_parser() {
     assert_eq!(
         seen,
         expected.into_keys().map(str::to_owned).collect(),
-        "Add captured samples for every product in EngineSpec::products"
+        "Add captured samples for every product in Profile::products"
     );
 }
 

@@ -48,38 +48,6 @@ pub enum HistogramStrategy {
     AnalyzePersistent,
 }
 
-pub type ProductSpec = ProductDescriptor;
-
-impl ProductDescriptor {
-    pub fn facts(&self) -> ProductFacts {
-        product_facts(self)
-    }
-}
-
-fn database_product(id: &str) -> Option<DatabaseProduct> {
-    Some(match id {
-        "clickhouse" => DatabaseProduct::Clickhouse,
-        "mssql" => DatabaseProduct::Mssql,
-        "postgres" => DatabaseProduct::Postgres,
-        "timescale" => DatabaseProduct::Timescale,
-        "yugabyte" => DatabaseProduct::Yugabyte,
-        "mysql" => DatabaseProduct::Mysql,
-        "mariadb" => DatabaseProduct::Mariadb,
-        "sqlite" => DatabaseProduct::Sqlite,
-        _ => return None,
-    })
-}
-
-fn product_facts(product: &ProductDescriptor) -> ProductFacts {
-    ProductFacts {
-        id: database_product(product.id).expect("a built-in product must have a wire id"),
-        label: product.label.into(),
-        plan_format: product.plan_format.into(),
-        prefix: product.prefix.map(str::to_string),
-        wait_history_override: product.wait_history_override.map(str::to_string),
-    }
-}
-
 /// The same product identities and recognition rules consumed by the UI.
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]
 #[ts(export)]
@@ -97,6 +65,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::engines::legacy_facts::product_facts;
     use crate::{Engine, ServerInfo};
 
     #[test]
@@ -143,7 +112,11 @@ mod tests {
                 capabilities: vec![],
                 missing: vec![],
             };
-            assert_eq!(server.product_descriptor().map(|product| product.facts().id), Some(expected), "{product}");
+            assert_eq!(
+                server.product_descriptor().map(|product| product_facts(product).id),
+                Some(expected),
+                "{product}"
+            );
             assert_eq!(server.name(), label, "{product}");
             assert_eq!(
                 server.product_descriptor().is_some_and(|product| product.slow_log_table_lock_time_counts_run),
@@ -165,15 +138,19 @@ mod tests {
         ];
         for (engine, products) in cases {
             let profile = engine.spec();
-            let declared: Vec<_> = profile.products().iter().map(|product| product.facts().id).collect();
+            let declared: Vec<_> = profile.products().iter().map(|product| product_facts(product).id).collect();
             assert_eq!(declared, products, "{engine:?}");
             for recorded in ["", "UNKNOWN", " MariaDB 11", "mariadb 11", " TimescaleDB", "Timescaledb", "Other MariaDB"]
             {
-                assert_eq!(profile.product(recorded).unwrap().facts().id, products[0], "{engine:?}: {recorded:?}");
+                assert_eq!(
+                    product_facts(profile.product(recorded).unwrap()).id,
+                    products[0],
+                    "{engine:?}: {recorded:?}"
+                );
             }
             for recorded in ["MariaDB", "MariaDB-extra", "MariaDB 11.8.9"] {
                 let product = profile.product(recorded).unwrap();
-                let id = product.facts().id;
+                let id = product_facts(product).id;
                 if engine == Engine::Mysql {
                     assert_eq!(
                         (id, product.label, product.wait_history_override),
@@ -185,7 +162,7 @@ mod tests {
             }
             for recorded in ["TimescaleDB", "TimescaleDB-tail", "TimescaleDB 2.31"] {
                 let product = profile.product(recorded).unwrap();
-                let id = product.facts().id;
+                let id = product_facts(product).id;
                 if engine == Engine::Postgres {
                     assert_eq!(
                         (id, product.label, product.wait_history_override),
@@ -220,7 +197,7 @@ mod tests {
             let json = serde_json::to_string(&facts).unwrap();
             let decoded: super::super::EngineFacts = serde_json::from_str(&json).unwrap();
             for (spec, fact) in engine.spec().products().iter().zip(&decoded.products) {
-                assert_eq!(database_product(spec.id), Some(fact.id));
+                assert_eq!(spec.id, crate::model::wire_name(&fact.id));
                 assert_eq!(spec.label, fact.label);
                 assert_eq!(spec.plan_format, fact.plan_format);
                 assert_eq!(spec.prefix, fact.prefix.as_deref());
