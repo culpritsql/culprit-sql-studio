@@ -136,6 +136,28 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
 }
 
 #[test]
+fn a_stage_with_the_same_engine_still_needs_its_own_episode_and_original() {
+    use crate::engines::{ValueAdmissionError, lookup_observer::observe};
+
+    let (mut first, _, _, _) = output_stage(1);
+    let (second, _, _, _) = output_stage(2);
+    let full = crate::builtin_roster();
+    let excluding = crate::Roster::new([Engine::Sqlite]).unwrap();
+    assert_eq!(first.scope.target, second.scope.target);
+    assert_ne!(first.first, second.first);
+    for candidate in [&first, &second] {
+        assert_eq!(observe(|| full.admit_value(candidate)), (Ok(()), 1, 1));
+    }
+    let refusal = excluding.resolve(&Engine::Mssql).unwrap_err();
+    assert_eq!(observe(|| excluding.admit_value(&first)), (Err(ValueAdmissionError::Refused(refusal)), 1, 0));
+
+    first.source_reads = second.source_reads;
+    for roster in [&full, &excluding] {
+        assert_eq!(observe(|| roster.admit_value(&first)), (Err(ValueAdmissionError::InvalidValue), 0, 0));
+    }
+}
+
+#[test]
 fn another_replica_cannot_recover_or_revise_the_original_members_episode() {
     let original = observe(&local_frame(1, partition(Some("member-a"), Some("start")), vec![actor()]), None);
     let empty_other = local_frame(2, partition(Some("member-b"), Some("start")), vec![]);

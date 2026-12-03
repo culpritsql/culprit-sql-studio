@@ -639,9 +639,9 @@ impl DiagnosticEpisode {
         &self,
         visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
     ) -> crate::OwnerWalkResult {
-        visitor.check_integrity(
-            !matches!(self.signal, DiagnosticSignal::ClientResultOutput { .. }) || self.envelope_is_valid(),
-        )
+        let needs_validation =
+            matches!(self.signal, DiagnosticSignal::ClientResultOutput { .. }) || !self.source_reads.is_empty();
+        visitor.check_integrity(!needs_validation || self.is_valid())
     }
 
     pub fn is_valid(&self) -> bool {
