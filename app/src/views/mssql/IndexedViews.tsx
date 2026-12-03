@@ -1,10 +1,10 @@
-import type { IndexedViewIndexEntry } from "../gen/IndexedViewIndexEntry";
-import type { IndexedViewsReport } from "../gen/IndexedViewsReport";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
+import type { IndexedViewIndexEntry } from "../../gen/IndexedViewIndexEntry";
+import type { IndexedViewsReport } from "../../gen/IndexedViewsReport";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
 import { IndexConfigurationDetails } from "./IndexConfigurations";
-import { NativeValue, nativeTextPreview } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 
 const VALUE_CHARS = 160;
 

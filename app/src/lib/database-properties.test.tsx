@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { DatabaseProperties, DatabasePropertyFields } from "../components/DatabaseProperties";
+import { DatabaseProperties, DatabasePropertyFields } from "../views/mssql/DatabaseProperties";
 import { HealthTab } from "../components/Health";
 import { databasePropertiesHealthReport, databasePropertiesReport } from "../test/database-properties";
 import { t } from "./i18n";

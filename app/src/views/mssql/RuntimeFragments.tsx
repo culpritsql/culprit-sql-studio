@@ -1,8 +1,8 @@
-import type { QueryRuntimeFragmentReport } from "../gen/QueryRuntimeFragmentReport";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
-import { NativeReference, NativeValue, queryHistoryReadTimes } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import type { QueryRuntimeFragmentReport } from "../../gen/QueryRuntimeFragmentReport";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { NativeReference, NativeValue, queryHistoryReadTimes } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 export function RuntimeFragments({ report }: { report: QueryRuntimeFragmentReport }) {
   return <ObservationList collapseEntries source={report.source} scope={t("view.runtime_fragments.limit.scope")}
     report={{ ...report, sources: [{ source: report.source, state: report.source_state, reason: report.source_reason == null ? null : { text: report.source_reason } }] }}

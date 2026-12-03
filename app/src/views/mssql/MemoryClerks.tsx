@@ -1,7 +1,7 @@
-import type { MemoryClerkReport } from "../gen/MemoryClerkReport";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import type { MemoryClerkReport } from "../../gen/MemoryClerkReport";
+import { t } from "../../lib/i18n";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 
 /** Rust interprets the original allocation fields; the UI renders their exact values without adding them. */
 export function MemoryClerks({ report }: { report: MemoryClerkReport }) {

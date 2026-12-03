@@ -1,7 +1,7 @@
-import type { SuspectPageHistoryReport } from "../gen/SuspectPageHistoryReport";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationSourceIssue } from "./ObservationList";
+import type { SuspectPageHistoryReport } from "../../gen/SuspectPageHistoryReport";
+import { t } from "../../lib/i18n";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationSourceIssue } from "../../components/ObservationList";
 
 /** The canonical interpreter owns history/active populations; this disclosure supplies no integrity verdict. */
 export function SuspectPageHistory({ report }: { report: SuspectPageHistoryReport }) {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { IndexConfigurations } from "../components/IndexConfigurations";
+import { IndexConfigurations } from "../views/mssql/IndexConfigurations";
 import type { NativeReadContext } from "../gen/NativeReadContext";
 import { partial } from "../test/fixtures";
 import { indexConfigurationReport, selectedIndexConfiguration } from "../test/index-configuration";

@@ -1,5 +1,5 @@
-import type { QueryStoreStatementExplanation } from "../gen/QueryStoreStatementExplanation";
-import { t } from "../lib/i18n";
+import type { QueryStoreStatementExplanation } from "../../gen/QueryStoreStatementExplanation";
+import { t } from "../../lib/i18n";
 
 /** Rust owns binding and source meaning. This folded view never resolves an identifier or runs SQL. */
 export function QueryStoreStatement({ statement }: { statement: QueryStoreStatementExplanation }) {

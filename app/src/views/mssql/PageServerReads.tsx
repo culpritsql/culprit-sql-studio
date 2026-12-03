@@ -1,11 +1,11 @@
-import type { PageServerReadEntry } from "../gen/PageServerReadEntry";
-import type { PageServerReadReport } from "../gen/PageServerReadReport";
-import type { SourceOutcome } from "../gen/SourceOutcome";
-import { digits } from "../lib/format";
-import { SOURCE_IDS } from "../lib/health-sources";
-import { t } from "../lib/i18n";
-import { NativeReference, NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import type { PageServerReadEntry } from "../../gen/PageServerReadEntry";
+import type { PageServerReadReport } from "../../gen/PageServerReadReport";
+import type { SourceOutcome } from "../../gen/SourceOutcome";
+import { digits } from "../../lib/format";
+import { SOURCE_IDS } from "../../lib/health-sources";
+import { t } from "../../lib/i18n";
+import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 import { QueryStoreStatement } from "./QueryStoreStatement";
 
 /** Rust owns counter meaning and formatting. Native identities are historical text, never live lookup links. */

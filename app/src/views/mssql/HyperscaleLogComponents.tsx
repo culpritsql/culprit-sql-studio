@@ -1,7 +1,7 @@
-import type { HyperscaleLogComponentReport } from "../gen/HyperscaleLogComponentReport";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import type { HyperscaleLogComponentReport } from "../../gen/HyperscaleLogComponentReport";
+import { t } from "../../lib/i18n";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 
 /** Rust retains independent native component reports; rendering never computes a catch-up ETA. */
 export function HyperscaleLogComponents({ report }: { report: HyperscaleLogComponentReport }) {

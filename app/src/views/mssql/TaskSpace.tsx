@@ -1,15 +1,15 @@
-import { contextPreview } from "../lib/context-preview";
-import type { TaskRequestCheck } from "../gen/TaskRequestCheck";
-import type { TaskSpaceCurrentRequest } from "../gen/TaskSpaceCurrentRequest";
-import type { TaskSpaceIdentity } from "../gen/TaskSpaceIdentity";
-import type { TaskSpaceObservation } from "../gen/TaskSpaceObservation";
-import type { TaskSpaceReport } from "../gen/TaskSpaceReport";
-import type { TaskSpaceSnapshot } from "../gen/TaskSpaceSnapshot";
-import { digits } from "../lib/format";
-import { key, t } from "../lib/i18n";
-import { observationRows } from "../lib/observation-rows";
-import { NativeReference, NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import { contextPreview } from "../../lib/context-preview";
+import type { TaskRequestCheck } from "../../gen/TaskRequestCheck";
+import type { TaskSpaceCurrentRequest } from "../../gen/TaskSpaceCurrentRequest";
+import type { TaskSpaceIdentity } from "../../gen/TaskSpaceIdentity";
+import type { TaskSpaceObservation } from "../../gen/TaskSpaceObservation";
+import type { TaskSpaceReport } from "../../gen/TaskSpaceReport";
+import type { TaskSpaceSnapshot } from "../../gen/TaskSpaceSnapshot";
+import { digits } from "../../lib/format";
+import { key, t } from "../../lib/i18n";
+import { observationRows } from "../../lib/observation-rows";
+import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 
 function reference(task: TaskSpaceIdentity): string {
   return JSON.stringify([task.session_id, task.request_id, task.execution_context_id]);

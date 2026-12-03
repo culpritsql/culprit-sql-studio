@@ -1,8 +1,8 @@
-import type { TempdbMetadataMemoryReport } from "../gen/TempdbMetadataMemoryReport";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import type { TempdbMetadataMemoryReport } from "../../gen/TempdbMetadataMemoryReport";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 
 /** The Rust report already qualified the original native owner, clocks and usage semantics. */
 export function TempdbMetadataMemory({ report }: { report: TempdbMetadataMemoryReport }) {

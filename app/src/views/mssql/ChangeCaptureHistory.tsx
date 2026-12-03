@@ -1,11 +1,11 @@
-import type { CdcReport } from "../gen/CdcReport";
-import type { ChangeFeedReport } from "../gen/ChangeFeedReport";
-import type { ChangeCaptureEntry } from "../gen/ChangeCaptureEntry";
-import type { SourceOutcome } from "../gen/SourceOutcome";
-import { SOURCE_IDS } from "../lib/health-sources";
-import { t } from "../lib/i18n";
-import { NativeValue, nativeTextPreview } from "./NativeObservationFields";
-import { ObservationExplanationIssue, ObservationList, ObservationReadQualifications } from "./ObservationList";
+import type { CdcReport } from "../../gen/CdcReport";
+import type { ChangeFeedReport } from "../../gen/ChangeFeedReport";
+import type { ChangeCaptureEntry } from "../../gen/ChangeCaptureEntry";
+import type { SourceOutcome } from "../../gen/SourceOutcome";
+import { SOURCE_IDS } from "../../lib/health-sources";
+import { t } from "../../lib/i18n";
+import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
+import { ObservationExplanationIssue, ObservationList, ObservationReadQualifications } from "../../components/ObservationList";
 
 type HistoryReport = CdcReport | ChangeFeedReport;
 const DISPLAY_FIELDS = 13;

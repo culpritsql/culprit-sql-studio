@@ -1,9 +1,9 @@
-import type { StorageEntry } from "../gen/StorageEntry";
-import type { StorageFileSummary } from "../gen/StorageFileSummary";
-import type { StorageReport } from "../gen/StorageReport";
-import { t } from "../lib/i18n";
-import { NativeValue, nativeTextPreview } from "./NativeObservationFields";
-import { ObservationList, ObservationReadQualifications } from "./ObservationList";
+import type { StorageEntry } from "../../gen/StorageEntry";
+import type { StorageFileSummary } from "../../gen/StorageFileSummary";
+import type { StorageReport } from "../../gen/StorageReport";
+import { t } from "../../lib/i18n";
+import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
+import { ObservationList, ObservationReadQualifications } from "../../components/ObservationList";
 
 /** Exact values, native populations and file-size meanings come from the shared Rust interpretation. */
 export function StorageEvidence({ report }: { report: StorageReport }) {

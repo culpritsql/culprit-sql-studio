@@ -1,10 +1,10 @@
 import { useState } from "react";
-import type { PoolSettingsReport } from "../gen/PoolSettingsReport";
-import { contextPreview } from "../lib/context-preview";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationSourceIssue } from "./ObservationList";
+import type { PoolSettingsReport } from "../../gen/PoolSettingsReport";
+import { contextPreview } from "../../lib/context-preview";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationSourceIssue } from "../../components/ObservationList";
 
 const FIELD_LIMIT = 6;
 const LIMITATION_LIMIT = 8;

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { HealthTab } from "../components/Health";
-import { MemoryClerks } from "../components/MemoryClerks";
+import { MemoryClerks } from "../views/mssql/MemoryClerks";
 import type { NativeReadContext } from "../gen/NativeReadContext";
 import { partial } from "../test/fixtures";
 import { EXACT_CLERK_ALLOCATION, memoryClerkHealthReport, memoryClerkReport } from "../test/memory-clerks";

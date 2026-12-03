@@ -1,6 +1,6 @@
 import { NativeReference, NativeValue } from "../../components/NativeObservationFields";
 import { ObservationList } from "../../components/ObservationList";
-import { QueryStoreStatement } from "../../components/QueryStoreStatement";
+import { QueryStoreStatement } from "./QueryStoreStatement";
 import type { CompilationReport } from "../../gen/CompilationReport";
 import type { CompilationSnapshot } from "../../gen/CompilationSnapshot";
 import { findingMetric } from "../../lib/format";

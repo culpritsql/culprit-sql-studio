@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { RuntimeFragments } from "../components/RuntimeFragments";
+import { RuntimeFragments } from "../views/mssql/RuntimeFragments";
 import { HealthTab } from "../components/Health";
 import { runtimeFragmentReport } from "../test/runtime-fragments";
 import { pageServerReadHealthReport } from "../test/page-server-reads";

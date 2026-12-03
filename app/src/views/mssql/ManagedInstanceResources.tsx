@@ -1,9 +1,9 @@
 import { useState } from "react";
-import type { ManagedInstanceResourceReport } from "../gen/ManagedInstanceResourceReport";
-import { contextPreview } from "../lib/context-preview";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationList, ObservationReadQualifications } from "./ObservationList";
+import type { ManagedInstanceResourceReport } from "../../gen/ManagedInstanceResourceReport";
+import { contextPreview } from "../../lib/context-preview";
+import { t } from "../../lib/i18n";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList, ObservationReadQualifications } from "../../components/ObservationList";
 
 const text = (value: string) => contextPreview(value).text;
 const FIELD_LIMIT = 11;

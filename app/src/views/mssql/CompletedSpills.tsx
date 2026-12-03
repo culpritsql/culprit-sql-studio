@@ -1,10 +1,10 @@
-import type { CompletedSpillEntry } from "../gen/CompletedSpillEntry";
-import type { CompletedSpillReference } from "../gen/CompletedSpillReference";
-import type { CompletedSpillReport } from "../gen/CompletedSpillReport";
-import { digits, findingMetric } from "../lib/format";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationList, ObservationSourceIssue } from "./ObservationList";
+import type { CompletedSpillEntry } from "../../gen/CompletedSpillEntry";
+import type { CompletedSpillReference } from "../../gen/CompletedSpillReference";
+import type { CompletedSpillReport } from "../../gen/CompletedSpillReport";
+import { digits, findingMetric } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList, ObservationSourceIssue } from "../../components/ObservationList";
 
 /** The shared explanation owns counter meaning and definition binding; the UI only discloses it. */
 export function CompletedSpills({ report }: { report: CompletedSpillReport }) {

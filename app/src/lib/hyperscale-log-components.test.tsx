@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { HyperscaleLogComponents } from "../components/HyperscaleLogComponents";
+import { HyperscaleLogComponents } from "../views/mssql/HyperscaleLogComponents";
 import { HealthTab } from "../components/Health";
 import { hyperscaleLogComponentsReport, hyperscaleLogHealthReport } from "../test/hyperscale-log-components";
 import { t } from "./i18n";

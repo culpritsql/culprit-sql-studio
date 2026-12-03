@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Report } from "../gen/Report";
 import type { TableFullTextReport } from "../gen/TableFullTextReport";
-import { FullText } from "../views/schema-table/FullText";
+import { FullText } from "../views/mssql/FullText";
 import { Header } from "../views/schema-table/Header";
 import { fromRust } from "../test/fixtures";
 import demo from "../../../fixtures/mssql-demo.report.json";

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { FullTextPopulations } from "../components/FullTextPopulations";
+import { FullTextPopulations } from "../views/mssql/FullTextPopulations";
 import { HealthTab } from "../components/Health";
 import { fullTextPopulationReport } from "../test/full-text-populations";
 import { tableMemoryHealthReport } from "../test/table-memory";

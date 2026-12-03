@@ -1,9 +1,9 @@
-import type { TableMemoryReport } from "../gen/TableMemoryReport";
-import { contextPreview } from "../lib/context-preview";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationList, ObservationReadQualifications, ObservationReadReasons } from "./ObservationList";
+import type { TableMemoryReport } from "../../gen/TableMemoryReport";
+import { contextPreview } from "../../lib/context-preview";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList, ObservationReadQualifications, ObservationReadReasons } from "../../components/ObservationList";
 
 /** Independent original captures remain separate; current table names and scan clocks supply no association. */
 export function TableMemory({ reports }: { reports: TableMemoryReport[] }) {

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { IndexedViews } from "../components/IndexedViews";
+import { IndexedViews } from "../views/mssql/IndexedViews";
 import type { NativeReadContext } from "../gen/NativeReadContext";
 import { partial } from "../test/fixtures";
 import { indexedViewsReport } from "../test/indexed-views";

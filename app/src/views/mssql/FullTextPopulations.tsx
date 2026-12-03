@@ -1,9 +1,9 @@
-import type { FullTextPopulationReport } from "../gen/FullTextPopulationReport";
-import { contextPreview } from "../lib/context-preview";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
-import { NativeValue } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import type { FullTextPopulationReport } from "../../gen/FullTextPopulationReport";
+import { contextPreview } from "../../lib/context-preview";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { NativeValue } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 
 /** Each entry describes its own authenticated original; current table names and scan clocks supply no join. */
 export function FullTextPopulations({ reports }: { reports: FullTextPopulationReport[] }) {

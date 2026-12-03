@@ -1,9 +1,9 @@
-import type { IndexConfigurationEntry } from "../gen/IndexConfigurationEntry";
-import type { IndexConfigurationReport } from "../gen/IndexConfigurationReport";
-import { digits } from "../lib/format";
-import { t } from "../lib/i18n";
-import { NativeValue, nativeTextPreview } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import type { IndexConfigurationEntry } from "../../gen/IndexConfigurationEntry";
+import type { IndexConfigurationReport } from "../../gen/IndexConfigurationReport";
+import { digits } from "../../lib/format";
+import { t } from "../../lib/i18n";
+import { NativeValue, nativeTextPreview } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 
 const CONFIGURATION_VALUE_CHARS = 160;
 

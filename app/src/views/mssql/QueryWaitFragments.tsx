@@ -1,8 +1,8 @@
-import type { QueryWaitFragmentReport } from "../gen/QueryWaitFragmentReport";
-import { contextPreview } from "../lib/context-preview";
-import { t } from "../lib/i18n";
-import { NativeReference, NativeValue, queryHistoryReadTimes } from "./NativeObservationFields";
-import { ObservationList } from "./ObservationList";
+import type { QueryWaitFragmentReport } from "../../gen/QueryWaitFragmentReport";
+import { contextPreview } from "../../lib/context-preview";
+import { t } from "../../lib/i18n";
+import { NativeReference, NativeValue, queryHistoryReadTimes } from "../../components/NativeObservationFields";
+import { ObservationList } from "../../components/ObservationList";
 
 export function QueryWaitFragments({ report }: { report: QueryWaitFragmentReport }) {
   return <ObservationList collapseEntries source={report.source} scope={t("view.query_wait_fragments.limit.scope")}

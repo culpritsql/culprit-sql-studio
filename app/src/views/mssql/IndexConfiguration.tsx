@@ -1,4 +1,4 @@
-import { IndexConfigurationDetails } from "../../components/IndexConfigurations";
+import { IndexConfigurationDetails } from "./IndexConfigurations";
 import type { IndexStat } from "../../gen/IndexStat";
 import type { Report } from "../../gen/Report";
 import type { TableStat } from "../../gen/TableStat";
