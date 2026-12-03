@@ -147,7 +147,17 @@ fn scan_pipeline_reuses_the_pure_view_for_independent_native_points_and_tied_ret
     snapshot.sources.push(unrelated.clone());
     let raw: Vec<_> = culprit_core::facts::mssql::cleanups(&snapshot).cloned().collect();
     let retained = snapshot.pressure.as_ref().unwrap().retention.clone();
-    let report = crate::analyze(snapshot);
+    let mysql_only = culprit_core::Roster::new([Engine::Mysql]).unwrap();
+    assert_eq!(
+        culprit_core::ResolvedSnapshot::resolve(&snapshot, &mysql_only).err(),
+        Some(culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() }),
+    );
+    let report = {
+        let snapshot = snapshot;
+        let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let explained = report.cleanup.as_ref().unwrap();
     assert_eq!(serde_json::to_value(explained).unwrap(), serde_json::to_value(expected).unwrap());
     assert!(!explained.sources.iter().any(|source| source.source == unrelated.source));
@@ -169,7 +179,12 @@ fn semantic_empty_native_horizon_and_failed_canonical_sources_keep_their_origina
         unavailable.reason = Some("original native permission failure".into());
         snapshot.sources = vec![outcome(source_id::OPEN_TRANSACTIONS, state), unavailable.clone()];
         let original = snapshot.sources.clone();
-        let report = crate::analyze(snapshot);
+        let report = {
+            let snapshot = snapshot;
+            let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let explained = report.cleanup.as_ref().unwrap();
         assert_eq!(explained.sources, original);
         assert_eq!(report.snapshot.sources, original);
@@ -208,7 +223,12 @@ fn invalid_native_wrappers_withhold_only_their_explanation_and_preserve_raw_fact
             outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected),
         ];
         let raw: Vec<_> = culprit_core::facts::mssql::cleanups(&snapshot).cloned().collect();
-        let report = crate::analyze(snapshot);
+        let report = {
+            let snapshot = snapshot;
+            let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let explained = report.cleanup.as_ref().unwrap();
         assert_eq!(explained.entries.len(), 1, "{defect}");
         assert_eq!(explained.entries[0].mechanisms, [CleanupMechanism::ConfirmedDatabaseTransaction]);
@@ -233,7 +253,12 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
     install_retention(&mut snapshot, vec![original.clone()]);
     snapshot.pressure.as_mut().unwrap().retention.as_mut().unwrap().coverage.native_sources.clear();
     let raw = snapshot.pressure.as_ref().unwrap().retention.clone();
-    let report = crate::analyze(snapshot);
+    let report = {
+        let snapshot = snapshot;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let explained = report.cleanup.as_ref().unwrap();
     assert_eq!(explained.entries.len(), 1);
     assert_eq!(explained.entries[0].reference.identity.as_ref(), Some(&original.identity));
@@ -265,7 +290,12 @@ fn invalid_retention_rows_do_not_erase_other_positive_holders_or_independent_pvs
         culprit_core::facts::mssql::set_cleanups(&mut snapshot, vec![persistent()]);
         snapshot.sources.push(outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Collected));
         let original = snapshot.pressure.as_ref().unwrap().retention.clone();
-        let report = crate::analyze(snapshot);
+        let report = {
+            let snapshot = snapshot;
+            let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let explained = report.cleanup.as_ref().unwrap();
         assert_eq!(explained.entries.len(), 2);
         assert!(explained.entries.iter().any(|entry| entry.reference.identity.as_ref() == Some(&good.identity)));
@@ -289,7 +319,12 @@ fn server_scoped_slot_or_walsender_context_can_name_another_database_without_bec
         global.database = Some("another-database".into());
         global.holder = kind;
         install_retention(&mut snapshot, vec![global.clone()]);
-        let report = crate::analyze(snapshot);
+        let report = {
+            let snapshot = snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        };
         let explained = report.cleanup.as_ref().unwrap();
         assert_eq!(explained.entries.len(), 1);
         assert_eq!(explained.entries[0].reference.identity.as_ref(), Some(&global.identity));
@@ -307,7 +342,12 @@ fn contradictory_unavailable_native_rows_keep_the_original_failure_and_other_pos
     let mut unavailable = outcome(source_id::PERSISTENT_VERSION_STORE, SourceState::Unavailable);
     unavailable.reason = Some("original inaccessible source".into());
     snapshot.sources = vec![unavailable.clone(), outcome(source_id::OPEN_TRANSACTIONS, SourceState::Collected)];
-    let report = crate::analyze(snapshot);
+    let report = {
+        let snapshot = snapshot;
+        let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let explained = report.cleanup.as_ref().unwrap();
     assert_eq!(explained.entries.len(), 1);
     assert_eq!(explained.entries[0].mechanisms, [CleanupMechanism::ConfirmedDatabaseTransaction]);
@@ -330,11 +370,25 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
         }],
     );
     snapshot.sources = vec![source.clone(), outcome("unrelated-native-cpu", SourceState::Unavailable)];
-    let report = crate::analyze(snapshot.clone());
+    let report = {
+        let snapshot = snapshot.clone();
+        let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Mysql]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(report.cleanup.as_ref().unwrap().sources, vec![source]);
     culprit_core::facts::mssql::clear_cleanups(&mut snapshot);
     snapshot.sources.remove(0);
-    assert!(crate::analyze(snapshot).cleanup.is_none());
+    assert!(
+        {
+            let snapshot = snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .cleanup
+        .is_none()
+    );
 }
 
 #[test]
@@ -347,6 +401,15 @@ fn source_outcomes_and_legacy_display_values_alone_never_become_a_typed_empty_cl
             seconds: 3600.0,
             ..Default::default()
         });
-        assert!(crate::analyze(snapshot).cleanup.is_none());
+        assert!(
+            {
+                let snapshot = snapshot;
+                let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+                let owner = roster.require(&snapshot.server.engine).unwrap();
+                crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            }
+            .cleanup
+            .is_none()
+        );
     }
 }

@@ -34,8 +34,8 @@ struct Extra {
     version: Option<&'static str>,
 }
 impl Check for Extra {
-    fn info_in(&self, _engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-        let mut info = crate::all()[0].info();
+    fn info_in(&self, engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
+        let mut info = crate::all()[0].info_in(engines);
         info.id = self.id.clone();
         info
     }
@@ -57,7 +57,12 @@ fn original_input_survives_preparation_and_serialization() {
     let original = snapshot();
     assert!(!original.tables.is_empty());
     let expected = serde_json::to_value(&original).unwrap();
-    let report = Pipeline::builtin().with_prepare(Arc::new(CatalogRemoved)).run(original);
+    let report = {
+        let snapshot = original;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        Pipeline::builtin().with_prepare(Arc::new(CatalogRemoved)).run_admitted(snapshot, &roster, owner).unwrap()
+    };
     assert!(report.snapshot.tables.is_empty());
     assert_eq!(serde_json::to_value(report.analysis_input()).unwrap(), expected);
     let evidence = report.evidence.as_ref().unwrap();
@@ -73,14 +78,19 @@ fn original_input_survives_preparation_and_serialization() {
 
 #[test]
 fn only_registered_extensions_keep_their_own_versions_and_order() {
-    let builtin = crate::all()[0].info().id;
+    let snapshot = snapshot();
+    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let engines = culprit_core::CheckEngines::Admitted(&roster);
+    let builtin = crate::all()[0].info_in(engines).id;
     let report = Pipeline::builtin()
-        .with_check(Arc::new(Extra { id: "example-provenance".into(), version: Some("1.2") }))
-        .with_check(Arc::new(Extra { id: "example-provenance".into(), version: Some("99") }))
-        .with_check(Arc::new(Extra { id: builtin, version: Some("99") }))
+        .with_check_in(Arc::new(Extra { id: "example-provenance".into(), version: Some("1.2") }), engines)
+        .with_check_in(Arc::new(Extra { id: "example-provenance".into(), version: Some("99") }), engines)
+        .with_check_in(Arc::new(Extra { id: builtin, version: Some("99") }), engines)
         .with_prepare(Arc::new(CatalogRemoved))
         .with_refine(Arc::new(NoChange))
-        .run(snapshot());
+        .run_admitted(snapshot, &roster, owner)
+        .unwrap();
     let p = report.provenance.as_ref().unwrap();
     assert_eq!(p.extensions.len(), 3);
     assert_eq!(p.extensions[0].stage, AnalysisStage::Check);
@@ -112,12 +122,34 @@ fn old_reports_do_not_invent_original_evidence_or_versions() {
 #[test]
 fn pure_analysis_is_deterministic_and_shared_evidence_is_redacted() {
     let original = snapshot();
-    let first = crate::analyze(original.clone());
-    let second = crate::analyze(original.clone());
+    let first = {
+        let snapshot = original.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
+    let second = {
+        let snapshot = original.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert_eq!(serde_json::to_value(first).unwrap(), serde_json::to_value(second).unwrap());
     let mut planted = original;
     planted.workload.as_mut().unwrap().queries[0].text = "SELECT 'PROVENANCE_PRIVATE_VALUE'".into();
-    let shared = crate::analyze(culprit_core::redact::redact_snapshot(&planted));
+    let shared = {
+        let snapshot = {
+            let snapshot: &culprit_core::Snapshot = &planted;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            culprit_core::redact::redact_snapshot_in(
+                &culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap(),
+            )
+            .unwrap()
+        };
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     assert!(!serde_json::to_string(&shared).unwrap().contains("PROVENANCE_PRIVATE_VALUE"));
     assert!(planted.queries()[0].text.contains("PROVENANCE_PRIVATE_VALUE"));
 }
@@ -125,7 +157,12 @@ fn pure_analysis_is_deterministic_and_shared_evidence_is_redacted() {
 #[test]
 fn report_evidence_deduplicates_collected_snapshot_when_identical_to_input() {
     let original = snapshot();
-    let mut report = crate::analyze(original.clone());
+    let mut report = {
+        let snapshot = original.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     report.evidence.as_mut().unwrap().collected = Some(Box::new(original.clone()));
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["evidence"]["collected"], serde_json::Value::String("same-as-input".into()));

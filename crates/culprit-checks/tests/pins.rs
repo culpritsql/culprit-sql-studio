@@ -26,12 +26,26 @@ pub fn set(s: &mut Snapshot, name: &str, value: &str) {
 
 /// The findings one built-in check makes of `s`, as it makes them (before the pipeline refines them).
 pub fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
-    culprit_checks::all().into_iter().find(|c| c.info().id == check).expect("a built-in check").run(s)
+    {
+        let snapshot: &culprit_core::Snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::all().into_iter().find(|c| { let roster = culprit_core::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a built-in check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
+    }
 }
 
 /// A built-in check's title and description.
 pub fn info(check: &str) -> String {
-    let info = culprit_checks::infos().into_iter().find(|c| c.id == check).expect("a built-in check");
+    let info = {
+        let roster = culprit_core::builtin_roster();
+        culprit_checks::all()
+            .into_iter()
+            .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))
+            .collect::<Vec<_>>()
+    }
+    .into_iter()
+    .find(|c| c.id == check)
+    .expect("a built-in check");
     format!("title: {}\ndescription: {}", info.title, info.description)
 }
 

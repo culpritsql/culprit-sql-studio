@@ -196,26 +196,63 @@ fn assert_refused_plan_is_absent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::Engine;
+    use culprit_core::{CheckEngines, Engine, EngineAccess, EngineRefusal, ResolvedReport, ResolvedSnapshot, Roster};
 
     #[test]
     fn pipeline_and_views_execute_across_all_engines() {
-        let base: Snapshot =
-            serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).expect("fixture is a snapshot");
-        for engine in Engine::ALL {
-            let mut snapshot = base.clone();
-            snapshot.server.engine = engine;
-            snapshot.server.product = engine.label().into();
-            let report = analyze(snapshot);
+        let fixtures = [
+            (Engine::Mssql, include_str!("../../../fixtures/mssql-demo.json")),
+            (Engine::Postgres, include_str!("../../../fixtures/postgres-demo.json")),
+            (Engine::Yugabyte, include_str!("../../../fixtures/yugabyte-demo.json")),
+            (Engine::Mysql, include_str!("../../../fixtures/mysql-demo.json")),
+            (Engine::Sqlite, include_str!("../../../fixtures/sqlite-demo.json")),
+            (Engine::Clickhouse, include_str!("../../../fixtures/clickhouse-demo.json")),
+        ];
+        let builtins = culprit_core::builtin_roster();
+        assert_eq!(
+            fixtures.map(|(engine, _)| engine).as_slice(),
+            builtins.engines().map(culprit_core::ResolvedEngine::id).collect::<Vec<_>>(),
+        );
+        for (engine, fixture) in fixtures {
+            let snapshot: Snapshot = serde_json::from_str(fixture).expect("fixture is a snapshot");
+            let roster = Roster::new([engine]).unwrap();
+            let owner = roster.require(&engine).unwrap();
+            let access = EngineAccess::admitted(owner);
+            let plans = CheckEngines::Admitted(&roster).plans();
+            let report = analyze_admitted(snapshot, &[], &roster, owner).unwrap();
             assert_eq!(report.snapshot.server.engine, engine);
-            let _ = dashboard(&report);
-            let _ = index_advice(&report);
-            let _ = waits::explain(&report.snapshot);
-            let _ = digest(&report, None, 5, 5);
+            let _ = dashboard_in(&report, access, plans).unwrap();
+            let _ = index_advice_in(&report, access, plans).unwrap();
+            let _ = waits::explain_in(&report.snapshot, access);
+            let _ = digest_in(&report, None, 5, 5, access, plans).unwrap();
             if let Some(finding) = report.findings.first() {
-                let _ = agent_brief(&report, finding);
+                let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
+                let _ = agent_brief_in(&admitted, finding).unwrap();
             }
-            let _ = lint_sql(&report.snapshot, "CREATE INDEX idx_orders_customer ON orders (customer_id);");
+            let _ = lint_sql_in(
+                &report.snapshot,
+                "CREATE INDEX idx_orders_customer ON orders (customer_id);",
+                access,
+                plans,
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_relabelled_postgres_snapshot_is_not_valid_under_any_other_owner() {
+        let snapshot: Snapshot = serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
+        for id in [Engine::Mssql, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite, Engine::Clickhouse] {
+            let mut relabelled = snapshot.clone();
+            let roster = Roster::new([id]).unwrap();
+            let owner = roster.require(&id).unwrap();
+            relabelled.server.engine = id;
+            relabelled.server.product = owner.label().into();
+            assert_eq!(
+                ResolvedSnapshot::resolve(&relabelled, &roster).err(),
+                Some(EngineRefusal::InvalidSource),
+                "{id:?}"
+            );
         }
     }
 }

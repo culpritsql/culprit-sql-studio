@@ -53,13 +53,25 @@ fn snapshot() -> Box<Snapshot> {
 #[test]
 fn the_scan_report_reuses_the_exact_shared_counter_view_without_adding_an_error_diagnosis() {
     let snapshot = snapshot();
-    let expected = crate::statement_work::explain(snapshot.statement_work().unwrap(), true).unwrap();
+    let roster = culprit_core::Roster::new([Engine::Mysql]).unwrap();
+    let owner = roster.require(&Engine::Mysql).unwrap();
+    let expected = crate::statement_work::explain_in(
+        snapshot.statement_work().unwrap(),
+        true,
+        culprit_core::EngineAccess::admitted(owner),
+    )
+    .unwrap();
     let baseline_findings = {
         let mut baseline = snapshot.clone();
         baseline.set_statement_work(None);
-        crate::analyze(*baseline).findings.into_iter().map(|finding| finding.id).collect::<Vec<_>>()
+        crate::analyze_admitted(*baseline, &[], &roster, owner)
+            .unwrap()
+            .findings
+            .into_iter()
+            .map(|finding| finding.id)
+            .collect::<Vec<_>>()
     };
-    let report = crate::analyze(*snapshot);
+    let report = crate::analyze_admitted(*snapshot, &[], &roster, owner).unwrap();
     assert_eq!(
         serde_json::to_value(report.statement_work.as_ref().unwrap()).unwrap(),
         serde_json::to_value(expected).unwrap()

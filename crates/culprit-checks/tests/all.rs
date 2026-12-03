@@ -85,12 +85,25 @@ pub fn words(f: &culprit_core::Finding) -> String {
 
 /// What the built-in check `id` finds in `s` on its own, before the report refines its findings.
 pub fn run(id: &str, s: &culprit_core::Snapshot) -> Vec<culprit_core::Finding> {
-    culprit_checks::all().into_iter().find(|c| c.info().id == id).expect("a built-in check").run(s)
+    let roster = culprit_core::Roster::new([s.server.engine]).unwrap();
+    let owner = roster.require(&s.server.engine).unwrap();
+    let engines = culprit_core::CheckEngines::Admitted(&roster);
+    culprit_checks::all().into_iter().find(|check| check.info_in(engines).id == id).expect("a built-in check").run_in(
+        s,
+        culprit_core::EngineAccess::admitted(owner),
+        engines.plans(),
+    )
 }
 
 /// A check's title and description, as `culprit checks` lists them.
 pub fn info(check: &str) -> String {
-    let info = culprit_checks::infos().into_iter().find(|i| i.id == check).expect("a built-in check");
+    let roster = culprit_core::builtin_roster();
+    let engines = culprit_core::CheckEngines::Admitted(&roster);
+    let info = culprit_checks::all()
+        .into_iter()
+        .map(|check| check.info_in(engines))
+        .find(|info| info.id == check)
+        .expect("a built-in check");
     format!("{}\n{}", info.title, info.description)
 }
 

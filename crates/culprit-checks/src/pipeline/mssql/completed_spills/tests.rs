@@ -15,7 +15,12 @@ fn pipeline_explains_exact_entries_without_replacing_or_lending_the_aggregate_po
     let original = snapshot();
     let aggregate = serde_json::to_value(&original.workload).unwrap();
     let expected = crate::completed_spills::explain_snapshot(&original).unwrap().unwrap();
-    let report = crate::analyze(original);
+    let report = {
+        let snapshot = original;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let explained = report.completed_spills.as_ref().unwrap();
     assert_eq!(explained.entries[0].identity, expected.entries[0].identity);
     assert_eq!(
@@ -31,7 +36,16 @@ fn ordinary_aggregate_snapshots_do_not_manufacture_entry_evidence() {
     let mut snapshot = snapshot();
     culprit_core::facts::mssql::set_cached_runtime(&mut snapshot, None);
     assert!(crate::completed_spills::explain_snapshot(&snapshot).unwrap().is_none());
-    assert!(crate::analyze(snapshot).completed_spills.is_none());
+    assert!(
+        {
+            let snapshot = snapshot;
+            let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+            let owner = roster.require(&snapshot.server.engine).unwrap();
+            crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        }
+        .completed_spills
+        .is_none()
+    );
 }
 
 #[test]

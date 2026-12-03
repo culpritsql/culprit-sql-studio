@@ -87,14 +87,19 @@ fn demo_snapshot() -> Snapshot {
 #[test]
 fn plugged_in_checks_run_rank_and_lock_like_built_ins() {
     let extra: Vec<Arc<dyn Check>> = vec![Arc::new(BigTables), Arc::new(NeedsQueryStore)];
-    let report = culprit_checks::analyze_with(demo_snapshot(), &extra);
+    let report = {
+        let snapshot = demo_snapshot();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
+    };
 
     let first = &report.findings[0];
     assert_eq!(first.id, "acme.big-table:public.orders", "a high-scoring plugged-in finding ranks first");
     assert!(report.summary.opportunities as usize >= 2);
     assert!(report.locked.iter().any(|l| l.check.id == "acme.qs-only" && l.missing == vec![Capability::QueryStore]));
 
-    let ids: Vec<String> = culprit_checks::infos_with(&extra).into_iter().map(|i| i.id).collect();
+    let ids = &report.provenance.as_ref().unwrap().pipeline.checks;
     assert!(ids.contains(&"acme.big-table".to_string()) && ids.contains(&"missing-index".to_string()));
 }
 
@@ -122,9 +127,17 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
         }
     }
     let extra: Vec<Arc<dyn Check>> = vec![Arc::new(Impostor)];
-    let report = culprit_checks::analyze_with(demo_snapshot(), &extra);
+    let report = {
+        let snapshot = demo_snapshot();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
+    };
     assert!(report.findings.iter().all(|f| f.title != "Impostor"));
-    assert_eq!(culprit_checks::infos_with(&extra).iter().filter(|i| i.id == "unused-index").count(), 1);
+    assert_eq!(
+        report.provenance.as_ref().unwrap().pipeline.checks.iter().filter(|id| id.as_str() == "unused-index").count(),
+        1
+    );
 }
 
 #[test]
@@ -144,7 +157,15 @@ fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary(
         }
     }
     let calls = Arc::new(AtomicUsize::new(0));
-    let report = Pipeline::builtin().with_refine(Arc::new(TeamRule(calls.clone()))).run(demo_snapshot());
+    let report = {
+        let snapshot = demo_snapshot();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        Pipeline::builtin()
+            .with_refine(Arc::new(TeamRule(calls.clone())))
+            .run_admitted(snapshot, &roster, owner)
+            .unwrap()
+    };
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(report.findings.iter().all(|f| f.caveats.last().map(String::as_str) == Some("Team policy was applied.")));
     let entry = report.refinement.iter().find(|d| d.rule == "acme.team-policy").unwrap();
@@ -219,13 +240,23 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
     for q in s.workload.as_mut().unwrap().queries.iter_mut() {
         q.plan = None;
     }
-    let baseline = culprit_checks::analyze(s.clone());
+    let baseline = {
+        let snapshot = s.clone();
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    };
     let heavy_ids: Vec<String> =
         baseline.findings.iter().filter(|f| f.check == "heavy-query").map(|f| f.id.clone()).collect();
     assert!(!heavy_ids.is_empty(), "fixture without plans must emit heavy-query");
 
     let extra: Vec<Arc<dyn Check>> = vec![Arc::new(ObservationalQueryPolicy)];
-    let with_plugin = culprit_checks::analyze_with(s, &extra);
+    let with_plugin = {
+        let snapshot = s;
+        let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+        let owner = roster.require(&snapshot.server.engine).unwrap();
+        culprit_checks::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
+    };
     let after_heavy_ids: Vec<String> =
         with_plugin.findings.iter().filter(|f| f.check == "heavy-query").map(|f| f.id.clone()).collect();
     assert_eq!(
