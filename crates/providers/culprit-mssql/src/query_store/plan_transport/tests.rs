@@ -31,7 +31,10 @@ fn restore(row: &mut Rec, limit: usize) -> Result<()> {
 #[test]
 fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across_encodings() {
     let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    for padding in [1, COMPRESS_FROM_BYTES] {
+    for (padding, expected_sha256) in [
+        (1, "07654b4ffac86d12efd35ba441ab47540d7d1de1f6797743e82424c0b95949b7"),
+        (COMPRESS_FROM_BYTES, "3435b3a0a4140d5a7f3c2d7fceb8f1573f85647988769b6cd3ba20bc3d7e4bd6"),
+    ] {
         let xml = format!(
             r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT 'statement-sample🦀'"><QueryPlan><ParameterList><ColumnReference Column="@p" ParameterCompiledValue="'compiled-sample🦀'"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence>{}</ShowPlanXML>"#,
             " ".repeat(padding)
@@ -47,9 +50,18 @@ fn original_plan_text_read_accounting_and_redacted_evidence_are_identical_across
         assert_eq!(plan.text(), Some(xml.as_str()));
         let archived =
             DefinitionPayload::plan_in(plan.text().unwrap(), roster.require(&Engine::Mssql).unwrap().plan_policy());
-        // The saved renderer is the independent expectation for both the body and its digest.
-        assert_eq!(archived, DefinitionPayload::plan(&xml, Engine::Mssql));
-        let DefinitionPayload::Available { text, .. } = archived else { panic!("expected redacted XML") };
+        // The historical Showplan redactor masks the two SQL strings and copies the
+        // surrounding markup and spaces verbatim. The digests are of those expected UTF-8 bytes.
+        let expected = format!(
+            r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple StatementText="SELECT &apos;?&apos;"><QueryPlan><ParameterList><ColumnReference Column="@p" ParameterCompiledValue="&apos;?&apos;"/></ParameterList></QueryPlan></StmtSimple></Statements></Batch></BatchSequence>{}</ShowPlanXML>"#,
+            " ".repeat(padding),
+        );
+        let DefinitionPayload::Available { text, sha256, redaction_version } = archived else {
+            panic!("expected redacted XML")
+        };
+        assert_eq!(text, expected);
+        assert_eq!(sha256, expected_sha256);
+        assert_eq!(redaction_version, 1);
         assert!(!text.contains("statement-sample🦀"));
         assert!(!text.contains("compiled-sample🦀"));
     }
