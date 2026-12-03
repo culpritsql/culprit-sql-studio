@@ -729,6 +729,31 @@ fn replay_refuses_malformed_identity_before_roster_exclusion_and_rebase() {
 }
 
 #[test]
+fn reopen_checks_the_collected_snapshots_typed_children_before_rebase() {
+    use reports::REPLAY_REBASES;
+
+    let home = tempfile::tempdir().unwrap();
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let mut report = culprit_checks::analyze(snapshot.clone());
+    let path = home.path().join(format!("{}.json", report.snapshot.id));
+    let full = culprit_core::builtin_roster();
+    report.evidence.as_mut().unwrap().collected = Some(Box::new(snapshot.clone()));
+    reports::save(home.path(), &report).unwrap();
+    assert!(crate::reading::open_in(&path, &full).unwrap().evidence.unwrap().collected.is_some());
+
+    add_mismatched_native_observation(&mut snapshot);
+    report.evidence.as_mut().unwrap().collected = Some(Box::new(snapshot));
+    reports::save(home.path(), &report).unwrap();
+    let expected = serde_json::to_vec(&Error::from(EngineRefusal::InvalidSource)).unwrap();
+    REPLAY_REBASES.with(|count| count.set(0));
+    let saved = crate::reading::open(&path).unwrap_err();
+    let scoped = crate::reading::open_in(&path, &full).unwrap_err();
+    assert_eq!(serde_json::to_vec(&saved).unwrap(), expected);
+    assert_eq!(serde_json::to_vec(&scoped).unwrap(), expected);
+    assert_eq!(REPLAY_REBASES.with(std::cell::Cell::get), 0);
+}
+
+#[test]
 fn duplicate_saved_id_blocks_named_report_readers_and_history() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use culprit_core::{
     AnalysisOrigin, BaselinePurpose, BaselineReference, ChangeEvent, Check, CollectionProvenance, ComponentVersion,
-    EngineRefusal, OwnerVisitor, Report, Snapshot,
+    EngineRefusal, OwnerVisitor, OwnerWalkError, Report, Snapshot,
     telemetry::{ObservationBounds, parse_utc_instant},
 };
 
@@ -31,6 +31,14 @@ impl RetainedReplay {
             || OwnerVisitor::walk(&self.recorded_changes, &mut |id| *id == snapshot.server.engine).is_err()
         {
             return Err(EngineRefusal::InvalidSource.into());
+        }
+        if let Some(collected) = &self.collected {
+            OwnerVisitor::walk(collected, &mut |_| true).map_err(|error| match error {
+                OwnerWalkError::DepthLimit => EngineRefusal::DepthLimit,
+                OwnerWalkError::Refused | OwnerWalkError::InvalidContext | OwnerWalkError::ClaimLimit => {
+                    EngineRefusal::InvalidSource
+                }
+            })?;
         }
         let jobs: Vec<_> = self.recorded_changes.iter().filter(|change| change.job_execution.is_some()).collect();
         if !culprit_checks::jobs::recorded_executions_match(snapshot, &jobs).unwrap_or(false) {
