@@ -123,33 +123,6 @@ pub fn reads_only(text: &str, engine: Engine) -> bool {
 /// assert_eq!(sql::read_only_statement_for_grammar("SELECT 1", engine).unwrap(), "SELECT 1");
 /// assert!(sql::check_for_grammar("SELECT 1", engine).reads_only);
 /// ```
-///
-/// Outside callers cannot supply a profile assembled from independent facts.
-///
-/// ```compile_fail,E0308
-/// use culprit_core::{Engine, Profile, sql};
-/// let postgres = Engine::Postgres.spec();
-/// let profile = Profile {
-///     products: postgres.products,
-///     connection: Engine::Sqlite.spec().connection,
-///     plan: postgres.plan,
-///     grammar: postgres.grammar,
-///     catalog: postgres.catalog,
-///     capabilities: postgres.capabilities,
-///     reporting: postgres.reporting,
-/// };
-/// sql::reads_only_for_grammar("SELECT 1", &profile);
-/// ```
-///
-/// ```compile_fail,E0308
-/// use culprit_core::{Engine, sql};
-/// sql::read_only_statement_for_grammar("SELECT 1", Engine::Postgres.spec()).unwrap();
-/// ```
-///
-/// ```compile_fail,E0308
-/// use culprit_core::{Engine, sql};
-/// sql::check_for_grammar("SELECT 1", Engine::Postgres.spec());
-/// ```
 pub fn reads_only_for_grammar(text: &str, engine: crate::ResolvedEngine) -> bool {
     reads_only_for_profile(text, engine.spec())
 }
@@ -377,6 +350,15 @@ pub fn is_session_statement(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scoped_read_admission_signatures_require_the_engine_handle() {
+        use crate::ResolvedEngine;
+
+        let _: fn(&str, ResolvedEngine) -> bool = reads_only_for_grammar;
+        let _: for<'sql> fn(&'sql str, ResolvedEngine) -> Result<&'sql str> = read_only_statement_for_grammar;
+        let _: fn(&str, ResolvedEngine) -> StatementCheck = check_for_grammar;
+    }
 
     #[test]
     fn reads_only_for_grammar_matches_the_admission_corpus() {
