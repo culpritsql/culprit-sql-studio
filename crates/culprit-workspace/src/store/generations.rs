@@ -82,6 +82,17 @@ impl Generations {
         Self { records }
     }
 
+    pub(super) fn retire(&self, generation: &str) -> Result<()> {
+        history()
+            .lock()
+            .map_err(|_| SessionActionTarget::changed())?
+            .entry(self.records.clone())
+            .or_default()
+            .revoked
+            .insert(generation.into());
+        Ok(())
+    }
+
     pub(super) fn attach_unchanged(&self, rows: &mut Rows, declaration: &str) -> bool {
         let Ok(mut known) = history().lock() else { return false };
         let observed = known.entry(self.records.clone()).or_default();
@@ -99,6 +110,8 @@ impl Generations {
     /// Called only under the declaration writer lock. Explicit row writes advance their own
     /// generations even if their contents match. External rewrites preserve matching entries.
     pub(super) fn reconcile(&self, rows: &mut Rows, declaration: &str, written: &BTreeSet<&str>) -> Result<()> {
+        #[cfg(test)]
+        RECONCILE_ENTRIES.set(RECONCILE_ENTRIES.get() + 1);
         if written.is_empty() && self.attach_unchanged(rows, declaration) {
             return Ok(());
         }

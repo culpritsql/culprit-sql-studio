@@ -43,6 +43,14 @@ pub enum AgentAccess {
 }
 
 impl AgentAccess {
+    pub(crate) fn allows(self, granted: Self) -> bool {
+        match self {
+            Self::Query => granted == Self::Query,
+            Self::Stats => granted != Self::Off,
+            Self::Off => true,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             AgentAccess::Off => "off",
@@ -357,18 +365,14 @@ impl AgentRead<'_> {
         operation: culprit_core::limits::OperationHandle,
     ) -> crate::AuthorizedLocalCaptureRequest<'a> {
         let route = self.admission.route();
-        let id = route.stored.id.clone();
-        let generation = route.stored.generation.clone();
-        let alias = route.name.clone();
+        let captured = route.clone();
         let store = crate::store::Store::new(&self.workspace.paths);
         let check = std::sync::Arc::new(move || {
-            let current = store.find_by_id(&id).ok().flatten();
-            if current.is_some_and(|(name, row)| {
-                alias == name && generation == row.generation && row.agent.unwrap_or_default() != AgentAccess::Off
-            }) {
+            let current = store.find_agent_route(&captured).ok().flatten();
+            if current.is_some_and(|(name, row)| captured.matches_row(&name, &row)) {
                 Ok(())
             } else {
-                Err(crate::local_captures::denied_capture_scope(&alias))
+                Err(crate::local_captures::denied_capture_scope(&captured.name))
             }
         });
         crate::AuthorizedLocalCaptureRequest {

@@ -1553,3 +1553,16 @@ async fn failing_to_issue_the_next_approval_reports_the_completed_statement() {
     assert!(ws.run_editor_statement("pilot", &statements[1], 100, Some(&token)).await.is_err());
     assert_eq!(state.writes.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn local_mark_cycle_works_when_agent_access_is_off() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = configured(home.path(), &Arc::new(State::default()));
+    let former = ws.agent_read("pilot").unwrap();
+    ws.set_agent_access("pilot", crate::AgentAccess::Off).unwrap();
+    let mark = ws.mark("pilot", "fixture note", None, "owner").unwrap();
+    assert_eq!(ws.marks("pilot").unwrap().iter().map(|mark| &mark.id).collect::<Vec<_>>(), [&mark.id]);
+    assert!(former.mark("an agent note", None, "agent").is_err());
+    assert_eq!(ws.unmark("pilot", &mark.id).unwrap().id, mark.id);
+    assert!(ws.marks("pilot").unwrap().is_empty());
+}

@@ -1066,12 +1066,23 @@ impl Connections<'_> {
     }
 
     pub(crate) fn require_current_route(&self, route: &SavedRoute) -> Result<()> {
-        let owner = self.store.find_route_owner(&route.name, &route.stored.id)?;
+        let owner = if route.required_access.is_some() {
+            self.store.find_agent_route(route)?
+        } else {
+            self.store.find_route_owner(&route.name, &route.stored.id)?
+        };
         self.match_route_row(route, owner)?.map(|_| ()).ok_or_else(|| route.changed_error())
     }
 
     pub(crate) fn current_route_row_locked(&self, route: &SavedRoute) -> Result<Option<StoredConnection>> {
-        self.match_route_row(route, self.store.find_by_id_locked(&route.stored.id)?)
+        let current = match route.required_access {
+            Some(access) => self.store.find_granted_by_id_locked(&route.name, &route.stored.id, access)?,
+            None => self.store.find_by_id_locked(&route.stored.id)?,
+        };
+        if current.is_none() {
+            self.store.retire_generation(&route.stored.generation)?;
+        }
+        self.match_route_row(route, current)
     }
 
     fn match_route_row(

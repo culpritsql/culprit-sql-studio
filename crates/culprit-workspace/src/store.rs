@@ -368,9 +368,55 @@ impl Store {
         Ok(self.load_locked()?.connections.into_iter().find(|(_, row)| row.id == id))
     }
 
+    pub(crate) fn find_granted_by_id_locked(
+        &self,
+        alias: &str,
+        id: &str,
+        required: crate::AgentAccess,
+    ) -> Result<Option<(String, StoredConnection)>> {
+        let (mut file, declaration) = self.load_declaration()?;
+        if !file
+            .connections
+            .iter()
+            .any(|(name, row)| row.id == id && name == alias && required.allows(row.agent.unwrap_or_default()))
+        {
+            return Ok(None);
+        }
+        Generations::beside(&self.file).reconcile(&mut file.connections, &declaration, &BTreeSet::new())?;
+        Ok(file.connections.remove(alias).map(|row| (alias.to_owned(), row)))
+    }
+
+    pub(crate) fn find_agent_route(
+        &self,
+        route: &crate::connection::SavedRoute,
+    ) -> Result<Option<(String, StoredConnection)>> {
+        let required = route.agent_requirement().ok_or_else(|| route.changed_error())?;
+        let mut rows = self.capture_agent_rows(|rows| {
+            rows.get(&route.name)
+                .filter(|row| row.id == route.stored.id && required.allows(row.agent.unwrap_or_default()))
+                .map(|_| route.name.clone())
+                .into_iter()
+                .collect()
+        })?;
+        let current = rows.pop();
+        if current.is_none() {
+            self.retire_generation(&route.stored.generation)?;
+        }
+        Ok(current)
+    }
+
+    pub(crate) fn retire_generation(&self, generation: &str) -> Result<()> {
+        Generations::beside(&self.file).retire(generation)
+    }
+
     pub(crate) fn lock_current(&self, route: &crate::connection::SavedRoute) -> Result<fs::File> {
         let lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
-        if !self.find_by_id_locked(&route.stored.id)?.is_some_and(|(alias, row)| route.matches_row(&alias, &row)) {
+        let row = match route.agent_requirement() {
+            Some(required) => self.find_granted_by_id_locked(&route.name, &route.stored.id, required)?,
+            None => self.find_by_id_locked(&route.stored.id)?,
+        };
+        if !row.is_some_and(|(alias, row)| route.matches_row(&alias, &row)) {
+            self.retire_generation(&route.stored.generation)?;
             return Err(route.changed_error());
         }
         Ok(lock)
@@ -855,6 +901,23 @@ mod generation_tests {
     }
 
     #[test]
+    fn publication_of_a_revoked_grant_never_enters_generation_derivation() {
+        let (_home, workspace) = workspace();
+        let grant = workspace.agent_read("orders").unwrap();
+        workspace.set_agent_access("orders", AgentAccess::Off).unwrap();
+        let state = state_file(&workspace);
+        fs::remove_file(&state).unwrap();
+        let before = generations::RECONCILE_ENTRIES.get();
+        assert!(grant.current_grant().unwrap().is_none());
+        assert_eq!(generations::RECONCILE_ENTRIES.get(), before);
+        assert!(!state.exists());
+
+        let visible = workspace.agent_read("billing").unwrap();
+        assert!(generations::RECONCILE_ENTRIES.get() > before);
+        assert!(visible.current_grant().unwrap().is_some());
+    }
+
+    #[test]
     fn edits_reverts_alias_round_trips_and_preferences_invalidate_captured_grants() {
         let (_home, workspace) = workspace();
         let fresh = || workspace.agent_read("orders").unwrap();
@@ -996,5 +1059,29 @@ mod generation_tests {
         assert!(original.current_grant().unwrap().is_none());
         let current = workspace.connection_service().saved_route("orders").unwrap();
         assert!(workspace.run_approvals.consume(&current, &approval, sql).is_err());
+    }
+    #[test]
+    fn ineligible_agent_routes_stop_before_generation_reconciliation() {
+        let (_home, workspace) = workspace();
+        let state = state_file(&workspace);
+        workspace.set_agent_access("orders", AgentAccess::Query).unwrap();
+        let mut query = workspace.connection_service().agent_route("orders").unwrap();
+        query.require_query();
+        let capture = workspace.agent_read("orders").unwrap();
+        let operation = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(30)).unwrap();
+        let request =
+            capture.local_capture_request("fixture", crate::LocalCaptureAnalysisKind::Blocking, operation.handle());
+        workspace.set_agent_access("orders", AgentAccess::Stats).unwrap();
+        fs::remove_file(&state).unwrap();
+        let before = generations::RECONCILE_ENTRIES.get();
+        assert!(workspace.connection_service().require_current_route(&query).is_err());
+        assert_eq!(generations::RECONCILE_ENTRIES.get(), before);
+        assert!(!state.exists());
+        workspace.set_agent_access("orders", AgentAccess::Off).unwrap();
+        fs::remove_file(&state).unwrap();
+        let before = generations::RECONCILE_ENTRIES.get();
+        assert!((request.authority.check)().is_err());
+        assert_eq!(generations::RECONCILE_ENTRIES.get(), before);
+        assert!(!state.exists());
     }
 }

@@ -11,6 +11,10 @@ pub(crate) struct SavedRoute {
 }
 
 impl SavedRoute {
+    pub(crate) fn agent_requirement(&self) -> Option<crate::AgentAccess> {
+        self.required_access
+    }
+
     pub(crate) fn action_route(&self) -> culprit_core::SessionActionRoute {
         culprit_core::SessionActionRoute { connection: self.name.clone(), revision: self.revision.clone() }
     }
@@ -30,11 +34,7 @@ impl SavedRoute {
             return false;
         }
         let access = row.agent.unwrap_or_default();
-        match self.required_access {
-            Some(crate::AgentAccess::Query) => access == crate::AgentAccess::Query,
-            Some(crate::AgentAccess::Stats) => access != crate::AgentAccess::Off,
-            _ => true,
-        }
+        self.required_access.is_none_or(|required| required.allows(access))
     }
 
     pub(crate) fn changed_error(&self) -> Error {
