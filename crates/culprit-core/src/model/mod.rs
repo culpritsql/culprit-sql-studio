@@ -13,6 +13,8 @@ mod server;
 mod session;
 #[cfg(feature = "telemetry")]
 mod session_action;
+#[cfg(all(test, feature = "telemetry"))]
+mod snapshot_admission_tests;
 #[cfg(feature = "telemetry")]
 mod span;
 #[cfg(all(test, feature = "telemetry"))]
@@ -608,7 +610,7 @@ mod telemetry_model {
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
     #[derive(crate::EngineOwners)]
-    #[engine_owners(owner = Self::admission_owner)]
+    #[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_identity)]
     pub struct Snapshot {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub observations: Vec<crate::Observation>,
@@ -681,6 +683,13 @@ mod telemetry_model {
     impl Snapshot {
         fn admission_owner(&self) -> Option<crate::EngineId> {
             Some(self.server.engine)
+        }
+
+        fn validate_admission_identity(
+            &self,
+            visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
+        ) -> crate::OwnerWalkResult {
+            visitor.check_context(|_| self.identity_names_this_database())
         }
 
         pub fn render_recorded_messages(&mut self) {

@@ -407,7 +407,7 @@ mod tests {
 
             let mut identified = sqlite.clone();
             identified.identity = Some(mysql.database_identity());
-            assert_eq!(roster.admit_value(&identified), expected, "snapshot identity");
+            assert_eq!(roster.admit_value(&identified), Err(ValueAdmissionError::InvalidValue), "snapshot identity");
 
             let mut historical = sqlite;
             historical.workload.as_mut().unwrap().history_inputs.push(mysql_baseline.clone());

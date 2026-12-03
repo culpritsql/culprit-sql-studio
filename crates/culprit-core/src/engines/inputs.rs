@@ -451,6 +451,7 @@ mod tests {
 
         let mut prepared = report.clone();
         prepared.snapshot.identity = Some(mysql.database_identity());
+        assert_eq!(ResolvedReport::resolve(&prepared, &roster).err(), Some(crate::EngineRefusal::InvalidSource));
         let mut retained = report.clone();
         *retained.evidence.as_mut().unwrap().input = mysql.clone();
         let mut collected = report.clone();
@@ -461,12 +462,9 @@ mod tests {
             measurement: None,
         });
 
-        for (location, candidate) in [
-            ("prepared snapshot", prepared),
-            ("retained input", retained),
-            ("collected copy", collected),
-            ("provenance baseline", report),
-        ] {
+        for (location, candidate) in
+            [("retained input", retained), ("collected copy", collected), ("provenance baseline", report)]
+        {
             assert_eq!(ResolvedReport::resolve(&candidate, &roster).err(), Some(refusal.clone()), "{location}");
         }
     }

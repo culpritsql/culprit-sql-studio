@@ -7,9 +7,10 @@ fn report_labels_use_the_same_product_identity_as_the_model() {
         serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
     report.snapshot.server.product = "PostgreSQL test build with mariadb migration helpers".into();
     assert_eq!(report_label(&report), "PostgreSQL");
-    report.snapshot.server.engine = Engine::Mysql;
-    report.snapshot.server.product = "MariaDB 11.8.9".into();
-    assert_eq!(report_label(&report), "MariaDB");
+    let mariadb: culprit_core::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/mariadb-demo.report.json")).unwrap();
+    assert_eq!(mariadb.snapshot.server.engine, Engine::Mysql);
+    assert_eq!(report_label(&mariadb), "MariaDB");
 }
 
 #[cfg(feature = "yugabyte")]

@@ -180,14 +180,18 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let mut finding: Finding = serde_json::from_value(report["findings"][0].clone()).unwrap();
     let roster = crate::builtin_roster();
+    let sqlite: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    let portable_plan = sqlite.queries()[0].plan.as_ref().unwrap();
     let mut snapshot = snapshot_with_foreign_plans();
     finding.queries = vec![crate::QueryRef { id: snapshot.queries()[0].id.clone(), plan_node: None, note: None }];
     finding.summary = "Observed `SELECT 'sample'`".into();
     for engine in roster.engines() {
         snapshot.server.engine = engine.id();
+        snapshot.identity.as_mut().unwrap().engine = engine.id();
         let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
-        query.plan.as_mut().unwrap().engine = engine.id();
-        query.plan_history.as_mut().unwrap().captured_plan.as_mut().unwrap().engine = engine.id();
+        let plan = crate::Plan { engine: engine.id(), ..portable_plan.clone() };
+        query.plan = Some(plan.clone());
+        query.plan_history.as_mut().unwrap().captured_plan = Some(plan);
         let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
         let scoped = redact_finding_in(&finding, &checked).unwrap();
         assert_eq!(
