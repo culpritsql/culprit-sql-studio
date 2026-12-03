@@ -876,53 +876,67 @@ fn add_finding_evidence_grammars(
     roster: &crate::Roster,
     grammars: &mut Vec<&'static GrammarProfile>,
 ) -> crate::Result<()> {
-    if finding.facts.statement_grant.is_some() {
-        roster.require(&crate::StatementGrantReference::ENGINE)?;
-    }
-    let mut references = std::collections::BTreeMap::<&str, Vec<u32>>::new();
-    for reference in &finding.queries {
-        references.entry(&reference.id).or_default().extend(reference.plan_node);
-    }
-    if let Some(baseline) = &finding.facts.plan_baseline {
-        references.entry(&baseline.query).or_default();
-    }
-    let mut plan_ids: std::collections::BTreeSet<_> = finding
-        .facts
-        .plan_change
-        .iter()
-        .flat_map(|change| [change.from.as_str(), change.to.as_str()])
-        .chain(finding.facts.recommended_plan.iter().map(|plan| plan.plan.as_str()))
-        .collect();
+    use std::collections::BTreeSet;
+
     let mut add = |grammar: &'static GrammarProfile| {
         if !grammars.iter().any(|existing| std::ptr::eq(*existing, grammar)) {
             grammars.push(grammar);
         }
     };
-    let mut missing_query_plans: std::collections::BTreeSet<_> = references.keys().copied().collect();
-    let mut unresolved_node = false;
+    let has_grant = finding.facts.statement_grant.is_some();
+    if has_grant {
+        add(roster.require(&crate::StatementGrantReference::ENGINE)?.grammar());
+    }
+
+    // Bare plan IDs in these facts have no query identity of their own. A baseline query
+    // supplies context and cannot establish which query an explicit plan belongs to.
+    let primary_query = finding.queries.first().map(|query| query.id.as_str()).filter(|id| {
+        finding.queries.iter().all(|query| query.id == *id)
+    });
+    let mut missing: BTreeSet<_> = finding.queries.iter().map(|query| query.id.as_str()).collect();
+    missing.extend(finding.facts.plan_baseline.as_ref().map(|baseline| baseline.query.as_str()));
+    let unreferenced = missing.is_empty();
+    // QueryRef stores a node ID without the plan ID. A new plan may reuse the same node ID.
+    let unbound_node = finding.queries.iter().any(|query| query.plan_node.is_some());
+    let averages = match &finding.facts.runtime_variation {
+        Some(crate::FindingRuntimeVariation::PlanAverages { faster_plan, slower_plan }) => {
+            Some([faster_plan.as_str(), slower_plan.as_str()])
+        }
+        _ => None,
+    };
+    let mut plan_ids: BTreeSet<_> = finding
+        .facts
+        .plan_change
+        .iter()
+        .flat_map(|change| [change.from.as_str(), change.to.as_str()])
+        .chain(finding.facts.recommended_plan.iter().map(|plan| plan.plan.as_str()))
+        .chain(averages.into_iter().flatten())
+        .collect();
+
     for query in snapshot.queries() {
-        let Some(pinned_nodes) = references.get(query.id.as_str()) else { continue };
+        if !missing.contains(query.id.as_str()) {
+            continue;
+        }
         let current = query.plan.as_ref().map(|plan| (plan, query.plan_id.as_deref()));
         let retained = query
             .plan_history
             .as_ref()
             .and_then(|history| history.captured_plan.as_ref().map(|plan| (plan, history.captured_plan_id.as_deref())));
+        if current.is_some() {
+            missing.remove(query.id.as_str());
+        }
         for (plan, id) in current.into_iter().chain(retained) {
             add(roster.require(&plan.engine)?.grammar());
-            missing_query_plans.remove(query.id.as_str());
-            if let Some(id) = id {
+            if primary_query == Some(query.id.as_str())
+                && let Some(id) = id
+            {
                 plan_ids.remove(id);
             }
         }
-        if !pinned_nodes.is_empty() {
-            // QueryRef pins the step of the attached plan shown with the query.
-            unresolved_node |= current.is_none_or(|(plan, _)| {
-                let nodes = plan.nodes();
-                pinned_nodes.iter().any(|id| !nodes.iter().any(|node| node.id == *id))
-            });
-        }
     }
-    if unresolved_node || !missing_query_plans.is_empty() || !plan_ids.is_empty() {
+    // A grant belongs to an admitted read, but the finding does not bind its wording
+    // to that read instead of the linked plans.
+    if has_grant || unreferenced || unbound_node || !missing.is_empty() || !plan_ids.is_empty() {
         for engine in roster.engines() {
             add(engine.grammar());
         }

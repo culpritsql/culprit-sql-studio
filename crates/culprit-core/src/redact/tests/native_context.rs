@@ -338,3 +338,21 @@ fn report_admission_keeps_the_owner_of_a_genuine_statement_grant_reference() {
     assert_eq!(crate::ResolvedReport::resolve(&report, &sqlite_only).err(), sqlite_only.resolve(&Engine::Mssql).err());
     assert!(crate::ResolvedReport::resolve(&report, &crate::builtin_roster()).is_ok());
 }
+
+#[test]
+fn f67_grant_and_current_plan_do_not_prove_the_owner_of_finding_text() {
+    let (snapshot, mut finding) = super::finding_with_current_plan();
+    let read = grant_read(&private_context(&snapshot));
+    finding.facts.statement_grant = Some(crate::StatementGrantReference {
+        snapshot_key: read.key().unwrap(),
+        observation_key: read.observations[0].context.identity.key().unwrap(),
+        capture: read.capture.clone(),
+        identity: read.observations[0].context.identity.clone(),
+    });
+    finding.summary = "Observed `SELECT $body$foreign-finding-marker$body$` during sampling.".into();
+    let roster = crate::Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let shared = redact_finding_in(&finding, &checked).unwrap();
+    assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
+    assert!(shared.facts.statement_grant.is_none());
+}

@@ -1187,8 +1187,6 @@ fn f67_explicit_plan_references_resolve_independently() {
         assert!(!fix.contains("foreign-finding-marker"), "{fix}");
     }
 
-    let current = snapshot.queries().iter().find(|q| q.id == original.queries[0].id).unwrap().plan.as_ref().unwrap();
-    original.queries[0].plan_node = Some(current.root.id);
     original.facts.recommended_plan =
         Some(crate::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
     let redacted = redact_finding_in(&original, &checked).unwrap();
@@ -1238,4 +1236,98 @@ fn f70_finding_labels_mask_literals_from_both_owners() {
     }
     assert!(redacted.metrics.iter().all(|metric| metric.label == "Metric `SELECT '?'` after capture"));
     assert_eq!(redacted.impact.label, "Impact `SELECT '?'` after capture");
+}
+
+#[test]
+fn f67_missing_plan_provenance_enables_every_admitted_grammar() {
+    let (mut snapshot, mut finding) = finding_with_current_plan();
+    let roster = crate::builtin_roster();
+    let sql = "SELECT $body$foreign-finding-marker$body$";
+    finding.summary = format!("Observed `{sql}` during sampling.");
+    finding.fix = Some(crate::Fix { summary: "Review the statement".into(), sql: Some(sql.into()), cost: None });
+    let workload = snapshot.workload.as_mut().unwrap();
+    let current = workload.queries.iter().find(|query| query.id == finding.queries[0].id).unwrap();
+    let reused_node = current.plan.as_ref().unwrap().root.id;
+    let mut other = current.clone();
+    other.id = "another-query".into();
+    other.plan_id = Some("other-plan".into());
+    workload.queries.push(other);
+
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let mut unreferenced = finding.clone();
+    unreferenced.queries.clear();
+    let mut missing_faster = finding.clone();
+    missing_faster.facts.runtime_variation = Some(crate::FindingRuntimeVariation::PlanAverages {
+        faster_plan: "unavailable".into(),
+        slower_plan: "current".into(),
+    });
+    let mut missing_slower = finding.clone();
+    missing_slower.facts.runtime_variation = Some(crate::FindingRuntimeVariation::PlanAverages {
+        faster_plan: "current".into(),
+        slower_plan: "unavailable".into(),
+    });
+    let mut linked_collision = finding.clone();
+    linked_collision.queries.push(crate::QueryRef { id: "another-query".into(), plan_node: None, note: None });
+    linked_collision.facts.plan_change =
+        Some(crate::FindingPlanChange { from: "other-plan".into(), to: "current".into() });
+    let mut baseline_collision = finding.clone();
+    baseline_collision.facts.recommended_plan =
+        Some(crate::FindingPlanRecommendation { plan: "other-plan".into(), cpu_saved_share: None });
+    baseline_collision.facts.plan_baseline = Some(crate::PlanBaseline {
+        query: "another-query".into(),
+        mean_ms: 20.0,
+        observed_until: "2020-01-01T00:00:00Z".into(),
+    });
+    let mut node_without_plan_identity = finding.clone();
+    node_without_plan_identity.queries[0].plan_node = Some(reused_node);
+    for (name, case) in [
+        ("unreferenced", unreferenced),
+        ("faster plan", missing_faster),
+        ("slower plan", missing_slower),
+        ("linked query", linked_collision),
+        ("baseline query", baseline_collision),
+        ("reused node", node_without_plan_identity),
+    ] {
+        let shared = redact_finding_in(&case, &checked).unwrap();
+        assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.", "{name}");
+        assert!(!serde_json::to_string(&shared).unwrap().contains("foreign-finding-marker"), "{name}");
+    }
+}
+
+#[test]
+fn f67_retained_body_is_only_evidence_for_an_exact_plan_id() {
+    let (mut snapshot, mut finding) = finding_with_current_plan();
+    let sql = "SELECT $body$foreign-finding-marker$body$";
+    finding.summary = format!("Observed `{sql}` during sampling.");
+    let query =
+        snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == finding.queries[0].id).unwrap();
+    let current = query.plan.take().unwrap();
+    query.plan_history = Some(crate::PlanHistory {
+        source: crate::LocalizedText::raw("Fixture"),
+        kind: crate::PlanHistoryKind::Cache,
+        note: crate::LocalizedText::raw("Fixture"),
+        captured_plan_id: Some("retained".into()),
+        captured_plan: Some(current.clone()),
+    });
+    let roster = crate::Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let shared = redact_finding_in(&finding, &checked).unwrap();
+    assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
+
+    let postgres: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let retained = postgres.queries().iter().find_map(|query| query.plan.clone()).unwrap();
+    let query =
+        snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|query| query.id == finding.queries[0].id).unwrap();
+    query.plan = Some(current);
+    query.plan_history.as_mut().unwrap().captured_plan = Some(retained);
+    finding.facts.recommended_plan =
+        Some(crate::FindingPlanRecommendation { plan: "retained".into(), cpu_saved_share: None });
+    let checked = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let shared = redact_finding_in(&finding, &checked).unwrap();
+    assert_eq!(shared.summary, "Observed `SELECT '?'` during sampling.");
+    let restricted = crate::Roster::new([Engine::Mssql]).unwrap();
+    assert!(matches!(
+        crate::ResolvedSnapshot::resolve(&snapshot, &restricted),
+        Err(crate::engines::EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == "postgres"
+    ));
 }
