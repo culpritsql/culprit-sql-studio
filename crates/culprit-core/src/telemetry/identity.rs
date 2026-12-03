@@ -112,6 +112,20 @@ pub struct ExportedRecord {
     pub record: TelemetryRecord,
 }
 
+// The source gives shared native formats their owner while the walk checks both inputs.
+#[derive(crate::EngineOwners)]
+#[engine_owners(owner = Self::admission_owner)]
+struct ScopedRecord<'a> {
+    source: &'a CollectionDescription,
+    record: &'a TelemetryRecord,
+}
+
+impl ScopedRecord<'_> {
+    fn admission_owner(&self) -> Option<crate::EngineId> {
+        Some(self.source.target.engine())
+    }
+}
+
 impl ExportedRecord {
     /// Digest of the canonical exported record, excluding its NDJSON line terminator.
     pub fn payload_sha256(&self) -> Result<String> {
@@ -134,6 +148,10 @@ impl ExportedRecord {
         if source.target.engine() != engine.id() {
             return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
+        let scoped = ScopedRecord { source, record: &record };
+        crate::OwnerVisitor::walk(&scoped, &mut |id| *id == engine.id()).map_err(|_| {
+            crate::locate_error!(super::CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
+        })?;
         Self::new_for_profile(source, capture, record, engine.spec())
     }
 

@@ -454,3 +454,77 @@ fn export_checks_history_instants_before_native_history_membership() {
         assert!(seen.insert(actual.to_owned()), "{actual}");
     }
 }
+
+#[test]
+fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
+    use crate::{
+        Engine,
+        facts::{EngineFact, MssqlFact},
+    };
+
+    let ms_identity = |object_id| MssqlObjectIdentity {
+        database_id: 7,
+        object_id,
+        created_without_offset: "2026-10-11T12:00:00".into(),
+    };
+    let mssql_roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    let mssql = mssql_roster.require(&Engine::Mssql).unwrap();
+    let pg_roster = crate::Roster::new([Engine::Postgres]).unwrap();
+    let pg = pg_roster.require(&Engine::Postgres).unwrap();
+    let source_name = "sample-constraints";
+    let source = |owner: crate::ResolvedEngine, dataset| CollectionDescription {
+        target: crate::DatabaseIdentity::server(owner.id(), "sample", "fixture.invalid", 1234, None).into(),
+        partition: SourcePartition::Target,
+        source: source_name.into(),
+        continuity: SourceContinuity::Unverified,
+        observation: SourceObservation::plain_snapshot(StateSnapshotDescription {
+            dataset,
+            observed_from: "2026-10-11T12:00:00Z".into(),
+            observed_until: "2026-10-11T12:00:01Z".into(),
+            records: 1,
+            sources: vec![StateSourceCoverage::collected(source_name.into(), 1)],
+        }),
+    };
+    let catalog_record =
+        |fact| TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(source_name.into(), fact).unwrap());
+    let native_row = catalog_record(ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlCheckConstraint(
+        Box::new(MssqlCheckConstraint {
+            identity: ms_identity(11),
+            schema: "sample".into(),
+            name: "positive_total".into(),
+            modified_without_offset: "2026-10-11T12:00:00".into(),
+            parent: ms_identity(4),
+            parent_schema: "sample".into(),
+            parent_table: "orders".into(),
+            parent_column_id: 0,
+            definition: CatalogExpression::sql_for_grammar("total > 0", mssql.grammar(), 128),
+            disabled: false,
+            trusted: true,
+            not_for_replication: false,
+            system_named: false,
+            uses_database_collation: false,
+        }),
+    ))));
+    let portable_row = catalog_record(ObjectDefinitionFact::NativeCatalog(Box::new(NativeCatalogDefinition {
+        identity: NativeIdentity::new("sample-table"),
+        object_type: "table".into(),
+        properties: Default::default(),
+        definition: None,
+        predicate: None,
+    })));
+    let capture = CaptureIdentity { observation_id: "capture".into(), revision: None };
+    let matched = source(mssql, SnapshotDataset::CheckConstraints);
+    let exported = ExportedRecord::new_in(&matched, &capture, native_row.clone(), mssql).unwrap();
+    assert_eq!(exported.payload_sha256().unwrap(), "b74c0b51481c38f23e8becad52259757707b3a79c9939d3273ddf92139e9514c");
+
+    let wrong = [
+        (source(pg, SnapshotDataset::CheckConstraints), native_row),
+        (source(pg, SnapshotDataset::Mssql(MssqlDataset::CachedDefinitions)), portable_row),
+    ];
+    let refusals = wrong.map(|(source, row)| {
+        ExportedRecord::new_in(&source, &capture, row, pg)
+            .err()
+            .and_then(|error| error.diagnostic().and_then(|diagnostic| diagnostic.locator().map(str::to_owned)))
+    });
+    assert_eq!(refusals.each_ref().map(Option::as_deref), [Some("telemetry.export.owner_matches_capture"); 2]);
+}
