@@ -263,7 +263,9 @@ fn ipv6_destinations_use_openssh_host_syntax_and_database_hosts_are_normalized()
     let mut spec = ConnectionSpec { host: " [::1] ".into(), ..spec() };
     validate_spec(&mut spec).unwrap();
     assert_eq!(spec.host, "::1");
-    let ssh = SshConfig { identity_file: Some("~/keys/%h.key".into()), ..ssh };
+    let temp = Temp::new();
+    let identity_file = temp.0.join("keys/%h.key").to_string_lossy().into_owned();
+    let ssh = SshConfig { identity_file: Some(identity_file), ..ssh };
     assert!(normalize(ssh, Engine::Postgres).unwrap_err().message.contains("'%'"));
 }
 

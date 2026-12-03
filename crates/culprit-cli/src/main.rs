@@ -711,6 +711,10 @@ pub(crate) fn report_file(arg: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
+#[path = "../tests/workspace.rs"]
+mod test_home;
+
+#[cfg(test)]
 mod tests {
     use clap::Parser;
 
@@ -726,6 +730,25 @@ mod tests {
 
     #[test]
     fn saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack() {
+        const CHILD: &str = "CULPRIT_TEST_SMALL_MAIN_STACK";
+        if std::env::var_os(CHILD).is_none() {
+            let home = test_home::home("small-main-stack");
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::saved_report_commands_succeed_when_main_thread_has_windows_one_mib_stack"])
+                .env(CHILD, "1")
+                .env("CULPRIT_HOME", &home.0)
+                .env("CULPRIT_KEYCHAIN", "off")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "small-stack commands in the empty home failed:\n{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
         let report = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pg-demo.report.json");
         let report_str = report.display().to_string();
         std::thread::Builder::new()

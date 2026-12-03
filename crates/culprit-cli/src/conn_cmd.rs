@@ -372,10 +372,6 @@ fn cleanup_result<T>(result: culprit_core::Result<T>, warning: Option<&str>) -> 
 }
 
 #[cfg(test)]
-#[path = "../tests/workspace.rs"]
-mod test_workspace;
-
-#[cfg(test)]
 mod tests {
     use culprit_workspace::connstr::has_password;
 
@@ -384,7 +380,7 @@ mod tests {
         use super::{Engine, NewConnection, Roster, Workspace, admitted_rows};
         use std::sync::Arc;
 
-        let home = super::test_workspace::home("connection-label");
+        let home = crate::test_home::home("connection-label");
         let ws = Workspace::open_in(&home.0, Arc::new(culprit_core::builtin_roster()));
         let mut connection = ws
             .add_connection_in(NewConnection {
@@ -421,7 +417,7 @@ mod tests {
         use culprit_workspace::{Cloud, DiscoveredDatabase, DiscoveryResult};
         use std::sync::Arc;
 
-        let home = super::test_workspace::home("discovery-batch");
+        let home = crate::test_home::home("discovery-batch");
         let ws = Workspace::open_in(&home.0, Arc::new(culprit_core::builtin_roster()));
         ws.add_connection(NewConnection {
             name: "taken".into(),
