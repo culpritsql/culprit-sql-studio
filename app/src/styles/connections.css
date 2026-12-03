@@ -223,6 +223,10 @@
 .cloud-discovery .discover-row {
   grid-template-columns: auto auto minmax(100px, 240px) minmax(0, 1fr) auto;
 }
+.cloud-discovery .discover-row .where {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .cloud-discovery .alias-input {
   min-width: 0;
   width: 100%;

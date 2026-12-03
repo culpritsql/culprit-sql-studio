@@ -70,6 +70,9 @@ test("the projection and demo reject certificate fields a selected mode cannot u
       const validate = (security: typeof projected) => validateDemoSettings(engine, info, { environment: "staging", security });
       if (projected.ca_certificate && projected.trust_server_certificate) {
         expect(() => validate(projected)).toThrow();
+        const blankCa = { ...projected, ca_certificate: " \t " };
+        expect(validate(blankCa)).toEqual({ ...projected, ca_certificate: null });
+        expect(displayedSecurity(facts, info, blankCa)).toEqual({ ...projected, ca_certificate: null });
         expect(() => validate({ ...projected, trust_server_certificate: false })).not.toThrow();
         expect(() => validate({ ...projected, ca_certificate: null })).not.toThrow();
       } else {

@@ -4,7 +4,7 @@ import type { ConnectionSecurityInfo } from "../gen/ConnectionSecurityInfo";
 import type { ConnectionSecuritySpec } from "../gen/ConnectionSecuritySpec";
 import type { ConnectionSettings } from "../gen/ConnectionSettings";
 import { connectionSecurityFacts } from "./engines";
-import { certificateControls, emptySecurity } from "./connection-security";
+import { certificateAuthorityPath, certificateControls, emptySecurity } from "./connection-security";
 import { t } from "./i18n";
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/[ _-]/g, "");
@@ -33,21 +33,23 @@ export function demoSecurityInfo(engine: Engine, host: string, auth: AuthKind, o
 export function validateDemoSettings(engine: Engine, info: ConnectionSecurityInfo | undefined, settings: ConnectionSettings) {
   const { security } = settings;
   if (!security) return;
+  const ca = certificateAuthorityPath(security.ca_certificate);
+  const submitted = { ...security, ca_certificate: ca };
   const facts = connectionSecurityFacts(engine);
   if (!facts) {
     const empty = emptySecurity();
-    if (Object.keys(empty).some((key) => security[key as keyof typeof empty] !== empty[key as keyof typeof empty])) throw { code: "invalid_input", message: t("core.connection_security.not_applicable"), hint: null };
+    if (Object.keys(empty).some((key) => submitted[key as keyof typeof empty] !== empty[key as keyof typeof empty])) throw { code: "invalid_input", message: t("core.connection_security.not_applicable"), hint: null };
     return;
   }
   const mode = modeForValue(facts, security.mode ?? info?.default_mode ?? facts.default_mode);
   if (!mode) throw { code: "invalid_input", message: t("core.connection_security.unknown_mode", { mode: security.mode ?? "" }), hint: null };
-  const canonical = { ...security, mode: security.mode === null ? null : mode.value };
+  const canonical = { ...submitted, mode: security.mode === null ? null : mode.value };
   const controls = certificateControls(facts, info, canonical);
   // Match Rust's has_system_ca_selector for CA-dependent wire policy.
-  const systemSelector = security.ca_certificate?.trim() === "system" && facts.modes.some((option) => option.ca_verifies_certificate);
-  if ((security.ca_certificate !== null && (!controls.ca || (systemSelector && !mode.verifies_identity)))
+  const systemSelector = ca === "system" && facts.modes.some((option) => option.ca_verifies_certificate);
+  if ((ca !== null && (!controls.ca || (systemSelector && !mode.verifies_identity)))
     || (security.certificate_hostname !== null && !controls.hostname)
-    || (security.trust_server_certificate && (!mode.allows_trust_certificate || controls.trust === "hidden" || security.ca_certificate !== null))) {
+    || (security.trust_server_certificate && (!mode.allows_trust_certificate || controls.trust === "hidden" || ca !== null))) {
     throw { code: "invalid_input", message: t("core.connection_security.unsupported_certificate_options"), hint: null };
   }
   if (info?.requires_verified_tls && (!mode.verifies_identity || security.trust_server_certificate)) throw { code: "invalid_input", message: t("core.connection_security.verified_required"), hint: null };

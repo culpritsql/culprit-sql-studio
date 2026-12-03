@@ -32,19 +32,23 @@ export function certificateControls(facts: ConnectionSecuritySpec, info: Connect
   return { mode, ca, hostname, trust } as const;
 }
 
+export function certificateAuthorityPath(value: string | null): string | null {
+  return value?.trim() || null;
+}
+
 /** Project the form's current policy onto the command shape, leaving the draft intact. */
 export function displayedSecurity(facts: ConnectionSecuritySpec | null, info: ConnectionSecurityInfo | null | undefined, draft: ConnectionSecurity): ConnectionSecurity {
   if (!facts) return emptySecurity();
   const { ca, hostname, trust } = certificateControls(facts, info, draft);
   return {
     mode: draft.mode,
-    ca_certificate: ca ? draft.ca_certificate : null,
+    ca_certificate: ca ? certificateAuthorityPath(draft.ca_certificate) : null,
     certificate_hostname: hostname ? draft.certificate_hostname : null,
     trust_server_certificate: trust === "editable" && draft.trust_server_certificate,
   };
 }
 
 export function sameSecurity(a: ConnectionSecurity, b: ConnectionSecurity): boolean {
-  return a.mode === b.mode && a.ca_certificate === b.ca_certificate
+  return a.mode === b.mode && certificateAuthorityPath(a.ca_certificate) === certificateAuthorityPath(b.ca_certificate)
     && a.trust_server_certificate === b.trust_server_certificate && a.certificate_hostname === b.certificate_hostname;
 }

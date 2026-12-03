@@ -138,6 +138,11 @@ test("AWS discovery shows bundled additive roots and sends the reviewed selectio
   const identity = panel.locator(".where");
   await expect(identity).toContainText("us-east-1 · reader · password");
   await expect(identity).not.toContainText("Source location");
+  expect(await panel.evaluate((element) => element.clientWidth)).toBe(880);
+  await expect.poll(() => identity.evaluate((element) => ({
+    horizontal: element.scrollWidth > element.clientWidth,
+    vertical: element.scrollHeight > element.clientHeight,
+  }))).toEqual({ horizontal: false, vertical: false });
   await expect(panel.getByText(english["ui.discover_panel.tls_policy"], { exact: true })).toHaveCount(1);
   if (shots) await panel.screenshot({ path: join(shots, "discovery.png"), animations: "disabled" });
   await panel.getByRole("button", { name: "Add 1 connection", exact: true }).click();
@@ -208,7 +213,7 @@ test("all prepared review facts render without falling back to the source TLS or
   await expect(identity).toContainText("[::1]:5432/accounts · reviewed_reader · password");
   await expect(identity).not.toContainText(/source\.example\.test|source_reader/);
   await expect(row("reviewed-entra").locator(".where")).toContainText("catalog.example.test:5432/accounts · reviewed_reader · Microsoft Entra ID");
-  await expect(row("local-default").getByRole("checkbox")).toHaveAccessibleDescription(/TLS mode.*Culprit will use its default TLS mode:/);
+  await expect(row("local-default").getByRole("checkbox")).toHaveAccessibleDescription(`TLS mode ${defaultLine}`);
   await expect(row("local-default").getByRole("textbox", { name: "Connection name", exact: true })).toHaveValue("local-default");
   await expect(row("no-tls").getByRole("checkbox")).toBeEnabled();
   await expect(row("no-tls").locator(".connection-review")).toHaveCount(0);
@@ -216,8 +221,12 @@ test("all prepared review facts render without falling back to the source TLS or
   await expect(row("no-tls-omission").getByText("TLS mode", { exact: true })).toHaveCount(0);
   await expect(row("intent-without-tls").getByText("ReadOnly", { exact: true })).toBeVisible();
   await expect(row("intent-without-tls").getByText("TLS mode", { exact: true })).toHaveCount(0);
-  await expect(row("unavailable").getByRole("checkbox")).toBeDisabled();
-  await expect(row("unavailable").locator(".connection-review")).toHaveCount(0);
+  const unavailable = row("unavailable");
+  const explanation = english["ui.discover_panel.review_unavailable"];
+  await expect(unavailable.getByRole("checkbox")).toBeDisabled();
+  await expect(unavailable.getByRole("checkbox")).toHaveAccessibleDescription(explanation);
+  await expect(unavailable.locator(".connection-review")).toHaveText(explanation);
+  if (shots) await unavailable.screenshot({ path: join(shots, "row-unavailable.png"), animations: "disabled" });
   const path = row("path-with-additive");
   await expect(path.getByText("/tmp/review-ca.pem", { exact: true })).toBeVisible();
   await expect(path.getByText(english["ui.connection_security.ca_extends_default_roots"], { exact: true })).toBeVisible();
@@ -247,6 +256,33 @@ test("a committed warning survives a failed refresh and an active connection fil
   if (shots) await warning.screenshot({ path: join(shots, "saved-with-warning.png"), animations: "disabled" });
   await page.getByRole("textbox", { name: english["ui.connections.filter"], exact: true }).clear();
   await expect(page.locator(".conn-card").filter({ hasText: "reviewed-billing" })).toBeVisible();
+});
+
+test("a committed warning stays with the saved target when a refresh reuses its alias", async ({ page }) => {
+  await inspectImport(page);
+  const panel = page.locator(".conn-panel");
+  await panel.getByRole("group").filter({ has: page.getByRole("checkbox", { name: "Select billing" }) }).getByRole("textbox", { name: "Connection name" }).fill("reviewed-billing");
+  await panel.getByRole("button", { name: "Import 4 connections", exact: true }).click();
+  const warning = page.getByRole("status").filter({ hasText: "reviewed-billing" });
+  await expect(warning).toContainText(english["ui.connection_card.legacy_reports_not_moved"]);
+  async function refresh(host?: string) {
+    await page.evaluate(async ({ apiPath, host }) => {
+      const { api } = await import(apiPath) as typeof import("../src/lib/api");
+      const storePath = "/src/lib/store.ts";
+      const { loadConnections } = await import(storePath) as typeof import("../src/lib/store");
+      const client = await api();
+      const listed = await client.connections();
+      client.connections = async () => listed.map((row) => row.name === "reviewed-billing" ? {
+        ...row, host: host ?? row.host, environment: "staging", save_warning: undefined,
+      } : row);
+      await loadConnections();
+    }, { apiPath, host });
+  }
+  await refresh();
+  await expect(warning).toBeVisible();
+  await refresh("replacement.example.test");
+  await expect(page.locator(".conn-card").filter({ hasText: "reviewed-billing" })).toContainText("replacement.example.test");
+  await expect(warning).toHaveCount(0);
 });
 
 test("both lists keep the endpoint and review readable at narrow widths", async ({ page }) => {

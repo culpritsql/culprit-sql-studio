@@ -384,7 +384,8 @@ function CandidateRow({ row, alias, checked, busy, identity, title, note, onPick
   const id = useId();
   const identityId = `${id}-identity`;
   const review = row.saved_as ? undefined : row.review;
-  const reviewId = review && hasReviewDetails(review) ? `${id}-review` : undefined;
+  const unavailable = !row.saved_as && !row.review && row.candidate_id === undefined;
+  const reviewId = unavailable || (review && hasReviewDetails(review)) ? `${id}-review` : undefined;
   const selectable = canSelect(row);
   return <div role="group" aria-labelledby={identityId}>
     <div className={`discover-row ${row.saved_as ? "saved" : ""}`}>
@@ -397,6 +398,7 @@ function CandidateRow({ row, alias, checked, busy, identity, title, note, onPick
       <span className="muted">{!admitEngine(row.engine) ? unsupportedEngineMessage(row.engine) : row.saved_as ? t("ui.discover_panel.saved") : t("ui.common.environment", { environment: row.environment })}</span>
     </div>
     {review && reviewId && <ReviewSecurity review={review} id={reviewId} />}
+    {unavailable && <p className="connection-review" id={reviewId}>{t("ui.discover_panel.review_unavailable")}</p>}
     {note && <div className="import-note">{note}</div>}
   </div>;
 }

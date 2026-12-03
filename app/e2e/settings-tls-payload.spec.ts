@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
+import english from "../../locales/en.json" with { type: "json" };
 import type { ConnectionSettings } from "../src/gen/ConnectionSettings";
 import type { ConnectionSecurity } from "../src/gen/ConnectionSecurity";
 import type { NewConnection } from "../src/gen/NewConnection";
@@ -12,11 +13,12 @@ const verified: ConnectionSecurity = {
   mode: "verify-full", ca_certificate: certificate, certificate_hostname: null, trust_server_certificate: false,
 };
 type Recorded = { edits: ConnectionSettings[]; tests: ConnectionSettings[]; newTests: NewConnection[]; adds: NewConnection[] };
-type Fixture = "normal" | "legacy" | "new" | "raw-refused";
+type Fixture = "normal" | "legacy" | "new";
+type Refusal = { phase: "parse" | "test"; security: ConnectionSecurity; defaultMode: string; port: number; hint: string };
 
-async function install(page: Page, fixture: Fixture = "normal") {
+async function install(page: Page, fixture: Fixture = "normal", refusal?: Refusal) {
   await page.goto("/");
-  await page.evaluate(async ({ apiPath, fixture, verified }) => {
+  await page.evaluate(async ({ apiPath, fixture, verified, refusal, message }) => {
     const { api } = await import(apiPath) as typeof import("../src/lib/api");
     const connectionsPath = "/src/lib/api/connections.ts";
     const storePath = "/src/lib/store.ts";
@@ -31,6 +33,7 @@ async function install(page: Page, fixture: Fixture = "normal") {
       outcome: { kind: "connected", server: sample.snapshot.server },
       acquisition: { kind: "unavailable", reason: "Fixture probe" },
     };
+    const rawRefusal = { code: "invalid_input", message, hint: refusal?.hint ?? null };
     Object.assign(window, { settingsRecorded: recorded });
     const adapter = desktopConnections(async <T>(command: string, args?: Record<string, unknown>) => {
       switch (command) {
@@ -40,9 +43,19 @@ async function install(page: Page, fixture: Fixture = "normal") {
         case "test_connection_settings":
           recorded.tests.push(structuredClone(args!.settings as ConnectionSettings));
           return probe as T;
+        case "parse_connection": {
+          if (refusal?.phase === "parse") throw rawRefusal;
+          const policy = refusal?.security ?? verified;
+          const parsed: ParsedConnection = {
+            engine: args!.engine as ParsedConnection["engine"], host: "orders.example.test", port: refusal?.port ?? 5432,
+            database: "orders", user: "reader", auth: "password", has_password: true, display: "orders", suggested_name: "orders",
+            environment: "development", security: { settings: policy, default_mode: refusal?.defaultMode ?? "verify-full", effective_mode: policy.mode!, requires_verified_tls: false },
+          };
+          return parsed as T;
+        }
         case "test_connection":
           recorded.newTests.push(structuredClone(args!.input as NewConnection));
-          if (fixture === "raw-refused") throw { code: "invalid_input", message: "The selected TLS mode cannot use this CA.", hint: "Use a mode that accepts a CA certificate." };
+          if (refusal?.phase === "test") return { ...probe, outcome: { kind: "failed", error: rawRefusal } } as T;
           return probe as T;
         case "add_connection": {
           const input = args!.input as NewConnection;
@@ -76,14 +89,9 @@ async function install(page: Page, fixture: Fixture = "normal") {
         },
       } : loaded.find((saved) => saved.name === row.name) ?? row) });
     } else {
-      const parsedPolicy = fixture === "raw-refused" ? { ...verified, mode: "prefer" } : verified;
-      client.parseConnection = async (_input, engine): Promise<ParsedConnection> => ({
-        engine, host: "orders.example.test", port: 5432, database: "orders", user: "reader", auth: "password",
-        has_password: true, display: "orders", suggested_name: "orders",
-        environment: "development", security: { settings: parsedPolicy, default_mode: "verify-full", effective_mode: parsedPolicy.mode!, requires_verified_tls: false },
-      });
+      client.parseConnection = adapter.parseConnection;
     }
-  }, { apiPath, fixture, verified });
+  }, { apiPath, fixture, verified, refusal, message: english["core.connection_security.unsupported_certificate_options"] });
 }
 
 const recorded = (page: Page) => page.evaluate(() => (window as unknown as { settingsRecorded: Recorded }).settingsRecorded);
@@ -143,12 +151,32 @@ test("initial masking does not make an untouched legacy policy dirty", async ({ 
   expect((await recorded(page)).edits).toEqual([]);
 });
 
-async function newNetworkConnection(page: Page, input = "postgres://reader:password@orders.example.test/orders", mode = "verify-full") {
+test("blank CA fields are sent as absent with the trust override", async ({ page }) => {
+  await install(page);
+  const dialog = await settings(page, "mssql-demo");
+  const mode = dialog.getByLabel("TLS mode", { exact: true });
+  await mode.selectOption((await mode.inputValue()) === "false" ? "true" : "false");
+  await dialog.getByText("Certificate options", { exact: true }).click();
+  await dialog.getByLabel("CA certificate", { exact: true }).fill("   ");
+  await dialog.getByRole("checkbox", { name: "Trust server certificate", exact: true }).check();
+  await dialog.getByRole("button", { name: "Test connection", exact: true }).click();
+  const projected = { ca_certificate: null, trust_server_certificate: true };
+  await expect.poll(async () => (await recorded(page)).tests[0]?.security).toMatchObject(projected);
+  await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect((await recorded(page)).edits[0]?.security).toMatchObject(projected);
+});
+
+async function pasteConnection(page: Page, provider: string, input: string) {
   await page.getByRole("button", { name: "New connection", exact: true }).click();
   await page.getByRole("button", { name: "Database type", exact: true }).click();
-  await page.getByRole("option").filter({ hasText: "PostgreSQL" }).click();
+  await page.getByRole("option").filter({ hasText: provider }).click();
   await page.getByLabel("Connection string", { exact: true }).fill(input);
-  await expect(page.getByLabel("TLS mode", { exact: true })).toHaveValue(mode);
+}
+
+async function newNetworkConnection(page: Page, input = "postgres://reader:password@orders.example.test/orders") {
+  await pasteConnection(page, "PostgreSQL", input);
+  await expect(page.getByLabel("TLS mode", { exact: true })).toHaveValue("verify-full");
 }
 
 test("the new connection form also omits a CA in a mode that cannot use one", async ({ page }) => {
@@ -180,15 +208,54 @@ test("untouched new TLS stays in the parsed display and is omitted from Test, pr
   }
 });
 
-test("the new connection form displays a raw TLS refusal and does not send Add", async ({ page }) => {
-  await install(page, "raw-refused");
-  await newNetworkConnection(page, "postgres://reader:password@orders.example.test/orders?sslmode=prefer&sslrootcert=/tmp/orders-ca.pem", "prefer");
-  await expect(page.getByLabel("CA certificate", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Connect and scan", exact: true }).click();
-  await expect(page.getByText("The selected TLS mode cannot use this CA.", { exact: true })).toBeVisible();
-  await expect(page.getByText("Use a mode that accepts a CA certificate.", { exact: true })).toBeVisible();
-  const payloads = await recorded(page);
-  expect(payloads.newTests).toHaveLength(1);
-  expect(payloads.newTests[0]).not.toHaveProperty("security");
-  expect(payloads.adds).toEqual([]);
-});
+const rawRefusals = [
+  {
+    provider: "PostgreSQL", input: "postgres://reader:password@orders.example.test/orders?sslmode=prefer&sslrootcert=/tmp/orders-ca.pem",
+    security: { ...verified, mode: "prefer" }, defaultMode: "verify-full", port: 5432,
+    hint: "Remove the CA option or choose a TLS mode that uses it.",
+  },
+  {
+    provider: "SQL Server", input: "mssql://reader:password@orders.example.test/orders?encrypt=strict&trustServerCertificate=true",
+    security: { ...verified, mode: "strict", ca_certificate: null, trust_server_certificate: true }, defaultMode: "true", port: 1433,
+    hint: "Remove the trust override from the connection string.",
+  },
+];
+
+async function expectRawRefusal(page: Page, hint: string) {
+  const form = page.locator(".new-conn");
+  await expect(form.getByRole("alert")).toContainText(english["core.connection_security.unsupported_certificate_options"]);
+  await expect(form.getByRole("alert")).toContainText(hint);
+  await expect(form.locator(".connection-security")).toHaveCount(0);
+  await expect(form.locator(".tag.good")).toHaveCount(0);
+}
+
+for (const example of rawRefusals) {
+  test(`${example.provider} raw TLS refusal at Parse shows the message and hint without a policy`, async ({ page }) => {
+    await install(page, "new", { ...example, phase: "parse" });
+    await pasteConnection(page, example.provider, example.input);
+    await expectRawRefusal(page, example.hint);
+    await expect(page.getByRole("button", { name: "Test", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Connect and scan", exact: true })).toHaveCount(0);
+    expect(await recorded(page)).toMatchObject({ newTests: [], adds: [] });
+  });
+
+  test(`${example.provider} raw TLS refusal at Test and Connect preflight hides the policy and prevents Add`, async ({ page }) => {
+    await install(page, "new", { ...example, phase: "test" });
+    await pasteConnection(page, example.provider, example.input);
+    await expect(page.getByLabel("TLS mode", { exact: true })).toHaveValue(example.security.mode!);
+    await page.getByRole("button", { name: "Test", exact: true }).click();
+    await expectRawRefusal(page, example.hint);
+    await page.getByRole("button", { name: "Connect and scan", exact: true }).click();
+    await expect.poll(async () => (await recorded(page)).newTests.length).toBe(2);
+    await expectRawRefusal(page, example.hint);
+    const payloads = await recorded(page);
+    for (const payload of payloads.newTests) {
+      expect(payload.input).toBe(example.input);
+      expect(payload).not.toHaveProperty("security");
+    }
+    expect(payloads.adds).toEqual([]);
+    if (shots && example.security.mode === "strict") {
+      await page.locator(".new-conn").screenshot({ path: join(shots, "new-connection-refused.png"), animations: "disabled" });
+    }
+  });
+}

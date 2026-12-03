@@ -13,6 +13,7 @@ import { retirePlanRead } from "./query-plan-reads";
 import { language } from "./i18n";
 import { admitEngine, unsupportedEngineMessage } from "./engines";
 import { populationKey, samePopulation, type ReportSelection } from "./report-selection";
+import { sameSsh } from "./ssh";
 export type { ReportState } from "./report-requests";
 
 /** `dashboard` is where a connection opens; `overview` is the ranked findings list (titled "Findings"). */
@@ -271,6 +272,11 @@ export function recordConnectionSaves(saved: readonly ConnectionInfo[]): void {
   setState({ connections: [...connections.values()] });
 }
 
+function sameConnectionTarget(a: ConnectionInfo, b: ConnectionInfo): boolean {
+  return a.engine === b.engine && a.host === b.host && a.port === b.port && a.database === b.database
+    && a.user === b.user && a.auth === b.auth && sameSsh(a.ssh, b.ssh);
+}
+
 export async function loadConnections(onRefreshFailure?: (error: unknown) => void): Promise<ConnectionInfo[]> {
   const owns = connectionRequests.start();
   let refreshed: ConnectionInfo[];
@@ -281,10 +287,10 @@ export async function loadConnections(onRefreshFailure?: (error: unknown) => voi
     if (owns()) onRefreshFailure(error);
     return getState().connections;
   }
-  const warnings = new Map(getState().connections.flatMap((row) => row.save_warning ? [[row.name, row.save_warning] as const] : []));
+  const warnedConnections = new Map(getState().connections.filter((row) => row.save_warning).map((row) => [row.name, row]));
   const connections = refreshed.map((row) => {
-    const warning = warnings.get(row.name);
-    return warning ? { ...row, save_warning: warning } : row;
+    const warned = warnedConnections.get(row.name);
+    return warned && sameConnectionTarget(warned, row) ? { ...row, save_warning: warned.save_warning } : row;
   });
   if (owns()) setState({ connections });
   return connections;

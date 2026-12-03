@@ -21,7 +21,8 @@ import { ConnectionSecurityFields } from "./ConnectionSecurityFields";
 import { EnvironmentPicker } from "./EnvironmentPicker";
 import { displayedSecurity, sameSecurity, securityDraft } from "../../lib/connection-security";
 
-type TestState = { status: "idle" } | { status: "busy" } | { status: "ok"; label: string } | { status: "error"; error: ApiError; nativeDetail?: string };
+type TestState = { status: "idle" } | { status: "busy" } | { status: "ok"; label: string }
+  | { status: "error"; error: ApiError; nativeDetail?: string; rawInputRefused?: boolean };
 
 /** The engine picked last time, picked again on the next new connection. */
 const ENGINE_KEY = "culprit.new.engine";
@@ -41,7 +42,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   const [parsed, setParsed] = useState<ParsedConnection | null>(null);
   const acceptedParse = useRef<{ input: string; viaSsh: boolean; route: string } | null>(null);
   const [acquisition, setAcquisition] = useState<ProviderAcquisitionReport | null>(null);
-  const [parseError, setParseError] = useState<string | null>(null);
+  const [parseError, setParseError] = useState<ApiError | null>(null);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [environment, setEnvironment] = useState<Environment>("development");
@@ -96,7 +97,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
         if (!live) return;
         if (p.engine && !admitEngine(p.engine)) {
           refuse();
-          setParseError(unsupportedEngineMessage(p.engine));
+          setParseError({ code: "unsupported", message: unsupportedEngineMessage(p.engine), hint: null });
           return;
         }
         // The text names another engine than the one picked (or none was): it's that engine's, read again as it.
@@ -119,7 +120,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       } catch (e) {
         if (!live) return;
         refuse();
-        setParseError(errorMessage(e).message);
+        setParseError(errorMessage(e));
       }
     }, 150);
     return () => {
@@ -161,7 +162,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       const chosen = await (await api()).chooseDatabaseFile();
       if (current() && chosen) setInput(chosen);
     } catch (err) {
-      if (current()) setParseError(errorMessage(err).message);
+      if (current()) setParseError(errorMessage(err));
     }
   };
 
@@ -175,6 +176,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
   const parsedSecurity = securityDraft(parsed?.security, securityFacts);
   const resolvedSecurity = security ?? parsedSecurity;
   const securityChanged = security !== null && !sameSecurity(security, parsedSecurity);
+  const rawInputRefused = test.status === "error" && test.rawInputRefused;
 
   const request = () => ({
     name,
@@ -201,6 +203,11 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
     return { current, signal: controller.signal };
   };
 
+  const showConnectionError = (reason: unknown) => {
+    const failure = operationError(reason);
+    setTest({ status: "error", ...failure, rawInputRefused: !securityChanged && failure.error.code === "invalid_input" });
+  };
+
   const onTest = async () => {
     if (!defaultsCurrent) return;
     if (!form.current?.reportValidity()) return;
@@ -216,10 +223,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       engineFacts(server.engine);
       setTest({ status: "ok", label: `${server.product} · ${server.database}` });
     } catch (e) {
-      if (current()) {
-        const { error, nativeDetail } = operationError(e);
-        setTest({ status: "error", error, nativeDetail });
-      }
+      if (current()) showConnectionError(e);
     }
   };
 
@@ -245,10 +249,7 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
       onDone();
       openConnection(saved.name);
     } catch (e) {
-      if (current()) {
-        const { error, nativeDetail } = operationError(e);
-        setTest({ status: "error", error, nativeDetail });
-      }
+      if (current()) showConnectionError(e);
     } finally { setSaving(false); }
   };
 
@@ -288,8 +289,8 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
             </div>
           </div>
         </div>
-        <p id={`${ids}-help`} className={`new-conn-help ${parseError ? "error" : ""}`}>
-          {parseError ? parseError : ready && !facts?.file ? (
+        <p id={`${ids}-help`} className={`new-conn-help ${parseError ? "error" : ""}`} role={parseError ? "alert" : undefined}>
+          {parseError ? <>{parseError.message}{parseError.hint && <><br />{parseError.hint}</>}</> : ready && !facts?.file ? (
             <>
               <Check size={12} className="read" aria-hidden />
               {switched && <b>{t("ui.new_connection_form.switched", { engine: facts?.choice ?? "" })} </b>}
@@ -330,8 +331,9 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
                 <input id={`${ids}-password`} type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t("ui.new_connection_form.password_placeholder")} />
               </>
             )}
-            <span />
-            <ConnectionSecurityFields engine={engine} info={parsed.security} value={resolvedSecurity} source={security ? "custom" : parsed.security?.settings.mode ? "from_string" : "default"} modeRef={securityMode} onChange={setSecurity} onError={(error) => setTest({ status: "error", error })} />
+            {!rawInputRefused && <><span />
+              <ConnectionSecurityFields engine={engine} info={parsed.security} value={resolvedSecurity} source={security ? "custom" : parsed.security?.settings.mode ? "from_string" : "default"} modeRef={securityMode} onChange={setSecurity} onError={(error) => setTest({ status: "error", error })} />
+            </>}
             {facts?.ssh && <><span /><SshFields value={ssh} disabled={test.status === "busy"} onChange={(value) => {
               action.current.invalidate(); setSsh(value); setTest({ status: "idle" });
             }} /></>}
@@ -354,11 +356,11 @@ export function NewConnectionForm({ onDone, canCancel }: { onDone: () => void; c
             {test.status === "error" && (
               <>
                 <span />
-                <div className="notice error">
+                <div className="notice error" role="alert">
                   <div>
                     <b>{test.error.message}</b>
                     {test.error.hint && <div>{test.error.hint}</div>}<NativeErrorDetail text={test.nativeDetail} />
-                    {test.error.detail === "connection-security" && <button type="button" className="btn small" onClick={() => securityMode.current?.focus()}>{t("ui.connection_security.configure")}</button>}
+                    {!rawInputRefused && test.error.detail === "connection-security" && <button type="button" className="btn small" onClick={() => securityMode.current?.focus()}>{t("ui.connection_security.configure")}</button>}
                   </div>
                 </div>
               </>
