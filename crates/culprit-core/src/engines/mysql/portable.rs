@@ -620,6 +620,7 @@ pub(in crate::engines) static GRAMMAR: GrammarProfile = GrammarProfile {
     dollar_quoted_strings: false,
     e_prefixed_string_escapes: false,
     hash_line_comments: true,
+    slash_line_comments: false,
     read_dash_comment: DashCommentRule::AsciiSpaceOrControlOrEof,
     span_dash_comment: DashCommentRule::UnicodeWhitespaceOrEof,
     nested_block_comments: false,

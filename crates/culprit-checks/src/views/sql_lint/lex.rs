@@ -1,7 +1,7 @@
 //! Statement splitting, tokenization, and comment-preserving rewrites for DDL linting,
 //! built on [`culprit_core::sql`] lexical primitives.
 
-use culprit_core::dialect::GrammarProfile;
+use culprit_core::dialect::{DashCommentRule, GrammarProfile, LineCommentKind};
 use culprit_core::sql::dollar_tag;
 
 use super::unquote_ident;
@@ -40,6 +40,11 @@ fn single_quote_escapes(grammar: &GrammarProfile, before_quote: &str) -> bool {
     let mut preceding = before_quote.chars().rev();
     matches!(preceding.next(), Some('E' | 'e'))
         && preceding.next().is_none_or(|ch| !ch.is_alphanumeric() && !matches!(ch, '_' | '$'))
+}
+
+fn line_comment_len(sql: &str, grammar: &GrammarProfile) -> Option<usize> {
+    let (kind, len) = grammar.line_comment(sql, DashCommentRule::Always)?;
+    (kind != LineCommentKind::Hash).then_some(len)
 }
 
 fn skip_nested_block_comment(chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>) {
@@ -122,13 +127,8 @@ pub(super) fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<
                 dollar_tag = Some(tag.to_string());
                 continue;
             }
-            if c == '-' && chars.peek().map(|(_, ch)| *ch) == Some('-') {
-                for (_, ch) in chars.by_ref() {
-                    if matches!(ch, '\n' | '\r') {
-                        current.push(ch);
-                        break;
-                    }
-                }
+            if let Some(len) = line_comment_len(&sql[idx..], grammar) {
+                while chars.next_if(|(at, _)| *at < idx + len).is_some() {}
                 continue;
             }
             if c == '/' && chars.peek().map(|(_, ch)| *ch) == Some('*') {
@@ -205,7 +205,7 @@ pub(super) fn split_statement_spans(sql: &str, grammar: &GrammarProfile) -> Vec<
     out
 }
 
-pub(super) fn tokenize(stmt: &str) -> Vec<String> {
+pub(super) fn tokenize(stmt: &str, grammar: &GrammarProfile) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut current = String::new();
     let mut close_delim: Option<char> = None;
@@ -265,15 +265,11 @@ pub(super) fn tokenize(stmt: &str) -> Vec<String> {
             current.push(c);
             continue;
         }
-        if c == '-' && chars.peek().map(|(_, ch)| *ch) == Some('-') {
+        if let Some(len) = line_comment_len(&stmt[idx..], grammar) {
             if !current.is_empty() {
                 tokens.push(std::mem::take(&mut current));
             }
-            for (_, ch) in chars.by_ref() {
-                if matches!(ch, '\n' | '\r') {
-                    break;
-                }
-            }
+            while chars.next_if(|(at, _)| *at < idx + len).is_some() {}
             continue;
         }
         if c == '/' && chars.peek().map(|(_, ch)| *ch) == Some('*') {

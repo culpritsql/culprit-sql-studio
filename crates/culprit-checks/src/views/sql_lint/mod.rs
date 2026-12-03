@@ -43,8 +43,8 @@ pub fn lint_sql(snapshot: &Snapshot, sql: &str) -> Vec<Finding> {
     let spans = split_statement_spans(sql, grammar);
     let confirmed_spans = confirmed_statement_spans(sql, grammar);
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
-    let created_indexes = collect_script_indexes(&statements);
-    let validated_tables = collect_validated_constraint_tables(&statements);
+    let created_indexes = collect_script_indexes(&statements, grammar);
+    let validated_tables = collect_validated_constraint_tables(&statements, grammar);
     let mut findings = Vec::new();
     let mut in_transaction = false;
     let (mut previous, mut utf16, mut line) = (0, 0, 1);
@@ -76,8 +76,8 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
         return (sql.to_string(), 0);
     }
     let statements: Vec<String> = spans.iter().map(|span| span.statement.clone()).collect();
-    let mut created_indexes = collect_script_indexes(&statements);
-    let validated_tables = collect_validated_constraint_tables(&statements);
+    let mut created_indexes = collect_script_indexes(&statements, grammar);
+    let validated_tables = collect_validated_constraint_tables(&statements, grammar);
 
     let confirmed_spans = confirmed_statement_spans(sql, grammar);
     let mut out = String::with_capacity(sql.len() + 128);
@@ -111,7 +111,7 @@ pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
                 if !emitted_fk_fixes.iter().any(|prev| prev == trimmed) {
                     out.push_str(trimmed);
                     out.push('\n');
-                    created_indexes.extend(collect_script_indexes(&split_statements(trimmed, grammar)));
+                    created_indexes.extend(collect_script_indexes(&split_statements(trimmed, grammar), grammar));
                     emitted_fk_fixes.push(trimmed.to_string());
                     applied += 1;
                 }
@@ -144,7 +144,7 @@ fn lint_single_statement(
     in_transaction: &mut bool,
     findings: &mut Vec<Finding>,
 ) {
-    let tokens = tokenize(stmt);
+    let tokens = tokenize(stmt, snapshot.server.engine.grammar());
     if tokens.is_empty() {
         return;
     }

@@ -17,10 +17,13 @@ use super::{
     table_rows, table_size_label, unquote_ident,
 };
 
-pub(super) fn collect_validated_constraint_tables(statements: &[String]) -> Vec<String> {
+pub(super) fn collect_validated_constraint_tables(
+    statements: &[String],
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Vec<String> {
     let mut fk_constraints = Vec::new();
     for stmt in statements {
-        let tokens = tokenize(stmt);
+        let tokens = tokenize(stmt, grammar);
         let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
         for (clause_tokens, clause_upper) in split_top_level_commas(&tokens, &upper) {
             if clause_upper.windows(2).any(|w| w == ["FOREIGN", "KEY"]) {
@@ -34,7 +37,7 @@ pub(super) fn collect_validated_constraint_tables(statements: &[String]) -> Vec<
     }
     let mut tables = Vec::new();
     for stmt in statements {
-        let tokens = tokenize(stmt);
+        let tokens = tokenize(stmt, grammar);
         let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
         if upper.first().map(String::as_str) == Some("ALTER")
             && upper.get(1).map(String::as_str) == Some("TABLE")

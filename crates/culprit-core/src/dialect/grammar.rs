@@ -40,6 +40,8 @@ pub struct GrammarProfile {
     pub dollar_quoted_strings: bool,
     pub e_prefixed_string_escapes: bool,
     pub hash_line_comments: bool,
+    /// Whether `//` opens a line comment. See ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:320–329`.
+    pub slash_line_comments: bool,
     pub read_dash_comment: DashCommentRule,
     pub span_dash_comment: DashCommentRule,
     pub nested_block_comments: bool,
@@ -70,6 +72,13 @@ pub enum PredicateCase {
     FoldAll,
     FoldOnlyUnqualified,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineCommentKind {
+    Dash,
+    Hash,
+    Slash,
+}
+
 #[derive(Clone, Copy)]
 pub enum DashCommentRule {
     Always,
@@ -169,6 +178,20 @@ impl DashCommentRule {
 }
 
 impl GrammarProfile {
+    /// A line comment at the start of `text`, with its byte end excluding the line terminator.
+    pub fn line_comment(&self, text: &str, dash: DashCommentRule) -> Option<(LineCommentKind, usize)> {
+        let kind = if text.strip_prefix("--").is_some_and(|tail| dash.accepts(tail)) {
+            LineCommentKind::Dash
+        } else if self.hash_line_comments && text.starts_with('#') {
+            LineCommentKind::Hash
+        } else if self.slash_line_comments && text.starts_with("//") {
+            LineCommentKind::Slash
+        } else {
+            return None;
+        };
+        Some((kind, text.find(['\r', '\n']).unwrap_or(text.len())))
+    }
+
     pub fn quote_strict(&self, name: &str) -> String {
         match self.strict_identifier_quote {
             IdentifierQuote::BracketDoubling => format!("[{}]", name.replace(']', "]]")),

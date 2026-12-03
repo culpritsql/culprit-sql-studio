@@ -617,10 +617,13 @@ pub(super) fn check_create_index(
     findings.push(f);
 }
 
-pub(super) fn collect_script_indexes(statements: &[String]) -> Vec<(String, Vec<String>)> {
+pub(super) fn collect_script_indexes(
+    statements: &[String],
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
     for stmt in statements {
-        let tokens = tokenize(stmt);
+        let tokens = tokenize(stmt, grammar);
         let upper: Vec<String> = tokens.iter().map(|t| t.to_ascii_uppercase()).collect();
         match upper.first().map(String::as_str) {
             Some("CREATE") => {

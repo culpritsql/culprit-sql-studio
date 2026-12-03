@@ -154,6 +154,7 @@ pub(in crate::engines) static GRAMMAR: GrammarProfile = GrammarProfile {
     dollar_quoted_strings: true,
     e_prefixed_string_escapes: true,
     hash_line_comments: false,
+    slash_line_comments: false,
     read_dash_comment: DashCommentRule::Always,
     span_dash_comment: DashCommentRule::Always,
     nested_block_comments: true,

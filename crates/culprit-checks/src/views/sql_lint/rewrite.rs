@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use culprit_core::engines::OnlineIndexDdlKind;
-use culprit_core::sql::{LexError, block_comment_end, line_end, statement_spans};
+use culprit_core::sql::{LexError, block_comment_end, statement_spans};
 use culprit_core::{Engine, dialect::GrammarProfile};
 
 use super::lex::StatementSpan;
@@ -57,9 +57,7 @@ fn sql_comment<'a>(grammar: &GrammarProfile, text: &'a str) -> Result<Option<&'a
         }
         return block_comment_end(bytes, 0, grammar.nested_block_comments).map(|end| Some(&text[..end]));
     }
-    let dash = text.starts_with("--") && grammar.read_dash_comment.accepts(&text[2..]);
-    let hash = text.starts_with('#') && grammar.hash_line_comments;
-    Ok((dash || hash).then(|| &text[..line_end(bytes, 0)]))
+    Ok(grammar.line_comment(text, grammar.read_dash_comment).map(|(_, end)| &text[..end]))
 }
 
 #[derive(Clone, Copy)]

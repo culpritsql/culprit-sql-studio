@@ -3,6 +3,7 @@
 //! Lexical scanning is shared with [`crate::sql::scanner`] so quoting, dollar-quoted strings, dialect escapes, and
 //! MySQL `ANSI_QUOTES` mode agree with statement safety and fingerprinting.
 
+use crate::dialect::LineCommentKind;
 use crate::model::Engine;
 use crate::sql::{
     DoubleQuote, dollar_quoted_end, dollar_tag,
@@ -78,6 +79,7 @@ pub fn redact_prose_in_mode(text: &str, engine: Engine, ansi_quotes: bool) -> St
 /// `B'…'`). A literal that never closes hides the rest of the text: better a sentence lost than a value leaked.
 fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> String {
     let bytes = text.as_bytes();
+    let grammar = engine.grammar();
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
     let mut out = String::with_capacity(text.len());
     let mut in_code_span = false;
@@ -91,8 +93,19 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             i += 1;
             continue;
         }
+        if in_code_span
+            && let Some((kind, end)) = grammar.line_comment(&text[i..], grammar.span_dash_comment)
+            && kind == LineCommentKind::Slash
+        {
+            // A Markdown fence can end the SQL snippet before the physical line ends.
+            let raw = &text[i..i + end];
+            let comment = raw.split('`').next().unwrap_or(raw);
+            mask_line_comment(&mut out, kind, comment);
+            i += comment.len();
+            continue;
+        }
         if in_code_span && double_quote == DoubleQuote::String && ch == '"' {
-            let (end, closed) = skip_quoted_smart_bytes(text, i, b'"', true, false, true);
+            let (end, closed) = skip_quoted_smart_bytes(grammar, text, i, b'"', true, false, true);
             out.push_str("\"?\"");
             if !closed {
                 return out;
@@ -119,7 +132,7 @@ fn mask_prose_values(text: &str, engine: Engine, double_quote: DoubleQuote) -> S
             if !word(prev) || prefix {
                 let is_e_quote = prev.is_some_and(|p| p.eq_ignore_ascii_case(&'E')) && prefix;
                 let backslashes = engine.grammar().default_string_backslash_escapes || is_e_quote;
-                let (end, closed) = skip_quoted_smart_bytes(text, i, b'\'', backslashes, is_e_quote, true);
+                let (end, closed) = skip_quoted_smart_bytes(grammar, text, i, b'\'', backslashes, is_e_quote, true);
                 out.push_str("'?'");
                 if !closed {
                     return out;
@@ -177,6 +190,15 @@ pub fn redact_strings(text: &str, engine: Engine) -> String {
     redact(text, engine, false, double_quote_for(engine, false))
 }
 
+fn mask_line_comment(out: &mut String, kind: LineCommentKind, raw: &str) {
+    out.push_str(match kind {
+        LineCommentKind::Dash if raw.len() == 2 => "--",
+        LineCommentKind::Dash => "-- …",
+        LineCommentKind::Hash => "# …",
+        LineCommentKind::Slash => "// …",
+    });
+}
+
 fn redact(text: &str, engine: Engine, numbers: bool, double_quote: DoubleQuote) -> String {
     let grammar = engine.grammar();
     let mut out = String::with_capacity(text.len());
@@ -188,10 +210,7 @@ fn redact(text: &str, engine: Engine, numbers: bool, double_quote: DoubleQuote) 
     scan_spans(text, ScanOptions::for_redact(grammar, double_quote), |span| {
         match span {
             RawSpan::Whitespace(ws) => out.push_str(ws),
-            RawSpan::LineComment { hash: true, .. } => out.push_str("# …"),
-            RawSpan::LineComment { raw, hash: false } => {
-                out.push_str(if raw.len() > 2 { "-- …" } else { "--" });
-            }
+            RawSpan::LineComment { raw, kind } => mask_line_comment(&mut out, kind, raw),
             RawSpan::BlockComment { raw, body, closed } => {
                 let nests = grammar.nested_block_comments;
                 let safe_hint = closed

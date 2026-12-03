@@ -1102,6 +1102,15 @@ fn alter_examples_reject_a_partial_unicode_delimited_target() {
 }
 
 #[test]
+fn slash_comments_keep_quotes_out_of_diagnostic_spans() {
+    use super::lex::split_statements;
+
+    let sql = "SELECT 1 // note 'sample\n+ 2;\nSELECT 3";
+    assert_eq!(split_statements(sql, Engine::Clickhouse.grammar()), ["SELECT 1 \n+ 2", "SELECT 3"]);
+    assert_eq!(split_statements(sql, Engine::Postgres.grammar()), [sql]);
+}
+
+#[test]
 fn lint_keeps_literal_boundaries_and_disagrees_on_ambiguous_rewrites() {
     use super::{lex::split_statements, rewrite::confirmed_statement_spans};
     for engine in [Engine::Postgres, Engine::Yugabyte] {

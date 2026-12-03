@@ -1206,6 +1206,37 @@ fn clickhouse_quoted_name_boundaries() {
 }
 
 #[test]
+fn slash_comments_follow_the_engine_grammar() {
+    let sql = "SELECT 1 // note 'sample\n+ 2;\nSELECT 3";
+    let first = "SELECT 1 // note 'sample\n+ 2";
+    let engine = Engine::Clickhouse;
+    assert_eq!(f60_statement_texts(sql, engine), [vec!["SELECT 1 // note 'sample\n+ 2;", "SELECT 3"]]);
+    assert_eq!(read_only_statement(first, engine).unwrap(), first);
+    assert_eq!(
+        read_only_statement(sql, engine).unwrap_err().detail,
+        Some(crate::ErrorDetail::Statement(StatementProblem::Multiple)),
+    );
+    assert_eq!(f60_statement_texts(sql, Engine::Postgres), [Vec::<&str>::new(), Vec::new()]);
+    assert_eq!(crate::redact::redact_sql(sql, engine), "SELECT ? // …\n+ ?;\nSELECT ?");
+    assert_eq!(
+        crate::fingerprint::fingerprint(sql, engine).key,
+        crate::fingerprint::fingerprint("SELECT 1 + 2; SELECT 3", engine).key,
+    );
+    assert_eq!(
+        crate::redact::redact_prose(&format!("Query `{sql}` done"), engine),
+        "Query `SELECT ? // …\n+ ?;\nSELECT ?` done",
+    );
+    assert!(read_only_statement("SELECT 'a // b'", engine).is_ok());
+}
+
+fn f60_statement_texts(sql: &str, engine: Engine) -> Vec<Vec<&str>> {
+    statement_spans(sql, engine.grammar())
+        .into_iter()
+        .map(|ranges| ranges.into_iter().map(|range| &sql[range]).collect())
+        .collect()
+}
+
+#[test]
 fn grammar_facts_preserve_read_admission() {
     use crate::{ErrorCode, ErrorDetail};
 

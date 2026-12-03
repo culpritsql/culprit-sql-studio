@@ -139,6 +139,10 @@ pub(super) fn lex_with_spans<'a>(
         let mut trivia = false;
         let c = bytes[i];
         let next = bytes.get(i + 1).copied();
+        if let Some((_, end)) = grammar.line_comment(&text[i..], grammar.read_dash_comment) {
+            i += end;
+            continue;
+        }
         match c {
             b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c' => {
                 i += 1;
@@ -147,15 +151,6 @@ pub(super) fn lex_with_spans<'a>(
             b';' => {
                 tokens.push(Token::Semicolon(i));
                 i += 1;
-            }
-            // MySQL only treats `--` as a comment when whitespace or a control character follows; `1--1` is arithmetic.
-            b'-' if next == Some(b'-') && grammar.read_dash_comment.accepts(&text[i + 2..]) => {
-                i = line_end(bytes, i);
-                trivia = true;
-            }
-            b'#' if grammar.hash_line_comments => {
-                i = line_end(bytes, i);
-                trivia = true;
             }
             b'/' if next == Some(b'*') => {
                 if grammar.executable_comments && matches!(bytes.get(i + 2), Some(b'!') | Some(b'M')) {

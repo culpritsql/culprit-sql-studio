@@ -1,7 +1,7 @@
 //! Lossless byte-span SQL scanner shared by `fingerprint` and `redact`, parameterized by [`GrammarProfile`] and [`DoubleQuote`].
 
 use super::lexer::{DoubleQuote, block_comment_end, dollar_quoted_end, dollar_tag, quoted_end};
-use crate::dialect::GrammarProfile;
+use crate::dialect::{DashCommentRule, GrammarProfile, LineCommentKind};
 
 #[derive(Clone, Copy)]
 pub(crate) struct ScanOptions<'grammar> {
@@ -26,10 +26,10 @@ impl<'grammar> ScanOptions<'grammar> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RawSpan<'a> {
     Whitespace(&'a str),
-    /// `-- ...` or `# ...` up to (not including) `\r` or `\n`.
+    /// A line comment excluding its terminator.
     LineComment {
         raw: &'a str,
-        hash: bool,
+        kind: LineCommentKind,
     },
     /// `/* ... */` (nested except on MySQL).
     BlockComment {
@@ -96,13 +96,10 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit:
             continue;
         }
 
-        // Line comments (`#` on MySQL/ClickHouse; `--` everywhere, requiring whitespace/EOF after `--` on MySQL).
-        let is_dash_comment = b == b'-' && next == Some(b'-') && grammar.span_dash_comment.accepts(&text[i + 2..]);
-        if (grammar.hash_line_comments && b == b'#') || is_dash_comment {
-            let start = i;
-            let end = bytes[i..].iter().position(|&x| matches!(x, b'\n' | b'\r')).map_or(bytes.len(), |p| i + p);
+        if let Some((kind, len)) = grammar.line_comment(&text[i..], grammar.span_dash_comment) {
+            let end = i + len;
             prev_word_is_e = false;
-            if !visit(RawSpan::LineComment { raw: &text[start..end], hash: b == b'#' }) {
+            if !visit(RawSpan::LineComment { raw: &text[i..end], kind }) {
                 return;
             }
             i = end;
@@ -143,6 +140,7 @@ pub(crate) fn scan_spans<'a>(text: &'a str, options: ScanOptions<'_>, mut visit:
                     && i > 0
                     && matches!(bytes[i - 1], b'e' | b'E'));
             let (end, closed) = skip_quoted_smart_bytes(
+                grammar,
                 text,
                 quote_start,
                 quote,
@@ -403,6 +401,7 @@ pub(crate) fn skip_quoted_closed_bytes(text: &str, start: usize, close: u8, back
 }
 
 pub(crate) fn skip_quoted_smart_bytes(
+    grammar: &GrammarProfile,
     text: &str,
     start: usize,
     close: u8,
@@ -420,11 +419,11 @@ pub(crate) fn skip_quoted_smart_bytes(
     }
     let followed_by_word =
         |pos: usize| text.get(pos..).and_then(|s| s.chars().next()).is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let (primary_clean, _) = quotes_clean_from_bytes(text, end, close, default_backslash, stop_at_backtick);
+    let (primary_clean, _) = quotes_clean_from_bytes(grammar, text, end, close, default_backslash, stop_at_backtick);
     let primary_ok = closed && !followed_by_word(end) && primary_clean;
     if !primary_ok {
         let (alt_clean, alt_quotes) =
-            quotes_clean_from_bytes(text, alt_end, close, !default_backslash, stop_at_backtick);
+            quotes_clean_from_bytes(grammar, text, alt_end, close, !default_backslash, stop_at_backtick);
         let switch_to_literal = default_backslash && alt_end < end;
         if alt_closed && !followed_by_word(alt_end) && alt_clean && (!switch_to_literal || alt_quotes > 0) {
             return (alt_end, alt_closed);
@@ -434,6 +433,7 @@ pub(crate) fn skip_quoted_smart_bytes(
 }
 
 fn quotes_clean_from_bytes(
+    grammar: &GrammarProfile,
     text: &str,
     mut i: usize,
     close: u8,
@@ -443,8 +443,10 @@ fn quotes_clean_from_bytes(
     let bytes = text.as_bytes();
     let mut count = 0usize;
     while i < bytes.len() && !(stop_at_backtick && bytes[i] == b'`') {
-        if bytes[i] == b'-' && bytes.get(i + 1) == Some(&b'-') {
-            i = bytes[i..].iter().position(|&x| matches!(x, b'\n' | b'\r')).map_or(bytes.len(), |p| i + p);
+        if let Some((kind, end)) = grammar.line_comment(&text[i..], DashCommentRule::Always)
+            && kind != LineCommentKind::Hash
+        {
+            i += end;
         } else if bytes[i] == b'/' && bytes.get(i + 1) == Some(&b'*') {
             i = block_comment_end(bytes, i, true).unwrap_or(bytes.len());
         } else if bytes[i] == close {
