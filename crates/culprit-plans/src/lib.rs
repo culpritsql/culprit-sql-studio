@@ -136,6 +136,11 @@ impl DecodedPlan {
     pub fn parse(&self) -> Result<Plan> {
         read_plan(&self.text, None, !self.transformed)
     }
+
+    /// Read a decoded file with its admitted parser, preserving its error-position policy.
+    pub fn parse_in(&self, roster: &PlanRoster<'_>) -> Result<Plan> {
+        read_plan_with(&self.text, None, !self.transformed, Some(roster), |_, _| {}).map_err(PlanReadError::into_error)
+    }
 }
 
 /// Decode a plan file: UTF-8 (with or without a byte-order mark) or UTF-16 with a byte-order mark, which is how SSMS

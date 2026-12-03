@@ -124,4 +124,32 @@ mod tests {
         let other = excluded.resolve(&Engine::Sqlite).unwrap();
         assert!(PlanView::open(&plan, other).is_err());
     }
+
+    #[test]
+    fn decoded_plan_keeps_detection_admission_and_codec_in_order() {
+        let postgres = Roster::new([Engine::Postgres]).unwrap();
+        let excluded = Roster::new([]).unwrap();
+        let missing_owner = PlanRoster::new(&excluded, &[]);
+        let missing_parser = PlanRoster::new(&postgres, &[]);
+        let installed = PlanRoster::new(&postgres, BUILTIN_PLAN_FORMATS);
+
+        let malformed = crate::decode(br#"{"Plan":}"#).unwrap();
+        let decode_error = malformed.parse().unwrap_err();
+        let scoped_error = malformed.parse_in(&missing_owner).unwrap_err();
+        assert_eq!(scoped_error.code, decode_error.code);
+        assert_eq!(scoped_error.message, decode_error.message);
+
+        let unreadable = crate::decode(br#"{"Plan":null}"#).unwrap();
+        let owner_error = unreadable.parse_in(&missing_owner).unwrap_err();
+        assert_eq!(owner_error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(owner_error.hint.as_deref(), Some("postgres"));
+        let parser_error = unreadable.parse_in(&missing_parser).unwrap_err();
+        assert_eq!(parser_error.code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(parser_error.hint.as_deref(), Some("postgres"));
+        let raw_error = unreadable.parse().unwrap_err();
+        let scoped_error = unreadable.parse_in(&installed).unwrap_err();
+        assert_eq!(scoped_error.code, raw_error.code);
+        assert_eq!(scoped_error.message, raw_error.message);
+        assert_eq!(scoped_error.hint, raw_error.hint);
+    }
 }

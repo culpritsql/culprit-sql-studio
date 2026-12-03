@@ -1,9 +1,11 @@
 //! Desktop plans capability; native work remains with the existing Workspace owner.
 use super::operation_error::{DesktopError, DesktopResult};
 use super::workspace::{Ws, blocking_workspace};
-use culprit_core::{ExplainMode, Plan, Result};
+use culprit_core::{ExplainMode, Plan, PlanPolicy, Result};
 use culprit_plans::PlanDiff;
+use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanReadStep, PlanRoster};
 use culprit_workspace::export::{ExportFile, ExportFormat, ExportOptions};
+use std::sync::Arc;
 
 #[tauri::command]
 pub(crate) async fn explain(
@@ -62,11 +64,17 @@ pub(crate) async fn query_progress(
 /// A plan pasted or opened in the Plans view (.sqlplan, EXPLAIN JSON or text, MySQL JSON or tree).
 #[tauri::command]
 pub(crate) async fn parse_plan(ws: Ws<'_>, text: String) -> Result<Plan> {
-    let ws = ws.inner().clone();
+    parse_plan_in(ws.inner().clone(), text, BUILTIN_PLAN_FORMATS, |_, _| {}).await
+}
+
+async fn parse_plan_in(
+    ws: Arc<culprit_workspace::Workspace>,
+    text: String,
+    installed: &'static [culprit_plans::PlanFormat],
+    observe: impl FnMut(PlanReadStep, PlanPolicy) + Send + 'static,
+) -> Result<Plan> {
     culprit_workspace::run_blocking(move || {
-        let plan = culprit_plans::parse_plan(&text)?;
-        ws.roster().require(&plan.engine)?;
-        Ok(plan)
+        PlanRoster::new(ws.roster(), installed).parse(&text, None, observe).map_err(PlanReadError::into_error)
     })
     .await
 }
@@ -81,9 +89,9 @@ pub(crate) async fn diff_plans(
     connection: Option<String>,
 ) -> Result<PlanDiff> {
     blocking_workspace(ws.inner().clone(), move |ws| {
-        ws.roster().require(&a.engine)?;
-        ws.roster().require(&b.engine)?;
-        Ok(ws.diff_plans(&a, &name_a, &b, &name_b, connection.as_deref()))
+        let a = ws.plan_view(&a)?;
+        let b = ws.plan_view(&b)?;
+        Ok(ws.diff_plans_in(a, &name_a, b, &name_b, connection.as_deref()))
     })
     .await
 }
@@ -97,8 +105,8 @@ pub(crate) async fn export_plan(
 ) -> Result<ExportFile> {
     let ws = ws.inner().clone();
     culprit_workspace::run_blocking(move || {
-        ws.roster().require(&plan.engine)?;
-        culprit_workspace::export_plan(&plan, &title, format, &options)
+        let plan = ws.plan_view(&plan)?;
+        ws.export_plan_in(plan, &title, format, &options)
     })
     .await
 }
@@ -117,10 +125,10 @@ pub(crate) struct ExportDiffRequest {
 pub(crate) async fn export_diff(ws: Ws<'_>, request: ExportDiffRequest) -> Result<ExportFile> {
     let ExportDiffRequest { a, b, name_a, name_b, format, options, connection } = request;
     blocking_workspace(ws.inner().clone(), move |ws| {
-        ws.roster().require(&a.engine)?;
-        ws.roster().require(&b.engine)?;
-        let diff = ws.diff_plans(&a, &name_a, &b, &name_b, connection.as_deref());
-        culprit_workspace::export_diff(&a, &b, &diff, &name_a, &name_b, format, &options)
+        let a = ws.plan_view(&a)?;
+        let b = ws.plan_view(&b)?;
+        let diff = ws.diff_plans_in(a, &name_a, b, &name_b, connection.as_deref());
+        ws.export_diff_in((a, &name_a), (b, &name_b), &diff, format, &options)
     })
     .await
 }
@@ -139,3 +147,94 @@ pub(crate) async fn export_query_plan(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+    use culprit_core::Roster;
+    use culprit_workspace::Workspace;
+    use tauri::Manager;
+
+    const VALID: &str = r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#;
+    const UNREADABLE: &str = r#"{"Plan":null}"#;
+
+    fn workspace(roster: Roster) -> Arc<Workspace> {
+        let dir = std::env::temp_dir().join(format!("culprit-plan-admission-{}", std::process::id()));
+        Arc::new(Workspace::open_in(dir, Arc::new(roster)))
+    }
+
+    #[tokio::test]
+    async fn parse_keeps_the_codec_error_with_the_desktop_roster() {
+        let app = tauri::test::mock_app();
+        assert!(app.manage(workspace(culprit_core::builtin_roster())));
+        let error = parse_plan(app.state(), UNREADABLE.into()).await.unwrap_err();
+        let raw_error = culprit_plans::parse_plan(UNREADABLE).unwrap_err();
+        assert_eq!(error.code, raw_error.code);
+        assert_eq!(error.message, raw_error.message);
+        assert_eq!(error.hint, raw_error.hint);
+    }
+
+    #[tokio::test]
+    async fn parse_refuses_an_excluded_owner_before_the_codec() {
+        let ws = workspace(Roster::new([]).unwrap());
+        for document in [VALID, UNREADABLE] {
+            let error = parse_plan_in(ws.clone(), document.into(), BUILTIN_PLAN_FORMATS, |step, _| {
+                panic!("excluded plan reached {step:?}");
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+            assert_eq!(error.message, "Can't tell which database engine this is");
+            assert_eq!(error.hint.as_deref(), Some("postgres"));
+        }
+    }
+
+    #[tokio::test]
+    async fn parse_refuses_a_missing_parser_before_the_codec() {
+        let error = parse_plan_in(workspace(culprit_core::builtin_roster()), UNREADABLE.into(), &[], |step, _| {
+            panic!("plan with no parser reached {step:?}");
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+        assert_eq!(error.message, "This JSON isn't a plan Culprit knows");
+        assert_eq!(error.hint.as_deref(), Some("postgres"));
+    }
+
+    #[tokio::test]
+    async fn comparison_and_export_keep_the_first_owner_refusal() {
+        let app = tauri::test::mock_app();
+        assert!(app.manage(workspace(Roster::new([]).unwrap())));
+        let ws = || app.state::<Arc<Workspace>>();
+        let a = culprit_plans::parse_plan(VALID).unwrap();
+        let b = culprit_plans::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        assert_ne!(a.engine, b.engine);
+        let expected = ws().roster().require(&a.engine).err().unwrap();
+
+        let diff = diff_plans(ws(), a.clone(), b.clone(), "Before".into(), "After".into(), None).await.unwrap_err();
+        let compare_export = export_diff(
+            ws(),
+            ExportDiffRequest {
+                a: a.clone(),
+                b,
+                name_a: "Before".into(),
+                name_b: "After".into(),
+                format: ExportFormat::Markdown,
+                options: ExportOptions::default(),
+                connection: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        let mut no_native = a;
+        no_native.raw = None;
+        let export = export_plan(ws(), no_native, "Orders".into(), ExportFormat::Native, ExportOptions::default())
+            .await
+            .unwrap_err();
+        for error in [diff, compare_export, export] {
+            assert_eq!(error.code, expected.code);
+            assert_eq!(error.message, expected.message);
+            assert_eq!(error.hint, expected.hint);
+        }
+    }
+}

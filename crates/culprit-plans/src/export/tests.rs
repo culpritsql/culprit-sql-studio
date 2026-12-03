@@ -2,6 +2,36 @@ use super::*;
 const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 
 #[test]
+fn scoped_plan_and_diff_exports_keep_the_same_bytes() {
+    let roster = culprit_core::builtin_roster();
+    let before = crate::parse_plan(
+        r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100,"Filter":"(status = 'open'::text)"}}"#,
+    )
+    .unwrap();
+    let after = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+    let before_view = PlanView::resolve(&before, &roster).unwrap();
+    let after_view = PlanView::resolve(&after, &roster).unwrap();
+    let diff = crate::compare_plans(&before, "Before", &after, "After", &crate::CompareContext::default());
+    let comparison =
+        DiffExport { before: &before, after: &after, difference: &diff, before_name: "Before", after_name: "After" };
+    for redact in [true, false] {
+        let options = ExportOptions { redact, notes: Vec::new() };
+        for format in [ExportFormat::Markdown, ExportFormat::Html, ExportFormat::Native] {
+            let raw = export_plan(&before, "Before", format, &options, EXPORTED_AT).unwrap();
+            let scoped = export_plan_in(before_view, "Before", format, &options, EXPORTED_AT).unwrap();
+            assert_eq!((scoped.name, scoped.contents, scoped.format), (raw.name, raw.contents, raw.format));
+        }
+        for format in [ExportFormat::Markdown, ExportFormat::Html] {
+            let raw = export_diff(&comparison, format, &options, EXPORTED_AT).unwrap();
+            let scoped =
+                export_diff_in((before_view, "Before"), (after_view, "After"), &diff, format, &options, EXPORTED_AT)
+                    .unwrap();
+            assert_eq!((scoped.name, scoped.contents, scoped.format), (raw.name, raw.contents, raw.format));
+        }
+    }
+}
+
+#[test]
 fn landing_two_pin_standalone_share_export_uses_only_the_plan() {
     let plan = crate::parse_plan(
         r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"items","Plan Rows":1,"Total Cost":0.001}}]"#,

@@ -1,7 +1,9 @@
 //! Sharing and the verify loop on top of the workspace: compare plans with what the latest scan knows, export findings,
 //! reports, plans and comparisons, and check whether fixes worked.
 
+use culprit_core::engines::PlanView;
 use culprit_core::{Error, Plan, Result, SnapshotOptions, Verification, compare_reports, t};
+use culprit_plans::admission::PlanReadError;
 use culprit_plans::{CompareContext, PlanDiff};
 
 use crate::Workspace;
@@ -21,6 +23,47 @@ impl Workspace {
     pub fn diff_plans(&self, a: &Plan, name_a: &str, b: &Plan, name_b: &str, connection: Option<&str>) -> PlanDiff {
         let context = connection.map(|c| self.compare_context(c)).unwrap_or_default();
         culprit_plans::compare_plans(a, name_a, b, name_b, &context)
+    }
+
+    /// Bind a plan to its own engine in this workspace's roster.
+    pub fn plan_view<'p>(&self, plan: &'p Plan) -> Result<PlanView<'p>> {
+        PlanView::resolve(plan, self.roster()).map_err(|error| PlanReadError::from(error).into_error())
+    }
+
+    /// Compare plans that have each been bound to their own engine.
+    pub fn diff_plans_in(
+        &self,
+        a: PlanView<'_>,
+        name_a: &str,
+        b: PlanView<'_>,
+        name_b: &str,
+        connection: Option<&str>,
+    ) -> PlanDiff {
+        let context = connection.map(|c| self.compare_context(c)).unwrap_or_default();
+        culprit_plans::compare_plans_in(a, name_a, b, name_b, &context)
+    }
+
+    /// Export a bound plan using the workspace's share timestamp.
+    pub fn export_plan_in(
+        &self,
+        plan: PlanView<'_>,
+        title: &str,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<ExportFile> {
+        culprit_plans::export::export_plan_in(plan, title, format, options, &export::exported_at())
+    }
+
+    /// Export two independently bound plans using the workspace's share timestamp.
+    pub fn export_diff_in(
+        &self,
+        before: (PlanView<'_>, &str),
+        after: (PlanView<'_>, &str),
+        diff: &PlanDiff,
+        format: ExportFormat,
+        options: &ExportOptions,
+    ) -> Result<ExportFile> {
+        culprit_plans::export::export_diff_in(before, after, diff, format, options, &export::exported_at())
     }
 
     /// A finding from the latest scan as Markdown (for a PR) or a self-contained HTML page.
@@ -199,6 +242,22 @@ pub fn export_diff(
 #[cfg(test)]
 mod context_tests {
     use super::*;
+
+    #[test]
+    fn scoped_comparison_uses_each_plans_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = Workspace::open_in(dir.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let before =
+            culprit_plans::parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
+        let after = culprit_plans::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
+        assert_ne!(before.engine, after.engine);
+        let before_view = workspace.plan_view(&before).unwrap();
+        let after_view = workspace.plan_view(&after).unwrap();
+        assert_eq!((before_view.id(), after_view.id()), (before.engine, after.engine));
+        let raw = workspace.diff_plans(&before, "Before", &after, "After", None);
+        let scoped = workspace.diff_plans_in(before_view, "Before", after_view, "After", None);
+        assert_eq!(serde_json::to_vec(&raw).unwrap(), serde_json::to_vec(&scoped).unwrap());
+    }
 
     #[test]
     fn comparisons_read_prepared_statistics_without_replaying_retained_evidence() {
