@@ -86,6 +86,26 @@ pub struct InventoryTargets<'a> {
     pub aws_owner: Option<String>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DiscoveryScope<'a> {
+    Saved,
+    Preview(&'a Roster),
+    Inventory(&'a Roster),
+}
+
+impl<'a> DiscoveryScope<'a> {
+    fn roster(self) -> Option<&'a Roster> {
+        match self {
+            Self::Saved => None,
+            Self::Preview(roster) | Self::Inventory(roster) => Some(roster),
+        }
+    }
+
+    fn requires_complete_coverage(self) -> bool {
+        matches!(self, Self::Inventory(_))
+    }
+}
+
 impl InventoryDiscovery {
     pub fn admit_targets(&self, roster: &Roster) -> Result<InventoryTargets<'_>> {
         self.0.admit_inventory_targets(roster)
@@ -109,10 +129,9 @@ impl DiscoveryResult {
             .map(|row| Ok((row, roster.require(&row.engine)?)))
             .collect::<Result<Vec<_>>>()?;
 
-        // Account inference uses the cloud result's account metadata, independent of host eligibility.
-        let accounts: std::collections::BTreeSet<_> = self
-            .items
+        let accounts: std::collections::BTreeSet<_> = items
             .iter()
+            .map(|(row, _)| *row)
             .filter(|row| row.cloud == Cloud::Aws)
             .map(|row| row.subscription.as_str())
             .filter(|account| account.len() == 12 && account.bytes().all(|byte| byte.is_ascii_digit()))
@@ -170,15 +189,15 @@ pub(crate) async fn resource_graph<T: serde::de::DeserializeOwned>(client: &Azur
 
 /// Read matching cloud resources a page at a time, retaining at most 20 database entries.
 pub async fn azure(client: &AzureCloud, terms: &[String]) -> Result<DiscoveryResult> {
-    azure_with_roster(client, terms, None).await
+    azure_in(client, terms, DiscoveryScope::Saved).await
 }
 
-pub(crate) async fn azure_with_roster(
+pub(crate) async fn azure_in(
     client: &AzureCloud,
     terms: &[String],
-    roster: Option<&Roster>,
+    scope: DiscoveryScope<'_>,
 ) -> Result<DiscoveryResult> {
-    paging::azure(client, terms, roster).await
+    paging::azure(client, terms, scope).await
 }
 
 #[derive(Deserialize)]
@@ -351,16 +370,16 @@ fn assign_aliases(list: &mut [DiscoveredDatabase], roster: Option<&Roster>) {
 
 /// RDS instances and Aurora clusters the signed-in AWS CLI can see in `regions` (all enabled regions when empty).
 pub async fn aws_rds(client: &AwsCloud, regions: &[String], terms: &[String]) -> Result<DiscoveryResult> {
-    aws_rds_with_roster(client, regions, terms, None).await
+    aws_rds_in(client, regions, terms, DiscoveryScope::Saved).await
 }
 
-pub(crate) async fn aws_rds_with_roster(
+pub(crate) async fn aws_rds_in(
     client: &AwsCloud,
     regions: &[String],
     terms: &[String],
-    roster: Option<&Roster>,
+    scope: DiscoveryScope<'_>,
 ) -> Result<DiscoveryResult> {
-    paging::aws_rds(client, regions, terms, roster).await
+    paging::aws_rds(client, regions, terms, scope).await
 }
 
 fn rds_engine(engine: &str) -> Option<Engine> {
@@ -410,7 +429,7 @@ fn rds_rows(
     account: &str,
     instances: &serde_json::Value,
     clusters: &serde_json::Value,
-    roster: Option<&Roster>,
+    mut profile_for: impl FnMut(Engine, &str, Option<&str>, &str) -> Option<&'static Profile>,
 ) -> Vec<DiscoveredDatabase> {
     let mut out = Vec::new();
     let row = |server: &str,
@@ -449,10 +468,10 @@ fn rds_rows(
         else {
             continue;
         };
-        let Some(profile) = discovery_profile(engine, roster) else { continue };
         let Some(endpoint) = i.get("Endpoint") else { continue };
         let Some(host) = str_of(endpoint, "Address") else { continue };
         let db = str_of(i, "DBName");
+        let Some(profile) = profile_for(engine, id, db, host) else { continue };
         let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(i));
         let iam = i.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
         out.push(row(
@@ -471,17 +490,16 @@ fn rds_rows(
         else {
             continue;
         };
-        let Some(profile) = discovery_profile(engine, roster) else { continue };
         let db = str_of(c, "DatabaseName");
-        let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(c));
-        let iam = c.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
-        let port = c.get("Port").and_then(|p| p.as_u64());
-        let user = str_of(c, "MasterUsername");
-        if let Some(host) = str_of(c, "Endpoint") {
-            out.push(row(id, (engine, profile), host, port, db, user, iam, environment));
-        }
-        if let Some(host) = str_of(c, "ReaderEndpoint") {
-            out.push(row(&format!("{id}-reader"), (engine, profile), host, port, db, user, iam, environment));
+        let reader = format!("{id}-reader");
+        for (endpoint, name) in [("Endpoint", id), ("ReaderEndpoint", reader.as_str())] {
+            let Some(host) = str_of(c, endpoint) else { continue };
+            let Some(profile) = profile_for(engine, name, db, host) else { continue };
+            let environment = rds_environment(&format!("{id} {}", db.unwrap_or_default()), &tags(c));
+            let iam = c.get("IAMDatabaseAuthenticationEnabled").and_then(|b| b.as_bool()).unwrap_or(false);
+            let port = c.get("Port").and_then(|p| p.as_u64());
+            let user = str_of(c, "MasterUsername");
+            out.push(row(name, (engine, profile), host, port, db, user, iam, environment));
         }
     }
     out
@@ -571,12 +589,13 @@ mod tests {
     ]}"#;
 
     fn rows(region: &str) -> Vec<DiscoveredDatabase> {
+        let roster = culprit_core::builtin_roster();
         rds_rows(
             region,
             "111122223333",
             &serde_json::from_str(INSTANCES).unwrap(),
             &serde_json::from_str(CLUSTERS).unwrap(),
-            Some(&culprit_core::builtin_roster()),
+            |engine, _, _, _| discovery_profile(engine, Some(&roster)),
         )
     }
 

@@ -168,6 +168,7 @@ impl crate::Workspace {
         terms: &[String],
         options: &OnboardingOptions,
     ) -> Result<PlannedInventory> {
+        validate_onboarding_options(options)?;
         let request = culprit_cloud::DiscoveryRequest { terms: terms.to_vec(), regions: regions.to_vec() };
         let discovery = self.cloud.discover_inventory_in(cloud, &request, self.roster()).await?;
         plan_inventory_targets(options, self.roster(), || discovery.admit_targets(self.roster()), inventory_candidate)
@@ -821,6 +822,138 @@ mod tests {
         let error =
             ws.plan_cloud_inventory_in(Cloud::Azure, &[], &[], &OnboardingOptions::default()).await.err().unwrap();
         assert_eq!(error.hint.as_deref(), Some("mssql"));
+    }
+
+    #[derive(Default)]
+    struct DiscoveryTransport {
+        calls: std::sync::atomic::AtomicUsize,
+        fail: bool,
+    }
+
+    impl DiscoveryTransport {
+        fn record(&self) -> Result<()> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if self.fail {
+                return Err(Error::internal("discovery transport refused"));
+            }
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl culprit_auth::CommandRunner for DiscoveryTransport {
+        async fn output(&self, args: &[&str], _: &[(&str, &str)]) -> Result<std::process::Output> {
+            self.record()?;
+            #[cfg(unix)]
+            use std::os::unix::process::ExitStatusExt;
+            #[cfg(windows)]
+            use std::os::windows::process::ExitStatusExt;
+            let body = args.windows(2).find(|arg| arg[0] == "--body").unwrap()[1];
+            let request: Value = serde_json::from_str(body).unwrap();
+            let query = request["query"].as_str().unwrap();
+            let rows = if query.contains("microsoft.sql/servers/databases") {
+                json!([{
+                    "server": "orders-sql", "database": "shop", "location": "west",
+                    "resourceGroup": "fixture", "subscriptionId": "fixture",
+                }])
+            } else {
+                assert!(query.contains("microsoft.dbforpostgresql/flexibleservers"));
+                json!([{
+                    "id": "/subscriptions/fixture/resourceGroups/fixture/providers/Microsoft.DBforPostgreSQL/flexibleServers/orders-pg",
+                    "name": "orders-pg", "type": "microsoft.dbforpostgresql/flexibleservers",
+                    "location": "west", "resourceGroup": "fixture", "subscriptionId": "fixture", "state": "Ready",
+                }])
+            };
+            Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(0),
+                stdout: serde_json::to_vec(&json!({"data": rows})).unwrap(),
+                stderr: vec![],
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl culprit_auth::BearerTokenProvider for DiscoveryTransport {
+        async fn bearer_token(&self, _: &str) -> Result<culprit_core::Secret> {
+            self.record()?;
+            Ok("fixture-token".into())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl culprit_cloud::CloudHttp for DiscoveryTransport {
+        async fn get_bearer(&self, url: &str, _: &culprit_core::Secret, _: u64) -> Result<culprit_cloud::JsonReply> {
+            self.record()?;
+            assert!(url.contains("/orders-pg/databases?"));
+            Ok(culprit_cloud::JsonReply { status: 200, json: json!({"value": [{"name": "shop"}]}) })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl culprit_auth::CommandClient for DiscoveryTransport {
+        async fn run(&self, args: &[&str]) -> Result<Vec<u8>> {
+            self.record()?;
+            let reply = match &args[..2] {
+                ["sts", "get-caller-identity"] => json!({"Account": "123456789012"}),
+                ["rds", "describe-db-instances"] => json!({"DBInstances": [
+                    {"DBInstanceIdentifier": "orders-pg", "Engine": "postgres", "DBName": "shop",
+                     "Endpoint": {"Address": "orders-pg.rds.amazonaws.com", "Port": 5432}},
+                    {"DBInstanceIdentifier": "orders-mysql", "Engine": "mysql", "DBName": "shop",
+                     "Endpoint": {"Address": "orders-mysql.rds.amazonaws.com", "Port": 3306}},
+                ]}),
+                ["rds", "describe-db-clusters"] => json!({"DBClusters": [
+                    {"DBClusterIdentifier": "orders-cluster", "Engine": "aurora-mysql", "DatabaseName": "shop",
+                     "ReaderEndpoint": "orders-cluster.rds.amazonaws.com", "Port": 3306}
+                ]}),
+                _ => panic!("unexpected discovery command"),
+            };
+            Ok(serde_json::to_vec(&reply).unwrap())
+        }
+    }
+
+    fn inventory_workspace(path: &Path, transport: std::sync::Arc<DiscoveryTransport>) -> crate::Workspace {
+        use std::sync::Arc;
+        let mut ws = crate::Workspace::open_in(path, Arc::new(Roster::new([Engine::Postgres]).unwrap()));
+        ws.cloud = culprit_cloud::CloudServices::default()
+            .with_azure_discovery(Arc::new(culprit_cloud::AzureCloud::new(
+                transport.clone(),
+                transport.clone(),
+                transport.clone(),
+            )))
+            .with_aws_discovery(Arc::new(culprit_cloud::AwsCloud::new(transport)));
+        ws
+    }
+
+    #[tokio::test]
+    async fn built_in_cloud_inventory_refuses_incomplete_roster_coverage() {
+        let home = tempfile::tempdir().unwrap();
+        let ws = inventory_workspace(home.path(), std::sync::Arc::new(DiscoveryTransport::default()));
+        let regions = vec!["us-east-1".into()];
+        assert_eq!(ws.discover_azure_in(&[]).await.unwrap().items.len(), 1);
+        assert_eq!(ws.discover_aws_in(&regions, &[]).await.unwrap().items.len(), 1);
+
+        for (cloud, regions) in [(Cloud::Azure, &[][..]), (Cloud::Aws, regions.as_slice())] {
+            let Err(error) = ws.plan_cloud_inventory_in(cloud, regions, &[], &OnboardingOptions::default()).await
+            else {
+                panic!("{cloud:?} planned an inventory with omitted eligible targets");
+            };
+            assert_eq!(error.message, t!("onboarding.discovery_incomplete"));
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_inventory_options_prevent_built_in_transport_calls() {
+        let home = tempfile::tempdir().unwrap();
+        let transport = std::sync::Arc::new(DiscoveryTransport { fail: true, ..Default::default() });
+        let ws = inventory_workspace(home.path(), transport.clone());
+        let options = OnboardingOptions { shard_count: 0, ..Default::default() };
+        for cloud in [Cloud::Azure, Cloud::Aws] {
+            let Err(error) = ws.plan_cloud_inventory_in(cloud, &[], &[], &options).await else {
+                panic!("invalid shard count was accepted");
+            };
+            assert_eq!(error.message, t!("onboarding.invalid_options"));
+        }
+        assert_eq!(transport.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
     #[test]

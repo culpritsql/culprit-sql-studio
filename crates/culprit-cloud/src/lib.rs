@@ -96,12 +96,14 @@ impl DiscoveryBackend {
         }
     }
 
-    async fn discover(&self, request: &DiscoveryRequest, roster: Option<&Roster>) -> Result<DiscoveryResult> {
+    async fn discover(
+        &self,
+        request: &DiscoveryRequest,
+        scope: discovery::DiscoveryScope<'_>,
+    ) -> Result<DiscoveryResult> {
         match self {
-            Self::Azure(provider) => discovery::azure_with_roster(provider, &request.terms, roster).await,
-            Self::Aws(provider) => {
-                discovery::aws_rds_with_roster(provider, &request.regions, &request.terms, roster).await
-            }
+            Self::Azure(provider) => discovery::azure_in(provider, &request.terms, scope).await,
+            Self::Aws(provider) => discovery::aws_rds_in(provider, &request.regions, &request.terms, scope).await,
             Self::Extension(provider) => provider.discover(request).await,
         }
     }
@@ -146,7 +148,7 @@ impl CloudServices {
         provider.read_posture(connection).await
     }
     pub async fn discover(&self, cloud: Cloud, request: &DiscoveryRequest) -> Result<DiscoveryResult> {
-        self.discover_with_roster(cloud, request, None).await
+        self.discover_with_scope(cloud, request, discovery::DiscoveryScope::Saved).await
     }
     pub async fn discover_in(
         &self,
@@ -154,7 +156,7 @@ impl CloudServices {
         request: &DiscoveryRequest,
         roster: &Roster,
     ) -> Result<DiscoveryResult> {
-        let mut result = self.discover_with_roster(cloud, request, Some(roster)).await?;
+        let mut result = self.discover_with_scope(cloud, request, discovery::DiscoveryScope::Preview(roster)).await?;
         result.items.retain(|row| roster.resolve(&row.engine).is_ok());
         Ok(result)
     }
@@ -165,20 +167,22 @@ impl CloudServices {
         request: &DiscoveryRequest,
         roster: &Roster,
     ) -> Result<discovery::InventoryDiscovery> {
-        self.discover_with_roster(cloud, request, Some(roster)).await.map(discovery::InventoryDiscovery)
+        self.discover_with_scope(cloud, request, discovery::DiscoveryScope::Inventory(roster))
+            .await
+            .map(discovery::InventoryDiscovery)
     }
 
-    async fn discover_with_roster(
+    async fn discover_with_scope(
         &self,
         cloud: Cloud,
         request: &DiscoveryRequest,
-        roster: Option<&Roster>,
+        scope: discovery::DiscoveryScope<'_>,
     ) -> Result<DiscoveryResult> {
         self.discovery
             .iter()
             .find(|provider| provider.cloud() == cloud)
             .ok_or_else(|| Error::new(ErrorCode::Unsupported, t!("engine.discover.unavailable")))?
-            .discover(request, roster)
+            .discover(request, scope)
             .await
     }
     pub fn recognizes(&self, connection: &CloudConnection) -> bool {

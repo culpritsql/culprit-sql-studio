@@ -205,6 +205,74 @@ mod tests {
     use clap::Parser;
 
     #[tokio::test]
+    async fn blank_excluded_aws_rows_cannot_supply_or_change_the_rendered_bucket_owner() {
+        let dir = std::env::temp_dir().join(format!("culprit-sync-inventory-owner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("discovery.json");
+        let roster = std::sync::Arc::new(culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap());
+        let target = serde_json::json!({
+            "alias": "warehouse", "cloud": "azure", "engine": "postgres", "environment": "staging",
+            "server": "fixture-pg", "host": "fixture-pg.postgres.database.azure.com", "database": "shop",
+            "location": "west", "subscription": "fixture", "resource_group": "fixture-group"
+        });
+        let excluded = serde_json::json!({
+            "alias": "skipped", "cloud": "aws", "engine": "mysql", "environment": "staging",
+            "server": "skipped", "host": " ", "database": "shop",
+            "location": "us-east-1", "subscription": "321098765432", "resource_group": ""
+        });
+        let mut configs = Vec::new();
+        for aws in [false, true] {
+            let mut target = target.clone();
+            if aws {
+                target["cloud"] = serde_json::json!("aws");
+                target["host"] = serde_json::json!("fixture-pg.rds.amazonaws.com");
+                target["subscription"] = serde_json::json!("123456789012");
+                target["region"] = serde_json::json!("us-east-1");
+            }
+            for include_blank in [false, true] {
+                let mut items = vec![target.clone()];
+                if include_blank {
+                    items.push(excluded.clone());
+                }
+                let discovery = serde_json::json!({"items": items, "has_more": false, "warnings": []});
+                std::fs::write(&input, serde_json::to_vec(&discovery).unwrap()).unwrap();
+                let output = dir.join(format!("output-{aws}-{include_blank}"));
+                let cli = crate::Cli::try_parse_from([
+                    "culprit",
+                    "collect",
+                    "sync-inventory",
+                    "--discovered-json",
+                    input.to_str().unwrap(),
+                    "--output-dir",
+                    output.to_str().unwrap(),
+                    "--target-kind",
+                    "clickhouse",
+                    "--render-format",
+                    "collector-json",
+                    "--runtime-root",
+                    dir.to_str().unwrap(),
+                ])
+                .unwrap();
+                let crate::Command::Collect(crate::collect_cmd::CollectCommand::SyncInventory(args)) = cli.command
+                else {
+                    panic!("expected SyncInventory");
+                };
+                assert_eq!(run(*args, &Out::new(Format::Json), roster.clone()).await.unwrap(), 0);
+                let shard = std::fs::read_dir(output).unwrap().next().unwrap().unwrap().path();
+                configs.push(std::fs::read(shard.join("collector.json")).unwrap());
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (pairs, remainder) = configs.as_chunks::<2>();
+        assert!(remainder.is_empty());
+        for ([without_blank, with_blank], owner) in pairs.iter().zip(["000000000000", "123456789012"]) {
+            assert!(without_blank == with_blank, "the blank row changed collector.json for owner {owner}");
+            let config: serde_json::Value = serde_json::from_slice(with_blank).unwrap();
+            assert_eq!(config["recovery"]["options"]["expected_owner"], owner);
+        }
+    }
+
+    #[tokio::test]
     async fn offline_inventory_skips_blank_excluded_targets_and_keeps_refusal_order() {
         let dir = std::env::temp_dir().join(format!("culprit-sync-inventory-review-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
