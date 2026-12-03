@@ -506,12 +506,18 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     let error = body(&reply)["error"].clone();
     assert_eq!(error["message"], "Can't tell which database engine this is");
     assert_eq!(error["hint"], "postgres");
-    assert_eq!(server.list_connections().unwrap_err().hint.as_deref(), Some("postgres"));
+    assert_eq!(
+        server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap_err().hint.as_deref(),
+        Some("postgres")
+    );
 
     full.set_agent_access("shop", AgentAccess::Off).unwrap();
     let denied = server.handle("contract", "query_progress", args).await;
     assert_eq!(body(&denied)["error"], json!(hidden_connection("shop")));
-    assert_eq!(server.list_connections().unwrap(), json!({"connections":[]}));
+    assert_eq!(
+        server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap(),
+        json!({"connections":[]})
+    );
 }
 
 #[test]
@@ -568,7 +574,8 @@ async fn progress_never_reopens_a_replacement_after_grant_selection() {
             .unwrap(),
         );
         let server = CulpritMcp::new(Arc::new(ws), crate::Options::default());
-        let grant = server.start_agent_read(alias).unwrap();
+        let connections = server.ws.agent_connection_snapshot().unwrap();
+        let grant = server.start_agent_read(&connections, alias).unwrap();
         store.put(alias, replacement.clone()).unwrap();
 
         let error = server.probe_progress(&grant, alias, "42").await.unwrap_err();
@@ -640,7 +647,10 @@ async fn oversized_list_connections_is_refused_at_the_call_entry_point() {
             ..Default::default()
         })
         .unwrap();
-    assert!(server.list_connections().unwrap().to_string().len() > response::MAX_OUTPUT_BYTES);
+    assert!(
+        server.list_connections(&server.ws.agent_connection_snapshot().unwrap()).unwrap().to_string().len()
+            > response::MAX_OUTPUT_BYTES
+    );
     let result = server.handle("contract", "list_connections", JsonObject::new()).await;
     assert_capacity(&result);
     assert_eq!(server.ws.audit_log(1).unwrap()[0].message, Some("The response was not delivered.".into()));
@@ -928,6 +938,173 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
 }
 
 #[tokio::test]
+async fn tool_selection_uses_the_store_snapshot_that_passed_integrity() {
+    let host = Host::new();
+    let mut server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    server.ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+    let workspace = server.ws.clone();
+    server.after_store_snapshot = Some(std::sync::Arc::new(move || {
+        workspace.set_agent_access("shop", AgentAccess::Stats).unwrap();
+    }));
+    let args = json!({"connection":"shop"}).as_object().unwrap().clone();
+    let reply = server.handle("contract", "findings", args).await;
+    assert_eq!(body(&reply)["error"], json!(hidden_connection("shop")));
+    assert_eq!(server.ws.agent_access("shop").unwrap(), AgentAccess::Stats);
+    host.assert_source_free();
+}
+
+#[tokio::test]
+async fn revoked_snapshot_grants_hide_early_query_and_progress_policy_refusals() {
+    for remove in [false, true] {
+        for (tool, args) in [
+            ("run_query", json!({"connection":"shop", "sql":"SELECT 1"})),
+            ("query_progress", json!({"connection":"shop", "session":"invalid session"})),
+        ] {
+            let host = Host::new();
+            let mut server = CulpritMcp::new(host.server.ws.clone(), Default::default());
+            let args = args.as_object().unwrap().clone();
+            let missing = server.handle("contract", tool, args.clone()).await;
+            assert_eq!(body(&missing), json!({"error": hidden_connection("shop")}));
+            add_shop(&server);
+            server.ws.set_agent_access("shop", AgentAccess::Stats).unwrap();
+            let visible = server.handle("contract", tool, args.clone()).await;
+            assert_ne!(body(&visible), body(&missing));
+            let ws = server.ws.clone();
+            server.after_store_snapshot = Some(std::sync::Arc::new(move || {
+                if remove {
+                    ws.remove_connection("shop").unwrap().report_retirement.unwrap();
+                } else {
+                    ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+                }
+            }));
+            let revoked = server.handle("contract", tool, args).await;
+            assert_eq!(serde_json::to_value(revoked).unwrap(), serde_json::to_value(missing).unwrap());
+            host.assert_source_free();
+        }
+    }
+}
+
+#[tokio::test]
+async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage() {
+    use culprit_core::telemetry::SourceShutdown;
+    use culprit_core::{
+        Engine, ExplainMode, LiveState, Plan, Provider, QueryProgress, ResultSet, ServerInfo, Snapshot,
+    };
+    use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration, Workspace};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct StoreDamage {
+        path: std::path::PathBuf,
+        calls: Arc<AtomicUsize>,
+        shutdown: SourceShutdown,
+    }
+
+    impl StoreDamage {
+        fn damage(&self) -> Error {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            std::fs::write(&self.path, b"[private-parse-marker").unwrap();
+            Error::internal("private-native-outcome")
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for StoreDamage {
+        fn engine(&self) -> Engine {
+            Engine::Mssql
+        }
+        fn source_shutdown(&self) -> SourceShutdown {
+            self.shutdown
+        }
+        async fn probe(&self) -> Result<ServerInfo> {
+            unreachable!()
+        }
+        async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
+            Err(self.damage())
+        }
+        async fn explain(&self, _: &str, _: ExplainMode) -> Result<Plan> {
+            unreachable!()
+        }
+        async fn live(&self) -> Result<LiveState> {
+            unreachable!()
+        }
+        async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+            unreachable!()
+        }
+        async fn query_progress(&self, _: &str, _: bool) -> Result<QueryProgress> {
+            Err(self.damage())
+        }
+    }
+
+    for (tool, shutdown) in [
+        ("scan", SourceShutdown::Quiescent),
+        ("scan", SourceShutdown::Unconfirmed),
+        ("query_progress", SourceShutdown::Quiescent),
+    ] {
+        let host = Host::new();
+        let path = host.server.ws.paths().connections_file();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let provider_path = path.clone();
+        let ws = Workspace::open_in(&host.server.ws.paths().config, Arc::new(culprit_core::builtin_roster()))
+            .with_provider(
+                Engine::Mssql,
+                ProviderRegistration::new(
+                    Arc::new(move |_, _| {
+                        Ok(Box::new(StoreDamage { path: provider_path.clone(), calls: counter.clone(), shutdown }))
+                    }),
+                    ProviderConstructionPolicy::DeferredNativeWork,
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
+        let mut server = CulpritMcp::new(Arc::new(ws), Default::default());
+        add_shop(&server);
+        let healthy = std::fs::read(&path).unwrap();
+        let arguments =
+            if tool == "scan" { json!({"connection":"shop"}) } else { json!({"connection":"shop","session":"41"}) };
+        let args = arguments.as_object().unwrap().clone();
+        std::fs::write(&path, b"[private-parse-marker").unwrap();
+        let initial = server.handle("contract", tool, args.clone()).await;
+        assert_eq!(body(&initial), json!({"error": crate::store_unavailable_error()}));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        std::fs::write(&path, &healthy).unwrap();
+        if tool == "query_progress" {
+            let path = path.clone();
+            server.before_progress_publication = Some(Arc::new(move || std::fs::write(&path, &healthy).unwrap()));
+        }
+        let late = server.handle("contract", tool, args).await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "{tool}");
+        assert_eq!(serde_json::to_value(late).unwrap(), serde_json::to_value(initial).unwrap(), "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn required_read_publication_reload_uses_the_same_refusal_as_initial_store_failure() {
+    let host = Host::new();
+    let mut server = host.standard_server_with_warehouse();
+    add_shop(&server);
+    let path = server.ws.paths().connections_file();
+    let healthy = std::fs::read_to_string(&path).unwrap();
+    let duplicate = format!("{healthy}\n{}", healthy.replace("[connections.shop]", "[connections.other]"));
+    std::fs::write(&path, &duplicate).unwrap();
+    let args = json!({"connection": "shop"}).as_object().unwrap().clone();
+    let initial = server.handle("contract", "findings", args.clone()).await;
+    std::fs::write(&path, healthy).unwrap();
+    server.saved_report_probe = Some(std::sync::Arc::new(move || {
+        std::fs::write(&path, &duplicate).unwrap();
+    }));
+    let publication = server.handle("contract", "findings", args).await;
+    assert_eq!(publication.is_error, initial.is_error);
+    assert_eq!(body(&publication), body(&initial));
+    assert_eq!(body(&publication)["error"], json!(server.store_unavailable()));
+    host.assert_source_free();
+}
+
+#[tokio::test]
 async fn corrupt_store_does_not_disclose_a_path_or_publish_a_mark() {
     let host = Host::new();
     let mut server = host.standard_server_with_warehouse();
@@ -948,13 +1125,11 @@ async fn corrupt_store_does_not_disclose_a_path_or_publish_a_mark() {
     let duplicate = format!("{healthy}\n{}", healthy.replace("[connections.shop]", "[connections.other]"));
     let report_dir = server.ws.connection_reports_dir("shop");
     server.mark_probe = Some(std::sync::Arc::new(move |after_write| {
-        if !after_write {
-            std::fs::write(&file, &duplicate).unwrap();
-        }
+        std::fs::write(&file, if after_write { &healthy } else { &duplicate }).unwrap();
     }));
     let args = json!({"connection":"shop","text":"deploy"}).as_object().unwrap().clone();
     let mark = server.handle("contract", "mark", args).await;
-    assert_eq!(body(&mark)["error"], json!(hidden_connection("shop")));
+    assert_eq!(body(&mark)["error"], json!(server.store_unavailable()));
     assert!(culprit_workspace::marks::list(&report_dir).is_empty());
 }
 

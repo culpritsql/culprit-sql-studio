@@ -1020,7 +1020,7 @@ impl Connections<'_> {
         self.revision_for(name, &self.store.get(name)?)
     }
 
-    fn revision_for(&self, _name: &str, stored: &StoredConnection) -> Result<String> {
+    pub(crate) fn revision_for(&self, _name: &str, stored: &StoredConnection) -> Result<String> {
         let native = route::revision(stored)?;
         #[cfg(feature = "collector")]
         let native = self.qualification_bindings.route_revision(_name, &native)?;

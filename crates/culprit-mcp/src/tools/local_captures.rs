@@ -50,6 +50,7 @@ pub(super) fn definition() -> Tool {
 impl CulpritMcp {
     pub(super) async fn analyze_capture(
         &self,
+        connections: &AgentConnections,
         input: CallArguments,
         operation: Option<OperationHandle>,
     ) -> ToolResult<Value> {
@@ -58,7 +59,7 @@ impl CulpritMcp {
         let operation = operation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check_operation(&operation)?;
         receipt.admit()?;
-        let source = self.start_agent_read(&args.connection)?;
+        let source = self.start_agent_read(connections, &args.connection)?;
         let result = reader
             .analyze_authorized(source.local_capture_request(&args.observation_id, args.analysis, operation.clone()))
             .await

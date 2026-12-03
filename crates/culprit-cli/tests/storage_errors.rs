@@ -169,7 +169,7 @@ async fn call_stdio(home: &Home, aliases: &[&str]) -> StdioReply {
         let mut input = child.stdin.take().unwrap();
         let mut output = BufReader::new(child.stdout.take().unwrap());
         let mut stdout = String::new();
-        let mut tool_replies = Vec::new();
+        let mut replies = std::collections::BTreeMap::new();
         let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
             "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}
         }});
@@ -183,14 +183,23 @@ async fn call_stdio(home: &Home, aliases: &[&str]) -> StdioReply {
                 "name":"findings","arguments":{"connection":alias}
             }});
             input.write_all(format!("{call}\n").as_bytes()).await.unwrap();
+        }
+        for _ in aliases {
             let mut line = String::new();
             assert_ne!(output.read_line(&mut line).await.unwrap(), 0);
             let reply: Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(reply["id"], id);
+            let id = reply["id"].as_u64().unwrap() as usize;
             assert_eq!(reply["result"]["isError"], true);
-            tool_replies.push(reply["result"].clone());
-            stdout.push_str(&line);
+            assert!(replies.insert(id, (line, reply["result"].clone())).is_none());
         }
+        assert_eq!(replies.keys().copied().collect::<Vec<_>>(), (2..2 + aliases.len()).collect::<Vec<_>>());
+        let tool_replies = replies
+            .into_values()
+            .map(|(line, response)| {
+                stdout.push_str(&line);
+                response
+            })
+            .collect();
         drop(input);
         while output.read_line(&mut stdout).await.unwrap() != 0 {}
         let exit = child.wait_with_output().await.unwrap();
@@ -231,6 +240,21 @@ async fn stdio_connection_store_admission_does_not_disclose_a_requested_row() {
     assert_eq!(repeated.status, hidden.status);
     assert_eq!(repeated.stderr, hidden.stderr);
     assert_eq!(repeated.tool_replies, vec![hidden.tool_replies[0].clone(); 3]);
+}
+
+#[tokio::test]
+async fn malformed_and_unreadable_stores_have_the_same_concurrent_stdio_refusal() {
+    let malformed = home("mcp-malformed-store");
+    let unreadable = home("mcp-store-is-directory");
+    fs::write(malformed.0.join("connections.toml"), b"[private-fixture").unwrap();
+    fs::create_dir(unreadable.0.join("connections.toml")).unwrap();
+    let aliases = ["visible", "hidden", "missing", "again"];
+    let left = call_stdio(&malformed.0, &aliases).await;
+    let right = call_stdio(&unreadable.0, &aliases).await;
+    assert!(left.status.success());
+    assert_eq!(left.stderr, b"Culprit could not read the connection store.\n");
+    assert_eq!(left.tool_replies, vec![left.tool_replies[0].clone(); aliases.len()]);
+    assert_eq!(left, right);
 }
 
 #[test]

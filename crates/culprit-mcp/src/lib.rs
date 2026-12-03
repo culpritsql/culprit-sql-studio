@@ -93,6 +93,10 @@ pub struct CulpritMcp {
     warehouse: Option<Arc<WarehouseDelegation>>,
     warn_on_store_failure: bool,
     #[cfg(test)]
+    after_store_snapshot: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
+    before_progress_publication: Option<Arc<dyn Fn() + Send + Sync>>,
+    #[cfg(test)]
     mark_probe: Option<Arc<dyn Fn(bool) + Send + Sync>>,
     #[cfg(test)]
     saved_report_probe: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -108,6 +112,10 @@ impl CulpritMcp {
             local_captures: None,
             warehouse: None,
             warn_on_store_failure: false,
+            #[cfg(test)]
+            after_store_snapshot: None,
+            #[cfg(test)]
+            before_progress_publication: None,
             #[cfg(test)]
             mark_probe: None,
             #[cfg(test)]
@@ -209,12 +217,19 @@ impl CulpritMcp {
         audit: &RequestAudit,
     ) -> (CallToolResult, bool) {
         culprit_core::i18n::scope_async("en", async {
-            let store = culprit_workspace::store::Store::new(self.ws.paths());
-            if store.check_integrity().is_err() {
-                let error = self.store_unavailable();
-                audit.completed(Some(&error));
-                return CompletedTool::plain(Err(error)).publish();
+            let connections = match self.ws.agent_connection_snapshot() {
+                Ok(snapshot) => snapshot,
+                Err(_) => {
+                    let error = self.store_unavailable();
+                    audit.completed(Some(&error));
+                    return CompletedTool::plain(Err(error)).publish();
+                }
+            };
+            #[cfg(test)]
+            if let Some(after_snapshot) = &self.after_store_snapshot {
+                after_snapshot();
             }
+            let call = tools::ToolCall { input, connections };
             let observation = if let Err(error) = self.admit_tool(tool) {
                 Err(error)
             } else if tool == "scan" {
@@ -240,7 +255,7 @@ impl CulpritMcp {
                             self.handle_started(
                                 client,
                                 tool,
-                                input,
+                                call,
                                 operation,
                                 provider_operation,
                                 warehouse_cancellation.clone(),
@@ -269,7 +284,19 @@ impl CulpritMcp {
                     let override_result = self
                         .completed_result
                         .filter(|_| !matches!(result, Err(tools::ToolFailure::InvalidArguments(_))));
-                    let completed = complete_tool(observation, result.map_err(tools::ToolFailure::into_failure));
+                    let result = result.map_err(tools::ToolFailure::into_failure);
+                    let completed = if result
+                        .as_ref()
+                        .is_err_and(|failure| culprit_workspace::store::is_connection_store_failure(failure.error()))
+                    {
+                        let error = self.store_unavailable();
+                        if let Some(observation) = observation {
+                            observation.finish::<()>(Err(error.clone()));
+                        }
+                        CompletedTool::plain(Err(error))
+                    } else {
+                        complete_tool(observation, result)
+                    };
                     #[cfg(test)]
                     let completed = match override_result {
                         Some(output) => CompletedTool::plain(output()),
@@ -285,7 +312,7 @@ impl CulpritMcp {
     }
 
     fn store_unavailable(&self) -> culprit_core::Error {
-        let error = culprit_core::Error::internal(culprit_core::t!("mcp.error.store_unavailable"));
+        let error = store_unavailable_error();
         if self.warn_on_store_failure {
             static WARNED: std::sync::Once = std::sync::Once::new();
             WARNED.call_once(|| {
@@ -337,14 +364,14 @@ impl CulpritMcp {
         &self,
         client: &str,
         tool: &str,
-        args: tools::CallArguments,
+        call: tools::ToolCall,
         operation: culprit_core::Result<Option<OperationHandle>>,
         provider_observation: Option<culprit_core::ProviderOperationObservation>,
         warehouse_cancellation: Option<CollectionCancellation>,
     ) -> Result<tools::ToolOutput, tools::ToolFailure> {
         let operation = operation?;
         let result =
-            self.dispatch(client, tool, args, operation.clone(), provider_observation, warehouse_cancellation).await?;
+            self.dispatch(client, tool, call, operation.clone(), provider_observation, warehouse_cancellation).await?;
         if let Some(operation) = operation {
             tools::check_local_operation(&operation)?;
         }
@@ -481,6 +508,12 @@ impl ServerHandler for CulpritMcp {
             .await;
         Ok(CallToolResponse::Complete(result))
     }
+}
+
+fn store_unavailable_error() -> culprit_core::Error {
+    culprit_workspace::store::connection_store_failure(culprit_core::Error::internal(culprit_core::t!(
+        "mcp.error.store_unavailable"
+    )))
 }
 
 /// Serve MCP over stdin/stdout until the client disconnects. Nothing else may write to stdout meanwhile.

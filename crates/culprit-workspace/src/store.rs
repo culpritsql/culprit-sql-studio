@@ -216,6 +216,19 @@ pub struct Store {
     file: PathBuf,
 }
 
+#[doc(hidden)]
+pub fn connection_store_failure(error: Error) -> Error {
+    culprit_core::locate_error!(error, "workspace.connection_store.read")
+}
+
+/// A required saved-row read failed, independently of the requested alias or operation.
+pub fn is_connection_store_failure(error: &Error) -> bool {
+    error
+        .diagnostic()
+        .and_then(|diagnostic| diagnostic.code_rule())
+        .is_some_and(|rule| rule.as_str() == "workspace.connection_store.read")
+}
+
 pub(crate) fn connection_not_found(name: &str) -> Error {
     Error::not_found(culprit_core::t!("engine.store.not_found", name = name))
         .with_hint(culprit_core::t!("engine.store.not_found_hint"))
@@ -242,6 +255,10 @@ impl Store {
     }
 
     fn load_declaration(&self) -> Result<(ConnectionsFile, String)> {
+        self.read_declaration().map_err(connection_store_failure)
+    }
+
+    fn read_declaration(&self) -> Result<(ConnectionsFile, String)> {
         let text = match fs::read_to_string(&self.file) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => match fs::symlink_metadata(&self.file) {
@@ -376,6 +393,14 @@ impl Store {
             why = std::io::Error::from(std::io::ErrorKind::AlreadyExists).to_string(),
         ))
         .with_hint(culprit_core::message!("engine.store.disputed_id_hint"))
+    }
+
+    pub(crate) fn snapshot_rows(&self) -> Result<BTreeMap<String, StoredConnection>> {
+        Ok(self.load()?.connections)
+    }
+
+    pub(crate) fn snapshot_rows_locked(&self) -> Result<BTreeMap<String, StoredConnection>> {
+        Ok(self.load_locked()?.connections)
     }
 
     pub fn list(&self) -> Result<Vec<(String, StoredConnection)>> {

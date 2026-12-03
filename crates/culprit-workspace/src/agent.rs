@@ -12,9 +12,11 @@ std::thread_local! {
     pub(crate) static REPORT_SELECTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use culprit_core::error::AdmittedAgentRoute;
@@ -335,6 +337,52 @@ impl AgentConnectionMetadata {
     }
 }
 
+/// A validated store snapshot for one tool call. All candidate names in the call see these same rows.
+#[derive(Clone)]
+pub struct AgentConnections {
+    workspace: Arc<Workspace>,
+    rows: Arc<BTreeMap<String, crate::store::StoredConnection>>,
+}
+
+impl AgentConnections {
+    pub fn contains(&self, name: &str) -> bool {
+        self.rows.contains_key(name)
+    }
+
+    pub fn read_if(&self, name: &str, visible: impl FnOnce(AgentAccess) -> bool) -> Result<Option<AgentRead<'_>>> {
+        self.rows
+            .get(name)
+            .filter(|row| visible(row.agent.unwrap_or_default()))
+            .map(|row| self.workspace.bind_agent_read(name, row.clone()))
+            .transpose()
+    }
+
+    pub fn visible_reads(&self, visible: impl Fn(&str, AgentAccess) -> bool) -> Result<Vec<AgentRead<'_>>> {
+        self.rows
+            .iter()
+            .filter(|(name, row)| visible(name, row.agent.unwrap_or_default()))
+            .map(|(name, row)| self.workspace.bind_agent_read(name, row.clone()))
+            .collect()
+    }
+}
+
+/// A store read failure is independent of route qualification and of the requested operation.
+#[derive(Debug)]
+pub enum AgentRouteReadError {
+    Store(Error),
+    Revision(Error),
+    Operation(Error),
+}
+
+impl AgentRouteReadError {
+    pub fn into_error(self) -> Error {
+        match self {
+            Self::Store(error) => crate::store::connection_store_failure(error),
+            Self::Revision(error) | Self::Operation(error) => error,
+        }
+    }
+}
+
 /// The saved source shared by an agent read and its publication check, even if its alias is reassigned.
 pub struct AgentRead<'a> {
     workspace: &'a Workspace,
@@ -410,36 +458,76 @@ impl AgentRead<'_> {
 
     /// Recheck the grant and exact route of the original connection before publishing.
     pub fn current_grant(&self) -> Result<Option<AgentConnectionMetadata>> {
-        let _lock = private_fs::lock(&self.workspace.paths.connections_file())
-            .map_err(|error| Error::internal(error.to_string()))?;
-        self.grant_on_current_route()
+        self.checked_current_grant().map_err(AgentRouteReadError::into_error)
     }
 
-    fn grant_on_current_route(&self) -> Result<Option<AgentConnectionMetadata>> {
+    pub fn checked_current_grant(&self) -> Result<Option<AgentConnectionMetadata>, AgentRouteReadError> {
+        self.checked_current_grant_if(|_, _| true)
+    }
+
+    /// Apply the current visibility rule before deriving the surviving row's revision.
+    pub fn checked_current_grant_if(
+        &self,
+        visible: impl FnOnce(&str, AgentAccess) -> bool,
+    ) -> Result<Option<AgentConnectionMetadata>, AgentRouteReadError> {
+        let _lock = private_fs::lock(&self.workspace.paths.connections_file())
+            .map_err(|error| AgentRouteReadError::Store(Error::internal(error.to_string())))?;
+        self.grant_on_current_route(visible)
+    }
+
+    fn grant_on_current_route(
+        &self,
+        visible: impl FnOnce(&str, AgentAccess) -> bool,
+    ) -> Result<Option<AgentConnectionMetadata>, AgentRouteReadError> {
+        let rows = self.workspace.store.snapshot_rows_locked().map_err(AgentRouteReadError::Store)?;
+        self.grant_on_rows(&rows, visible)
+    }
+
+    fn grant_on_rows(
+        &self,
+        rows: &BTreeMap<String, crate::store::StoredConnection>,
+        visible: impl FnOnce(&str, AgentAccess) -> bool,
+    ) -> Result<Option<AgentConnectionMetadata>, AgentRouteReadError> {
         let route = self.admission.route();
-        Ok(self
+        let Some(row) = rows.get(&route.name).filter(|row| route.matches_row(&route.name, row)) else {
+            return Ok(None);
+        };
+        if !visible(&route.name, row.agent.unwrap_or_default()) {
+            return Ok(None);
+        }
+        let revision = self
             .workspace
             .connection_service()
-            .current_route_row_locked(route)?
-            .map(|row| AgentConnectionMetadata::new(route.name.clone(), row)))
+            .revision_for(&route.name, row)
+            .map_err(AgentRouteReadError::Revision)?;
+        Ok((revision == route.revision).then(|| AgentConnectionMetadata::new(route.name.clone(), row.clone())))
     }
 
     fn require_visible_grant(&self) -> Result<()> {
-        self.current_grant()
-            .ok()
-            .flatten()
-            .filter(|row| row.agent_access != AgentAccess::Off)
+        self.checked_current_grant_if(|_, access| access != AgentAccess::Off)
+            .map_err(AgentRouteReadError::into_error)?
             .map(|_| ())
             .ok_or_else(|| crate::store::connection_not_found(&self.admission.route().name))
     }
 
     pub fn mark(&self, text: &str, at: Option<&str>, by: &str) -> Result<crate::marks::Mark> {
+        self.checked_mark(text, at, by).map_err(AgentRouteReadError::into_error)
+    }
+
+    pub fn checked_mark(
+        &self,
+        text: &str,
+        at: Option<&str>,
+        by: &str,
+    ) -> Result<crate::marks::Mark, AgentRouteReadError> {
         let _lock = private_fs::lock(&self.workspace.paths.connections_file())
-            .map_err(|error| Error::internal(error.to_string()))?;
-        if self.grant_on_current_route()?.is_none_or(|row| row.agent_access == AgentAccess::Off) {
-            return Err(crate::store::connection_not_found(&self.admission.route().name));
+            .map_err(|error| AgentRouteReadError::Store(Error::internal(error.to_string())))?;
+        if self.grant_on_current_route(|_, access| access != AgentAccess::Off)?.is_none() {
+            return Err(AgentRouteReadError::Operation(crate::store::connection_not_found(
+                &self.admission.route().name,
+            )));
         }
-        crate::marks::add(&self.reports_directory(), text, at, by)
+        crate::marks::add(&self.reports_directory(), text, at, by).map_err(AgentRouteReadError::Operation)
     }
 
     pub fn report(&self, window_minutes: Option<u32>, report_id: Option<&str>) -> Result<Option<Report>> {
@@ -631,10 +719,8 @@ impl AgentRead<'_> {
     }
 
     fn require_query_grant(&self) -> Result<()> {
-        self.current_grant()
-            .ok()
-            .flatten()
-            .filter(|row| row.agent_access == AgentAccess::Query)
+        self.checked_current_grant_if(|_, access| access == AgentAccess::Query)
+            .map_err(AgentRouteReadError::into_error)?
             .map(|_| ())
             .ok_or_else(|| crate::store::connection_not_found(&self.admission.route().name))
     }
@@ -702,6 +788,12 @@ impl AgentRead<'_> {
 }
 
 impl Workspace {
+    /// Decode and validate the store once for a tool call, before looking at any requested name.
+    pub fn agent_connection_snapshot(self: &Arc<Self>) -> Result<AgentConnections> {
+        let rows = self.store.snapshot_rows()?;
+        Ok(AgentConnections { workspace: self.clone(), rows: Arc::new(rows) })
+    }
+
     pub fn agent_read(&self, alias: &str) -> Result<AgentRead<'_>> {
         self.agent_read_if(alias, |_| true)?.ok_or_else(|| crate::store::connection_not_found(alias))
     }
