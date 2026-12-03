@@ -154,3 +154,124 @@ async fn selected_ticket_context_reopens_the_exact_original_and_keeps_candidates
         assert_eq!(serde_json::to_value(cold.report()).unwrap(), report);
     }
 }
+
+#[tokio::test]
+async fn scoped_blocking_checks_the_frame_owner_against_the_saved_engine() {
+    use culprit_core::Engine;
+    let (source, rows) = blocking_evidence(BlockingCase::Matched);
+    let owner = source.target.engine();
+    assert_ne!(owner, Engine::Sqlite);
+    let fixture = LocalCaptureFixture::activity(source, rows).await;
+    let reader =
+        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
+            .unwrap();
+    let roster = Arc::new(culprit_core::builtin_roster());
+    for (engine, accepted) in [(owner, true), (Engine::Sqlite, false)] {
+        let guard = OperationGuard::new(reader.timeout()).unwrap();
+        let route = fixture_route("local-evidence");
+        let result = reader
+            .analyze_authorized(AuthorizedLocalCaptureRequest {
+                authority: CaptureReadAuthority {
+                    alias: "local-evidence".into(),
+                    id: route.id.into(),
+                    generation: route.generation.into(),
+                    check: Arc::new(|| Ok(())),
+                    roster: roster.clone(),
+                    engine,
+                },
+                observation_id: &fixture.manifest.capture.observation_id,
+                analysis: LocalCaptureAnalysisKind::Blocking,
+                operation: guard.handle(),
+            })
+            .await;
+        if accepted {
+            assert!(matches!(result, Ok(LocalCapturedAnalysis::Blocking(_))));
+        } else {
+            assert_eq!(result.unwrap_err().message, culprit_core::t!("collection.invalid_source"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn scoped_blocking_checks_structure_and_authority_before_engine_policy() {
+    use culprit_core::Engine;
+    let (source, rows) = blocking_evidence(BlockingCase::Matched);
+    let engine = source.target.engine();
+    let fixture = LocalCaptureFixture::activity(source, rows).await;
+    let reader =
+        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), Default::default()).unwrap();
+    let route = fixture_route("local-evidence");
+    for roster in [culprit_core::builtin_roster(), culprit_core::Roster::new([Engine::Sqlite]).unwrap()] {
+        let roster = Arc::new(roster);
+        let guard = OperationGuard::new(reader.timeout()).unwrap();
+        let checked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let request = |observation_id| {
+            let checked = checked.clone();
+            AuthorizedLocalCaptureRequest {
+                authority: CaptureReadAuthority {
+                    alias: "local-evidence".into(),
+                    id: route.id.into(),
+                    generation: route.generation.into(),
+                    check: Arc::new(move || {
+                        checked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Err(denied_capture_scope("local-evidence"))
+                    }),
+                    roster: roster.clone(),
+                    engine,
+                },
+                observation_id,
+                analysis: LocalCaptureAnalysisKind::Blocking,
+                operation: guard.handle(),
+            }
+        };
+        let malformed = reader.analyze_authorized(request("../invalid")).await.unwrap_err();
+        assert_eq!(malformed.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
+        assert_eq!(checked.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let denied = reader.analyze_authorized(request(&fixture.manifest.capture.observation_id)).await.unwrap_err();
+        assert!(capture_scope_denied(&denied));
+        assert_eq!(checked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn excluded_blocking_owner_is_rejected_before_a_corrupt_body_is_read() {
+    let (source, rows) = blocking_evidence(BlockingCase::Matched);
+    let engine = source.target.engine();
+    let home = tempfile::tempdir().unwrap();
+    let full = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let name = "blocked";
+    full.add_connection_in(crate::NewConnection {
+        name: name.into(),
+        input: "postgres://reader@fixture.example.test/orders".into(),
+        engine: Some(engine),
+        auth: Some(culprit_core::AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let admitted = full.agent_read(name).unwrap();
+    let route = admitted.local_capture_route();
+    let fixture = LocalCaptureFixture::with_shutdown_on(
+        source,
+        rows,
+        SourceShutdown::Quiescent,
+        CaptureRoute { id: route.id, generation: route.generation },
+    )
+    .await;
+    let reader =
+        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), Default::default()).unwrap();
+    let guard = OperationGuard::new(reader.timeout()).unwrap();
+    let id = &fixture.manifest.capture.observation_id;
+    let kind = LocalCaptureAnalysisKind::Blocking;
+    assert!(reader.analyze_authorized(admitted.local_capture_request(id, kind, guard.handle())).await.is_ok());
+    std::fs::write(fixture.capture_directory.join(&fixture.manifest.files[0].file), b"bad body").unwrap();
+
+    let narrow = crate::Workspace::open_in(
+        home.path(),
+        Arc::new(culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap()),
+    );
+    let excluded = narrow.agent_read(name).unwrap();
+    let error = reader.analyze_authorized(excluded.local_capture_request(id, kind, guard.handle())).await.unwrap_err();
+    assert_eq!(error.code, narrow.roster().require(&engine).unwrap_err().code);
+    assert_eq!(error.message, narrow.roster().require(&engine).unwrap_err().message);
+    assert_eq!(error.hint, narrow.roster().require(&engine).unwrap_err().hint);
+}

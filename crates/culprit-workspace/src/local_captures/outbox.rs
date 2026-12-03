@@ -54,7 +54,8 @@ impl LocalCaptureIdReader for OutboxLocalCaptureReader {
         Box::pin(async move {
             let lookup =
                 CompletedCaptureLookup { connection_id: request.connection_id, observation_id: request.observation_id };
-            let analysis = self.0.read(lookup.into(), request.connection, request.analysis, request.operation).await?;
+            let analysis =
+                self.0.read(lookup.into(), request.connection, request.analysis, request.operation, None).await?;
             Ok(LocalCaptureById { saved_id: request.connection_id.into(), analysis })
         })
     }
@@ -96,6 +97,7 @@ impl OutboxCaptureReader {
         label: &str,
         analysis: LocalCaptureAnalysisKind,
         operation: culprit_core::limits::OperationHandle,
+        blocking_owner: Option<culprit_core::ResolvedEngine>,
     ) -> Result<LocalCapturedAnalysis> {
         check(&operation)?;
         let permit = tokio::time::timeout(operation.remaining(), self.readers.clone().acquire_owned())
@@ -119,7 +121,7 @@ impl OutboxCaptureReader {
         }
         match &self.source {
             LocalOutbox::Delivery(delivery) => {
-                self.project(delivery, lookup, label, analysis, operation, permit.clone()).await
+                self.project(delivery, lookup, label, analysis, operation, permit.clone(), blocking_owner).await
             }
             LocalOutbox::Directory(directory) => {
                 let directory = directory.clone();
@@ -138,8 +140,9 @@ impl OutboxCaptureReader {
                 .map_err(|_| DeliveryProblem::Storage.error())??;
                 let ownership = DirectoryOwnership { outbox, permit };
                 let delivery = ownership.outbox.delivery();
-                let result =
-                    self.project(&delivery, lookup, label, analysis, operation, ownership.permit.clone()).await;
+                let result = self
+                    .project(&delivery, lookup, label, analysis, operation, ownership.permit.clone(), blocking_owner)
+                    .await;
                 drop(delivery);
                 drop(ownership);
                 result
@@ -147,6 +150,7 @@ impl OutboxCaptureReader {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // The collector owns and retains the reader permit.
     async fn project(
         &self,
         delivery: &OutboxDelivery,
@@ -155,6 +159,7 @@ impl OutboxCaptureReader {
         analysis: LocalCaptureAnalysisKind,
         operation: culprit_core::limits::OperationHandle,
         permit: Arc<OwnedSemaphorePermit>,
+        blocking_owner: Option<culprit_core::ResolvedEngine>,
     ) -> Result<LocalCapturedAnalysis> {
         #[cfg(test)]
         let boundary = self.projection_boundary.clone();
@@ -276,17 +281,23 @@ impl OutboxCaptureReader {
                     .await
             }
             LocalCaptureReadPlan::Blocking => {
-                delivery
-                    .with_completed_blocking(lookup, self.budget, operation, permit, move |capture| {
-                        let result = blocking::explain(capture)
-                            .map(|analysis| LocalCapturedAnalysis::Blocking(Box::new(analysis)));
-                        #[cfg(test)]
-                        if let Some(boundary) = boundary {
-                            boundary()?;
-                        }
-                        result
-                    })
-                    .await
+                let project = move |capture| {
+                    let result = blocking::explain(capture, blocking_owner)
+                        .map(|analysis| LocalCapturedAnalysis::Blocking(Box::new(analysis)));
+                    #[cfg(test)]
+                    if let Some(boundary) = boundary {
+                        boundary()?;
+                    }
+                    result
+                };
+                match blocking_owner {
+                    Some(engine) => {
+                        delivery
+                            .with_completed_blocking_in(lookup, self.budget, operation, permit, engine, project)
+                            .await
+                    }
+                    None => delivery.with_completed_blocking(lookup, self.budget, operation, permit, project).await,
+                }
             }
         }
     }
@@ -331,7 +342,11 @@ impl OutboxCaptureReader {
                     }
                 }
             }
-            self.read(lookup, request.connection, request.analysis, request.operation).await
+            let blocking_owner = authority
+                .filter(|_| matches!(request.analysis.read_plan(), LocalCaptureReadPlan::Blocking))
+                .map(|authority| authority.roster.require(&authority.engine))
+                .transpose()?;
+            self.read(lookup, request.connection, request.analysis, request.operation, blocking_owner).await
         }
         .await;
         result.map_err(|error| {

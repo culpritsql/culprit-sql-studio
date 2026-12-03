@@ -2,11 +2,17 @@ use super::*;
 use crate::local_captures::blocking::LocalActivityRow;
 use culprit_collector::outbox::{CompletedActivity, CompletedBlocking};
 
-pub(super) fn explain(capture: CompletedBlocking) -> Result<LocalBlockingAnalysis> {
+pub(super) fn explain(
+    capture: CompletedBlocking,
+    owner: Option<culprit_core::ResolvedEngine>,
+) -> Result<LocalBlockingAnalysis> {
     let report = {
         let frame = capture.followup().frame()?;
         let rows = frame.rows().collect::<Vec<_>>();
-        Box::new(culprit_checks::focused_blocking::explain(frame.source(), &rows, true)?)
+        Box::new(match owner {
+            Some(owner) => culprit_checks::focused_blocking::explain_in(frame.source(), &rows, true, owner)?,
+            None => culprit_checks::focused_blocking::explain(frame.source(), &rows, true)?,
+        })
     };
     let bytes_read = capture.bytes_read();
     let (original, followup) = capture.into_inputs();

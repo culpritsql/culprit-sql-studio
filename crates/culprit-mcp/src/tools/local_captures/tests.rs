@@ -19,6 +19,10 @@ struct Host {
 }
 impl Host {
     fn new() -> Self {
+        Self::with_saved_connection(Engine::Mssql, "Server=localhost,14333;Database=fixture")
+    }
+
+    fn with_saved_connection(engine: Engine, input: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
             "culprit-local-capture-mcp-{}-{}",
@@ -29,8 +33,8 @@ impl Host {
         workspace
             .add_connection(NewConnection {
                 name: "local-evidence".into(),
-                input: "Server=localhost,14333;Database=fixture".into(),
-                engine: Some(Engine::Mssql),
+                input: input.into(),
+                engine: Some(engine),
                 auth: Some(AuthKind::None),
                 ..Default::default()
             })
