@@ -44,6 +44,20 @@ async function openSettings(page: Page, name = "mysql-demo") {
   return page.getByRole("dialog", { name: "Edit connection", exact: true });
 }
 
+test("The CA field discloses additive trust only when the engine extends the root store", async ({ page }) => {
+  const disclosure = "Trusted in addition to the system’s certificate authorities.";
+  for (const [connection, mode, additive] of [["mssql-demo", "strict", true], ["pg-demo", "verify-full", false]] as const) {
+    await page.goto("/");
+    const dialog = await openSettings(page, connection);
+    await dialog.getByLabel("TLS mode", { exact: true }).selectOption(mode);
+    await dialog.getByText("Certificate options", { exact: true }).click();
+    await expect(dialog.getByLabel("CA certificate", { exact: true })).toBeVisible();
+    const note = dialog.getByText(disclosure, { exact: true });
+    if (additive) await expect(note).toBeVisible();
+    else await expect(note).toHaveCount(0);
+  }
+});
+
 for (const [engine, label, input, options] of [
   ["mssql", "SQL Server", "mssql://reader@db.example.com/orders", 4],
   ["postgres", "PostgreSQL", "postgres://reader@db.example.com/orders", 6],

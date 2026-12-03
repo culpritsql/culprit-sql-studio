@@ -89,9 +89,10 @@ export function ConnectionSecurityFields({ engine, info, value, source, disabled
         <div className="connection-certificate-fields">
           {ca && <>
             <label htmlFor={`${id}-ca`}>{t("ui.connection_security.ca_certificate")}</label>
-            <div className="connection-certificate-file"><input id={`${id}-ca`} value={value.ca_certificate ?? ""} placeholder={t("ui.connection_security.system_trust")} spellCheck={false} disabled={disabled} onChange={(event) => update({ ca_certificate: event.target.value || null })} />
+            <div className="connection-certificate-file"><input id={`${id}-ca`} aria-describedby={facts.ca_is_exclusive ? undefined : `${id}-ca-trust`} value={value.ca_certificate ?? ""} placeholder={t("ui.connection_security.system_trust")} spellCheck={false} disabled={disabled} onChange={(event) => update({ ca_certificate: event.target.value || null })} />
               <button type="button" className="btn" onClick={choose} disabled={disabled}><FolderOpen size={13} aria-hidden />{t("ui.connection_security.choose_file")}</button>
             </div>
+            {!facts.ca_is_exclusive && <p id={`${id}-ca-trust`} className="connection-security-hint">{t("ui.connection_security.ca_extends_default_roots")}</p>}
           </>}
           {trust !== "hidden" && <div className="connection-certificate-trust">
             <label><input type="checkbox" checked={trustServerCertificate} disabled={disabled || trust === "disabled"} onChange={(event) => update({ trust_server_certificate: event.target.checked })} />{t("ui.connection_security.trust")}</label>

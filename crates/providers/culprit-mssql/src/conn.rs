@@ -645,6 +645,7 @@ mod tests {
 
     #[test]
     fn a_configured_ca_extends_the_system_roots_on_sql_server() {
+        // F62: the current driver loads the system roots and adds this CA to the connection's verifier.
         let path = "fixture-ca.pem";
         for mode in ["false", "true", "strict"] {
             let mut input = spec();
