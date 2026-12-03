@@ -1493,6 +1493,17 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.assertIn("culprit-cli: 0 direct concrete store", output.getvalue())
 
 
+ROSTER_PROFILE_FIXTURE = """
+    impl Roster {
+        pub fn new(ids: impl IntoIterator<Item = EngineId>) -> Result<Self, RosterBuildError> {
+            Ok(Self {
+                entries: ids.into_iter().map(|id| ResolvedEngine { id, profile: super::builtin_profile(id) }).collect(),
+            })
+        }
+    }
+"""
+
+
 class ProfileLiteralTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -1735,7 +1746,7 @@ core_bridge = { package = "culprit-core", path = "../culprit-core" }
             }
             fn builtin_profile(id: EngineId) -> &'static Profile { match id {
         """ + "\n".join(portable_arms) + "} }")
-        self.write("engines/roster.rs", "fn register(id: EngineId) { super::builtin_profile(id); }")
+        self.write("engines/roster.rs", ROSTER_PROFILE_FIXTURE)
         self.write("engines/native.rs", """
             use super::Engine;
             pub trait NativeEngineSpec { fn read(&self) {} }
@@ -1783,7 +1794,8 @@ class NativeSpecBoundaryTests(unittest.TestCase):
                 }
             }
         """)
-        self.write(self.src / "engines/roster.rs", "fn register(id: EngineId) { super::builtin_profile(id); }")
+        self.roster = self.src / "engines/roster.rs"
+        self.write(self.roster, ROSTER_PROFILE_FIXTURE)
         for owner in ("First", "Second"):
             self.write(self.src / f"engines/{owner.lower()}.rs", f"""
                 use super::*;
@@ -1855,6 +1867,33 @@ class NativeSpecBoundaryTests(unittest.TestCase):
     def test_no_additional_caller_of_builtin_profile(self):
         self.write(self.root / "crates/culprit-other/src/lib.rs", "fn bypass(id: EngineId) { builtin_profile(id); }")
         self.reject("builtin_profile must have one definition")
+
+    def test_builtin_profile_must_be_private(self):
+        source = self.portable.read_text()
+        for visibility in ("pub ", "pub(crate) ", "pub(self)", "pub(crate) const "):
+            with self.subTest(visibility=visibility):
+                self.portable.write_text(source.replace("fn builtin_profile(", f"{visibility}fn builtin_profile("))
+                self.reject(r"engines/mod\.rs:\d+ builtin_profile must be private")
+
+    def test_roster_may_not_move_the_call_to_a_raw_selector_helper(self):
+        self.replace_in(self.roster, "super::builtin_profile(id)", "profile_for_raw_id(id)")
+        with self.roster.open("a") as source:
+            source.write("""
+                pub(crate) fn profile_for_raw_id(id: EngineId) -> &'static Profile {
+                    super::builtin_profile(id)
+                }
+            """)
+        self.reject(r"engines/roster\.rs:\d+ builtin_profile must be called directly")
+
+    def test_roster_profile_call_must_use_the_entry_id(self):
+        self.replace_in(self.roster, "super::builtin_profile(id)", "super::builtin_profile(Engine::Second)")
+        self.reject(r"engines/roster\.rs:\d+ builtin_profile must be called directly")
+
+    def test_roster_can_have_a_private_helper_that_does_not_name_the_selector(self):
+        with self.roster.open("a") as source:
+            source.write("\nfn keep_id(id: EngineId) -> EngineId { id }\n")
+        self.replace_in(self.roster, "Ok(Self {", "let ids = ids.into_iter().map(keep_id);\n            Ok(Self {")
+        BOUNDARIES.verify_native_spec_boundary(self.root)
 
     def test_only_core_may_define_the_native_selector(self):
         other = self.root / "crates/culprit-other/src/lib.rs"

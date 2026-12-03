@@ -1457,6 +1457,29 @@ def verify_matching_spec_owners(portable, native):
             raise RuntimeError(f"Engine::{engine}: builtin_profile selects {owner}, native_spec selects {native[engine]}")
 
 
+def verify_roster_profile_call(root, rust, path):
+    syntax = mask_tokens(rust.read(path).code, literals=True)
+    initializer = re.compile(
+        r"\bOk\s*\(\s*Self\s*\{\s*entries\s*:\s*ids\s*\.\s*into_iter\s*\(\s*\)"
+        r"\s*\.\s*map\s*\(\s*\|\s*id\s*\|\s*ResolvedEngine\s*\{\s*id\s*,\s*profile\s*:"
+        r"\s*super\s*::\s*builtin_profile\s*\(\s*id\s*\)\s*,?\s*\}\s*\)"
+        r"\s*\.\s*collect\s*\(\s*\)\s*,?\s*\}\s*\)\s*$"
+    )
+    for impl in re.finditer(r"\bimpl\s+Roster\s*\{", module_surface(syntax)):
+        end = after_balanced(syntax, impl.end(), BRACES, "{") - 1
+        body = syntax[impl.end():end]
+        for constructor in re.finditer(r"\bfn\s+new\s*(?=[<(])", module_surface(body)):
+            _, start = return_type(body, function_params_end(body, constructor.end()))
+            if body[start:start + 1] == "{":
+                close = after_balanced(body, start + 1, BRACES, "{") - 1
+                if initializer.search(body[start + 1:close]):
+                    return
+    call = re.search(r"\bbuiltin_profile\b", syntax)
+    raise RuntimeError(location(path.relative_to(root), syntax, call.start(),
+                                "builtin_profile must be called directly as super::builtin_profile(id) "
+                                "with the entry's id in Roster::new"))
+
+
 def verify_native_spec_selector(root, rust, native_module, portable_module, engine_path):
     native_path = native_module.path
     declarations = []
@@ -1490,14 +1513,19 @@ def verify_native_spec_selector(root, rust, native_module, portable_module, engi
         r"Engine\s*::\s*(\w+)\s*=>\s*&\s*super\s*::\s*(\w+)\s*::\s*(\w+)", engines, "native_spec",
     )
     roster_path = portable_module.path.with_name("roster.rs")
-    # Temporary through the raw enum transition. This recognizes the chosen selector and the single shim
-    # by Rust surface spelling; it is not a general analysis of references to the profile statics.
+    # Until crate separation, pin the selector, shim and Roster::new initializer by production source spelling.
+    # The walk excludes tests and external consumers, and does not expand macros or trace indirect static access.
     selector_heads = list(re.finditer(
+        r"(?P<visibility>\bpub\b(?:\s*\([^)]*\))?\s*)?(?:(?:const|async|unsafe|extern)\s+)*"
         r"\bfn\s+builtin_profile\s*\(\s*id\s*:\s*EngineId\s*\)\s*->"
         r"\s*&\s*'static\s+Profile\s*\{", portable_module.surface,
     ))
     if len(selector_heads) != 1 or sorted(profile_paths) != sorted([portable_module.path] * 2 + [roster_path]):
         raise RuntimeError("builtin_profile must have one definition, one roster call and one Engine::spec shim")
+    if selector_heads[0]["visibility"]:
+        raise RuntimeError(location(portable_module.path.relative_to(root), portable_module.syntax,
+                                    selector_heads[0].start("visibility"), "builtin_profile must be private"))
+    verify_roster_profile_call(root, rust, roster_path)
     portable, _ = spec_selector_arms(
         portable_module.syntax, selector_heads[0], "id",
         r"Engine\s*::\s*(\w+)\s*=>\s*&\s*(\w+)\s*::\s*portable\s*::\s*(PROFILE)",
