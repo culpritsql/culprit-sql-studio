@@ -1,6 +1,7 @@
 use super::provenance::latest_creation;
 use super::setting_text;
 use super::*;
+use culprit_checks::history_diff::diff_in;
 use culprit_core::{Capability, Engine, EventAction, EventKind, EventSource, Report, Snapshot};
 
 mod jobs;
@@ -28,7 +29,10 @@ fn saved_events_render_for_the_reader_without_changing_their_evidence() {
     let mut previous = current.clone();
     previous.taken_at = "2026-10-01T00:00:00Z".into();
     previous.indexes.pop();
-    let mut events = culprit_core::i18n::scope("fr", || diff(Some(&previous), &current, Vec::new()));
+    let id = current.server.engine;
+    let roster = culprit_core::Roster::new([id]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let mut events = culprit_core::i18n::scope("fr", || diff_in(Some(&previous), &current, Vec::new(), access));
     assert!(!events.is_empty());
     let raw = ChangeEvent::new(
         EventKind::Code,
@@ -79,7 +83,10 @@ fn a_scan_dates_the_index_it_saw_appear() {
     let added = before.indexes.remove(before.indexes.iter().position(|i| !i.is_primary_key).unwrap()).name;
     reports::save(&dir, &culprit_checks::analyze(before.clone())).unwrap();
 
-    let changes = diff(Some(&before), &after, Vec::new());
+    let id = after.server.engine;
+    let roster = culprit_core::Roster::new([id]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let changes = diff_in(Some(&before), &after, Vec::new(), access);
     date_new_indexes(&dir, &mut after, &changes);
     for i in &after.indexes {
         let expected = (i.name == added).then_some("2026-10-11T08:00:00Z");
@@ -267,7 +274,10 @@ fn usage_counters_that_started_over_date_their_indexes() {
     for i in after.indexes.iter_mut() {
         (i.reads, i.writes, i.seeks, i.scans, i.lookups) = (Some(0.0), Some(0.0), Some(0.0), Some(0.0), Some(0.0));
     }
-    let events = diff(Some(&before), &after, Vec::new());
+    let id = after.server.engine;
+    let roster = culprit_core::Roster::new([id]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let events = diff_in(Some(&before), &after, Vec::new(), access);
     let reset: Vec<&ChangeEvent> = events.iter().filter(|e| is_usage_reset(e)).collect();
     assert_eq!(reset.len(), 1, "one event for the whole database: {events:?}");
     assert_eq!((reset[0].table.as_deref(), reset[0].after.as_deref()), (None, Some("2026-10-11T06:00:00Z")));
@@ -290,7 +300,7 @@ fn usage_counters_that_started_over_date_their_indexes() {
     for i in after.indexes.iter_mut().filter(|i| i.qualified_table() == altered) {
         i.reads = Some(1.0);
     }
-    let events = diff(Some(&before), &after, Vec::new());
+    let events = diff_in(Some(&before), &after, Vec::new(), access);
     let reset: Vec<&ChangeEvent> = events.iter().filter(|e| is_usage_reset(e)).collect();
     assert_eq!(reset.len(), 1);
     assert_eq!(reset[0].table.as_deref(), Some(altered.as_str()));
@@ -305,10 +315,10 @@ fn usage_counters_that_started_over_date_their_indexes() {
     for i in after.indexes.iter_mut() {
         i.reads = Some(0.0);
     }
-    assert!(!diff(Some(&before), &after, Vec::new()).iter().any(is_usage_reset));
+    assert!(!diff_in(Some(&before), &after, Vec::new(), access).iter().any(is_usage_reset));
     // Counters that only grew say nothing.
     let (before, after) = two_scans();
-    assert!(!diff(Some(&before), &after, Vec::new()).iter().any(is_usage_reset));
+    assert!(!diff_in(Some(&before), &after, Vec::new(), access).iter().any(is_usage_reset));
 }
 
 #[test]
@@ -400,7 +410,10 @@ fn scans_notice_schema_settings_and_restarts() {
         )
         .action(EventAction::Changed),
     ];
-    let events = diff(Some(&before), &after, recorded);
+    let id = after.server.engine;
+    let roster = culprit_core::Roster::new([id]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let events = diff_in(Some(&before), &after, recorded, access);
     let find = |kind: EventKind| events.iter().filter(move |e| e.kind == kind);
     let index = find(EventKind::Index).next().expect("the dropped index");
     assert_eq!(index.title.text(), format!("Index {} was dropped from {}", gone.name, gone.qualified_table()));
@@ -418,7 +431,7 @@ fn scans_notice_schema_settings_and_restarts() {
     // Nothing changed: nothing to say.
     let mut again = after.clone();
     again.taken_at = "2026-10-11T13:00:00Z".into();
-    assert!(diff(Some(&after), &again, vec![]).iter().all(|e| e.kind == EventKind::Statistics));
+    assert!(diff_in(Some(&after), &again, vec![], access).iter().all(|e| e.kind == EventKind::Statistics));
 }
 
 #[test]
@@ -428,7 +441,14 @@ fn missing_table_data_is_not_a_mass_drop() {
     after.taken_at = "2099-01-01T00:00:00Z".into();
     after.tables.clear();
     after.indexes.clear();
-    assert!(diff(Some(&before), &after, vec![]).iter().all(|e| !matches!(e.kind, EventKind::Table | EventKind::Index)));
+    let id = after.server.engine;
+    let roster = culprit_core::Roster::new([id]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    assert!(
+        diff_in(Some(&before), &after, vec![], access)
+            .iter()
+            .all(|e| !matches!(e.kind, EventKind::Table | EventKind::Index))
+    );
 }
 
 #[test]
@@ -451,7 +471,10 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
     let orders = after.tables.iter_mut().find(|t| t.name == "orders").unwrap();
     orders.storage.get_or_insert_with(Default::default).options.push("trigger=trg_orders_audit:IU".into());
 
-    let events = diff(Some(&before), &after, vec![]);
+    let id = after.server.engine;
+    let roster = culprit_core::Roster::new([id]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let events = diff_in(Some(&before), &after, vec![], access);
     assert!(
         events.iter().any(|e| {
             e.kind == EventKind::Table
@@ -488,7 +511,7 @@ fn scans_notice_foreign_key_constraint_and_trigger_changes() {
     .action(EventAction::Created)
     .table("public.orders")
     .object("public.trg_orders_audit");
-    let merged = diff(Some(&before), &after, vec![recorded_trig]);
+    let merged = diff_in(Some(&before), &after, vec![recorded_trig], access);
     let code_events: Vec<&ChangeEvent> = merged.iter().filter(|e| e.kind == EventKind::Code).collect();
     assert_eq!(code_events.len(), 1, "recorded trigger event should date the scan-diffed trigger event");
     assert_eq!(code_events[0].at, "2026-10-11T10:30:00Z");

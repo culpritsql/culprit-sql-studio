@@ -208,12 +208,19 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     snapshot.set_jobs_fact(Some(read));
     let expected = culprit_checks::jobs::execution_events_snapshot(&snapshot).unwrap();
     assert_eq!(expected.len(), 1);
-    let actual = crate::history::diff(None, &snapshot, vec![]);
+    let id = snapshot.server.engine;
+    let roster = culprit_core::Roster::new([id]).unwrap();
+    let access = culprit_core::EngineAccess::admitted(roster.require(&id).unwrap());
+    let actual = culprit_checks::history_diff::diff_in(None, &snapshot, vec![], access);
     assert!(actual.iter().any(|event| event == &expected[0]));
     let mut foreign = snapshot.clone();
     foreign.identity.as_mut().unwrap().database = "different-database".into();
     assert!(culprit_checks::jobs::execution_events_snapshot(&foreign).unwrap().is_empty());
-    assert!(!crate::history::diff(None, &foreign, vec![]).iter().any(|event| event.kind == EventKind::JobExecution));
+    assert!(
+        !culprit_checks::history_diff::diff_in(None, &foreign, vec![], access)
+            .iter()
+            .any(|event| event.kind == EventKind::JobExecution)
+    );
     let mut unknown = snapshot.clone();
     unknown.identity = None;
     assert!(culprit_checks::jobs::execution_events_snapshot(&unknown).unwrap().is_empty());

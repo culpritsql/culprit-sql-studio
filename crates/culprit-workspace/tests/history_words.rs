@@ -3,7 +3,11 @@
 //! started over, statistics), and why a replica's usage counters are set aside. Their words come from the language
 //! catalog (locales/en.json); the pins in `tests/words/` hold the English to what they said when it was in code.
 
-use culprit_core::{Capability, ChangeEvent, ConstraintIssue, ConstraintKind, ForeignKey, Report, Setting, Snapshot};
+use culprit_checks::history_diff::diff_in;
+use culprit_core::{
+    Capability, ChangeEvent, ConstraintIssue, ConstraintKind, Engine, EngineAccess, ForeignKey, Report, Roster,
+    Setting, Snapshot,
+};
 use culprit_workspace::history;
 
 use crate::export_words::pin;
@@ -137,13 +141,15 @@ fn pair() -> (Snapshot, Snapshot) {
 #[test]
 fn every_change_between_two_scans_says_what_it_said() {
     let (before, after) = pair();
-    let mut out = vec![said(&history::diff(Some(&before), &after, Vec::new()))];
+    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let access = EngineAccess::admitted(roster.require(&after.server.engine).unwrap());
+    let mut out = vec![said(&diff_in(Some(&before), &after, Vec::new(), access))];
     // The first scan: the server started, and statistics dated since.
     let mut first = after.clone();
     for t in first.tables.iter_mut().take(2) {
         t.last_analyze = Some("2026-10-11T06:00:00Z".into());
     }
-    out.push(said(&history::diff(None, &first, Vec::new())));
+    out.push(said(&diff_in(None, &first, Vec::new(), access)));
     // Many settings at once fold into one change.
     let mut many = before.clone();
     for i in 0..14 {
@@ -154,7 +160,7 @@ fn every_change_between_two_scans_says_what_it_said() {
     for s in changed.settings.iter_mut().filter(|s| s.name.starts_with("setting_")) {
         s.value = "2".into();
     }
-    out.push(said(&history::diff(Some(&many), &changed, Vec::new())));
+    out.push(said(&diff_in(Some(&many), &changed, Vec::new(), access)));
     pin("history-changes", &out.join("\n=== next\n"));
 }
 
@@ -187,10 +193,12 @@ fn counters_that_started_over_say_what_they_said() {
     let mut reset = after.clone();
     let w = reset.workload.as_mut().unwrap();
     w.window_start = Some("2026-10-11T07:00:00Z".into());
+    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let access = EngineAccess::admitted(roster.require(&after.server.engine).unwrap());
     let out = [
-        said(&history::diff(Some(&before), &all, Vec::new())),
-        said(&history::diff(Some(&before), &one, Vec::new())),
-        said(&history::diff(Some(&before), &reset, Vec::new())),
+        said(&diff_in(Some(&before), &all, Vec::new(), access)),
+        said(&diff_in(Some(&before), &one, Vec::new(), access)),
+        said(&diff_in(Some(&before), &reset, Vec::new(), access)),
     ];
     pin("history-counters", &out.join("\n=== next\n"));
 }
