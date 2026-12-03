@@ -688,7 +688,7 @@ mod identity_tests {
 #[cfg(test)]
 mod concurrent_tests {
     use super::*;
-    use std::sync::{Arc, Barrier};
+    use std::{sync::mpsc, time::Duration};
 
     #[test]
     fn public_metadata_writes_cannot_publish_a_staged_account() {
@@ -713,22 +713,34 @@ mod concurrent_tests {
         let root = std::env::temp_dir().join(format!("culprit-stores-{}", std::process::id()));
         private_fs::create_dir(&root).unwrap();
         let file = root.join("connections.toml");
-        let barrier = Arc::new(Barrier::new(8));
+        const WATCHDOG: Duration = Duration::from_secs(120);
+        let (finished, completions) = mpsc::channel();
         let workers: Vec<_> = (0..8)
             .map(|i| {
-                let (file, barrier) = (file.clone(), barrier.clone());
-                std::thread::spawn(move || {
+                let (start, ready) = mpsc::channel();
+                let (file, finished) = (file.clone(), finished.clone());
+                let worker = std::thread::spawn(move || {
+                    private_fs::TEST_LOCK_WATCHDOG.set(Some(WATCHDOG));
                     let store = Store { file };
-                    barrier.wait();
+                    ready.recv_timeout(WATCHDOG).expect("writer was never started");
                     for n in 0..8 {
                         let connection = toml::from_str("engine='sqlite'\nenvironment='local'\nhost=''\n").unwrap();
                         store.put(&format!("c{i}-{n}"), connection).unwrap();
                     }
                     store.update(&format!("c{i}-0"), |c| c.environment = Environment::Production).unwrap();
-                })
+                    finished.send(i).unwrap();
+                });
+                (start, worker)
             })
             .collect();
-        for worker in workers {
+        drop(finished);
+        for (start, _) in &workers {
+            start.send(()).unwrap();
+        }
+        for _ in &workers {
+            completions.recv_timeout(WATCHDOG).expect("a connection writer did not settle");
+        }
+        for (_, worker) in workers {
             worker.join().unwrap();
         }
         let store = Store { file };

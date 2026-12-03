@@ -98,12 +98,20 @@ fn private_options() -> fs::OpenOptions {
     options
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_LOCK_WATCHDOG: std::cell::Cell<Option<std::time::Duration>> = const { std::cell::Cell::new(None) };
+}
+
 /// Hold this file while reading and updating a store. Keep the lock file: deleting it could split concurrent locks
 /// across two inodes. Readers need no lock because publication is atomic.
 pub fn lock(path: &Path) -> io::Result<fs::File> {
     use std::time::{Duration, Instant};
     let file = open_lock(path)?;
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let wait = Duration::from_secs(5);
+    #[cfg(test)]
+    let wait = TEST_LOCK_WATCHDOG.get().unwrap_or(wait);
+    let deadline = Instant::now() + wait;
     loop {
         match file.try_lock() {
             Ok(()) => return Ok(file),

@@ -14,7 +14,9 @@ use std::{
 };
 use tokio::sync::Notify;
 
-const BARRIER_TIMEOUT: Duration = Duration::from_secs(3);
+// The production budget still bounds storage work. The test synchronizes its ordering on events.
+const FIXTURE_READ_BUDGET: Duration = Duration::from_secs(300);
+const FIXTURE_WATCHDOG: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Exit {
@@ -31,6 +33,25 @@ struct PermitRelease {
     arrived: Notify,
     release: Mutex<mpsc::Receiver<()>>,
     seen: AtomicBool,
+    passed_release: AtomicBool,
+    settled: Notify,
+    watchdog: std::time::Duration,
+}
+impl PermitRelease {
+    fn new(release: mpsc::Receiver<()>, watchdog: std::time::Duration) -> Self {
+        Self {
+            arrived: Notify::new(),
+            release: Mutex::new(release),
+            seen: AtomicBool::new(false),
+            passed_release: AtomicBool::new(false),
+            settled: Notify::new(),
+            watchdog,
+        }
+    }
+
+    fn assert_explicit_release(&self) {
+        assert!(self.passed_release.load(Ordering::Acquire), "the permit waker timed out before explicit release");
+    }
 }
 impl Wake for PermitRelease {
     fn wake(self: Arc<Self>) {
@@ -38,10 +59,21 @@ impl Wake for PermitRelease {
             self.arrived.notify_one();
             // Never panic from a waker invoked during another worker's unwind.
             if let Ok(release) = self.release.lock() {
-                let _ = release.recv_timeout(BARRIER_TIMEOUT);
+                self.passed_release.store(release.recv_timeout(self.watchdog).is_ok(), Ordering::Release);
             }
+            self.settled.notify_one();
         }
     }
+}
+
+#[test]
+#[should_panic(expected = "the permit waker timed out before explicit release")]
+fn a_late_message_cannot_satisfy_an_expired_permit_waker() {
+    let (release, received) = mpsc::sync_channel(1);
+    let probe = Arc::new(PermitRelease::new(received, std::time::Duration::ZERO));
+    probe.clone().wake();
+    release.send(()).unwrap();
+    probe.assert_explicit_release();
 }
 
 pub(super) async fn fixture(analysis: LocalCaptureAnalysisKind) -> LocalCaptureFixture {
@@ -126,8 +158,8 @@ async fn assert_settlement(analysis: LocalCaptureAnalysisKind, exit: Exit) {
     let projection_released = Mutex::new(projection_released);
     let used = AtomicBool::new(false);
     let arrived = projection_return.clone();
-    let mut reader =
-        OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let budget = CompletedCaptureBudget { timeout: FIXTURE_READ_BUDGET, ..CompletedCaptureBudget::default() };
+    let mut reader = OutboxCaptureReader::directory(fixture.directory.clone(), budget).unwrap();
     reader.projection_boundary = Some(Arc::new(move || {
         if used.swap(true, Ordering::SeqCst) {
             return Ok(());
@@ -136,7 +168,7 @@ async fn assert_settlement(analysis: LocalCaptureAnalysisKind, exit: Exit) {
         projection_released
             .lock()
             .map_err(|_| DeliveryProblem::Storage.error())?
-            .recv_timeout(BARRIER_TIMEOUT)
+            .recv_timeout(FIXTURE_WATCHDOG)
             .map_err(|_| DeliveryProblem::Storage.error())?;
         match exit {
             Exit::ProjectionError => Err(DeliveryProblem::Conflict.error()),
@@ -160,15 +192,15 @@ async fn assert_settlement(analysis: LocalCaptureAnalysisKind, exit: Exit) {
             })
             .await
     }));
-    tokio::time::timeout(BARRIER_TIMEOUT, projection_return.notified()).await.unwrap();
+    tokio::select! {
+        _ = projection_return.notified() => {}
+        result = first.as_mut().unwrap() => panic!("{analysis:?}/{exit:?} settled before the ownership boundary: {result:?}"),
+        _ = tokio::time::sleep(FIXTURE_WATCHDOG) => panic!("{analysis:?}/{exit:?} never reached the projection boundary"),
+    }
     assert_eq!(reader.readers.available_permits(), 0);
 
     let (release_waiter, waiter_released) = mpsc::sync_channel(1);
-    let release = Arc::new(PermitRelease {
-        arrived: Notify::new(),
-        release: Mutex::new(waiter_released),
-        seen: AtomicBool::new(false),
-    });
+    let release = Arc::new(PermitRelease::new(waiter_released, FIXTURE_WATCHDOG));
     let waker = Waker::from(release.clone());
     let second_guard = OperationGuard::new(reader.timeout()).unwrap();
     let mut queued = reader.analyze(LocalCaptureRequest {
@@ -184,24 +216,34 @@ async fn assert_settlement(analysis: LocalCaptureAnalysisKind, exit: Exit) {
         Exit::CallerDrop => {
             first.as_ref().unwrap().abort();
             drop(guard.take());
-            assert!(first.take().unwrap().await.unwrap_err().is_cancelled());
+            assert!(
+                tokio::time::timeout(FIXTURE_WATCHDOG, first.take().unwrap())
+                    .await
+                    .unwrap()
+                    .unwrap_err()
+                    .is_cancelled()
+            );
         }
         _ => {}
     }
     assert_eq!(reader.readers.available_permits(), 0, "the unsettled callback still retains the gate");
     release_projection.send(()).unwrap();
-    tokio::time::timeout(BARRIER_TIMEOUT, release.arrived.notified()).await.unwrap();
+    tokio::time::timeout(FIXTURE_WATCHDOG, release.arrived.notified())
+        .await
+        .expect("the settled reader never released its permit");
 
     // This is the same exclusive directory acquisition the queued production reader performs next. The old
     // closure-local permit woke it while the preceding worker/async Outbox still held this exact owner.lock.
     let reopened = Outbox::open(&fixture.directory);
     let unlocked = reopened.is_ok();
     drop(reopened);
-    let _ = release_waiter.send(());
+    release_waiter.send(()).expect("the permit waker did not survive the ownership check");
+    tokio::time::timeout(FIXTURE_WATCHDOG, release.settled.notified()).await.expect("the permit waker never settled");
+    release.assert_explicit_release();
     assert!(unlocked, "{analysis:?}/{exit:?}: a queued directory action was woken before filesystem ownership ended");
 
     if let Some(first) = first {
-        let result = first.await;
+        let result = tokio::time::timeout(FIXTURE_WATCHDOG, first).await.expect("the first reader did not settle");
         match exit {
             Exit::Success => assert_eq!(result.unwrap().unwrap().kind(), analysis),
             Exit::ProjectionError => {
@@ -221,7 +263,8 @@ async fn assert_settlement(analysis: LocalCaptureAnalysisKind, exit: Exit) {
             }
         }
     }
-    assert_eq!(queued.await.unwrap().kind(), analysis, "the waiting action uses the same reader without Locked");
+    let result = tokio::time::timeout(FIXTURE_WATCHDOG, queued).await.expect("the next reader did not settle");
+    assert_eq!(result.unwrap().kind(), analysis, "the waiting action uses the same reader without Locked");
     assert_eq!(reader.readers.available_permits(), 1);
 }
 
