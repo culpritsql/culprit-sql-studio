@@ -1024,13 +1024,14 @@ mod tests {
 
     #[test]
     fn a_sample_keeps_the_count_its_digests_limit_hides() {
+        let roster = culprit_core::builtin_roster();
         let json = r#"{"query_block":{"select_id":1,"cost_info":{"query_cost":"50000.20"},"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":500000,"rows_produced_per_join":50000,"filtered":"10.00","cost_info":{"read_cost":"45000.00","eval_cost":"5000.20","prefix_cost":"50000.20","data_read_per_join":"106M"},"used_columns":["id","promo_code"],"attached_condition":"(`shop`.`orders`.`promo_code` = 'SPRING-7')"}}}"#;
         let sample = "SELECT id FROM orders WHERE promo_code = 'SPRING-7' LIMIT 50";
         let digest = "SELECT `id` FROM `orders` WHERE `promo_code` = ? LIMIT ?";
         let plan = sample_plan(json, sample, "shop", digest).unwrap();
         assert_eq!(plan.props.get(culprit_plans::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
         // Redacting the plan again (an export, a share) keeps it: it is a number, not a value from the data.
-        let again = culprit_plans::redact_plan(&plan);
+        let again = culprit_plans::redact_plan_in(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap());
         assert_eq!(again.props.get(culprit_plans::insights::LIMIT_ROWS).map(String::as_str), Some("50"));
         assert!(!serde_json::to_string(&again).unwrap().contains("SPRING"));
         // A LIMIT written inside the sample's literal is the application's data, not the statement's shape: it never

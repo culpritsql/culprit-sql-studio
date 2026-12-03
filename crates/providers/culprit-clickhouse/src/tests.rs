@@ -9,6 +9,7 @@ fn collector_declares_valid_database_recipes() {
 #[tokio::test]
 #[ignore = "dev/smoke-clickhouse-source.py supplies a disposable HTTP endpoint"]
 async fn disposable_http_source() {
+    let roster = culprit_core::builtin_roster();
     use std::env;
     let spec = ConnectionSpec {
         engine: Some(Engine::Clickhouse),
@@ -53,7 +54,10 @@ async fn disposable_http_source() {
         snapshot.notes
     );
     if let Some(path) = env::var_os("CULPRIT_TEST_CLICKHOUSE_SNAPSHOT") {
-        let shared = culprit_core::redact::redact_snapshot(&snapshot);
+        let shared = culprit_core::redact::redact_snapshot_in(
+            &culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap(),
+        )
+        .unwrap();
         std::fs::write(path, serde_json::to_string_pretty(&shared).unwrap() + "\n").unwrap();
     }
     for incident in [

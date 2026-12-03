@@ -790,7 +790,8 @@ mod tests {
 
     #[test]
     fn ssl_modes_follow_mysql_names() {
-        let security = Engine::Mysql.spec().connection_security().unwrap();
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
+        let security = roster.require(&Engine::Mysql).unwrap().spec().connection_security().unwrap();
         for (name, mode) in [
             ("DISABLED", Tls::Disabled),
             ("verify-identity", Tls::VerifyIdentity),
@@ -878,7 +879,8 @@ mod tests {
     // What connecting says when it can't, word for word: its messages come from locales/en.json.
     #[test]
     fn connection_errors_say_why_in_english() {
-        let security = Engine::Mysql.spec().connection_security().unwrap();
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
+        let security = roster.require(&Engine::Mysql).unwrap().spec().connection_security().unwrap();
         let mut unknown = spec();
         unknown.options.insert("ssl-mode".into(), "bogus".into());
         assert_eq!(

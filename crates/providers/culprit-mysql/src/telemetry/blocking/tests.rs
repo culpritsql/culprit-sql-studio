@@ -30,6 +30,7 @@ pub(super) fn member(version: &str) -> &'static str {
     if version.contains("MariaDB") { "q83hHHfky00d9QAi5bwmy+JVlfE=" } else { "f54a461c-0001-4000-8000-000000000001" }
 }
 pub(super) async fn request_on(version: &str) -> (CollectionRequest, DiagnosticScope) {
+    let roster = culprit_core::builtin_roster();
     let (source, original) =
         original_actor_on(waiter("2020-01-01T06:00:00.100000Z", false), version, member(version)).await;
     let scope = DiagnosticScope::from_source(&source).unwrap();
@@ -42,7 +43,13 @@ pub(super) async fn request_on(version: &str) -> (CollectionRequest, DiagnosticS
             sequence: "1".into(),
         }),
     };
-    let exported = ExportedRecord::new(&source, &capture, TelemetryRecord::from(original.clone())).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::from(original.clone()),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let parent =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"mysql original manifest"), &exported, 0).unwrap();
     let focus = ActivityRequestFocus {

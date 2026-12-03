@@ -68,6 +68,7 @@ fn provider_source_caps_native_metadata_reads_at_250_ms() {
 
 #[tokio::test]
 async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
+    let roster = culprit_core::builtin_roster();
     for mode in ["DELETE", "WAL"] {
         let fixture = Fixture::new(mode);
         for dataset in [
@@ -117,10 +118,11 @@ async fn file_snapshots_close_before_paging_and_keep_native_values_private() {
                 assert!(records.iter().all(|record| record.stream() == dataset.stream()));
                 assert!(records.iter().all(TelemetryRecord::is_valid), "{dataset:?}: {records:?}");
                 for record in &records {
-                    ExportedRecord::new(
+                    ExportedRecord::new_in(
                         &initial,
                         &CaptureIdentity { observation_id: "file-fixture".into(), revision: None },
                         record.clone(),
+                        roster.require(&initial.target.engine()).unwrap(),
                     )
                     .unwrap();
                 }

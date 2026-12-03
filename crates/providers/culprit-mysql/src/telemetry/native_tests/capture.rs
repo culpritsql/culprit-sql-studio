@@ -68,6 +68,7 @@ pub(in crate::telemetry) fn read_capture(
     budget: &CollectionBudget,
     output: &Path,
 ) -> Capture {
+    let roster = culprit_core::builtin_roster();
     assert!(manifest.source_queries <= budget.max_queries);
     let TelemetryCollection::Snapshot(dataset) = manifest.request.collection() else {
         panic!("original native snapshot request");
@@ -93,7 +94,12 @@ pub(in crate::telemetry) fn read_capture(
             if manifest.status == CollectionStatus::Complete {
                 let source = manifest.description.as_ref().expect("completed native source");
                 let canonical = required(
-                    ExportedRecord::new(source, &manifest.capture, row.record.clone()),
+                    ExportedRecord::new_in(
+                        source,
+                        &manifest.capture,
+                        row.record.clone(),
+                        roster.require(&source.target.engine()).unwrap(),
+                    ),
                     "canonical native export",
                 );
                 assert_eq!(serde_json::to_value(&row).unwrap(), serde_json::to_value(canonical).unwrap());

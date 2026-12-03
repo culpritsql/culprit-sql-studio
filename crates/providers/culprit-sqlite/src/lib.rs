@@ -668,8 +668,9 @@ mod tests {
 
     #[test]
     fn index_fixes_execute_in_main_and_attached_schemas() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
         let conn = Connection::open_in_memory().unwrap();
-        let dialect = Engine::Sqlite.dialect();
+        let dialect = roster.require(&Engine::Sqlite).unwrap().spec().dialect();
         let attached = "audit.\"logs";
         conn.execute_batch(&format!("ATTACH ':memory:' AS {};", dialect.quote(attached))).unwrap();
         let table = "or.\"ders";

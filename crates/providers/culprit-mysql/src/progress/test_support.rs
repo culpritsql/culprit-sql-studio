@@ -134,6 +134,7 @@ pub(crate) fn original_focus() -> ActivityRequestFocus {
     })
 }
 pub(crate) fn original_focus_in(partition: SourcePartition) -> ActivityRequestFocus {
+    let roster = culprit_core::builtin_roster();
     let original = source_native::activity::decode(&row(7, "Query", true), "shop", true).unwrap().unwrap();
     let epoch = source_native::local_context::process_epoch(STARTED_SECOND);
     let source = CollectionDescription {
@@ -162,7 +163,13 @@ pub(crate) fn original_focus_in(partition: SourcePartition) -> ActivityRequestFo
             sequence: "1".into(),
         }),
     };
-    let exported = ExportedRecord::new(&source, &capture, TelemetryRecord::from(original.clone())).unwrap();
+    let exported = ExportedRecord::new_in(
+        &source,
+        &capture,
+        TelemetryRecord::from(original.clone()),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let parent =
         DiagnosticEvidenceRef::from_export(&source, &digest(b"current request original manifest"), &exported, 0)
             .unwrap();
