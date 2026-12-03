@@ -117,8 +117,8 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
         Data::Union(_) => return Err(syn::Error::new(name.span(), "EngineOwners requires a struct or enum")),
     };
 
+    // Validate in the enclosing scope before this record can establish a new owner.
     let validate = options.validate.map(|validate| quote!(#validate(self, __visitor)?;));
-    let walk = quote!(#validate #walk);
     let fixed_owner = options
         .fixed
         .map(|fixed| quote!(const FIXED_OWNER: ::core::option::Option<#id> = ::core::option::Option::Some(#fixed);));
@@ -132,7 +132,7 @@ fn expand(input: DeriveInput) -> Result<Tokens> {
             #fixed_owner
 
             fn visit_engine_owners(&self, __visitor: &mut #api::OwnerVisitor<'_, #id>) -> #api::OwnerWalkResult {
-                __visitor.descend(|__visitor| { #body })
+                __visitor.descend(|__visitor| { #validate #body })
             }
         }
     })

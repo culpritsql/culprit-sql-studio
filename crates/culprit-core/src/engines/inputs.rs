@@ -1,4 +1,6 @@
 //! Borrow a saved value with its admitted policy. The saved value retains its wire representation.
+#[cfg(feature = "telemetry")]
+use super::roster::{admit_claims, collect_claims};
 use super::{ProductDescriptor, ReadUnit, ServerPolicyInput, profile::PlanProfile};
 use crate::{
     ConnectionSpec, EngineId, Error, Plan, ResolveResult, ResolvedEngine, Result, Roster, ServerInfo,
@@ -135,18 +137,55 @@ pub struct ResolvedSnapshot<'a> {
 #[cfg(feature = "telemetry")]
 impl<'a> ResolvedSnapshot<'a> {
     pub fn resolve(wire: &'a Snapshot, roster: &'a Roster) -> ResolveResult<Self> {
+        let claims = collect_claims(wire)?;
         let engine = roster.resolve(&wire.server.engine)?;
-        admit_resolved_value(roster, wire)?;
+        admit_children(claims, engine.id(), roster)?;
         Ok(Self { wire, engine, roster })
     }
 
     pub fn open(wire: &'a Snapshot, roster: &'a Roster, engine: ResolvedEngine) -> Result<Self> {
+        let claims = collect_claims(wire)?;
+        Self::open_collected(wire, roster, engine, claims)
+    }
+
+    /// Preflight a saved snapshot before selecting its root to rebase it.
+    pub fn check_structure(wire: &Snapshot) -> ResolveResult<()> {
+        collect_claims(wire).map(|_| ()).map_err(Into::into)
+    }
+
+    /// Replay historically refused attached and retained plan roots before other nested owners.
+    pub fn open_prioritizing_plan_owners(
+        wire: &'a Snapshot,
+        roster: &'a Roster,
+        engine: ResolvedEngine,
+    ) -> Result<Self> {
+        let mut claims = collect_claims(wire)?;
+        claims.prioritize(
+            wire.queries()
+                .iter()
+                .flat_map(|query| {
+                    query
+                        .plan
+                        .iter()
+                        .chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
+                })
+                .map(|plan| plan.engine),
+        );
+        Self::open_collected(wire, roster, engine, claims)
+    }
+
+    fn open_collected(
+        wire: &'a Snapshot,
+        roster: &'a Roster,
+        engine: ResolvedEngine,
+        claims: culprit_model::engine_owners::OwnerClaims<EngineId>,
+    ) -> Result<Self> {
         require_owner(wire.server.engine, engine)?;
         let admitted = roster.resolve(&wire.server.engine).map_err(|_| invalid_source())?;
         if !std::ptr::eq(admitted.spec(), engine.spec()) {
             return Err(invalid_source());
         }
-        admit_resolved_value(roster, wire)?;
+        admit_children(claims, engine.id(), roster)?;
         Ok(Self { wire, engine, roster })
     }
 
@@ -176,8 +215,9 @@ pub struct ResolvedReport<'a> {
 #[cfg(feature = "telemetry")]
 impl<'a> ResolvedReport<'a> {
     pub fn resolve(wire: &'a Report, roster: &'a Roster) -> ResolveResult<Self> {
+        let claims = collect_claims(wire)?;
         let engine = roster.resolve(&wire.snapshot.server.engine)?;
-        admit_resolved_value(roster, wire)?;
+        admit_children(claims, engine.id(), roster)?;
         Ok(Self { wire, snapshot: ResolvedSnapshot { wire: &wire.snapshot, engine, roster } })
     }
 
@@ -191,8 +231,12 @@ impl<'a> ResolvedReport<'a> {
 }
 
 #[cfg(feature = "telemetry")]
-fn admit_resolved_value(roster: &Roster, wire: &impl crate::EngineOwners<EngineId>) -> ResolveResult<()> {
-    roster.admit_value(wire).map_err(Into::into)
+fn admit_children(
+    claims: culprit_model::engine_owners::OwnerClaims<EngineId>,
+    root: EngineId,
+    roster: &Roster,
+) -> ResolveResult<()> {
+    admit_claims(claims, |id| if *id == root { Ok(()) } else { roster.resolve(id).map(|_| ()) }).map_err(Into::into)
 }
 
 #[derive(Clone, Copy)]

@@ -203,8 +203,7 @@ pub(crate) fn shared_in(
     engine: culprit_core::ResolvedEngine,
 ) -> culprit_core::Result<Report> {
     input.validate_retained_baselines()?;
-    crate::reporting::require_plan_owners(&input.snapshot, roster)?;
-    let snapshot = culprit_core::ResolvedSnapshot::open(&input.snapshot, roster, engine)?;
+    let snapshot = culprit_core::ResolvedSnapshot::open_prioritizing_plan_owners(&input.snapshot, roster, engine)?;
     let redacted = culprit_core::redact::redact_snapshot_in(&snapshot)?;
     admitted(share_input(input, redacted), extra, roster, engine)
 }

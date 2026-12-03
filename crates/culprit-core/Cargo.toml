@@ -10,6 +10,7 @@ publish.workspace = true
 default = ["locales", "telemetry"]
 locales = ["culprit-model/locales"]
 telemetry = []
+test-support = []
 
 [dependencies]
 async-trait.workspace = true

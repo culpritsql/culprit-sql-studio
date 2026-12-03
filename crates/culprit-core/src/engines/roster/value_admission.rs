@@ -1,6 +1,8 @@
 //! Admit engine ownership carried by Rust fields and explicitly classified native formats.
 use std::fmt;
 
+use culprit_model::engine_owners::OwnerClaims;
+
 use super::{EngineRefusal, Roster};
 use crate::{EngineId, EngineOwners, OwnerVisitor, OwnerWalkError};
 
@@ -40,19 +42,24 @@ impl From<ValueAdmissionError> for crate::Error {
 }
 
 pub(super) fn admit<T: EngineOwners<EngineId> + ?Sized>(roster: &Roster, value: &T) -> Result<(), ValueAdmissionError> {
-    let mut refusal = None;
-    let result = OwnerVisitor::walk(value, &mut |id| match roster.resolve(id) {
-        Ok(_) => true,
-        Err(error) => {
-            refusal = Some(error);
-            false
-        }
-    });
-    result.map_err(|error| match error {
-        OwnerWalkError::Refused => refusal.map_or(ValueAdmissionError::InvalidValue, ValueAdmissionError::Refused),
-        OwnerWalkError::InvalidContext => ValueAdmissionError::InvalidValue,
+    admit_claims(collect_claims(value)?, |id| roster.resolve(id).map(|_| ()))
+}
+
+pub(in crate::engines) fn collect_claims(
+    value: &(impl EngineOwners<EngineId> + ?Sized),
+) -> Result<OwnerClaims<EngineId>, ValueAdmissionError> {
+    // EngineId is a closed enum, so the first-occurrence list is bounded by the number of engines.
+    OwnerVisitor::collect(value).map_err(|error| match error {
+        OwnerWalkError::Refused | OwnerWalkError::InvalidContext => ValueAdmissionError::InvalidValue,
         OwnerWalkError::DepthLimit => ValueAdmissionError::DepthLimit,
     })
+}
+
+pub(in crate::engines) fn admit_claims(
+    claims: OwnerClaims<EngineId>,
+    mut require: impl FnMut(&EngineId) -> super::ResolveResult<()>,
+) -> Result<(), ValueAdmissionError> {
+    claims.admit(|id| require(id).map_err(ValueAdmissionError::Refused), || ValueAdmissionError::InvalidValue)
 }
 
 #[cfg(test)]
@@ -140,7 +147,7 @@ mod tests {
             true
         })
         .unwrap();
-        assert_eq!(observed, [Mssql, Sqlite, Postgres, Sqlite, Mysql, Yugabyte, Mssql, Mysql, Clickhouse, Postgres]);
+        assert_eq!(observed, [Mssql, Sqlite, Postgres, Mysql, Yugabyte, Clickhouse]);
         let roster = sqlite_only();
         assert_eq!(roster.admit_value(&input), Err(refused(&roster, Mssql)));
         assert_eq!(roster.admit_value(&BTreeMap::from([(Mysql, Postgres)])), Err(refused(&roster, Mysql)));
@@ -376,9 +383,9 @@ mod tests {
             );
 
             report.snapshot.server.engine = Engine::Mysql;
-            let root_refusal = roster.resolve(&Engine::Mysql).err();
-            assert_eq!(ResolvedSnapshot::resolve(&report.snapshot, &roster).err(), root_refusal);
-            assert_eq!(crate::ResolvedReport::resolve(&report, &roster).err(), root_refusal);
+            report.snapshot.identity.as_mut().unwrap().engine = Engine::Mysql;
+            assert_eq!(ResolvedSnapshot::resolve(&report.snapshot, &roster).err(), Some(EngineRefusal::DepthLimit));
+            assert_eq!(crate::ResolvedReport::resolve(&report, &roster).err(), Some(EngineRefusal::DepthLimit));
         }
 
         #[test]

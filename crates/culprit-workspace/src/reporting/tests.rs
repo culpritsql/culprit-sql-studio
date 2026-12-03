@@ -182,6 +182,54 @@ fn digest_preserves_single_report_redacted_output() {
 }
 
 #[test]
+fn digest_preserves_plan_owner_priority_after_structural_preflight() {
+    use culprit_core::{
+        Engine, Observation, ObservationBody,
+        engines::lookup_observer::observe,
+        facts::{EngineFact, PostgresFact},
+        operations::FreezeAge,
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let path = home.path().join("snapshot.json");
+    let store = crate::store::Store::new(&paths);
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
+    snapshot.observations.push(Observation::database(
+        "multixacts",
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(FreezeAge {
+            subject: snapshot.server.database.clone(),
+            age: 1000.0,
+            freeze_max_age: Some(400_000_000.0),
+        }))),
+    ));
+    let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+    let plan = mysql.queries().iter().find_map(|query| query.plan.clone()).unwrap();
+    snapshot.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+    let sqlite = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let full = Arc::new(culprit_core::builtin_roster());
+    let digest =
+        |roster| Reports { paths: &paths, store: &store, roster, checks: &[] }.digest(None, Some(&path), None, 5, 5);
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let error = digest(&sqlite).unwrap_err();
+    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+    assert_eq!(error.message, "Can't tell which database engine this is");
+    assert_eq!(error.hint.as_deref(), Some("mysql"));
+    assert_eq!(digest(&full).unwrap().taken_at, snapshot.taken_at);
+
+    snapshot.identity = Some(snapshot.database_identity());
+    snapshot.identity.as_mut().unwrap().engine = Engine::Mysql;
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    for roster in [&sqlite, &full] {
+        let (error, lookups, native) = observe(|| digest(roster).unwrap_err());
+        assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+        assert_eq!(error.message, "The telemetry source returned missing, invalid or unsupported fields.");
+        assert_eq!(error.hint, None);
+        assert_eq!((lookups, native), (0, 0));
+    }
+}
+
+#[test]
 fn digest_with_a_prior_report_or_digest_preserves_details_and_plan_wording() {
     let home = tempfile::tempdir().unwrap();
     let paths = paths(home.path());

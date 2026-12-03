@@ -29,28 +29,100 @@ pub trait EngineOwners<Id> {
     fn visit_engine_owners(&self, visitor: &mut OwnerVisitor<'_, Id>) -> OwnerWalkResult;
 }
 
+type SourceCheck<Id> = fn(&Id) -> bool;
+
+enum Claim<'a, Id> {
+    Owner(&'a Id),
+    SourceCheck(&'a Id, SourceCheck<Id>),
+}
+
+/// A structurally valid value's distinct owner claims in first-occurrence order.
+pub struct OwnerClaims<Id> {
+    owners: Vec<Id>,
+    source_checks: Vec<(Id, SourceCheck<Id>)>,
+}
+
+impl<Id> OwnerClaims<Id> {
+    /// Give an established entry point's priority to owners already found by the structural walk.
+    pub fn prioritize(&mut self, ids: impl IntoIterator<Item = Id>)
+    where
+        Id: Eq,
+    {
+        let mut next = 0;
+        for id in ids {
+            if let Some(position) = self.owners[next..].iter().position(|owner| *owner == id) {
+                self.owners[next..=next + position].rotate_right(1);
+                next += 1;
+            }
+        }
+    }
+
+    pub fn admit<E>(
+        self,
+        mut require: impl FnMut(&Id) -> Result<(), E>,
+        invalid_source: impl FnOnce() -> E,
+    ) -> Result<(), E> {
+        for id in &self.owners {
+            require(id)?;
+        }
+        if self.source_checks.iter().any(|(id, check)| !check(id)) {
+            return Err(invalid_source());
+        }
+        Ok(())
+    }
+}
+
 pub struct OwnerVisitor<'a, Id> {
-    admit: &'a mut dyn FnMut(&Id) -> bool,
+    record: &'a mut dyn FnMut(Claim<'_, Id>),
     remaining: u16,
-    owner: Option<Id>,
+    declared_source: Option<Id>,
     error: Option<OwnerWalkError>,
 }
 
 impl<'a, Id> OwnerVisitor<'a, Id> {
-    pub fn walk(value: &(impl EngineOwners<Id> + ?Sized), admit: &'a mut dyn FnMut(&Id) -> bool) -> OwnerWalkResult {
-        let mut visitor = Self { admit, remaining: MAX_OWNER_DEPTH, owner: None, error: None };
+    pub fn walk(value: &(impl EngineOwners<Id> + ?Sized), admit: &mut dyn FnMut(&Id) -> bool) -> OwnerWalkResult
+    where
+        Id: Clone + Eq,
+    {
+        Self::collect(value)?.admit(
+            |id| if admit(id) { Ok(()) } else { Err(OwnerWalkError::Refused) },
+            || OwnerWalkError::InvalidContext,
+        )
+    }
+
+    pub fn collect(value: &(impl EngineOwners<Id> + ?Sized)) -> OwnerWalkResult<OwnerClaims<Id>>
+    where
+        Id: Clone + Eq,
+    {
+        let mut claims = OwnerClaims { owners: Vec::new(), source_checks: Vec::new() };
+        let mut record = |claim: Claim<'_, Id>| match claim {
+            Claim::Owner(id) => {
+                if !claims.owners.contains(id) {
+                    claims.owners.push(id.clone());
+                }
+            }
+            Claim::SourceCheck(id, check) => {
+                if !claims.source_checks.iter().any(|(seen, prior)| seen == id && std::ptr::fn_addr_eq(*prior, check)) {
+                    claims.source_checks.push((id.clone(), check));
+                }
+            }
+        };
+        let mut visitor =
+            OwnerVisitor { record: &mut record, remaining: MAX_OWNER_DEPTH, declared_source: None, error: None };
         let result = value.visit_engine_owners(&mut visitor);
-        visitor.error.map_or(result, Err)
+        visitor.error.map_or(result, Err)?;
+        Ok(claims)
     }
 
     pub fn claim(&mut self, id: &Id) -> OwnerWalkResult {
         self.ensure_running()?;
-        if (self.admit)(id) { Ok(()) } else { self.stop(OwnerWalkError::Refused) }
+        (self.record)(Claim::Owner(id));
+        Ok(())
     }
 
-    /// The owner of the enclosing record, for a native format shared by multiple engines.
+    /// The enclosing record's declared source for structural comparisons. This carries no admission or policy.
     pub fn owner(&self) -> Option<&Id> {
-        self.owner.as_ref()
+        self.declared_source.as_ref()
     }
 
     pub fn check_context(&mut self, accepts: impl FnOnce(&Id) -> bool) -> OwnerWalkResult {
@@ -58,12 +130,26 @@ impl<'a, Id> OwnerVisitor<'a, Id> {
         if self.owner().is_some_and(accepts) { Ok(()) } else { self.stop(OwnerWalkError::InvalidContext) }
     }
 
+    /// Validate record integrity before claiming the owner established by that record.
+    pub fn check_integrity(&mut self, valid: bool) -> OwnerWalkResult {
+        self.ensure_running()?;
+        if valid { Ok(()) } else { self.stop(OwnerWalkError::InvalidContext) }
+    }
+
+    /// Defer a source-specific capability check until every collected owner has been admitted.
+    pub fn check_admitted_source(&mut self, check: fn(&Id) -> bool) -> OwnerWalkResult {
+        self.ensure_running()?;
+        let Some(id) = self.declared_source.as_ref() else { return self.stop(OwnerWalkError::InvalidContext) };
+        (self.record)(Claim::SourceCheck(id, check));
+        Ok(())
+    }
+
     pub fn in_owner(&mut self, id: Option<Id>, visit: impl FnOnce(&mut Self) -> OwnerWalkResult) -> OwnerWalkResult {
         let Some(id) = id else { return visit(self) };
         self.claim(&id)?;
-        let enclosing = self.owner.replace(id);
+        let enclosing = self.declared_source.replace(id);
         let result = visit(self);
-        self.owner = enclosing;
+        self.declared_source = enclosing;
         result
     }
 
@@ -255,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn visits_values_in_field_order_and_stops_before_later_map_values() {
+    fn admits_distinct_claims_in_first_occurrence_order() {
         let value = (
             Recursive {
                 owner: FixtureId::First,
@@ -270,7 +356,7 @@ mod tests {
             visited.len() < 3
         });
         assert_eq!(result, Err(OwnerWalkError::Refused));
-        assert_eq!(visited, [FixtureId::First, FixtureId::Second, FixtureId::Second]);
+        assert_eq!(visited, [FixtureId::First, FixtureId::Second, FixtureId::Third]);
     }
 
     #[test]
@@ -286,8 +372,8 @@ mod tests {
 
     #[test]
     fn restores_the_record_owner_after_visiting_a_child() {
-        let mut admit = |_: &FixtureId| true;
-        let mut visitor = OwnerVisitor { admit: &mut admit, remaining: 3, owner: None, error: None };
+        let mut record = |_: Claim<'_, FixtureId>| {};
+        let mut visitor = OwnerVisitor { record: &mut record, remaining: 3, declared_source: None, error: None };
         visitor
             .in_owner(Some(FixtureId::First), |visitor| {
                 visitor.in_owner(Some(FixtureId::Second), |visitor| {
@@ -297,5 +383,30 @@ mod tests {
             })
             .unwrap();
         assert_eq!(visitor.check_context(|_| true), Err(OwnerWalkError::InvalidContext));
+    }
+
+    #[test]
+    fn derive_validates_with_the_enclosing_source_before_entering_a_child_source() {
+        #[derive(EngineOwners)]
+        #[engine_owners(api = crate, id = FixtureId, fixed = FixtureId::First)]
+        struct Parent(Child);
+
+        #[derive(EngineOwners)]
+        #[engine_owners(api = crate, id = FixtureId, fixed = FixtureId::Second, validate = Self::validate)]
+        struct Child;
+
+        impl Child {
+            fn validate(&self, visitor: &mut OwnerVisitor<'_, FixtureId>) -> OwnerWalkResult {
+                visitor.check_context(|id| *id == FixtureId::First)
+            }
+        }
+
+        let mut owners = Vec::new();
+        OwnerVisitor::walk(&Parent(Child), &mut |id| {
+            owners.push(*id);
+            true
+        })
+        .unwrap();
+        assert_eq!(owners, [FixtureId::First, FixtureId::Second]);
     }
 }

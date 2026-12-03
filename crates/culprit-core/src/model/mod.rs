@@ -689,7 +689,7 @@ mod telemetry_model {
             &self,
             visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
         ) -> crate::OwnerWalkResult {
-            visitor.check_context(|_| self.identity_names_this_database())
+            visitor.check_integrity(self.identity_names_this_database())
         }
 
         pub fn render_recorded_messages(&mut self) {

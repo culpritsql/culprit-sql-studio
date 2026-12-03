@@ -109,6 +109,7 @@ libc = { version = "0.2", optional = true }
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+culprit-core = { workspace = true, features = ["test-support"] }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-synthesis = { workspace = true, features = ["test-support"] }
 culprit-collector = { workspace = true, features = ["test-support"] }

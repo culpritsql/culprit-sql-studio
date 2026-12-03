@@ -10,6 +10,7 @@ use crate::{Engine, EngineId, dialect::GrammarProfile};
 
 mod value_admission;
 pub use value_admission::ValueAdmissionError;
+pub(super) use value_admission::{admit_claims, collect_claims};
 
 pub type ResolveResult<T> = Result<T, EngineRefusal>;
 
@@ -135,6 +136,8 @@ impl Roster {
     }
 
     pub fn resolve(&self, id: &EngineId) -> ResolveResult<ResolvedEngine> {
+        #[cfg(any(test, feature = "test-support"))]
+        super::lookup_observer::roster();
         self.engines().find(|engine| engine.id == *id).ok_or_else(|| EngineRefusal::unknown(&crate::wire_name(id)))
     }
 

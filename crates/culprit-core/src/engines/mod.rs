@@ -16,6 +16,9 @@ pub use existing_index::{ExistingIndexAdvice, ExistingIndexChange};
 mod inputs;
 mod legacy_facts;
 mod live_values;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod lookup_observer;
 mod mssql;
 mod mysql;
 mod native;

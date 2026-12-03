@@ -1,6 +1,6 @@
 use crate::{
     Engine, Error, Report, ReportEvidence, ResolvedSnapshot, Snapshot,
-    engines::{EngineRefusal, ResolvedReport, Roster},
+    engines::{EngineRefusal, ResolvedReport, Roster, ValueAdmissionError, lookup_observer::observe},
 };
 
 fn sqlite() -> Snapshot {
@@ -9,6 +9,17 @@ fn sqlite() -> Snapshot {
 
 fn mysql() -> Snapshot {
     serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap()
+}
+
+fn sqlite_report_with_evidence() -> Report {
+    let mut report: Report =
+        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
+    report.evidence = Some(ReportEvidence {
+        input: Box::new(report.snapshot.clone()),
+        collected: Some(Box::new(report.snapshot.clone())),
+        recorded_changes: vec![],
+    });
+    report
 }
 
 #[test]
@@ -28,20 +39,40 @@ fn snapshot_admission_checks_identity_under_a_roster_with_both_owners() {
     assert_eq!((refusal.code, refusal.message), (invalid_source.code, invalid_source.message));
 
     let mysql_only = Roster::new([Engine::Mysql]).unwrap();
-    assert_eq!(ResolvedSnapshot::resolve(&snapshot, &mysql_only).err(), mysql_only.resolve(&Engine::Sqlite).err());
+    assert_eq!(ResolvedSnapshot::resolve(&snapshot, &mysql_only).err(), Some(EngineRefusal::InvalidSource));
+    assert_eq!(mysql_only.admit_value(&snapshot), Err(ValueAdmissionError::InvalidValue));
+}
+
+#[test]
+fn snapshot_admission_rejects_an_identity_for_a_different_database_of_the_same_engine() {
+    let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
+    let full = crate::builtin_roster();
+    let owner = full.require(&Engine::Postgres).unwrap();
+    let excluding = Roster::new([Engine::Sqlite]).unwrap();
+    assert!(ResolvedSnapshot::open(&snapshot, &full, owner).is_ok());
+    assert_eq!(ResolvedSnapshot::resolve(&snapshot, &excluding).err(), excluding.resolve(&owner.id()).err());
+
+    snapshot.identity.as_mut().unwrap().database.push_str("-other");
+    let expected = serde_json::to_value(Error::from(EngineRefusal::InvalidSource)).unwrap();
+    for roster in [&full, &excluding] {
+        assert_eq!(observe(|| roster.admit_value(&snapshot)), (Err(ValueAdmissionError::InvalidValue), 0, 0));
+        assert_eq!(
+            observe(|| ResolvedSnapshot::resolve(&snapshot, roster).err()),
+            (Some(EngineRefusal::InvalidSource), 0, 0)
+        );
+        let (error, roster_calls, native_calls) = observe(|| ResolvedSnapshot::open(&snapshot, roster, owner).err());
+        assert_eq!(
+            (serde_json::to_value(error.unwrap()).unwrap(), roster_calls, native_calls),
+            (expected.clone(), 0, 0)
+        );
+    }
 }
 
 #[test]
 fn report_admission_applies_identity_rule_to_each_snapshot_root() {
     let roster = Roster::new([Engine::Mysql, Engine::Sqlite]).unwrap();
-    let mut report: Report =
-        serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap();
+    let mut report = sqlite_report_with_evidence();
     let mysql = mysql();
-    report.evidence = Some(ReportEvidence {
-        input: Box::new(report.snapshot.clone()),
-        collected: Some(Box::new(report.snapshot.clone())),
-        recorded_changes: vec![],
-    });
     assert!(ResolvedReport::resolve(&report, &roster).is_ok());
 
     let mut prepared = report.clone();
@@ -51,6 +82,35 @@ fn report_admission_applies_identity_rule_to_each_snapshot_root() {
     report.evidence.as_mut().unwrap().collected.as_mut().unwrap().identity = Some(mysql.database_identity());
     for candidate in [prepared, retained, report] {
         assert_eq!(ResolvedReport::resolve(&candidate, &roster).err(), Some(EngineRefusal::InvalidSource));
+    }
+}
+
+#[test]
+fn report_admission_checks_every_snapshot_identity_before_operational_owners() {
+    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let mut report = sqlite_report_with_evidence();
+    report.operational.suspect_pages = Some(Box::new(
+        serde_json::from_value(serde_json::json!({"title": "", "summary": "", "metrics": [], "limitations": []}))
+            .unwrap(),
+    ));
+    let excluded = roster.resolve(&Engine::Mssql).unwrap_err();
+    assert_eq!(roster.admit_value(&report), Err(ValueAdmissionError::Refused(excluded.clone())));
+    assert_eq!(ResolvedReport::resolve(&report, &roster).err(), Some(excluded));
+
+    let foreign_identity = mysql().database_identity();
+    let mut prepared = report.clone();
+    prepared.snapshot.identity = Some(foreign_identity.clone());
+    let mut retained = report.clone();
+    retained.evidence.as_mut().unwrap().input.identity = Some(foreign_identity.clone());
+    report.evidence.as_mut().unwrap().collected.as_mut().unwrap().identity = Some(foreign_identity);
+    for candidate in [report, prepared, retained] {
+        for roster in [&roster, &crate::builtin_roster()] {
+            assert_eq!(observe(|| roster.admit_value(&candidate)), (Err(ValueAdmissionError::InvalidValue), 0, 0));
+            assert_eq!(
+                observe(|| ResolvedReport::resolve(&candidate, roster).err()),
+                (Some(EngineRefusal::InvalidSource), 0, 0)
+            );
+        }
     }
 }
 

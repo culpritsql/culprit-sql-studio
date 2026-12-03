@@ -637,6 +637,7 @@ mod telemetry_finding {
     #[derive(Serialize, Deserialize, TS, Clone, Debug)]
     #[ts(export)]
     #[derive(crate::EngineOwners)]
+    #[engine_owners(validate = Self::validate_admission_identities)]
     pub struct Report {
         #[serde(flatten)]
         pub operational: OperationalReports,
@@ -670,6 +671,21 @@ mod telemetry_finding {
     }
 
     impl Report {
+        pub(crate) fn snapshot_identities_match(&self) -> bool {
+            self.snapshot.identity_names_this_database()
+                && self.evidence.as_ref().is_none_or(|evidence| {
+                    evidence.input.identity_names_this_database()
+                        && evidence.collected.as_deref().is_none_or(Snapshot::identity_names_this_database)
+                })
+        }
+
+        fn validate_admission_identities(
+            &self,
+            visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
+        ) -> crate::OwnerWalkResult {
+            visitor.check_integrity(self.snapshot_identities_match())
+        }
+
         /// The input the analysis read: the retained original, or, for a report without retained evidence (`--json`
         /// output), its prepared snapshot, without claiming it is original.
         pub fn analysis_input(&self) -> &Snapshot {

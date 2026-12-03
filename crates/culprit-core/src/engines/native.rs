@@ -206,6 +206,8 @@ pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSetti
 }
 
 pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
+    #[cfg(any(test, feature = "test-support"))]
+    super::lookup_observer::native();
     match engine {
         Engine::Mssql => &super::mssql::Mssql,
         Engine::Postgres => &super::postgres::Postgres,

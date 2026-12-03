@@ -250,8 +250,10 @@ impl Reports<'_> {
         let previous_input = previous_file.as_deref().map(reports::load_analysis_input).transpose()?;
 
         current.validate_retained_baselines()?;
+        ResolvedSnapshot::check_structure(&current.snapshot).map_err(admission_error)?;
         if let Some(previous) = &previous_input {
             previous.validate_retained_baselines()?;
+            ResolvedSnapshot::check_structure(&previous.snapshot).map_err(admission_error)?;
         }
         let (mut current, current_engine) = rebase_input(&current_path, current, self.roster)?;
         let (engine, plans) = scope(current_engine, self.roster);
@@ -423,17 +425,6 @@ pub fn resolve_snapshot<'a>(snapshot: &'a Snapshot, roster: &'a Roster) -> Resul
 /// Admit the report and the owners of any captured plans that travel with it.
 pub fn resolve_report<'a>(report: &'a Report, roster: &'a Roster) -> Result<ResolvedReport<'a>> {
     ResolvedReport::resolve(report, roster).map_err(admission_error)
-}
-
-pub(crate) fn require_plan_owners(snapshot: &Snapshot, roster: &Roster) -> Result<()> {
-    for query in snapshot.queries() {
-        for plan in
-            query.plan.iter().chain(query.plan_history.iter().filter_map(|history| history.captured_plan.as_ref()))
-        {
-            roster.require(&plan.engine)?;
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn scope(engine: culprit_core::ResolvedEngine, roster: &Roster) -> (EngineAccess, CheckPlans<'_>) {
