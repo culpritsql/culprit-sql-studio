@@ -931,6 +931,17 @@ fn elapsed_ms(plan: &Plan) -> Option<f64> {
         .filter(|ms| ms.is_finite() && *ms >= 0.0 && (*ms > 0.0 || culprit_core::actual::self_times(plan).is_some()))
 }
 
+/// A scoped native leaf can interpret only evidence belonging to its plan's owner.
+fn owns_native_evidence(
+    input: PlanInput<'_>,
+    evidence: &impl culprit_core::EngineOwners<culprit_core::EngineId>,
+) -> bool {
+    match input {
+        PlanInput::Saved(_) => true,
+        PlanInput::Resolved(view) => culprit_core::OwnerVisitor::walk(evidence, &mut |id| *id == view.id()).is_ok(),
+    }
+}
+
 /// MariaDB's own plan reader sets the flavor; plans of logged statements carry the server's version instead.
 fn is_mariadb(plan: &Plan) -> bool {
     plan.facts().flavor.as_ref().is_some_and(|f| f.eq_ignore_ascii_case("MariaDB"))

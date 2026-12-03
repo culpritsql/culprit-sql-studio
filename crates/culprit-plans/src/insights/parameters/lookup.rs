@@ -36,6 +36,7 @@ pub(crate) fn lookup_read_comparison(
     let scan = accesses.next()?;
     if accesses.next().is_some()
         || scan.kind != NodeKind::Scan
+        || !owns_access_evidence(counterpart, scan)
         || !scan.children.is_empty()
         || scan.object != lookup.lookup.object
         || scan.facts().table_alias != lookup.lookup.facts().table_alias
@@ -73,7 +74,7 @@ pub(in crate::insights) struct LookupWork<'a> {
 
 impl<'a> LookupWork<'a> {
     pub(in crate::insights) fn from_plan(cx: &Cx<'a>, lookup: &'a PlanNode) -> Option<Self> {
-        let context = cx.plan.facts().parameter_context.as_ref()?;
+        let context = parameter_context_for(cx.input)?;
         if context.retrieved_from_cache != Some(true) {
             return None;
         }
@@ -126,7 +127,8 @@ impl<'a> LookupWork<'a> {
 }
 
 fn qualified_pair(cx: &Cx<'_>, join: &PlanNode, seek: &PlanNode, lookup: &PlanNode) -> bool {
-    join.kind == NodeKind::Join
+    [join, seek, lookup].into_iter().all(|node| owns_access_evidence(cx.input, node))
+        && join.kind == NodeKind::Join
         && join.op == "Nested Loops"
         && join.facts().inner_join == Some(true)
         && serial_executions(join) == Some(1.0)
@@ -148,7 +150,8 @@ fn qualified_pair(cx: &Cx<'_>, join: &PlanNode, seek: &PlanNode, lookup: &PlanNo
 
 fn non_repeating_ancestors(cx: &Cx<'_>, node: &PlanNode) -> bool {
     cx.ancestors(node).all(|node| {
-        matches!(node.kind, NodeKind::Aggregate | NodeKind::Sort | NodeKind::Compute)
+        owns_access_evidence(cx.input, node)
+            && matches!(node.kind, NodeKind::Aggregate | NodeKind::Sort | NodeKind::Compute)
             && node.facts().parallel_operator == Some(false)
             && node.facts().estimated_rows_without_goal.is_none()
             && serial_executions(node) == Some(1.0)

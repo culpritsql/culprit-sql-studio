@@ -1,7 +1,7 @@
 //! A native representation difference describes this plan's parameter context, not harmful plan reuse.
 use super::relational_inputs::{AccessComparison, exact_count, serial_executions};
 use super::*;
-use culprit_core::plan_facts::{PlanParameter, PlanParameterComparison};
+use culprit_core::plan_facts::{PlanParameter, PlanParameterComparison, PlanParameterContext};
 
 mod lookup;
 pub(super) use lookup::LookupWork;
@@ -30,7 +30,7 @@ fn retained_parameter_mechanism_for(input: PlanInput<'_>) -> Option<RetainedPara
     if plan.kind != PlanKind::Actual {
         return None;
     }
-    let context = plan.facts().parameter_context.as_ref().filter(|context| context.is_valid())?;
+    let context = parameter_context_for(input).filter(|context| context.is_valid())?;
     let cx = Cx::from_input(input);
     if !cx.node_ids_unique || !has_runtime_evidence(&cx) {
         return None;
@@ -64,13 +64,40 @@ fn retained_parameter_mechanism_for(input: PlanInput<'_>) -> Option<RetainedPara
         return None;
     }
     let scan_nodes: std::collections::BTreeSet<u32> =
-        cx.nodes.iter().filter(|node| cached_selective_scan(node, context)).map(|node| node.id).collect();
+        cx.nodes.iter().filter(|node| cached_selective_scan(input, node, context)).map(|node| node.id).collect();
     (!scan_nodes.is_empty()).then_some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes })
 }
 
-fn cached_selective_scan(node: &PlanNode, context: &culprit_core::plan_facts::PlanParameterContext) -> bool {
+pub(super) fn parameter_context_for(input: PlanInput<'_>) -> Option<&PlanParameterContext> {
+    let context = input.wire().facts().parameter_context.as_ref()?;
+    owns_native_evidence(input, context).then_some(context)
+}
+
+/// These fields qualify the serial access and row counters used by parameter advice.
+/// Walk the typed projection so an unrelated annotation cannot veto this operator's evidence.
+fn owns_access_evidence(input: PlanInput<'_>, node: &PlanNode) -> bool {
+    if matches!(input, PlanInput::Saved(_)) {
+        return true;
+    }
+    let facts = node.facts();
+    owns_native_evidence(
+        input,
+        &culprit_core::PlanNodeFacts {
+            access_rows: facts.access_rows,
+            serial_execution_count: facts.serial_execution_count.clone(),
+            inner_join: facts.inner_join,
+            parallel_operator: facts.parallel_operator,
+            parallel_threads: facts.parallel_threads,
+            estimated_rows_without_goal: facts.estimated_rows_without_goal,
+            ..Default::default()
+        },
+    )
+}
+
+fn cached_selective_scan(input: PlanInput<'_>, node: &PlanNode, context: &PlanParameterContext) -> bool {
     if node.kind != NodeKind::Scan
         || !node.children.is_empty()
+        || !owns_access_evidence(input, node)
         || node.facts().relational_input.is_some()
         || node.facts().parallel_operator == Some(true)
         || node.facts().estimated_rows_without_goal.is_some()
@@ -119,7 +146,7 @@ fn is_ident_char(byte: u8) -> bool {
 const MAX_PARAMETER_EXAMPLES: usize = 4;
 
 pub(super) fn context(cx: &Cx) -> Vec<Draft> {
-    let Some(context) = cx.plan.facts().parameter_context.as_ref().filter(|context| context.is_valid()) else {
+    let Some(context) = parameter_context_for(cx.input).filter(|context| context.is_valid()) else {
         return Vec::new();
     };
     if cx.plan.kind != PlanKind::Actual || !has_runtime_evidence(cx) {
@@ -216,13 +243,17 @@ fn bound_access_mismatch<'a>(cx: &Cx<'a>, node: &PlanNode) -> Option<ParameterAc
     if cx.plan.kind != PlanKind::Actual {
         return None;
     }
-    let context = cx.plan.facts().parameter_context.as_ref()?;
+    let context = parameter_context_for(cx.input)?;
     let usage = context.uses.iter().find(|usage| usage.node_id == node.id)?;
     if !context.is_valid() {
         return None;
     }
     let parameter = context.parameter(usage)?;
-    if node.kind != NodeKind::Seek || node.facts().relational_input.is_some() || serial_executions(node).is_none() {
+    if node.kind != NodeKind::Seek
+        || !owns_access_evidence(cx.input, node)
+        || node.facts().relational_input.is_some()
+        || serial_executions(node).is_none()
+    {
         return None;
     }
     if !cx.node_ids_unique {

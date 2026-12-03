@@ -396,6 +396,47 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
         Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })
     );
 
+    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let view = culprit_core::engines::PlanView::resolve(&selective_scan, &roster).unwrap();
+    assert_eq!(
+        crate::insights::retained_parameter_mechanism_in(view),
+        Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })
+    );
+    let mut with_unrelated_evidence = selective_scan.clone();
+    with_unrelated_evidence.facts_mut().docdb =
+        Some(culprit_core::signals::DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
+    let full = culprit_core::builtin_roster();
+    let view = culprit_core::engines::PlanView::resolve(&with_unrelated_evidence, &full).unwrap();
+    assert_eq!(
+        crate::insights::retained_parameter_mechanism_in(view),
+        Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() }),
+        "an unrelated annotation cannot veto the parameter leaf"
+    );
+    let mut claim_only = selective_scan.clone();
+    claim_only.engine = Engine::Postgres;
+    claim_only.facts_mut().parameter_context = Some(culprit_core::plan_facts::PlanParameterContext {
+        parameters: Vec::new(),
+        uses: Vec::new(),
+        issues: Vec::new(),
+        retrieved_from_cache: None,
+    });
+    let view = culprit_core::engines::PlanView::resolve(&claim_only, &full).unwrap();
+    assert!(
+        crate::insights::parameters::parameter_context_for(crate::insights::PlanInput::Resolved(view)).is_none(),
+        "even empty native context claims its owner"
+    );
+
+    let mut foreign = selective_scan.clone();
+    foreign.engine = Engine::Postgres;
+    for roster in [culprit_core::Roster::new([Engine::Postgres]).unwrap(), culprit_core::builtin_roster()] {
+        let view = culprit_core::engines::PlanView::resolve(&foreign, &roster).unwrap();
+        assert_eq!(crate::insights::retained_parameter_mechanism_in(view), None);
+    }
+    assert!(
+        matches!(retained_parameter_mechanism(&foreign), Some(RetainedParameterMechanism::CachedSelectiveScan { .. })),
+        "the saved helper retains its historical behavior"
+    );
+
     for control in ["not-cached", "equal-int", "prefix-collision", "parallel", "row-goal", "estimated"] {
         let mut changed = selective_scan.clone();
         match control {

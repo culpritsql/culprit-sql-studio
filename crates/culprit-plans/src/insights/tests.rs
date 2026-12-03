@@ -168,9 +168,54 @@ fn compilation_warning_context_uses_typed_statistics_columns() {
     assert_eq!(context.columns, vec!["tenant_id"]);
     assert_eq!(context.indexes, vec!["ix_orders_tenant"]);
     seek.props.clear();
-    assert_eq!(stale_index_statistics(&plan(Engine::Mssql, seek.clone())), Some(context));
+    let native = plan(Engine::Mssql, seek.clone());
+    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let view = culprit_core::engines::PlanView::resolve(&native, &roster).unwrap();
+    assert_eq!(stale_index_statistics_in(view), Some(context.clone()));
+    assert_eq!(stale_index_statistics(&native), Some(context.clone()));
+
+    let full = culprit_core::builtin_roster();
+    let mut with_unrelated_evidence = native.clone();
+    with_unrelated_evidence.facts_mut().docdb =
+        Some(culprit_core::signals::DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
+    let view = PlanView::resolve(&with_unrelated_evidence, &full).unwrap();
+    assert_eq!(stale_index_statistics_in(view), Some(context.clone()));
+
+    let statistics_note = |items: Vec<PlanInsight>| items.into_iter().find(|i| i.rule == "missing-statistics").unwrap();
+    let view = PlanView::resolve(&native, &full).unwrap();
+    let saved = statistics_note(insights(&native));
+    let scoped = statistics_note(insights_in(PlanInput::Resolved(view)));
+    assert_eq!(serde_json::to_vec(&scoped).unwrap(), serde_json::to_vec(&saved).unwrap());
+    assert!(scoped.title.contains("tenant_id"));
+    assert!(scoped.detail.contains("ix_orders_tenant"));
+    assert!(scoped.fix_sql.as_deref().is_some_and(|sql| sql.contains("sys.databases")));
+
+    let foreign = plan(Engine::Postgres, seek.clone());
+    for roster in [culprit_core::Roster::new([Engine::Postgres]).unwrap(), full] {
+        let view = PlanView::resolve(&foreign, &roster).unwrap();
+        assert!(stale_index_statistics_in(view).is_none());
+        let item = statistics_note(insights_in(PlanInput::Resolved(view)));
+        assert_eq!(item.title, "The captured plan reported no usable statistics on some columns");
+        assert!(item.detail.is_empty() && item.fix_sql.is_none());
+        assert!(!serde_json::to_string(&item).unwrap().contains("tenant_id"));
+        assert!(!serde_json::to_string(&item).unwrap().contains("ix_orders_tenant"));
+    }
+    assert_eq!(stale_index_statistics(&foreign), Some(context));
+
     seek.facts_mut().columns_without_statistics.clear();
-    assert!(stale_index_statistics(&plan(Engine::Mssql, seek)).is_none());
+    let without_evidence = plan(Engine::Mssql, seek);
+    let view = culprit_core::engines::PlanView::resolve(&without_evidence, &roster).unwrap();
+    assert!(stale_index_statistics_in(view).is_none());
+    assert!(stale_index_statistics(&without_evidence).is_none());
+    let mut vacant = without_evidence;
+    vacant.engine = Engine::Postgres;
+    let postgres = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    assert!(postgres.admit_value(&vacant).is_ok(), "an empty column list supplies no native claim");
+    let view = PlanView::resolve(&vacant, &postgres).unwrap();
+    assert_eq!(
+        statistics_note(insights_in(PlanInput::Resolved(view))).title,
+        "The captured plan reported no usable statistics on some columns"
+    );
 }
 
 #[test]

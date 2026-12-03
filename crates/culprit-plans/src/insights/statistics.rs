@@ -171,10 +171,10 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
 pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
     cx.nodes
         .iter()
-        .filter(|n| warns_of_no_statistics(n))
+        .filter_map(|n| missing_statistics_evidence(cx.input, n).map(|evidence| (*n, evidence)))
         .take(1)
-        .map(|n| {
-            let columns = &n.facts().columns_without_statistics;
+        .map(|(n, evidence)| {
+            let columns = evidence.columns();
             let mut d = Draft::new("missing-statistics", InsightArea::Statistics, cx.subtree(n), vec![n.id]);
             d.cap = Severity::Low;
             d.title = t!(
@@ -182,7 +182,10 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
                 named = known(!columns.is_empty()),
                 columns = columns.join(", ")
             );
-            d.detail = match keys_without_statistics(cx, n) {
+            if matches!(evidence, MissingStatisticsEvidence::Portable) {
+                return d;
+            }
+            d.detail = match keys_without_statistics(cx, n, columns) {
                 Some(context) => stale_index_statistics_detail(&context, None),
                 None => t!("insight.missing_statistics.detail"),
             };
@@ -198,12 +201,44 @@ pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
         .collect()
 }
 
-/// Known TVPs and local table variables have no column statistics to enable. An unresolved kind must not be
-/// rewritten as either one; a native missing-statistics warning remains useful, with investigation-only advice.
-fn warns_of_no_statistics(n: &PlanNode) -> bool {
+enum MissingStatisticsEvidence<'a> {
+    Native(&'a [String]),
+    Portable,
+}
+
+impl<'a> MissingStatisticsEvidence<'a> {
+    fn columns(&self) -> &'a [String] {
+        match self {
+            Self::Native(columns) => columns,
+            Self::Portable => &[],
+        }
+    }
+}
+
+/// Admit the warning's operands before either advice route interprets them.
+fn missing_statistics_evidence<'a>(input: PlanInput<'_>, n: &'a PlanNode) -> Option<MissingStatisticsEvidence<'a>> {
     use culprit_core::plan_facts::RelationalInputKind::*;
-    n.warnings.contains(&PlanWarning::MissingStatistics)
-        && !matches!(relational_input_kind(n), Some(LocalTableVariable | TableValuedParameter))
+    if !n.warnings.contains(&PlanWarning::MissingStatistics) {
+        return None;
+    }
+    let facts = n.facts();
+    if let PlanInput::Resolved(view) = input {
+        let evidence = culprit_core::PlanNodeFacts {
+            columns_without_statistics: facts.columns_without_statistics.clone(),
+            relational_input: facts.relational_input,
+            ..Default::default()
+        };
+        let native_warning = !facts.columns_without_statistics.is_empty()
+            || crate::view::require_showplan_fact_owner(view.id(), true).is_ok();
+        if !owns_native_evidence(input, &evidence) || !native_warning {
+            return Some(MissingStatisticsEvidence::Portable);
+        }
+    }
+    // Recognized inputs without column statistics are a different case.
+    if matches!(relational_input_kind(n), Some(LocalTableVariable | TableValuedParameter)) {
+        return None;
+    }
+    Some(MissingStatisticsEvidence::Native(&facts.columns_without_statistics))
 }
 
 fn input_key(kind: culprit_core::plan_facts::RelationalInputKind) -> &'static str {
@@ -254,14 +289,14 @@ pub fn stale_index_statistics_in(view: PlanView<'_>) -> Option<StaleIndexStatist
 
 fn stale_index_statistics_for(input: PlanInput<'_>) -> Option<StaleIndexStatistics> {
     let cx = Cx::from_input(input);
-    let n = cx.nodes.iter().copied().find(|n| warns_of_no_statistics(n))?;
-    keys_without_statistics(&cx, n)
+    let (n, evidence) =
+        cx.nodes.iter().find_map(|n| missing_statistics_evidence(input, n).map(|evidence| (*n, evidence)))?;
+    keys_without_statistics(&cx, n, evidence.columns())
 }
 
-fn keys_without_statistics(cx: &Cx, n: &PlanNode) -> Option<StaleIndexStatistics> {
+fn keys_without_statistics(cx: &Cx, n: &PlanNode, columns: &[String]) -> Option<StaleIndexStatistics> {
     let table = n.object.clone()?;
-    let columns: Vec<String> =
-        n.facts().columns_without_statistics.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+    let columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
     if columns.is_empty() {
         return None;
     }
