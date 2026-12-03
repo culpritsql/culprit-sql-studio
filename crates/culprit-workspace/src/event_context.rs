@@ -246,12 +246,21 @@ impl Events<'_> {
     /// What changed around a connection over a period, oldest first: marks, schema, index and settings changes,
     /// restarts, upgrades and, for cloud databases, throttling. Reads saved scans and the cloud CLI; never the database.
     pub(crate) async fn events(&self, name: &str, request: &EventsRequest) -> Result<EventLog> {
+        let range = request.range()?;
         let route = self.connections.saved_route(name)?;
-        self.events_on(&route, request).await
+        self.events_in_range(&route, request, range).await
     }
 
     pub(crate) async fn events_on(&self, route: &SavedRoute, request: &EventsRequest) -> Result<EventLog> {
-        let (start, end) = request.range()?;
+        self.events_in_range(route, request, request.range()?).await
+    }
+
+    async fn events_in_range(
+        &self,
+        route: &SavedRoute,
+        request: &EventsRequest,
+        (start, end): (f64, f64),
+    ) -> Result<EventLog> {
         self.connections.require_current_route(route)?;
         let engine = self.reports.roster.require(&route.stored.engine)?;
         let mut notes = Vec::new();
@@ -291,8 +300,9 @@ impl Events<'_> {
 
     /// What the cloud measured for a connection's server through the person's own cloud sign-in.
     pub(crate) async fn cloud(&self, name: &str, request: &EventsRequest) -> Result<culprit_core::CloudSignals> {
+        let range = request.range()?;
         let route = self.connections.saved_route(name)?;
-        self.cloud_on(&route, request).await
+        self.cloud_in_range(&route, request, range).await
     }
 
     pub(crate) async fn cloud_on(
@@ -300,8 +310,16 @@ impl Events<'_> {
         route: &SavedRoute,
         request: &EventsRequest,
     ) -> Result<culprit_core::CloudSignals> {
+        self.cloud_in_range(route, request, request.range()?).await
+    }
+
+    async fn cloud_in_range(
+        &self,
+        route: &SavedRoute,
+        request: &EventsRequest,
+        (start, end): (f64, f64),
+    ) -> Result<culprit_core::CloudSignals> {
         self.connections.require_current_route(route)?;
-        let (start, end) = request.range()?;
         let engine = self.reports.roster.require(&route.stored.engine)?;
         let connection = cloud::metadata(engine, &route.name, &route.stored.host, route.stored.database.as_deref());
         let signals = cloud::signals(
@@ -349,6 +367,31 @@ mod tests {
             let error = workspace.events("orders", &request).await.unwrap_err();
             assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
         }
+    }
+
+    #[tokio::test]
+    async fn malformed_owner_timeline_requests_refuse_before_a_missing_or_stale_route() {
+        let home = tempfile::tempdir().unwrap();
+        let workspace = crate::Workspace::open_in(home.path(), std::sync::Arc::new(culprit_core::builtin_roster()));
+        let request = EventsRequest { start: Some("not a time".into()), ..Default::default() };
+        let expected = serde_json::to_value(request.range().unwrap_err()).unwrap();
+        let assert_structure = |result| assert_eq!(serde_json::to_value(result).unwrap(), expected);
+        assert_structure(workspace.events("absent", &request).await.unwrap_err());
+        assert_structure(workspace.cloud("absent", &request).await.unwrap_err());
+
+        workspace
+            .add_connection_in(crate::NewConnection {
+                name: "orders".into(),
+                input: "postgres://reader@fixture.example.test/orders".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let route = workspace.connection_service().saved_route("orders").unwrap();
+        let granted = workspace.agent_read("orders").unwrap();
+        workspace.set_agent_access("orders", crate::AgentAccess::Off).unwrap();
+        assert_structure(workspace.event_service().cloud_on(&route, &request).await.unwrap_err());
+        assert_eq!(granted.events(&request).await.unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(granted.cloud_metrics(&request).await.unwrap_err().code, ErrorCode::NotFound);
     }
 
     #[tokio::test]
