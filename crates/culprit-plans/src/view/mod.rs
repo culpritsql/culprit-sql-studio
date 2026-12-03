@@ -81,15 +81,39 @@ pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> PlanView {
 
 #[cfg(feature = "telemetry")]
 pub fn with_insights(plan: &Plan, query: Option<&QueryStat>, insights: Option<&PlanInsights>) -> PlanView {
-    with_insights_in(PlanInput::Saved(plan), query, insights)
+    let measured = query.map(|query| (query, plan.engine.spec().statement_metrics().reads));
+    with_prepared_insights(PlanInput::Saved(plan), measured, insights)
 }
 
+/// Transitional saved/prepared presentation. Lane callers replace it with a checked workload plan.
 #[cfg(feature = "telemetry")]
-pub fn with_insights_in(input: PlanInput<'_>, query: Option<&QueryStat>, insights: Option<&PlanInsights>) -> PlanView {
-    let measurement = query
-        .map(|q| culprit_core::plan_view::PlanMeasurementRef { query_id: q.id.clone(), plan_id: q.plan_id.clone() });
-    let runs = query.map(|q| PlanRunContext::for_plan_input(input, q));
+#[doc(hidden)]
+pub fn with_prepared_insights(
+    input: PlanInput<'_>,
+    measured: Option<(&QueryStat, culprit_core::engines::ReadUnit)>,
+    insights: Option<&PlanInsights>,
+) -> PlanView {
+    let measurement = measured.map(|(query, _)| culprit_core::plan_view::PlanMeasurementRef {
+        query_id: query.id.clone(),
+        plan_id: query.plan_id.clone(),
+    });
+    let runs = measured.map(|(query, unit)| PlanRunContext::for_plan_input(input, query, unit));
     plan_view_in(input, PlanViewContext { measurement, runs: runs.as_ref(), insights })
+}
+
+/// Present a bound plan and the exact workload row to which it is attached.
+#[cfg(feature = "telemetry")]
+pub fn with_insights_in(view: AdmittedPlanView<'_>, workload: &crate::insights::WorkloadPlan<'_>) -> Option<PlanView> {
+    if !workload.matches(view) {
+        return None;
+    }
+    let row = workload.row();
+    let measurement =
+        Some(culprit_core::plan_view::PlanMeasurementRef { query_id: row.id.clone(), plan_id: row.plan_id.clone() });
+    Some(plan_view_in(
+        PlanInput::Resolved(view),
+        PlanViewContext { measurement, runs: Some(workload.context()), insights: view.wire().insights.as_ref() },
+    ))
 }
 
 pub fn plan_view_with(plan: &Plan, context: PlanViewContext<'_>) -> PlanView {
@@ -201,7 +225,13 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
             .map(|i| PlanInsightShare {
                 rule: i.rule.clone(),
                 nodes: i.nodes.clone(),
-                share: crate::insights::stated_share_for(input, i),
+                share: if matches!(input, PlanInput::Resolved(_))
+                    && (i.nodes.is_empty() || i.nodes.iter().any(|id| !nodes.iter().any(|node| node.id == *id)))
+                {
+                    None
+                } else {
+                    crate::insights::stated_share_for(input, i)
+                },
             })
             .collect(),
     }

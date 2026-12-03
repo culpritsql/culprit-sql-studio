@@ -16,6 +16,7 @@ pub use shares::{finding_no_share_reason, no_share_reason, shares_note};
 pub use shares::{
     finding_no_share_reason_in, finding_no_share_reason_standalone, finding_no_share_reason_with, no_share_reason_in,
     no_share_reason_standalone, no_share_reason_with, shares_note_in, shares_note_standalone, shares_note_with,
+    workload_finding_no_share_reason_in,
 };
 use std::borrow::Cow;
 

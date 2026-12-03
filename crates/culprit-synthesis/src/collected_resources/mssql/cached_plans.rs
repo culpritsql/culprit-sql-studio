@@ -200,7 +200,7 @@ fn explain_definition(
         match policy {
             Some(policy) => {
                 let input = PlanInput::Resolved(PlanView::open(plan, policy)?);
-                plan.view = Some(culprit_plans::view::with_insights_in(input, None, plan.insights.as_ref()));
+                plan.view = Some(culprit_plans::view::with_prepared_insights(input, None, plan.insights.as_ref()));
             }
             None => culprit_plans::view::present_plan(plan, None),
         }

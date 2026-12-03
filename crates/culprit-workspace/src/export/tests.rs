@@ -291,3 +291,44 @@ fn report_label(report: &Report) -> &'static str {
     assert_eq!(scoped, report.snapshot.server.name());
     scoped
 }
+
+#[test]
+fn scoped_mixed_owner_finding_export_labels_measured_reads_with_the_workload_unit() {
+    culprit_core::i18n::scope("en", || {
+        for (fixture, plan_source, expected) in [
+            (
+                include_str!("../../../../fixtures/pg-demo.report.json"),
+                r#"{"query_block":{"select_id":1,"cost_info":{"query_cost":"1.00"},"table":{"table_name":"orders","access_type":"ref","key":"orders_status_idx","rows_examined_per_scan":1,"rows_produced_per_join":1,"cost_info":{"prefix_cost":"1.00"}}}}"#,
+                "Its runs read 256 pages a run",
+            ),
+            (
+                include_str!("../../../../fixtures/mysql-demo.report.json"),
+                r#"[{"Plan":{"Node Type":"Index Scan","Schema":"public","Relation Name":"orders","Index Name":"orders_status_idx","Total Cost":1,"Plan Rows":1}}]"#,
+                "Its runs read 256 rows examined a run",
+            ),
+        ] {
+            let mut report: Report = serde_json::from_str(fixture).unwrap();
+            let plan = culprit_plans::parse_plan(plan_source).unwrap();
+            assert_ne!(plan.engine, report.snapshot.server.engine);
+            let mut finding = report.findings[0].clone();
+            let row = &mut report.snapshot.workload.as_mut().unwrap().queries[0];
+            row.executions = 1.0;
+            row.rows = Some(1.0);
+            row.logical_reads = Some(256.0);
+            row.plans.clear();
+            row.plan_id = None;
+            row.plan_history = None;
+            finding.queries =
+                vec![culprit_core::QueryRef { id: row.id.clone(), plan_node: Some(plan.root.id), note: None }];
+            row.plan = Some(plan);
+
+            let roster = culprit_core::builtin_roster();
+            let admitted = culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
+            let options = ExportOptions { redact: false, ..Default::default() };
+            for export in [finding_html_in, finding_markdown_in] {
+                let text = export(&admitted, &finding, &options).unwrap();
+                assert!(text.contains(expected), "{text}");
+            }
+        }
+    });
+}

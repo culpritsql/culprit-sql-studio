@@ -9,7 +9,7 @@ use culprit_core::{
     BlockNode, Category, Changes, Engine, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result,
     ResultSet, Session, Severity, Workload, format, redact::redact_sql,
 };
-use culprit_plans::insights::{self, PlanInput};
+use culprit_plans::insights;
 use culprit_workspace::AgentAccess;
 use serde_json::{Value, json};
 
@@ -378,18 +378,10 @@ fn plan_tree_in(view: PlanView<'_>) -> String {
     culprit_plans::format_plan_tree_in(view)
 }
 
-/// Insights for a plan, computed if the plan doesn't carry them yet.
-fn insight_set(view: PlanView<'_>) -> insights::PlanInsights {
-    view.wire().insights.clone().unwrap_or_else(|| insights::PlanInsights {
-        scan_context: Some(false),
-        items: insights::insights_in(PlanInput::Resolved(view)),
-        note: insights::coverage_note_in(PlanInput::Resolved(view)),
-    })
-}
-
 pub fn plan_insights_in(view: PlanView<'_>) -> Value {
     let plan = view.wire();
-    let found = insight_set(view);
+    let admitted = insights::insight_set_in(view);
+    let found = admitted.insights();
     json!({
         "engine": plan.engine,
         "kind": plan.kind,
@@ -398,7 +390,7 @@ pub fn plan_insights_in(view: PlanView<'_>) -> Value {
             "severity": i.severity,
             // The share of the plan's work where the plan states one (`insights::stated_share`): null where the rule
             // ranks by its own weight, the plan has no costs or is cheap, or the step's cost rests on a guess.
-            "impact": insights::stated_share_in(view, i).map(|s| round(s, 3)),
+            "impact": admitted.stated_share(i).map(|s| round(s, 3)),
             "operators": i.nodes,
             "title": i.title,
             "detail": i.detail,
@@ -492,7 +484,8 @@ fn request_page_server_reads(report: &culprit_core::page_server_read_report::Pag
 
 fn plan_value(view: PlanView<'_>) -> Value {
     let plan = view.wire();
-    let found = insight_set(view);
+    let admitted = insights::insight_set_in(view);
+    let found = admitted.insights();
     json!({
         "insights": found.items.iter().map(|i| json!({
             "rule": i.rule,

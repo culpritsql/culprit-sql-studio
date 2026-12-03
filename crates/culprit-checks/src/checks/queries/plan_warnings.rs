@@ -138,6 +138,7 @@ fn plan_warning_cases<'s>(
     plans: culprit_core::CheckPlans<'_>,
 ) -> Vec<PlanWarningCase<'s>> {
     let mut out = Vec::new();
+    let read_unit = engine.profile().statement_metrics().reads;
     for q in app_queries_in(snapshot, engine) {
         let Some(input) = check_query_plan(q, Some(plans)) else { continue };
         let plan = input.wire();
@@ -163,7 +164,7 @@ fn plan_warning_cases<'s>(
                 continue;
             }
             if let Some(case) =
-                plan_warning_case(snapshot, q, &impact, warning, nodes.first().copied(), conversion, input)
+                plan_warning_case(snapshot, q, &impact, warning, nodes.first().copied(), conversion, (input, read_unit))
             {
                 out.push(case);
             }
@@ -237,8 +238,9 @@ fn plan_warning_case<'s>(
     warning: PlanWarning,
     mut node: Option<&'s PlanNode>,
     conversion: Option<ConversionEvidence<'s>>,
-    input: PlanInput<'s>,
+    measured_plan: (PlanInput<'s>, culprit_core::engines::ReadUnit),
 ) -> Option<PlanWarningCase<'s>> {
+    let (input, read_unit) = measured_plan;
     let mut informational = false;
     let (warned, severity, confidence) = match warning {
         PlanWarning::ImplicitConversion => {
@@ -280,7 +282,7 @@ fn plan_warning_case<'s>(
             let severity = match join {
                 JoinCondition::Missing => severity_for_impact(snapshot, &[q], impact),
                 JoinCondition::Present => {
-                    informational = culprit_plans::insights::runs_cheaply_in(input, q);
+                    informational = culprit_plans::insights::runs_cheaply_in(input, q, read_unit);
                     Severity::Low
                 }
                 JoinCondition::CrossJoin => Severity::Low,

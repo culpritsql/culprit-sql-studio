@@ -249,7 +249,8 @@ fn decide_in<'a>(
     let idle = idle_time(snapshot, q, profile.statement_metrics().reads);
     let hot = input.and_then(|p| Some((p, culprit_plans::insights::working_step_in(p)?))).filter(|_| idle.is_none());
     // A plan that does no real work (a point lookup), run cheaply as measured.
-    let cheap_plan = input.is_some_and(|p| culprit_plans::insights::runs_cheaply_in(p, q));
+    let cheap_plan =
+        input.is_some_and(|p| culprit_plans::insights::runs_cheaply_in(p, q, profile.statement_metrics().reads));
     // A residual filter may explain the reads, but only an actual plan can establish its row counts.
     let lookups = reads_for_nothing
         .filter(|_| hot.is_none() && idle.is_none())

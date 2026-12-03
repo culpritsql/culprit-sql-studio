@@ -60,12 +60,30 @@ fn hottest(found: Option<(&culprit_core::PlanNode, StepShare)>) -> Option<(u32, 
     })
 }
 
-fn compare_presentation(view: PlanView<'_>, query: &QueryStat) {
+fn unrelated_insight(node_id: u32) -> PlanInsight {
+    PlanInsight {
+        rule: "external-sample".into(),
+        area: InsightArea::Query,
+        severity: culprit_core::Severity::Low,
+        impact: 0.6,
+        fixed_weight: false,
+        nodes: vec![node_id],
+        title: String::new(),
+        detail: String::new(),
+        fix: String::new(),
+        fix_sql: None,
+        verify: String::new(),
+        index_hint: None,
+        scan_context: None,
+    }
+}
+
+fn compare_presentation(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>, query: &QueryStat) {
     let plan = view.wire();
     let engine = view.id();
-    let runs = PlanRunContext::for_input(view, query);
+    let runs = insights::WorkloadPlan::open(view, snapshot, query).unwrap();
     let raw_runs = PlanRunContext::from_query(plan, query);
-    same_bytes(run_values(&runs), run_values(&raw_runs), "run context", engine);
+    same_bytes(run_values(runs.context()), run_values(&raw_runs), "run context", engine);
     same_bytes(export::shares_note_in(view, Some(&runs)), export::shares_note(plan, Some(query)), "share note", engine);
     same_bytes(
         export::shares_note_in(view, None),
@@ -88,22 +106,10 @@ fn compare_presentation(view: PlanView<'_>, query: &QueryStat) {
         );
     }
 
-    let insight = PlanInsight {
-        rule: "demo-operator".into(),
-        area: InsightArea::Query,
-        severity: culprit_core::Severity::Low,
-        impact: 0.6,
-        fixed_weight: false,
-        nodes: vec![plan.root.id],
-        title: String::new(),
-        detail: String::new(),
-        fix: String::new(),
-        fix_sql: None,
-        verify: String::new(),
-        index_hint: None,
-        scan_context: None,
-    };
-    same_bytes(insights::stated_share_in(view, &insight), insights::stated_share(plan, &insight), "impact", engine);
+    let insights = insights::insight_set_in(view);
+    for insight in &insights.insights().items {
+        same_bytes(insights.stated_share(insight), crate::insights::stated_share(plan, insight), "impact", engine);
+    }
     same_bytes(hottest(view::hottest_step_in(view)), hottest(view::hottest_step(plan)), "hottest step", engine);
     same_bytes(view::plan_type_schema_in(view), view::plan_type_schema(plan), "type schema", engine);
     same_bytes(view::plan_view_resolved(view), view::plan_view_standalone(plan), "standalone view", engine);
@@ -156,7 +162,11 @@ fn scoped_presentation_twins_preserve_demo_plan_output() {
         let mut count = 0;
         for query in snapshot.queries() {
             if let Some(plan) = &query.plan {
-                compare_presentation(PlanView::resolve(plan, &roster).unwrap(), query);
+                compare_presentation(
+                    PlanView::resolve(plan, &roster).unwrap(),
+                    ResolvedSnapshot::resolve(&snapshot, &roster).unwrap(),
+                    query,
+                );
                 count += 1;
             }
         }
@@ -293,33 +303,46 @@ fn catalog_marking_uses_the_snapshot_roster_for_detached_and_workload_plans() {
     let mut mysql = scan_plan(Engine::Mysql, "public.orders", 1.0);
     mysql.root.facts_mut().possible_index_names = vec!["orders_status_idx".into()];
     let keys = workload_row(&snapshot, mysql, "SELECT * FROM public.orders", "2026-10-11T11:00:00Z");
-    snapshot.workload.as_mut().unwrap().queries = vec![stats, keys];
+    let mut planless = keys.clone();
+    planless.id = "planless-orders".into();
+    planless.plan = None;
+    snapshot.workload.as_mut().unwrap().queries = vec![stats, planless, keys];
 
     let postgres = Roster::new([Engine::Postgres]).unwrap();
     let mssql = Roster::new([Engine::Mssql]).unwrap();
     let mysql = Roster::new([Engine::Mysql]).unwrap();
     let stats = PlanView::resolve(snapshot.queries()[0].plan.as_ref().unwrap(), &mssql).unwrap();
-    let keys = PlanView::resolve(snapshot.queries()[1].plan.as_ref().unwrap(), &mysql).unwrap();
-    assert!(matches!(
-        ResolvedSnapshot::resolve(&snapshot, &postgres),
-        Err(culprit_core::EngineRefusal::UnknownEngine { .. })
-    ));
+    let keys = PlanView::resolve(snapshot.queries()[2].plan.as_ref().unwrap(), &mysql).unwrap();
+    assert_eq!(
+        ResolvedSnapshot::resolve(&snapshot, &postgres).err(),
+        Some(culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() })
+    );
     let postgres_snapshot: Snapshot = serde_json::from_str(POSTGRES).unwrap();
     let excluded = ResolvedSnapshot::resolve(&postgres_snapshot, &postgres).unwrap();
-    assert!(insights::mark_plan_in(stats, excluded).is_err());
-    assert!(insights::mark_plan_in(keys, excluded).is_err());
+    for (view, tag) in [(stats, "mssql"), (keys, "mysql")] {
+        let refusal: culprit_core::Error = culprit_core::EngineRefusal::UnknownEngine { tag: tag.into() }.into();
+        let error = insights::mark_plan_in(view, excluded).unwrap_err();
+        assert_eq!(error.code, refusal.code);
+        assert_eq!(error.message_source(), refusal.message_source());
+        assert_eq!(error.hint_source(), refusal.hint_source());
+    }
 
     let roster = builtin_roster();
     let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
-    for marked in
-        [insights::mark_plan_in(stats, admitted).unwrap(), insights::mark_snapshot_in(admitted)[0].clone().unwrap()]
-    {
+    let workload = insights::mark_snapshot_in(admitted);
+    assert_eq!(workload.len(), 3);
+    assert!(workload[1].is_none());
+    assert!(workload[2].is_some());
+    for marked in [insights::mark_plan_in(stats, admitted).unwrap(), workload[0].clone().unwrap()] {
         assert_eq!(marked.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
         assert!(marked.root.facts().table_indexes.as_ref().unwrap().iter().any(|i| i.name == "orders_status_idx"));
     }
     let marked = insights::mark_snapshot_keys_in(admitted);
+    assert_eq!(marked.len(), 3);
+    assert!(marked[0].is_some());
+    assert!(marked[1].is_none());
     let columns =
-        marked[1].as_ref().and_then(|plan| plan.root.facts().possible_index_columns.as_deref()).unwrap_or_default();
+        marked[2].as_ref().and_then(|plan| plan.root.facts().possible_index_columns.as_deref()).unwrap_or_default();
     assert_eq!(columns.len(), 1, "the admitted MySQL plan gets its key columns from PostgreSQL");
     assert_eq!(columns[0].name, "orders_status_idx");
     assert_eq!(columns[0].columns, ["status"]);
@@ -331,7 +354,9 @@ fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
     let ordinary = scan_plan(Engine::Mssql, "public.removed_orders", 1.0);
     let recent =
         workload_row(&snapshot, ordinary.clone(), "SELECT * FROM public.removed_orders", "2026-10-11T11:00:00Z");
-    let stopped = workload_row(&snapshot, ordinary, "UPDATE STATISTICS public.removed_orders", "2026-10-09T11:00:00Z");
+    let mut stopped =
+        workload_row(&snapshot, ordinary, "UPDATE STATISTICS public.removed_orders", "2026-10-09T11:00:00Z");
+    stopped.plan.as_mut().unwrap().statement = Some("SELECT * FROM public.removed_orders".into());
     let system = workload_row(
         &snapshot,
         scan_plan(Engine::Mssql, "master.orders", 1.0),
@@ -355,7 +380,7 @@ fn workload_marks_use_the_rows_own_statement_clock_and_plan_system_objects() {
 
     let detached = PlanView::resolve(snapshot.queries()[1].plan.as_ref().unwrap(), &roster).unwrap();
     let detached = insights::mark_plan_in(detached, admitted).unwrap();
-    assert_eq!(detached.facts().statistics_maintenance.as_deref(), Some("UPDATE STATISTICS"));
+    assert!(detached.facts().statistics_maintenance.is_none(), "a detached plan reads its own SELECT");
     assert!(detached.root.facts().table_missing.is_none(), "a detached plan has no stop time");
 
     let mut saved = snapshot;
@@ -427,6 +452,14 @@ fn timed_plan_shows_measured_work_and_owner_triggers_while_progress_shows_estima
     assert_eq!(progress.nodes[0].cost_share, Some(1.0));
     assert!(progress.actual.is_none());
     assert!(progress.nodes[0].own_ms.is_none());
+    let mut unsupported = plan.clone();
+    unsupported.engine = Engine::Mysql;
+    let admitted = PlanView::resolve(&unsupported, &roster).unwrap();
+    let displayed = view::plan_view_resolved(admitted);
+    assert_eq!(displayed.hottest_time, Some(unsupported.root.id));
+    assert!(displayed.actual.as_ref().unwrap().triggers.is_empty());
+    same_bytes(displayed, view::plan_view_standalone(&unsupported), "actual layout", unsupported.engine);
+
     view::present_progress_plan(&mut plan);
     same_bytes(Some(progress), plan.view, "in-flight layout", plan.engine);
 }
@@ -453,4 +486,46 @@ fn admitted_mysql_uncosted_sort_withholds_shares_with_the_saved_wording() {
         assert!(displayed.nodes[1].uncosted);
         assert_eq!(displayed.cost_note.as_deref(), Some(expected));
     });
+}
+
+#[test]
+fn scoped_plan_measurements_and_insights_reject_unrelated_operands() {
+    let roster = builtin_roster();
+    let mut snapshot: Snapshot = serde_json::from_str(POSTGRES).unwrap();
+    let plan = scan_plan(Engine::Mysql, "public.orders", 1.0);
+    let mut row = workload_row(&snapshot, plan, "SELECT * FROM orders", "2026-10-11T11:00:00Z");
+    row.executions = 1.0;
+    row.rows = Some(1.0);
+    row.logical_reads = Some(256.0);
+    row.plans.clear();
+    row.plan_id = None;
+    row.plan_history = None;
+    let mut other = row.clone();
+    other.id = "different-query".into();
+    other.logical_reads = Some(8192.0);
+    snapshot.workload.as_mut().unwrap().queries = vec![row, other];
+
+    let admitted = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+    let [row, other] = snapshot.queries() else { panic!("two attached plans") };
+    let view = PlanView::resolve(row.plan.as_ref().unwrap(), &roster).unwrap();
+    let other_view = PlanView::resolve(other.plan.as_ref().unwrap(), &roster).unwrap();
+    let matched = insights::WorkloadPlan::open(view, admitted, row).unwrap();
+    assert!(matches!(matched.context().read_unit, culprit_core::engines::ReadUnit::Pages));
+    assert!(insights::WorkloadPlan::open(view, admitted, other).is_none());
+    assert!(insights::WorkloadPlan::open(view, admitted, &row.clone()).is_none());
+    assert!(export::shares_note_in(other_view, Some(&matched)).is_none());
+    assert!(view::with_insights_in(other_view, &matched).is_none());
+    assert!(export::no_share_reason_in(view, &other_view.wire().root, Some(&matched)).is_none());
+    assert!(export::finding_no_share_reason_in(view, &other_view.wire().root, Some(&matched)).is_none());
+    assert!(export::no_share_reason_in(view, &view.wire().root, Some(&matched)).is_some());
+    assert_eq!(view::with_insights_in(view, &matched).unwrap().query.unwrap().query_id, row.id);
+
+    let mut plan = scan_plan(Engine::Mssql, "public.orders", 2_000.0);
+    let insight = unrelated_insight(plan.root.id);
+    plan.insights = Some(insights::PlanInsights { scan_context: None, items: vec![insight.clone()], note: None });
+    let view = PlanView::resolve(&plan, &roster).unwrap();
+    assert_eq!(insights::stated_share_in(view, &plan.insights.as_ref().unwrap().items[0]), Some(0.6));
+    let mut foreign = insight;
+    foreign.impact = 0.9;
+    assert!(insights::stated_share_in(view, &foreign).is_none());
 }

@@ -33,7 +33,13 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
         .map(|q| {
             check_query_plan(q, plans).map(|plan| {
                 let insights = query_plan_insights_in(snapshot, q, plan, engine);
-                let view = culprit_plans::view::with_insights_in(plan, Some(q), Some(&insights));
+                let view = match engine {
+                    Some(engine) => {
+                        let reads = engine.profile().statement_metrics().reads;
+                        culprit_plans::view::with_prepared_insights(plan, Some((q, reads)), Some(&insights))
+                    }
+                    None => culprit_plans::view::with_insights(plan.wire(), Some(q), Some(&insights)),
+                };
                 (insights, view)
             })
         })
@@ -49,7 +55,7 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
                 && let Ok(input) = plan_input(plan, plans)
             {
                 let insights = retained_insights(input, history.note.text());
-                let view = culprit_plans::view::with_insights_in(input, None, Some(&insights));
+                let view = culprit_plans::view::with_prepared_insights(input, None, Some(&insights));
                 plan.insights = Some(insights);
                 plan.view = Some(view);
             }
@@ -70,7 +76,7 @@ pub fn present_retained_plan_in(
 ) -> culprit_core::Result<()> {
     let input = PlanInput::Resolved(culprit_core::engines::PlanView::open(plan, policy)?);
     let insights = retained_insights(input, note);
-    let view = culprit_plans::view::with_insights_in(input, None, Some(&insights));
+    let view = culprit_plans::view::with_prepared_insights(input, None, Some(&insights));
     plan.insights = Some(insights);
     plan.view = Some(view);
     Ok(())

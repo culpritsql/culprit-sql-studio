@@ -3,7 +3,7 @@
 use culprit_core::QueryStat;
 use culprit_core::{Plan, PlanNode, engines::PlanView, format, t};
 
-use crate::insights::{CheapPlanRuns, PlanInput, PlanRunContext, PlanRunTimes, cheap_plan_runs_in};
+use crate::insights::{CheapPlanRuns, PlanInput, PlanRunContext, PlanRunTimes, WorkloadPlan, cheap_plan_runs_in};
 
 /// Standalone portable variant of `no_share_reason` without workload counters.
 pub fn no_share_reason_standalone(plan: &Plan, node: &PlanNode) -> Option<String> {
@@ -30,7 +30,9 @@ pub fn no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunC
 /// no_share_reason_in(PlanInput::Saved(plan), &plan.root, None);
 /// # }
 /// ```
-pub fn no_share_reason_in(view: PlanView<'_>, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
+pub fn no_share_reason_in(view: PlanView<'_>, node: &PlanNode, runs: Option<&WorkloadPlan<'_>>) -> Option<String> {
+    let node = view.wire().nodes().into_iter().find(|&owned| std::ptr::eq(owned, node))?;
+    let runs = matched_context(view, runs).ok()?;
     no_share_reason_for(PlanInput::Resolved(view), node, runs)
 }
 
@@ -87,8 +89,10 @@ pub fn finding_no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&
 pub fn finding_no_share_reason_in(
     view: PlanView<'_>,
     node: &PlanNode,
-    runs: Option<&PlanRunContext>,
+    runs: Option<&WorkloadPlan<'_>>,
 ) -> Option<String> {
+    let node = view.wire().nodes().into_iter().find(|&owned| std::ptr::eq(owned, node))?;
+    let runs = matched_context(view, runs).ok()?;
     finding_no_share_reason_for(PlanInput::Resolved(view), node, runs)
 }
 
@@ -158,8 +162,28 @@ pub fn shares_note_with(plan: &Plan, runs: Option<&PlanRunContext>) -> Option<St
 /// shares_note_in(PlanInput::Saved(plan), None);
 /// # }
 /// ```
-pub fn shares_note_in(view: PlanView<'_>, runs: Option<&PlanRunContext>) -> Option<String> {
+pub fn shares_note_in(view: PlanView<'_>, runs: Option<&WorkloadPlan<'_>>) -> Option<String> {
+    let runs = matched_context(view, runs).ok()?;
     shares_note_for(PlanInput::Resolved(view), runs)
+}
+
+fn matched_context<'a>(
+    view: PlanView<'_>,
+    runs: Option<&'a WorkloadPlan<'_>>,
+) -> Result<Option<&'a PlanRunContext>, ()> {
+    runs.map(|runs| runs.matches(view).then(|| runs.context()).ok_or(())).transpose()
+}
+
+/// Word a finding's step from the selected workload row, optionally through its redacted plan.
+pub fn workload_finding_no_share_reason_in(runs: &WorkloadPlan<'_>, node_id: u32, redact: bool) -> Option<String> {
+    let source = runs.view();
+    let redacted = redact.then(|| crate::redact_plan_in(source));
+    let view = match &redacted {
+        Some(plan) => PlanView::open(plan, source.policy()).ok()?,
+        None => source,
+    };
+    let node = view.wire().nodes().into_iter().find(|node| node.id == node_id)?;
+    finding_no_share_reason_for(PlanInput::Resolved(view), node, Some(runs.context()))
 }
 
 pub(crate) fn shares_note_for(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> Option<String> {

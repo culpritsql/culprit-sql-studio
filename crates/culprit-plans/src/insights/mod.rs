@@ -33,7 +33,7 @@ mod query;
 mod relational_inputs;
 mod relational_loops;
 mod runs;
-pub use runs::{PlanRunContext, PlanRunTimes};
+pub use runs::{PlanRunContext, PlanRunTimes, WorkloadPlan};
 mod server;
 mod statistics;
 #[cfg(test)]
@@ -719,6 +719,36 @@ pub fn stated_share(plan: &Plan, insight: &PlanInsight) -> Option<f64> {
     stated_share_for(PlanInput::Saved(plan), insight)
 }
 
+/// The plan and the insights rendered from it form one presentation input.
+pub struct AdmittedInsights<'a> {
+    plan: PlanView<'a>,
+    insights: std::borrow::Cow<'a, PlanInsights>,
+}
+
+impl<'a> AdmittedInsights<'a> {
+    pub fn insights(&self) -> &PlanInsights {
+        &self.insights
+    }
+
+    pub fn stated_share(&self, insight: &PlanInsight) -> Option<f64> {
+        let insight = self.insights.items.iter().find(|&item| std::ptr::eq(item, insight))?;
+        let nodes = self.plan.wire().nodes();
+        if insight.nodes.is_empty() || insight.nodes.iter().any(|id| !nodes.iter().any(|node| node.id == *id)) {
+            return None;
+        }
+        stated_share_for(PlanInput::Resolved(self.plan), insight)
+    }
+}
+
+pub fn insight_set_in(view: PlanView<'_>) -> AdmittedInsights<'_> {
+    let insights = view
+        .wire()
+        .insights
+        .as_ref()
+        .map_or_else(|| std::borrow::Cow::Owned(annotate_resolved(view)), std::borrow::Cow::Borrowed);
+    AdmittedInsights { plan: view, insights }
+}
+
 /// The share the admitted plan can state for this insight, excluding fixed weights and guessed costs.
 ///
 /// ```compile_fail,E0308
@@ -727,8 +757,8 @@ pub fn stated_share(plan: &Plan, insight: &PlanInsight) -> Option<f64> {
 /// stated_share_in(PlanInput::Saved(plan), insight);
 /// # }
 /// ```
-pub fn stated_share_in(view: culprit_core::engines::PlanView<'_>, insight: &PlanInsight) -> Option<f64> {
-    stated_share_for(PlanInput::Resolved(view), insight)
+pub fn stated_share_in(view: PlanView<'_>, insight: &PlanInsight) -> Option<f64> {
+    insight_set_in(view).stated_share(insight)
 }
 
 pub(crate) fn stated_share_for(input: PlanInput<'_>, insight: &PlanInsight) -> Option<f64> {
@@ -838,12 +868,17 @@ const LOOKUP_PAGES_PER_ROW: f64 = 32.0;
 /// ([`cheap_plan_runs`]) leaves out one that can't matter yet ([`whole_read_matters`]).
 #[cfg(feature = "telemetry")]
 pub fn runs_cheaply(plan: &Plan, q: &culprit_core::model::QueryStat) -> bool {
-    runs_cheaply_in(PlanInput::Saved(plan), q)
+    let runs = PlanRunContext::from_query(plan, q);
+    runs_cheaply_with(plan, &runs)
 }
 
 #[cfg(feature = "telemetry")]
-pub fn runs_cheaply_in(input: PlanInput<'_>, q: &culprit_core::QueryStat) -> bool {
-    let runs = PlanRunContext::for_plan_input(input, q);
+pub fn runs_cheaply_in(
+    input: PlanInput<'_>,
+    q: &culprit_core::QueryStat,
+    read_unit: culprit_core::engines::ReadUnit,
+) -> bool {
+    let runs = PlanRunContext::for_plan_input(input, q, read_unit);
     cheap_plan_runs_in(input, Some(&runs)) == CheapPlanRuns::Cheap
         && !input.wire().nodes().iter().any(|n| n.reads_table_whole())
 }

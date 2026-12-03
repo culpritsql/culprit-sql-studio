@@ -202,7 +202,7 @@ fn finding_section(
                     ),
                 };
                 // Where the plan can't state the step's share, why.
-                if let Some(why) = super::finding_no_share_reason(view, &plan, node, q) {
+                if let Some(why) = super::finding_no_share_reason(export, &plan, node, q) {
                     let _ = write!(line, " {}", text(&why.replace('`', "")));
                 }
                 let _ = writeln!(out, "{line}\n");

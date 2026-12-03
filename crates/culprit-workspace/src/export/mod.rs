@@ -101,19 +101,17 @@ impl<'a> ReportExport<'a> {
 }
 
 fn finding_no_share_reason(
-    view: Option<PlanView<'_>>,
+    export: &ReportExport<'_>,
     plan: &Plan,
     node: &culprit_core::PlanNode,
     query: &culprit_core::QueryStat,
 ) -> Option<String> {
-    view.map_or_else(
-        || culprit_plans::export::finding_no_share_reason(plan, node, Some(query)),
-        |view| {
-            use culprit_plans::insights::PlanRunContext;
-            let runs = PlanRunContext::for_input(view, query);
-            culprit_plans::export::finding_no_share_reason_in(view, node, Some(&runs))
-        },
-    )
+    let Some(snapshot) = export.snapshot else {
+        return culprit_plans::export::finding_no_share_reason(plan, node, Some(query));
+    };
+    let view = PlanView::resolve(query.plan.as_ref()?, snapshot.roster()).ok()?;
+    let runs = culprit_plans::insights::WorkloadPlan::open(view, snapshot, query)?;
+    culprit_plans::export::workload_finding_no_share_reason_in(&runs, node.id, export.options.redact)
 }
 
 fn environment_id(environment: Environment) -> String {

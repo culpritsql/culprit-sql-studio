@@ -528,7 +528,7 @@ impl Execution<'_> {
                         plan_input(&plan, policy)?,
                         Some(EngineAccess::admitted(engine)),
                     ));
-                    present_plan_in(&mut plan, policy, Some(&measured))?;
+                    present_plan_in(&mut plan, policy, Some((&measured, engine.plan_policy().read_unit())))?;
                     return Ok(plan);
                 }
             }
@@ -1035,8 +1035,13 @@ thread_local! {
     pub(crate) static CONTEXTUAL_PLAN_ENTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn present_plan_in(plan: &mut Plan, policy: PlanPolicy, query: Option<&culprit_core::QueryStat>) -> Result<()> {
-    plan.view = Some(culprit_plans::view::with_insights_in(plan_input(plan, policy)?, query, plan.insights.as_ref()));
+fn present_plan_in(
+    plan: &mut Plan,
+    policy: PlanPolicy,
+    query: Option<(&culprit_core::QueryStat, culprit_core::engines::ReadUnit)>,
+) -> Result<()> {
+    plan.view =
+        Some(culprit_plans::view::with_prepared_insights(plan_input(plan, policy)?, query, plan.insights.as_ref()));
     Ok(())
 }
 

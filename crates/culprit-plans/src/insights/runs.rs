@@ -1,8 +1,8 @@
 //! A statement's observations admitted for comparison with the displayed plan.
 
-use culprit_core::engines::ReadUnit;
+use culprit_core::engines::{PlanView, ReadUnit};
 #[cfg(feature = "telemetry")]
-use culprit_core::{Plan, QueryStat};
+use culprit_core::{Plan, QueryStat, ResolvedSnapshot};
 
 /// Optional metrics from one qualifying statement. Missing metrics are different from no statement context.
 pub struct PlanRunContext {
@@ -20,28 +20,55 @@ pub struct PlanRunTimes {
     pub max_time_ms: Option<f64>,
 }
 
+/// A run projection from the exact row and attached plan in a checked snapshot.
+pub struct WorkloadPlan<'a> {
+    plan: PlanView<'a>,
+    context: PlanRunContext,
+    #[cfg(feature = "telemetry")]
+    row: &'a QueryStat,
+}
+
+impl<'a> WorkloadPlan<'a> {
+    #[cfg(feature = "telemetry")]
+    pub fn open(view: PlanView<'a>, snapshot: ResolvedSnapshot<'a>, row: &'a QueryStat) -> Option<Self> {
+        if !snapshot.wire().queries().iter().any(|candidate| std::ptr::eq(candidate, row))
+            || !std::ptr::eq(row.plan.as_ref()?, view.wire())
+        {
+            return None;
+        }
+        let plan = PlanView::resolve(view.wire(), snapshot.roster()).ok()?;
+        let context = PlanRunContext::from_query_with_read_unit(row, snapshot.engine().plan_policy().read_unit());
+        Some(Self { plan, context, row })
+    }
+
+    pub(crate) fn view(&self) -> PlanView<'a> {
+        self.plan
+    }
+
+    pub(crate) fn context(&self) -> &PlanRunContext {
+        &self.context
+    }
+
+    #[cfg(feature = "telemetry")]
+    pub(crate) fn row(&self) -> &QueryStat {
+        self.row
+    }
+
+    pub(crate) fn matches(&self, view: PlanView<'_>) -> bool {
+        std::ptr::eq(self.plan.wire(), view.wire())
+    }
+}
+
 #[cfg(feature = "telemetry")]
 impl PlanRunContext {
     pub fn from_query(plan: &Plan, query: &QueryStat) -> Self {
         Self::from_query_with_read_unit(query, plan.engine.spec().statement_metrics().reads)
     }
 
-    /// Project the qualifying query's counters using the admitted plan's read unit.
-    ///
-    /// ```compile_fail,E0308
-    /// # fn example(plan: &culprit_core::Plan, query: &culprit_core::QueryStat) {
-    /// use culprit_plans::insights::{PlanInput, PlanRunContext};
-    /// PlanRunContext::for_input(PlanInput::Saved(plan), query);
-    /// # }
-    /// ```
-    pub fn for_input(view: culprit_core::engines::PlanView<'_>, query: &QueryStat) -> Self {
-        Self::from_query_with_read_unit(query, view.policy().read_unit())
-    }
-
-    pub(crate) fn for_plan_input(input: super::PlanInput<'_>, query: &QueryStat) -> Self {
+    pub(crate) fn for_plan_input(input: super::PlanInput<'_>, query: &QueryStat, read_unit: ReadUnit) -> Self {
         match input {
             super::PlanInput::Saved(plan) => Self::from_query(plan, query),
-            super::PlanInput::Resolved(view) => Self::for_input(view, query),
+            super::PlanInput::Resolved(_) => Self::from_query_with_read_unit(query, read_unit),
         }
     }
 
