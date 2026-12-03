@@ -5,7 +5,6 @@ pub mod metrics;
 pub mod posture;
 pub mod providers;
 use async_trait::async_trait;
-pub use culprit_core::cloud::AzureDatabaseKind;
 use culprit_core::error::HttpFailure;
 use culprit_core::{Error, ErrorCode, Result, t};
 pub use discovery::{Cloud, DiscoveredDatabase, DiscoveryResult};
@@ -27,7 +26,7 @@ pub struct CloudConnection {
 #[derive(Clone, Copy, Debug)]
 pub struct CloudHostPolicy {
     pub entra_suffixes: &'static [&'static str],
-    pub azure_database: Option<AzureDatabaseKind>,
+    pub azure_resource_type: Option<&'static str>,
 }
 
 pub struct JsonReply {

@@ -8,7 +8,8 @@ pub(crate) mod azure;
 #[cfg(test)]
 mod tests;
 
-use crate::{AzureDatabaseKind, CloudConnection, MetricsCache, MetricsProvider};
+use crate::{CloudConnection, MetricsCache, MetricsProvider};
+use azure::DatabaseKind;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -67,14 +68,14 @@ pub fn target(info: &CloudConnection) -> Option<Target> {
     {
         return None;
     }
-    let engine = match info.host_policy.azure_database? {
-        AzureDatabaseKind::Sql if host.contains(".database.") => {
+    let engine = match DatabaseKind::from_resource_type(info.host_policy.azure_resource_type?)? {
+        DatabaseKind::Sql if host.contains(".database.") => {
             let database = info.database.clone().filter(|d| valid_azure_database(d))?;
             return Some(Target::AzureSql { server: first.to_string(), database });
         }
-        AzureDatabaseKind::Sql => return None,
-        AzureDatabaseKind::PostgresFlexible => Engine::Postgres,
-        AzureDatabaseKind::MysqlFlexible => Engine::Mysql,
+        DatabaseKind::Sql => return None,
+        DatabaseKind::PostgresFlexible => Engine::Postgres,
+        DatabaseKind::MysqlFlexible => Engine::Mysql,
     };
     Some(Target::AzureFlexible { engine, server: first.to_string() })
 }

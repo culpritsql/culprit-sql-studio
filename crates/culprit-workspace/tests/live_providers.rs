@@ -382,7 +382,7 @@ impl culprit_cloud::PostureProvider for PostureWitness {
     fn recognizes(&self, connection: &culprit_cloud::CloudConnection) -> bool {
         assert_eq!(connection.engine_tag, "sqlite");
         assert!(connection.host_policy.entra_suffixes.is_empty());
-        assert!(connection.host_policy.azure_database.is_none());
+        assert!(connection.host_policy.azure_resource_type.is_none());
         self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         false
     }

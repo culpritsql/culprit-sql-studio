@@ -41,7 +41,7 @@ pub fn connection(name: &str, engine: culprit_core::Engine, host: &str, database
         cache_engine_label: engine.label(),
         host_policy: CloudHostPolicy {
             entra_suffixes: profile.entra_allowed_host_suffixes(),
-            azure_database: profile.connection.azure_database_kind,
+            azure_resource_type: profile.connection.azure_resource_type,
         },
         host: host.into(),
         database: database.map(str::to_string),

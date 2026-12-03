@@ -92,7 +92,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
         ".postgres.database.chinacloudapi.cn",
     ],
     azure_database_label: "Azure Database for PostgreSQL",
-    azure_database_kind: Some(crate::cloud::AzureDatabaseKind::PostgresFlexible),
+    azure_resource_type: Some("Microsoft.DBforPostgreSQL/flexibleServers"),
     read_safety: &READ_SAFETY,
 };
 

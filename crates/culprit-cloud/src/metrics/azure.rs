@@ -72,6 +72,25 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: Engine, 
     })
 }
 
+/// Azure's resource families, recognized from the resource type a connection declares.
+pub(super) enum DatabaseKind {
+    Sql,
+    PostgresFlexible,
+    MysqlFlexible,
+}
+
+impl DatabaseKind {
+    pub(super) fn from_resource_type(resource_type: &str) -> Option<Self> {
+        [
+            ("Microsoft.Sql/servers", Self::Sql),
+            ("Microsoft.DBforPostgreSQL/flexibleServers", Self::PostgresFlexible),
+            ("Microsoft.DBforMySQL/flexibleServers", Self::MysqlFlexible),
+        ]
+        .into_iter()
+        .find_map(|(known, kind)| known.eq_ignore_ascii_case(resource_type).then_some(kind))
+    }
+}
+
 fn az_interval(period: u32) -> &'static str {
     match period {
         60 => "PT1M",

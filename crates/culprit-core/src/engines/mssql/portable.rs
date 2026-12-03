@@ -138,7 +138,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
         ".datawarehouse.fabric.microsoft.com",
     ],
     azure_database_label: "Azure SQL",
-    azure_database_kind: Some(crate::cloud::AzureDatabaseKind::Sql),
+    azure_resource_type: Some("Microsoft.Sql/servers"),
     read_safety: &READ_SAFETY,
 };
 

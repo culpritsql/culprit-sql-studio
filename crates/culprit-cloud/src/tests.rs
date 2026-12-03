@@ -64,6 +64,23 @@ fn built_in_recognizers_preserve_the_host_matrix_for_all_engines() {
     }
 }
 
+#[test]
+fn azure_resource_types_are_matched_without_ascii_case_and_unknown_types_are_declined() {
+    let azure = test_support::azure();
+    let aws = test_support::aws();
+    let mut connection =
+        test_support::connection("fixture", Engine::Postgres, "shop.postgres.database.azure.com", None);
+    connection.host_policy.azure_resource_type = Some("microsoft.dbforpostgresql/flexibleservers");
+    assert!(MetricsProvider::recognizes(&azure, &connection));
+    assert!(PostureProvider::recognizes(&azure, &connection));
+
+    connection.host_policy.azure_resource_type = Some("Microsoft.Example/flexibleServers");
+    assert!(!MetricsProvider::recognizes(&azure, &connection));
+    assert!(!PostureProvider::recognizes(&azure, &connection));
+    assert!(!MetricsProvider::recognizes(&aws, &connection));
+    assert!(!PostureProvider::recognizes(&aws, &connection));
+}
+
 struct Discovery(Arc<AtomicUsize>);
 #[async_trait]
 impl DiscoveryProvider for Discovery {

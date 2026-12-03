@@ -180,7 +180,7 @@ pub(in crate::engines) static CONNECTION: ConnectionProfile = ConnectionProfile 
         ".mysql.database.chinacloudapi.cn",
     ],
     azure_database_label: "Azure Database for MySQL",
-    azure_database_kind: Some(crate::cloud::AzureDatabaseKind::MysqlFlexible),
+    azure_resource_type: Some("Microsoft.DBforMySQL/flexibleServers"),
     read_safety: &READ_SAFETY,
 };
 

@@ -45,7 +45,7 @@ pub struct ConnectionProfile {
     pub server_read_statements: &'static [&'static str],
     pub entra_allowed_host_suffixes: &'static [&'static str],
     pub azure_database_label: &'static str,
-    pub azure_database_kind: Option<crate::cloud::AzureDatabaseKind>,
+    pub azure_resource_type: Option<&'static str>,
     pub(crate) read_safety: &'static ReadSafetyProfile,
 }
 
