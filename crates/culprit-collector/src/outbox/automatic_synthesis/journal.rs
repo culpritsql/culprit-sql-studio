@@ -56,10 +56,44 @@ pub(super) fn install(conn: &mut Connection, registration: &SynthesisRegistratio
         if pending_count(&tx)? != 0 {
             return Err(locate_error!(DeliveryProblem::Conflict.error()));
         }
+        if registration.changes_only_roster(&previous) {
+            carry_committed_results(&tx, &previous.key()?, &key)?;
+        }
     }
     tx.execute("INSERT INTO synthesis_configuration VALUES(1,?1,?2,0,0) ON CONFLICT(id) DO UPDATE SET policy_key=excluded.policy_key,registration_json=excluded.registration_json,backfill_epoch=0,backfill_sequence=0", params![key, capture_journal::encode(registration)?]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
     enforce_metadata_bound(&tx)?;
     tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+}
+
+fn carry_committed_results(tx: &Transaction<'_>, previous: &str, replacement: &str) -> Result<()> {
+    let committed: Vec<String> = {
+        let mut query = tx
+            .prepare("SELECT primary_id,result_json FROM synthesis_processed WHERE policy_key=?1")
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut rows = query.query([previous]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut committed = Vec::new();
+        while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
+            let result: String = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            if let Terminal::Committed { output } = capture_journal::decode(&result)? {
+                if !output.is_valid() {
+                    return Err(locate_error!(integrity()));
+                }
+                committed.push(row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?);
+            }
+        }
+        committed
+    };
+    // Roster changes allow a previously refused original to be tried again. A published analysis
+    // already owns its immutable ID and content, so this policy inherits its completed receipt.
+    let mut update = tx
+        .prepare("UPDATE synthesis_processed SET policy_key=?1 WHERE primary_id=?2 AND policy_key=?3")
+        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    for primary in committed {
+        update
+            .execute(params![replacement, primary, previous])
+            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    }
+    Ok(())
 }
 
 pub(super) fn pending_count(conn: &Connection) -> Result<u32> {

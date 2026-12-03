@@ -50,6 +50,13 @@ impl SynthesisRegistration {
     pub(crate) fn matches(&self, synthesizer: &dyn Synthesizer) -> bool {
         self.analyzer == synthesizer.analyzer() && self.rules_version == synthesizer.rules_version()
     }
+
+    pub(crate) fn changes_only_roster(&self, previous: &Self) -> bool {
+        self.analyzer == previous.analyzer
+            && self.rules_version == previous.rules_version
+            && self.context_policy == previous.context_policy
+            && self.engines != previous.engines
+    }
 }
 fn label(value: &str) -> bool {
     !value.is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)

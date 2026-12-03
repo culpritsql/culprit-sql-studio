@@ -1,4 +1,78 @@
 use super::*;
+
+struct ScopedAssessment {
+    observer: QueueAnalysis,
+    full: bool,
+}
+
+impl Synthesizer for ScopedAssessment {
+    fn analyzer(&self) -> ComponentVersion {
+        self.observer.analyzer()
+    }
+
+    fn rules_version(&self) -> &str {
+        self.observer.rules_version()
+    }
+
+    fn synthesize(&self, input: &SynthesisInput) -> Result<DerivedDiagnosis> {
+        use culprit_core::{CheckStatus, DerivedCheckEvaluation, DerivedFindingAssessment, DerivedFindingScope};
+        let mut output = self.observer.synthesize(input)?;
+        output.description.output_coverage.findings = DerivedOutputCoverage::Evaluated;
+        output.description.finding_evaluations = DerivedFindingEvaluations {
+            checks: vec![DerivedCheckEvaluation {
+                check: "orders-check".into(),
+                status: if self.full { CheckStatus::Assessed } else { CheckStatus::Unavailable },
+                reason: (!self.full).then(|| "Requirements unavailable".into()),
+                missing: vec![],
+                assessed_queries: 0,
+            }],
+            assessments: vec![DerivedFindingAssessment {
+                input: 0,
+                scope: DerivedFindingScope::Operational,
+                checks: vec![0],
+                limitations: vec![],
+                catalog_inputs: vec![],
+            }],
+            assessment_count: 1,
+            omitted_assessments: 0,
+        };
+        input.validate_diagnosis(&output, &self.analyzer())?;
+        Ok(output)
+    }
+}
+
+#[tokio::test]
+async fn a_roster_only_change_keeps_committed_analysis_and_does_not_run_new_assessments() {
+    let temp = tempfile::tempdir().unwrap();
+    let (root, mut outbox) = box_at(&temp);
+    let owner = source().target.engine();
+    let seen = Arc::new(Mutex::new(vec![]));
+    let worker = |roster, full| {
+        AutomaticSynthesis::new_in(
+            Arc::new(ScopedAssessment { observer: QueueAnalysis { seen: seen.clone(), cancel: None }, full }),
+            CompletedCaptureBudget::default(),
+            Arc::new(roster),
+        )
+        .unwrap()
+    };
+    let full = worker(culprit_core::builtin_roster(), true);
+    let narrow = worker(culprit_core::Roster::new([owner]).unwrap(), false);
+    assert_ne!(full.registration().key().unwrap(), narrow.registration().key().unwrap());
+    install(&mut outbox, &full).await;
+    complete(&mut outbox).await;
+    let SynthesisTurn::Committed { output, queue_retired: true, .. } = turn(&outbox, &full).await else { panic!() };
+    let before = outbox.verify(&output.capture.observation_id).await.unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    drop(outbox);
+
+    let mut outbox = Outbox::open(&root).unwrap();
+    install(&mut outbox, &narrow).await;
+    assert!(matches!(turn(&outbox, &narrow).await, SynthesisTurn::Idle));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(counts(&outbox).await, (0, 1, 1, 0));
+    let after = outbox.verify(&output.capture.observation_id).await.unwrap();
+    assert_eq!(serde_json::to_vec(&before).unwrap(), serde_json::to_vec(&after).unwrap());
+}
 use crate::synthesis::{SynthesisFailureWatermark, Synthesizer};
 use std::sync::atomic::{AtomicBool, Ordering};
 
