@@ -313,6 +313,7 @@ fn guarded_entries_preserve_saved_native_stats_since_and_independent_extrema_ins
 
 #[test]
 fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_and_oversized_payloads() {
+    let roster = culprit_core::builtin_roster();
     let metadata = metadata(180_000);
     let raw = "SELECT value FROM items WHERE id = 9264";
     for complete in [true, false] {
@@ -359,7 +360,13 @@ fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_
                 .unwrap(),
             );
             let capture = CaptureIdentity { observation_id: "actual-pg-definition-decoder".into(), revision: None };
-            let exported = ExportedRecord::new(&source, &capture, record.clone()).unwrap();
+            let exported = ExportedRecord::new_in(
+                &source,
+                &capture,
+                record.clone(),
+                roster.require(&source.target.engine()).unwrap(),
+            )
+            .unwrap();
             let TelemetryRecord::ObjectDefinition(wrapper) = exported.record else { panic!() };
             let ObjectDefinitionFact::Statement(retained) = wrapper.fact else { panic!() };
             assert_eq!(*retained, decoded);
@@ -367,7 +374,15 @@ fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_
             let mut foreign = source.clone();
             foreign.source = "postgres-statement-counters".into();
             assert_eq!(
-                CollectionStop::from_error(&ExportedRecord::new(&foreign, &capture, record).unwrap_err()),
+                CollectionStop::from_error(
+                    &ExportedRecord::new_in(
+                        &foreign,
+                        &capture,
+                        record,
+                        roster.require(&foreign.target.engine()).unwrap()
+                    )
+                    .unwrap_err()
+                ),
                 CollectionStop::InvalidPage
             );
         }

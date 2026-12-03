@@ -251,6 +251,7 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
 #[tokio::test]
 #[ignore = "requires the owned YugabyteDB fixture"]
 async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_never_touch_the_unsafe_view() {
+    let roster = culprit_core::builtin_roster();
     use culprit_pgwire::INTERACTIVE;
     let provider = crate::YugabyteProvider::new(&spec()).unwrap();
     let client = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
@@ -263,10 +264,11 @@ async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_n
     assert!(description.observation.covers_request());
     assert!(!records.is_empty());
     for record in records {
-        let record = ExportedRecord::new(
+        let record = ExportedRecord::new_in(
             &description,
             &CaptureIdentity { observation_id: "retained-plan-fixture".into(), revision: None },
             record,
+            roster.require(&description.target.engine()).unwrap(),
         )
         .unwrap();
         assert!(!serde_json::to_string(&record).unwrap().contains("max_exec_time_params"));

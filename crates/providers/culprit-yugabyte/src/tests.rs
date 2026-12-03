@@ -1009,6 +1009,7 @@ async fn live_docdb_blocking_links_native_transaction_ids_to_scoped_sessions() {
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_relocated_statement_extension_keeps_native_statistics_and_planning() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
@@ -1021,7 +1022,10 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
     }
     let observed = provider.snapshot("yugabyte-relocated-test", &SnapshotOptions::default()).await;
     for sql in [
-        format!("ALTER EXTENSION pg_stat_statements SET SCHEMA {}", Engine::Yugabyte.dialect().quote(&before)),
+        format!(
+            "ALTER EXTENSION pg_stat_statements SET SCHEMA {}",
+            roster.require(&Engine::Yugabyte).unwrap().spec().dialect().quote(&before)
+        ),
         format!("DROP SCHEMA {schema}"),
     ] {
         admin.batch_execute(&tagged(&sql)).await.unwrap();
@@ -1042,6 +1046,7 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
@@ -1065,7 +1070,7 @@ async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() 
         let invalid_rows = admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT \"Positive amount\""))).await.is_err();
         admin.batch_execute(&tagged(&format!("DELETE FROM {schema}.child"))).await.map_err(map_error)?;
         for name in ["Positive amount", "Parent FK"] {
-            admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT {}", Engine::Yugabyte.dialect().quote(name)))).await.map_err(map_error)?;
+            admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT {}", roster.require(&Engine::Yugabyte).unwrap().spec().dialect().quote(name)))).await.map_err(map_error)?;
         }
         let after = provider.snapshot("validated-constraint-test", &options).await?;
         Ok::<_, Error>((before, after, invalid_rows))

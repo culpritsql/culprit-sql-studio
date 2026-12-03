@@ -194,6 +194,7 @@ mod tests {
 
     #[test]
     fn a_sequential_scan_reads_the_whole_table() {
+        let roster = culprit_core::builtin_roster();
         let json = r#"[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "orders", "Schema": "public",
             "Plan Rows": 5, "Total Cost": 4500.0, "Filter": "(customer_id = $1)"}}]"#;
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
@@ -201,7 +202,9 @@ mod tests {
         assert_eq!(plan.root.table_rows, Some(2_000_000.0));
         assert_eq!(plan.root.rows_read, Some(2_000_000.0));
         // And the plan's insights now see a scan that throws almost everything away.
-        let found = culprit_plans::insights::insights(&plan);
+        let found = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+        ));
         assert!(
             found.iter().any(|i| i.rule == "scan-filter"),
             "{:?}",
@@ -211,6 +214,7 @@ mod tests {
 
     #[test]
     fn partitions_a_generic_plan_lists_are_not_read_in_full() {
+        let roster = culprit_core::builtin_roster();
         // A generic plan can't prune partitions: it lists every one under the Append, though only the partition the
         // parameter picks is read when it runs.
         let json = r#"[{"Plan": {"Node Type": "Append", "Plan Rows": 10, "Total Cost": 9000.0, "Plans": [
@@ -227,7 +231,9 @@ mod tests {
             assert_eq!(scan.rows_read, None);
             assert!(scan.props.contains_key("Partition Pruning"));
         }
-        let found = culprit_plans::insights::insights(&plan);
+        let found = culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
+        ));
         assert!(
             !found.iter().any(|i| i.rule == "scan-filter"),
             "{:?}",
@@ -339,6 +345,7 @@ mod tests {
     // states no share of its work for it.
     #[test]
     fn a_sort_of_a_guessed_scan_says_nothing_about_its_size() {
+        let roster = culprit_core::builtin_roster();
         let json = r#"[{"Plan": {"Node Type": "Gather Merge", "Plan Rows": 666665, "Total Cost": 90000.0, "Plans": [
             {"Node Type": "Sort", "Plan Rows": 277777, "Total Cost": 80000.0, "Startup Cost": 79000.0,
              "Sort Key": ["note"], "Plans": [
@@ -346,7 +353,12 @@ mod tests {
                "Total Cost": 30000.0, "Filter": "(orders.created_at > (now() - $1))"}]}]}}]"#;
         let mut plan = culprit_plans::postgres::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         let rules = |plan: &culprit_core::Plan| {
-            culprit_plans::insights::insights(plan).into_iter().map(|i| i.rule).collect::<Vec<_>>()
+            culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
+                culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
+            ))
+            .into_iter()
+            .map(|i| i.rule)
+            .collect::<Vec<_>>()
         };
         assert!(rules(&plan).contains(&"big-sort".to_string()), "{:?}", rules(&plan));
         apply(&mut plan.root, &sizes(&[("public.orders", 2_000_000.0, false)]), false);

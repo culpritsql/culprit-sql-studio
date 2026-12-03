@@ -215,6 +215,7 @@ async fn final_source_change_and_terminal_failures_withhold_the_frame_without_op
 
 #[tokio::test]
 async fn native_member_process_and_updateability_are_retained_from_both_original_read_bounds() {
+    let roster = culprit_core::builtin_roster();
     for (standby, writable) in [("f", true), ("t", false)] {
         let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], true);
         for phase in [0, 3] {
@@ -249,10 +250,11 @@ async fn native_member_process_and_updateability_are_retained_from_both_original
         assert_eq!(reader.calls.len(), 5);
         assert!(reader.replies.is_empty());
         assert!(reader.calls.iter().all(|(sql, _)| !sql.contains("pg_blocking_pids") && !sql.contains("pg_locks")));
-        let canonical = ExportedRecord::new(
+        let canonical = ExportedRecord::new_in(
             &capture.description,
             &CaptureIdentity { observation_id: "native-role".into(), revision: None },
             capture.records[0].clone(),
+            roster.require(&capture.description.target.engine()).unwrap(),
         )
         .unwrap();
         assert!(canonical.record.is_valid());
@@ -313,6 +315,7 @@ async fn promotion_or_recovery_role_flip_on_same_process_retires_all_provisional
 
 #[tokio::test]
 async fn denied_or_unavailable_initial_native_identity_stays_partial_after_a_later_success() {
+    let roster = culprit_core::builtin_roster();
     for initial in [
         Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source"))),
         Ok(vec![member(None, "2020-01-01T06:00:00.050000Z")]),
@@ -330,10 +333,11 @@ async fn denied_or_unavailable_initial_native_identity_stays_partial_after_a_lat
         assert!(!frame.coverage.complete_scope);
         assert_eq!(captured.records.len(), 1, "the accessible native lock point remains useful context");
         assert_eq!(reader.calls.len(), 5);
-        let exported = ExportedRecord::new(
+        let exported = ExportedRecord::new_in(
             &captured.description,
             &CaptureIdentity { observation_id: "unknown-original-member".into(), revision: None },
             captured.records[0].clone(),
+            roster.require(&captured.description.target.engine()).unwrap(),
         )
         .unwrap();
         assert!(exported.record.is_valid());

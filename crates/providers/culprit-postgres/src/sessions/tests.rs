@@ -62,11 +62,22 @@ fn activity(backend: &str, request: &str, application: &str) -> Row {
     ])
 }
 fn connector() -> Connector {
-    Connector::new(&culprit_core::ConnectionSpec {
-        host: "fixture.invalid".into(),
-        database: Some("shop".into()),
-        ..Default::default()
-    })
+    let roster = culprit_core::builtin_roster();
+    {
+        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        Connector::new_in(
+            culprit_core::ResolvedConnection::open(
+                &culprit_core::ConnectionSpec {
+                    engine: Some(culprit_core::Engine::Postgres),
+                    host: "fixture.invalid".into(),
+                    database: Some("shop".into()),
+                    ..Default::default()
+                },
+                owner,
+            )
+            .unwrap(),
+        )
+    }
     .unwrap()
 }
 async fn original() -> SessionActionTarget {

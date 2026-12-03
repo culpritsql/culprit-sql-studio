@@ -150,9 +150,14 @@ async fn verify_native_wait_log(control: &mut Actor, waiter: i32, holder: &str) 
 #[tokio::test]
 #[ignore = "requires the owned PostgreSQL short-blocker jsonlog fixture"]
 async fn a_twenty_second_wait_between_ordinary_polls_retains_the_sampled_owner_and_native_clock() {
+    let roster = culprit_core::builtin_roster();
     let cancellation = CollectionCancellation::default();
     let spec = specification("culprit_smoke", CollectionBudget::default()).await;
-    let connector = Connector::new(&spec).unwrap();
+    let connector = {
+        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+    }
+    .unwrap();
     let marker = format!("culprit_owned_{}", owner());
     let actor = |label| Actor::open(&connector, "culprit_smoke", &marker, label, &cancellation);
     let mut holder = actor("fixture-short-holder").await.unwrap();

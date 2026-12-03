@@ -390,13 +390,18 @@ impl MaintenanceFixture {
 impl MaintenanceFixture {
     /// A storage-only constructor: no client, runtime, native owner proof or database is created.
     pub(crate) fn unconnected_relation_future_fixture() -> Self {
+        let roster = culprit_core::builtin_roster();
         let specification = ConnectionSpec {
             engine: Some(culprit_core::Engine::Postgres),
             host: "never-contact.invalid".into(),
             port: Some(9),
             ..Default::default()
         };
-        let connector = Connector::new(&specification).unwrap();
+        let connector = {
+            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+        }
+        .unwrap();
         Self {
             specification,
             cancellation: CollectionCancellation::default(),

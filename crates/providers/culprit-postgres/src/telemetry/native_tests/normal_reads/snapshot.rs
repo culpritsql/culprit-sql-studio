@@ -89,8 +89,12 @@ impl SnapshotDatabase {
     }
 
     async fn prepare(&mut self) -> Result<()> {
+        let roster = culprit_core::builtin_roster();
         let marker = format!("culprit_owned_{}", super::owned_fixture::owner());
-        let admin_connector = Connector::new(&self.base)?;
+        let admin_connector = {
+            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            Connector::new_in(culprit_core::ResolvedConnection::open(&self.base, owner).unwrap())
+        }?;
         self.acquiring = true;
         self.admin = Some(
             Actor::open(
@@ -107,7 +111,10 @@ impl SnapshotDatabase {
         self.created = true;
         let mut selected = self.base.copy_with_credentials();
         selected.database = Some(self.database.clone());
-        let workload_connector = Connector::new(&selected)?;
+        let workload_connector = {
+            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            Connector::new_in(culprit_core::ResolvedConnection::open(&selected, owner).unwrap())
+        }?;
         self.acquiring = true;
         self.workload = Some(
             Actor::open(&workload_connector, &self.database, &marker, "fixture-normal-workload", &self.cancellation)

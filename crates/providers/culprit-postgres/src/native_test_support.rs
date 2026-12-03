@@ -46,11 +46,16 @@ pub fn owner() -> String {
 }
 
 pub async fn specification(database: &str, budget: CollectionBudget) -> ConnectionSpec {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
     let specification = connection_spec();
     assert_eq!(specification.database.as_deref(), Some(database));
     assert!(specification.port.is_some_and(|port| port >= 1024 && port != 5432));
     let owner = owner();
-    let mut reader = ReadSession::new(Connector::new(&specification).unwrap(), budget);
+    let mut reader = ReadSession::new(
+        Connector::new_in(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap(),
+        budget,
+    );
     let result = reader
         .query("SELECT current_database() AS database,pg_catalog.current_setting('cluster_name') AS marker", 1)
         .await;

@@ -225,7 +225,22 @@ mod tests {
     // A session that can't be a backend's pid is refused before anything connects.
     #[tokio::test]
     async fn a_session_that_is_no_pid_in_english() {
-        let connector = Connector::new(&ConnectionSpec { host: "localhost".into(), ..Default::default() }).unwrap();
+        let roster = culprit_core::builtin_roster();
+        let connector = {
+            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            Connector::new_in(
+                culprit_core::ResolvedConnection::open(
+                    &ConnectionSpec {
+                        engine: Some(culprit_core::Engine::Postgres),
+                        host: "localhost".into(),
+                        ..Default::default()
+                    },
+                    owner,
+                )
+                .unwrap(),
+            )
+        }
+        .unwrap();
         let error = query_progress(&connector, "99999999999").await.err().unwrap();
         assert_eq!(error.message, "'99999999999' is not a pid");
     }

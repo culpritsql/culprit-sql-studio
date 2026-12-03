@@ -38,6 +38,7 @@ fn outbox() -> (tempfile::TempDir, Outbox) {
 }
 
 async fn collected(outbox: &mut Outbox, factory: &dyn SourceFactory, request: CollectionRequest) -> Captured {
+    let roster = culprit_core::builtin_roster();
     let mut lease = outbox.reserve("maintenance", &request).await.unwrap();
     let identity = lease.identity().clone();
     let output = lease.directory().to_owned();
@@ -66,7 +67,16 @@ async fn collected(outbox: &mut Outbox, factory: &dyn SourceFactory, request: Co
         for line in std::fs::read_to_string(output.join(file.file)).unwrap().lines() {
             let row: ExportedRecord = serde_json::from_str(line).unwrap();
             assert_eq!(row.record.stream(), file.stream);
-            assert_eq!(row, ExportedRecord::new(&source, &row.capture, row.record.clone()).unwrap());
+            assert_eq!(
+                row,
+                ExportedRecord::new_in(
+                    &source,
+                    &row.capture,
+                    row.record.clone(),
+                    roster.require(&source.target.engine()).unwrap()
+                )
+                .unwrap()
+            );
             references
                 .push(DiagnosticEvidenceRef::from_export(&source, &manifest_sha256, &row, rows.len() as u32).unwrap());
             rows.push(row);

@@ -22,7 +22,12 @@ fn spec() -> ConnectionSpec {
     }
 }
 fn connector() -> Connector {
-    Connector::new(&spec()).unwrap()
+    let roster = culprit_core::builtin_roster();
+    {
+        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        Connector::new_in(culprit_core::ResolvedConnection::open(&spec(), owner).unwrap())
+    }
+    .unwrap()
 }
 fn session(budget: CollectionBudget) -> ReadSession {
     ReadSession::new(connector(), budget)
@@ -31,6 +36,7 @@ fn session(budget: CollectionBudget) -> ReadSession {
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
+    let roster = culprit_core::builtin_roster();
     use culprit_core::{ConnectionEndpoint, ConnectionTransport};
     use std::sync::Arc;
     struct Route(std::net::SocketAddr);
@@ -53,7 +59,11 @@ async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
             _ = tokio::io::copy_bidirectional(&mut client, &mut server) => {},
         }
     });
-    let routed = Connector::new(&spec).unwrap();
+    let routed = {
+        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+    }
+    .unwrap();
     let client = routed.connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
     let pid: i32 = client.query_one(&crate::rows::tagged("SELECT pg_backend_pid()"), &[]).await.unwrap().get(0);
     let inspector = connector().connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();

@@ -393,6 +393,7 @@ mod tests {
 
     #[test]
     fn extension_sql_uses_the_connectors_wire_dialect() {
+        let roster = culprit_core::builtin_roster();
         let spec = ConnectionSpec { engine: Some(Engine::Mysql), host: "offline.invalid".into(), ..Default::default() };
         let executor = SqlExecutor::new(&spec).unwrap();
         assert_eq!(executor.hypopg_statements("public").0, "SELECT public.hypopg_reset()");
@@ -403,7 +404,14 @@ mod tests {
 
         let ysql =
             ConnectionSpec { engine: Some(Engine::Yugabyte), host: "offline.invalid".into(), ..Default::default() };
-        let executor = SqlExecutor::with_connector(&spec, Connector::new(&ysql).unwrap());
+        let executor = SqlExecutor::with_connector(
+            &spec,
+            {
+                let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+                Connector::new_in(culprit_core::ResolvedConnection::open(&ysql, owner).unwrap())
+            }
+            .unwrap(),
+        );
         assert_eq!(executor.hypopg_statements("system_user").0, "SELECT system_user.hypopg_reset()");
         assert_eq!(
             executor.hypopg_statements("nonconcurrently").1,

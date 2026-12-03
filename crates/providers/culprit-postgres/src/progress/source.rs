@@ -215,6 +215,7 @@ mod tests {
 
     #[tokio::test]
     async fn non_index_native_rows_keep_their_source_and_exact_identity_through_frozen_export() {
+        let roster = culprit_core::builtin_roster();
         for (empty, row, native_source) in [
             (1, test_support::vacuum_progress(180_000, &[]), vacuum::SOURCE),
             (2, test_support::analyze_progress(&[]), analyze::SOURCE),
@@ -234,7 +235,13 @@ mod tests {
             };
             assert_eq!(records.len(), 1);
             let capture = CaptureIdentity { observation_id: "manual-progress".into(), revision: None };
-            let exported = ExportedRecord::new(&description, &capture, records[0].clone()).unwrap();
+            let exported = ExportedRecord::new_in(
+                &description,
+                &capture,
+                records[0].clone(),
+                roster.require(&description.target.engine()).unwrap(),
+            )
+            .unwrap();
             let TelemetryRecord::Operational(row) = &exported.record else { panic!() };
             assert_eq!(row.source, native_source);
             let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Postgres(

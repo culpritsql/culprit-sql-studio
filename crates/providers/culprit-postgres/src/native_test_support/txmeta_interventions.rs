@@ -45,10 +45,13 @@ pub struct TransactionMetadataInterventionFixture {
 
 impl TransactionMetadataInterventionFixture {
     pub async fn open() -> Self {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
         let specification = Box::pin(super::specification(DATABASE, CollectionBudget::default())).await;
         let owner = super::owner();
         let marker = format!("culprit_owned_{owner}");
-        let connector = Connector::new(&specification).unwrap();
+        let connector =
+            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
         let cancellation = CollectionCancellation::default();
         let mut admin =
             Box::pin(Actor::open(&connector, DATABASE, &marker, "fixture-txmeta-admin", &cancellation)).await.unwrap();

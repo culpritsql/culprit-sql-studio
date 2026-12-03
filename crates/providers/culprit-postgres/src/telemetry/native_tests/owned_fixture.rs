@@ -68,6 +68,7 @@ pub(super) async fn capture_reserved(
 }
 
 fn completed(output: &std::path::Path, manifest: CollectionManifest) -> Captured {
+    let roster = culprit_core::builtin_roster();
     assert_eq!(
         manifest.status,
         CollectionStatus::Complete,
@@ -81,7 +82,16 @@ fn completed(output: &std::path::Path, manifest: CollectionManifest) -> Captured
         for line in std::fs::read_to_string(output.join(&file.file)).unwrap().lines() {
             let exported: ExportedRecord = serde_json::from_str(line).unwrap();
             assert_eq!(exported.record.stream(), file.stream);
-            assert_eq!(exported, ExportedRecord::new(source, &manifest.capture, exported.record.clone()).unwrap());
+            assert_eq!(
+                exported,
+                ExportedRecord::new_in(
+                    source,
+                    &manifest.capture,
+                    exported.record.clone(),
+                    roster.require(&source.target.engine()).unwrap()
+                )
+                .unwrap()
+            );
             records.push(exported);
         }
     }

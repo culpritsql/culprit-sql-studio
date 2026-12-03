@@ -24,9 +24,14 @@ async fn owned_normal_factory_probe_and_snapshot_settle_their_original_native_re
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_original_session() {
+    let roster = culprit_core::builtin_roster();
     let cancel = CollectionCancellation::default();
     let specification = specification(&cancel).await;
-    let connection = Connector::new(&specification).unwrap();
+    let connection = {
+        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+    }
+    .unwrap();
     let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(15));
     let mut reader = ReadSession::application(connection.clone(), COLLECTOR, scope);
     let names = vec!["ordinary_name".to_owned(), "x'; SELECT pg_catalog.pg_sleep(30); --".to_owned()];
@@ -85,9 +90,14 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_login() {
+    let roster = culprit_core::builtin_roster();
     let cancel = CollectionCancellation::default();
     let specification = specification(&cancel).await;
-    let connection = Connector::new(&specification).unwrap();
+    let connection = {
+        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+    }
+    .unwrap();
     let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(10));
     let mut reader = ReadSession::application(connection.clone(), COLLECTOR, scope);
     let completed = case::finish(Duration::from_secs(15), &cancel, async {
@@ -123,6 +133,7 @@ async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_logi
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_parameterized_native_rows_obey_each_original_row_and_value_byte_bound() {
+    let roster = culprit_core::builtin_roster();
     let cancel = CollectionCancellation::default();
     let specification = specification(&cancel).await;
     for (values, limit, expected) in [
@@ -132,7 +143,11 @@ async fn owned_parameterized_native_rows_obey_each_original_row_and_value_byte_b
         case::require_active(&cancel).unwrap();
         let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(10));
         let mut reader = ReadSession::new(
-            Connector::new(&specification).unwrap(),
+            {
+                let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+                Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            }
+            .unwrap(),
             CollectionBudget { page_bytes: 1024, ..Default::default() },
         )
         .under_scope(scope);

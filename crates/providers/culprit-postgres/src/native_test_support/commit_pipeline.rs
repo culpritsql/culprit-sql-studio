@@ -16,9 +16,12 @@ pub struct CommitPipelineFixture {
 
 impl CommitPipelineFixture {
     pub async fn open() -> Self {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = Box::pin(specification(&database, CollectionBudget::default())).await;
-        let connector = Connector::new(&specification).unwrap();
+        let connector =
+            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
         let admin =
             tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured()).await.unwrap().unwrap().client;
         let schema = format!("culprit_commit_{}", owner());

@@ -87,6 +87,7 @@ async fn act(reader: &mut Reader, target: &SessionActionTarget, action: SessionA
 
 #[tokio::test]
 async fn canonical_native_key_and_request_generation_reach_only_the_local_guarded_signal() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
     let target = original_target().await;
     assert_eq!(target.context.database_writable, None, "YSQL recovery state is not database updateability proof");
     assert!(target.is_valid_for(SessionAction::Cancel));
@@ -95,7 +96,11 @@ async fn canonical_native_key_and_request_generation_reach_only_the_local_guarde
     assert_eq!(target.activity.request.as_ref().unwrap().generation, REQUEST);
     let session = &target.activity.session;
     assert_eq!(
-        culprit_core::Engine::Yugabyte.spec().live_session_id(&session.id, &session.generation),
+        roster
+            .require(&culprit_core::Engine::Yugabyte)
+            .unwrap()
+            .spec()
+            .live_session_id(&session.id, &session.generation),
         format!("{NODE}/42/{BACKEND}")
     );
     let mut reader = attempt(point(BACKEND, REQUEST, "app"), NODE, "2020-01-01T05:00:00Z", true);
@@ -181,6 +186,7 @@ async fn unknown_native_role_is_not_rewritten_to_match_a_claimed_known_role() {
 
 #[tokio::test]
 async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_production_refusal() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
     let target = original_target().await;
     let native_session = &target.activity.session;
     let mut session = culprit_core::Session {
@@ -188,7 +194,11 @@ async fn the_source_offers_actions_only_for_qualified_rows_and_retains_the_produ
         progress_eligible: None,
         sql_context: None,
         activity_key: None,
-        id: culprit_core::Engine::Yugabyte.spec().live_session_id(&native_session.id, &native_session.generation),
+        id: roster
+            .require(&culprit_core::Engine::Yugabyte)
+            .unwrap()
+            .spec()
+            .live_session_id(&native_session.id, &native_session.generation),
         action_target: Some(target),
         user: None,
         application: None,

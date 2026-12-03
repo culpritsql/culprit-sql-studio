@@ -11,13 +11,21 @@ use std::time::Duration;
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor; recorded native entry/current estimated replan only"]
 async fn owned_recorded_statement_resolves_full_native_entry_and_refuses_rebinding_before_planning() {
+    let roster = culprit_core::builtin_roster();
     let cancellation = CollectionCancellation::default();
     let database = native_test_support::connection_spec().database.unwrap();
     let specification = native_test_support::specification(&database, CollectionBudget::default()).await;
     let provider = crate::PostgresProvider::new(&specification).unwrap();
     let outcome = case::finish(Duration::from_secs(90), &cancellation, async {
         let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(10));
-        let mut reader = ReadSession::application(Connector::new(&specification)?, INTERACTIVE, scope);
+        let mut reader = ReadSession::application(
+            {
+                let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+                Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+            }?,
+            INTERACTIVE,
+            scope,
+        );
         let own = crate::read::query_one(
             &mut reader,
             "SELECT oid::text AS userid FROM pg_catalog.pg_roles WHERE rolname=session_user",

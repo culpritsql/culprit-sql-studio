@@ -4,12 +4,22 @@ use culprit_core::telemetry::MysqlDataset;
 use culprit_core::{ConnectionSpec, Engine};
 
 fn connector() -> Connector {
-    Connector::new(&ConnectionSpec {
-        engine: Some(Engine::Postgres),
-        host: "fixture.invalid".into(),
-        port: Some(9),
-        ..Default::default()
-    })
+    let roster = culprit_core::builtin_roster();
+    {
+        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        Connector::new_in(
+            culprit_core::ResolvedConnection::open(
+                &ConnectionSpec {
+                    engine: Some(Engine::Postgres),
+                    host: "fixture.invalid".into(),
+                    port: Some(9),
+                    ..Default::default()
+                },
+                owner,
+            )
+            .unwrap(),
+        )
+    }
     .unwrap()
 }
 

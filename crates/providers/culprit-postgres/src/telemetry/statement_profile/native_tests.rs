@@ -29,6 +29,7 @@ fn request() -> CollectionRequest {
 #[tokio::test]
 #[ignore = "requires the nonce-owned PG18/pgss1.12 fixture and deliberate normal counter policy promotion"]
 async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_and_no_query_text() {
+    let roster = culprit_core::builtin_roster();
     let cancellation = CollectionCancellation::default();
     let spec = specification(&cancellation).await;
     let request = request();
@@ -89,7 +90,16 @@ async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_
         for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             let row: ExportedRecord = serde_json::from_slice(line).unwrap();
             assert_eq!(row.capture, manifest.capture);
-            assert_eq!(row, ExportedRecord::new(description, &manifest.capture, row.record.clone()).unwrap());
+            assert_eq!(
+                row,
+                ExportedRecord::new_in(
+                    description,
+                    &manifest.capture,
+                    row.record.clone(),
+                    roster.require(&description.target.engine()).unwrap()
+                )
+                .unwrap()
+            );
             let TelemetryRecord::Operational(observation) = row.record else { panic!("counter point only") };
             let culprit_core::ObservationBody::StatementCounters(sample) = &observation.body else {
                 panic!("no SQL or synthetic runtime")

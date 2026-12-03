@@ -82,6 +82,7 @@ fn counter(record: &TelemetryRecord) -> &StatementCounterSample {
 }
 #[tokio::test]
 async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_text_or_page_dispatch() {
+    let roster = culprit_core::builtin_roster();
     for writable in [true, false] {
         let request = counter_request();
         let (reader, _) = counter_reader(&request, writable).await;
@@ -127,7 +128,9 @@ async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_t
         let capture = CaptureIdentity { observation_id: "native-guarded-counters".into(), revision: None };
         let mut observations = Vec::new();
         for row in rows {
-            let exported = ExportedRecord::new(&completed, &capture, row).unwrap();
+            let exported =
+                ExportedRecord::new_in(&completed, &capture, row, roster.require(&completed.target.engine()).unwrap())
+                    .unwrap();
             let replayed: ExportedRecord = serde_json::from_slice(&serde_json::to_vec(&exported).unwrap()).unwrap();
             assert_eq!(exported, replayed);
             let TelemetryRecord::Operational(observation) = replayed.record else { panic!() };
@@ -289,6 +292,7 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
 
 #[tokio::test]
 async fn expanded_counter_records_repage_through_the_shared_byte_owner_with_emitted_cursors() {
+    let roster = culprit_core::builtin_roster();
     let mut request = counter_request();
     request.budget.page_rows = 20;
     request.budget.max_snapshot_rows = 20;
@@ -311,7 +315,18 @@ async fn expanded_counter_records_repage_through_the_shared_byte_owner_with_emit
         let bytes = records
             .iter()
             .map(|row| {
-                serde_json::to_vec(&ExportedRecord::new(&original, &capture, row.clone()).unwrap()).unwrap().len() + 1
+                serde_json::to_vec(
+                    &ExportedRecord::new_in(
+                        &original,
+                        &capture,
+                        row.clone(),
+                        roster.require(&original.target.engine()).unwrap(),
+                    )
+                    .unwrap(),
+                )
+                .unwrap()
+                .len()
+                    + 1
             })
             .sum::<usize>();
         assert!(bytes <= request.budget.page_bytes as usize, "the real exported envelope fits the page");

@@ -59,7 +59,12 @@ struct Control {
 }
 impl Control {
     async fn open(specification: &ConnectionSpec) -> Self {
-        let connector = Connector::new(specification).unwrap();
+        let roster = culprit_core::builtin_roster();
+        let connector = {
+            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            Connector::new_in(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
+        }
+        .unwrap();
         let session = tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured())
             .await
             .expect("owned control connection deadline")
@@ -255,7 +260,15 @@ impl Fixture {
         &mut self,
         specification: &ConnectionSpec,
     ) -> (ReplicationSnapshot, Vec<culprit_core::Replica>, bool) {
-        self.observers.push(ReadSession::new(Connector::new(specification).unwrap(), budget()));
+        let roster = culprit_core::builtin_roster();
+        self.observers.push(ReadSession::new(
+            {
+                let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+                Connector::new_in(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
+            }
+            .unwrap(),
+            budget(),
+        ));
         let reader = self.observers.last_mut().unwrap();
         let result = native::replication::acquire(reader, None).await;
         let shutdown = reader.close().await;
@@ -284,6 +297,7 @@ impl Fixture {
         specification: &ConnectionSpec,
         limits: CollectionBudget,
     ) -> (CollectionManifest, Vec<ExportedRecord>) {
+        let roster = culprit_core::builtin_roster();
         let expected_queries = if limits.max_queries >= 6 { 6 } else { 4 };
         self.providers.push(crate::PostgresProvider::new(specification).unwrap());
         let provider = self.providers.last().unwrap();
@@ -329,7 +343,16 @@ impl Fixture {
                 .all(|scope| matches!(scope.state, SourceState::Collected | SourceState::Empty))
         );
         for record in &records {
-            assert_eq!(*record, ExportedRecord::new(source, &manifest.capture, record.record.clone()).unwrap());
+            assert_eq!(
+                *record,
+                ExportedRecord::new_in(
+                    source,
+                    &manifest.capture,
+                    record.record.clone(),
+                    roster.require(&source.target.engine()).unwrap()
+                )
+                .unwrap()
+            );
         }
         let native_points = rows(&records);
         let snapshot = ReplicationSnapshot::from_source(source, native_points.clone()).unwrap();

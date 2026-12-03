@@ -4,12 +4,22 @@ use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MysqlDataset;
 
 fn connector() -> Connector {
-    Connector::new(&ConnectionSpec {
-        engine: Some(Engine::Yugabyte),
-        host: "fixture.invalid".into(),
-        port: Some(9),
-        ..Default::default()
-    })
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    {
+        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        Connector::new_in(
+            culprit_core::ResolvedConnection::open(
+                &ConnectionSpec {
+                    engine: Some(Engine::Yugabyte),
+                    host: "fixture.invalid".into(),
+                    port: Some(9),
+                    ..Default::default()
+                },
+                owner,
+            )
+            .unwrap(),
+        )
+    }
     .unwrap()
 }
 

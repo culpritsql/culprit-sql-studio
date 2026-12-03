@@ -165,6 +165,8 @@ impl MaintenanceFixture {
     }
 
     async fn open(case: &str, automatic_case: Option<AutomaticCase>) -> Self {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
         assert!(matches!(
             case,
             "waiting"
@@ -195,7 +197,8 @@ impl MaintenanceFixture {
             CollectionBudget::default()
         };
         let specification = specification(&database, budget).await;
-        let connector = Connector::new(&specification).unwrap();
+        let connector =
+            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, engine).unwrap()).unwrap();
         let admin =
             tokio::time::timeout(CONTROL_TIMEOUT, connector.connect_unconfigured()).await.unwrap().unwrap().client;
         Self {
@@ -529,13 +532,18 @@ mod tests {
     }
     #[tokio::test]
     async fn unconfirmed_control_with_no_remaining_client_never_heals_or_dispatches_cleanup_sql() {
+        let roster = culprit_core::builtin_roster();
         let specification = ConnectionSpec {
             engine: Some(culprit_core::Engine::Postgres),
             host: "never-contact.invalid".into(),
             port: Some(9),
             ..Default::default()
         };
-        let connector = Connector::new(&specification).unwrap();
+        let connector = {
+            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
+        }
+        .unwrap();
         let mut fixture = MaintenanceFixture {
             specification,
             cancellation: CollectionCancellation::default(),

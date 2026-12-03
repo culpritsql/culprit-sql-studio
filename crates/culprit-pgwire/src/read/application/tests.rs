@@ -3,14 +3,24 @@ use crate::connect::{COLLECTOR, INTERACTIVE};
 use culprit_core::{ConnectionSpec, Engine};
 
 fn connector() -> Connector {
-    Connector::new(&ConnectionSpec {
-        engine: Some(Engine::Postgres),
-        host: "no-native-dispatch.invalid".into(),
-        port: Some(9),
-        database: Some("unconnected".into()),
-        user: Some("monitor".into()),
-        ..Default::default()
-    })
+    let roster = culprit_core::builtin_roster();
+    {
+        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        Connector::new_in(
+            culprit_core::ResolvedConnection::open(
+                &ConnectionSpec {
+                    engine: Some(Engine::Postgres),
+                    host: "no-native-dispatch.invalid".into(),
+                    port: Some(9),
+                    database: Some("unconnected".into()),
+                    user: Some("monitor".into()),
+                    ..Default::default()
+                },
+                owner,
+            )
+            .unwrap(),
+        )
+    }
     .unwrap()
 }
 

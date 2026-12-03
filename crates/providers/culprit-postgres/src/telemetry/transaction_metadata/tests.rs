@@ -338,6 +338,7 @@ fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_d
 const FRESH_AT: &str = "2026-11-15T10:01:10.000003Z";
 const SECOND_AT: &str = "2026-11-15T10:01:11.000003Z";
 async fn continuation_request() -> CollectionRequest {
+    let roster = culprit_core::builtin_roster();
     let first_request = request().await;
     let first = capture(&mut scripted(), "fixture.invalid", 9, &first_request).await.unwrap();
     let capture_id = CaptureIdentity {
@@ -348,7 +349,13 @@ async fn continuation_request() -> CollectionRequest {
             sequence: "2".into(),
         }),
     };
-    let first_row = ExportedRecord::new(&first.description, &capture_id, first.records[0].clone()).unwrap();
+    let first_row = ExportedRecord::new_in(
+        &first.description,
+        &capture_id,
+        first.records[0].clone(),
+        roster.require(&first.description.target.engine()).unwrap(),
+    )
+    .unwrap();
     let previous = DiagnosticEvidenceRef::from_export(
         &first.description,
         &digest(b"controlled-first-native-manifest"),
@@ -383,6 +390,7 @@ async fn continuation_request() -> CollectionRequest {
 }
 #[tokio::test]
 async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_original_proof() {
+    let roster = culprit_core::builtin_roster();
     let request = continuation_request().await;
     let mut source = frozen(scripted_at(SECOND_AT), &request);
     let description = source.describe().await.unwrap();
@@ -409,12 +417,21 @@ async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_o
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified);
     assert_eq!(source.query_count(), 9);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
-    let connector = Connector::new(&culprit_core::ConnectionSpec {
-        engine: Some(culprit_core::Engine::Postgres),
-        host: "fixture.invalid".into(),
-        port: Some(9),
-        ..Default::default()
-    })
+    let connector = {
+        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        Connector::new_in(
+            culprit_core::ResolvedConnection::open(
+                &culprit_core::ConnectionSpec {
+                    engine: Some(culprit_core::Engine::Postgres),
+                    host: "fixture.invalid".into(),
+                    port: Some(9),
+                    ..Default::default()
+                },
+                owner,
+            )
+            .unwrap(),
+        )
+    }
     .unwrap();
     let recipes = super::super::recipes::declarations();
     let selected_recipes = recipes.iter().filter(|recipe| recipe.accepts(&request)).collect::<Vec<_>>();

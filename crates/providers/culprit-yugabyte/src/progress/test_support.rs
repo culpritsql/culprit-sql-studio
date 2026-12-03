@@ -137,6 +137,7 @@ pub(crate) fn original_focus() -> ActivityRequestFocus {
     focus_from(&original_source(), original)
 }
 pub(crate) fn focus_from(source: &CollectionDescription, original: ActivityObservation) -> ActivityRequestFocus {
+    let roster = culprit_core::builtin_roster();
     let snapshot = source.observation.activity().unwrap();
     let capture = CaptureIdentity {
         observation_id: "original-maintenance".into(),
@@ -146,7 +147,13 @@ pub(crate) fn focus_from(source: &CollectionDescription, original: ActivityObser
             sequence: "1".into(),
         }),
     };
-    let exported = ExportedRecord::new(source, &capture, original.clone().into()).unwrap();
+    let exported = ExportedRecord::new_in(
+        source,
+        &capture,
+        original.clone().into(),
+        roster.require(&source.target.engine()).unwrap(),
+    )
+    .unwrap();
     let parent =
         DiagnosticEvidenceRef::from_export(source, &digest(b"maintenance parent manifest"), &exported, 0).unwrap();
     let focus = ActivityRequestFocus {

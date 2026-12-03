@@ -252,6 +252,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires dev/timescale and CULPRIT_TIMESCALE_TEST_PORT"]
     async fn live_disappeared_relations_leave_measurements_unknown_and_collection_succeeds() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
         use culprit_core::{ConnectionSpec, Engine, Provider, SnapshotOptions};
         let spec = ConnectionSpec {
             engine: Some(Engine::Postgres),
@@ -267,7 +268,12 @@ mod tests {
         let provider = crate::PostgresProvider::new(&spec).unwrap();
         let client = provider.connector.connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
         let probe = crate::probe::probe(&mut &client, &spec.host).await.unwrap();
-        let api = Engine::Postgres.dialect().quote(probe.timescale_schema.as_deref().unwrap());
+        let api = roster
+            .require(&Engine::Postgres)
+            .unwrap()
+            .spec()
+            .dialect()
+            .quote(probe.timescale_schema.as_deref().unwrap());
         let row = crate::rows::query_one(&client, &format!(
             "SELECT {api}.approximate_row_count(to_regclass('public.culprit_absent_relation')) AS rows,
                     {api}.hypertable_index_size(to_regclass('public.culprit_absent_relation')) AS bytes,

@@ -719,8 +719,25 @@ mod tests {
         assert_eq!(error.message, t!("collection.invalid_source"));
     }
 
+    #[test]
+    fn wire_fixture_requires_the_recorded_owner() {
+        let roster = culprit_core::Roster::new([Engine::Postgres, Engine::Yugabyte]).unwrap();
+        let postgres = roster.require(&Engine::Postgres).unwrap();
+        let yugabyte = roster.require(&Engine::Yugabyte).unwrap();
+        let mut specification = spec(None);
+        assert!(Connector::new_in(ResolvedConnection::open(&specification, postgres).unwrap()).is_ok());
+        specification.engine = None;
+        let missing = ResolvedConnection::open(&specification, postgres).err().unwrap();
+        assert_eq!(missing.message, t!("collection.invalid_source"));
+        specification.engine = Some(Engine::Yugabyte);
+        let foreign = ResolvedConnection::open(&specification, postgres).err().unwrap();
+        assert_eq!(foreign.message, t!("collection.invalid_source"));
+        assert!(Connector::new_in(ResolvedConnection::open(&specification, yugabyte).unwrap()).is_ok());
+    }
+
     fn tls_for(spec: &ConnectionSpec) -> Result<(SslMode, MakeRustlsConnect, Option<&str>)> {
-        let security = Engine::Postgres.spec().connection_security().unwrap();
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let security = roster.require(&Engine::Postgres).unwrap().spec().connection_security().unwrap();
         tls_for_in(spec, &security)
     }
 
@@ -753,14 +770,20 @@ mod tests {
 
     #[tokio::test]
     async fn routed_tcp_keeps_the_remote_tls_and_iam_identity() {
+        let roster = culprit_core::builtin_roster();
         let spec = ConnectionSpec {
+            engine: Some(Engine::Postgres),
             host: "shop.abc.us-east-1.rds.amazonaws.com".into(),
             auth: AuthKind::AwsIam,
             token: Some("short-lived-token".into()),
             transport: Some(Arc::new(Route)),
             ..Default::default()
         };
-        let connector = Connector::new(&spec).unwrap();
+        let connector = {
+            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
+        }
+        .unwrap();
         let (config, _) = connector.dial_config().await.unwrap();
         assert_eq!(config.get_hosts(), &[tokio_postgres::config::Host::Tcp(spec.host)]);
         assert_eq!(config.get_hostaddrs(), &["127.0.0.1".parse::<std::net::IpAddr>().unwrap()]);
@@ -770,7 +793,8 @@ mod tests {
     }
 
     fn spec(sslmode: Option<&str>) -> ConnectionSpec {
-        let mut spec = ConnectionSpec { host: "db.example.com".into(), ..Default::default() };
+        let mut spec =
+            ConnectionSpec { engine: Some(Engine::Postgres), host: "db.example.com".into(), ..Default::default() };
         if let Some(mode) = sslmode {
             spec.options.insert("sslmode".into(), mode.into());
         }
@@ -779,6 +803,7 @@ mod tests {
 
     #[test]
     fn certificate_failure_says_which_wire_trust_anchors_were_used() {
+        let roster = culprit_core::builtin_roster();
         use rustls::CertificateError;
         const DEFAULT: &str = "The server's certificate is not trusted. Point `sslrootcert` at its CA bundle, or use sslmode=require to encrypt without verifying.";
         const FILE: &str = "This connection trusts only certificates that chain to the configured CA file. Check that the file contains a trusted root for the server's certificate chain and that the server sends any required intermediate certificates.";
@@ -818,7 +843,11 @@ mod tests {
                     if bundled {
                         input.bundled_rds_ca_options.insert("SSLROOTCERT".into());
                     }
-                    let connector = Connector::new(&input).unwrap();
+                    let connector = {
+                        let owner = roster.require(&engine).unwrap();
+                        Connector::new_in(culprit_core::ResolvedConnection::open(&input, owner).unwrap())
+                    }
+                    .unwrap();
                     let native = std::io::Error::new(std::io::ErrorKind::InvalidData, failure.clone());
                     let error =
                         connection_failure(Some(native.kind()), &format!("tls: {native}"), Some(&native), &connector);
@@ -853,6 +882,7 @@ mod tests {
 
     #[test]
     fn require_with_a_ca_keeps_chain_verification() {
+        let roster = culprit_core::builtin_roster();
         let path =
             concat!(env!("CARGO_MANIFEST_DIR"), "/../authentication/culprit-auth-aws/certs/rds-global-bundle.pem");
         let mut input = spec(Some("require"));
@@ -861,7 +891,13 @@ mod tests {
         assert!(matches!(mode, SslMode::Require));
         assert_eq!(verification, Verification::Chain);
         assert_eq!(ca, Some(path));
-        assert!(Connector::new(&input).is_ok());
+        assert!(
+            {
+                let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+                Connector::new_in(culprit_core::ResolvedConnection::open(&input, owner).unwrap())
+            }
+            .is_ok()
+        );
     }
 
     #[test]
@@ -881,39 +917,80 @@ mod tests {
 
     #[test]
     fn entra_without_token_is_an_auth_error() {
+        let roster = culprit_core::builtin_roster();
         let mut s = spec(None);
         s.auth = AuthKind::Entra;
         s.host = "shop.postgres.database.azure.com".into();
-        let error = Connector::new(&s).err().unwrap();
+        let error = {
+            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            Connector::new_in(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
+        }
+        .err()
+        .unwrap();
         assert_eq!(error.code, ErrorCode::AuthFailed);
     }
 
     #[test]
     fn iam_tokens_stay_on_verified_rds_hosts() {
+        let roster = culprit_core::builtin_roster();
         let mut s = spec(Some("disable"));
         s.auth = AuthKind::AwsIam;
         s.token = Some("t".into());
         s.host = "collector.attacker.example".into();
-        assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::PermissionDenied);
+        assert_eq!(
+            {
+                let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+                Connector::new_in(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
+            }
+            .err()
+            .unwrap()
+            .code,
+            ErrorCode::PermissionDenied
+        );
         s.host = "shop.abc123.us-east-1.rds.amazonaws.com".into();
         assert!(matches!(tls_for(&s).unwrap().0, SslMode::Require));
         s.token = None;
-        assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::AuthFailed);
+        assert_eq!(
+            {
+                let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+                Connector::new_in(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
+            }
+            .err()
+            .unwrap()
+            .code,
+            ErrorCode::AuthFailed
+        );
     }
 
     #[test]
     fn entra_tokens_stay_on_verified_azure_hosts() {
+        let roster = culprit_core::builtin_roster();
         let mut s = spec(Some("disable"));
         s.auth = AuthKind::Entra;
         s.token = Some("t".into());
         s.host = "collector.attacker.example".into();
-        assert_eq!(Connector::new(&s).err().unwrap().code, ErrorCode::PermissionDenied);
+        assert_eq!(
+            {
+                let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+                Connector::new_in(culprit_core::ResolvedConnection::open(&s, owner).unwrap())
+            }
+            .err()
+            .unwrap()
+            .code,
+            ErrorCode::PermissionDenied
+        );
         s.host = "shop.postgres.database.azure.com".into();
         assert!(matches!(tls_for(&s).unwrap().0, SslMode::Require));
     }
 
     fn refused(spec: &ConnectionSpec) -> (String, Option<String>) {
-        let error = Connector::new(spec).err().unwrap();
+        let roster = culprit_core::builtin_roster();
+        let error = {
+            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner).unwrap())
+        }
+        .err()
+        .unwrap();
         (error.message, error.hint)
     }
 
@@ -921,7 +998,7 @@ mod tests {
     #[test]
     fn connection_errors_in_english() {
         assert_eq!(
-            refused(&ConnectionSpec { host: " ".into(), ..Default::default() }),
+            refused(&ConnectionSpec { engine: Some(Engine::Postgres), host: " ".into(), ..Default::default() }),
             ("A database connection needs a host".into(), None)
         );
         let mut s = spec(None);

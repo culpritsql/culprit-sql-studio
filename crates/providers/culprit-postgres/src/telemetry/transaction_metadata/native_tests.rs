@@ -97,9 +97,14 @@ async fn observe_phase(
     Ok(Box::new(Observed { context: completed.context, full, partial, retainers }))
 }
 async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<Captured> {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
     fixture.begin_transaction_probe();
     let budget = bounded_budget(&CollectionBudget::upper_limits());
-    let mut reader = Box::new(ReadSession::new(Connector::new(&fixture.specification).unwrap(), budget.clone()));
+    let mut reader = Box::new(ReadSession::new(
+        Connector::new_in(culprit_core::ResolvedConnection::open(&fixture.specification, engine).unwrap()).unwrap(),
+        budget.clone(),
+    ));
     let started = std::time::Instant::now();
     let result = Box::pin(observe_phase(&mut reader, &fixture.specification, phase, &fixture.cancellation)).await;
     // The original native result survives close; no assertion or next fixture command runs before retirement.

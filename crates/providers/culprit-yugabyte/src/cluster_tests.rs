@@ -116,11 +116,17 @@ fn spec(endpoint: Endpoint, user: &str) -> ConnectionSpec {
 }
 
 async fn reader() -> culprit_pgwire::ObservedSession {
-    Connector::new(&spec(Endpoint::First, "culprit_cluster_monitor"))
-        .unwrap()
-        .connect_observed(COLLECTOR)
-        .await
-        .unwrap()
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    {
+        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        Connector::new_in(
+            culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "culprit_cluster_monitor"), owner).unwrap(),
+        )
+    }
+    .unwrap()
+    .connect_observed(COLLECTOR)
+    .await
+    .unwrap()
 }
 
 async fn workload(session: &culprit_pgwire::ObservedSession) -> culprit_core::Workload {
@@ -133,10 +139,18 @@ async fn workload(session: &culprit_pgwire::ObservedSession) -> culprit_core::Wo
 #[tokio::test]
 #[ignore = "requires the seeded disposable three-node cluster and CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
     let _fixture = CLUSTER.lock().await;
     let mut nodes = Vec::new();
     for endpoint in [Endpoint::First, Endpoint::Second, Endpoint::Third] {
-        let session = Connector::new(&spec(endpoint, "yugabyte")).unwrap().connect_observed(COLLECTOR).await.unwrap();
+        let session = {
+            let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+            Connector::new_in(culprit_core::ResolvedConnection::open(&spec(endpoint, "yugabyte"), owner).unwrap())
+        }
+        .unwrap()
+        .connect_observed(COLLECTOR)
+        .await
+        .unwrap();
         session
             .client
             .batch_execute(&tagged("SET default_transaction_read_only=off; SELECT pg_stat_statements_reset()"))
@@ -191,11 +205,16 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     assert!(resources.nodes.iter().all(|n| n.available));
 
     // A pooled physical backend must never be signaled or planned as a logical client.
-    let pool = Connector::new(&spec(Endpoint::Pool, "culprit_cluster_app"))
-        .unwrap()
-        .connect_unsettled_for_test(INTERACTIVE)
-        .await
-        .unwrap();
+    let pool = {
+        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        Connector::new_in(
+            culprit_core::ResolvedConnection::open(&spec(Endpoint::Pool, "culprit_cluster_app"), owner).unwrap(),
+        )
+    }
+    .unwrap()
+    .connect_unsettled_for_test(INTERACTIVE)
+    .await
+    .unwrap();
     pool.batch_execute(&tagged(
         "SET application_name='culprit_cluster_pooled_client'; SET default_transaction_read_only=off; SET statement_timeout=0"
     )).await.unwrap();
@@ -310,13 +329,19 @@ fn pause_fixture_node() -> PausedNode {
 #[tokio::test]
 #[ignore = "pauses only the labelled disposable cluster node; requires CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_failed_node() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
     let _fixture = CLUSTER.lock().await;
     let monitor = reader().await;
-    let active = Connector::new(&spec(Endpoint::First, "culprit_cluster_app"))
-        .unwrap()
-        .connect_unsettled_for_test(INTERACTIVE)
-        .await
-        .unwrap();
+    let active = {
+        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        Connector::new_in(
+            culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "culprit_cluster_app"), owner).unwrap(),
+        )
+    }
+    .unwrap()
+    .connect_unsettled_for_test(INTERACTIVE)
+    .await
+    .unwrap();
     let identity=query_one(&active,&format!("SELECT replace(yb_get_local_tserver_uuid()::text,'-','') AS node,pid::text,{} AS started FROM pg_stat_activity WHERE pid=pg_backend_pid()",probe::timestamp("backend_start"))).await.unwrap().unwrap();
     let id = format!("{}/{}/{}", identity.string("node"), identity.string("pid"), identity.string("started"));
     active.batch_execute(&tagged("SET default_transaction_read_only=off")).await.unwrap();
@@ -350,14 +375,18 @@ async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_fail
 #[tokio::test]
 #[ignore = "pauses only the labelled disposable cluster node; requires CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_history_partial() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
     let _fixture = CLUSTER.lock().await;
     let monitor = reader().await;
     assert_eq!(global::nodes(&monitor).await.unwrap().len(), 3);
-    let connected = Connector::new(&spec(Endpoint::First, "yugabyte"))
-        .unwrap()
-        .connect_unsettled_for_test(INTERACTIVE)
-        .await
-        .unwrap();
+    let connected = {
+        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        Connector::new_in(culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "yugabyte"), owner).unwrap())
+    }
+    .unwrap()
+    .connect_unsettled_for_test(INTERACTIVE)
+    .await
+    .unwrap();
     connected.simple_query(WORK).await.unwrap();
     let healthy = workload(&monitor).await;
     assert!(healthy.counter_set.as_ref().unwrap().epochs_known());

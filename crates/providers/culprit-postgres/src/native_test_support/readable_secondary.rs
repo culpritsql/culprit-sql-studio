@@ -72,6 +72,8 @@ impl ReadableSecondaryFixture {
         receipt.unwrap();
     }
     async fn open(receipt_case: &'static str) -> Self {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
         assert_eq!(std::env::var("CULPRIT_PG_RECOVERY_FIXTURE").as_deref(), Ok("owned-physical-standby"));
         let nonce = std::env::var("CULPRIT_PG_REPLICATION_NONCE").unwrap();
         assert_eq!(nonce, super::owner());
@@ -95,7 +97,7 @@ impl ReadableSecondaryFixture {
         let token = CollectionCancellation::default();
         let marker = format!("culprit_replication_{nonce}");
         let mut primary = Box::pin(Actor::open(
-            &Connector::new(&primary_spec).unwrap(),
+            &Connector::new_in(culprit_core::ResolvedConnection::open(&primary_spec, engine).unwrap()).unwrap(),
             DATABASE,
             &marker,
             "fixture-recovery-control",
@@ -104,7 +106,7 @@ impl ReadableSecondaryFixture {
         .await
         .unwrap();
         let mut standby = Box::pin(Actor::open(
-            &Connector::new(&standby_spec).unwrap(),
+            &Connector::new_in(culprit_core::ResolvedConnection::open(&standby_spec, engine).unwrap()).unwrap(),
             DATABASE,
             &marker,
             "fixture-recovery-control",
@@ -144,14 +146,19 @@ impl ReadableSecondaryFixture {
         }
     }
     pub async fn verify_native_reader_retirement(&self) -> (ReadWorkMetrics, ReadWorkMetrics) {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
         case::require_active(&self.cancellation).unwrap();
-        let connector = Connector::new(&self.specification).unwrap();
+        let connector =
+            Connector::new_in(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap()).unwrap();
         let timeout = Box::pin(crate::read::native_acceptance::timeout_confirmed(&connector)).await;
         case::require_active(&self.cancellation).unwrap();
         let cancellation = Box::pin(crate::read::native_acceptance::dropped_caller_confirmed(&connector)).await;
         (timeout, cancellation)
     }
     pub async fn prepare(&mut self) {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
         self.primary.execute("SET statement_timeout='1s';SET lock_timeout='1s'").await.unwrap();
         self.schema_created = true;
         self.primary
@@ -167,7 +174,8 @@ impl ReadableSecondaryFixture {
         // Only this admitted disposable database is reset, to give the native delta a known reset marker.
         self.standby.execute("SELECT pg_catalog.pg_stat_reset()").await.unwrap();
         self.initial_conflicts = self.conflicts().await;
-        let connector = Connector::new(&self.specification).unwrap();
+        let connector =
+            Connector::new_in(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap()).unwrap();
         let marker = format!("culprit_replication_{}", super::owner());
         self.unrelated = Some(
             Box::pin(Actor::open(&connector, DATABASE, &marker, "fixture-unrelated-locks", &self.cancellation))
@@ -281,8 +289,11 @@ impl ReadableSecondaryFixture {
         &self,
         original: &ActivityRequestFocus,
     ) -> (Box<PostgresRecoveryEndpoint>, ReadWorkMetrics, u32) {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
         case::require_active(&self.cancellation).unwrap();
-        let connector = Connector::new(&self.specification).unwrap();
+        let connector =
+            Connector::new_in(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap()).unwrap();
         let mut io = ReadSession::new(
             connector,
             CollectionBudget {

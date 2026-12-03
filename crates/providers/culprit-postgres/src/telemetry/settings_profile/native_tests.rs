@@ -26,6 +26,7 @@ fn request() -> CollectionRequest {
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PG18 fixture and deliberate normal Settings policy promotion"]
 async fn owned_settings_profile_uses_six_actual_phases_and_seals_the_original_read_context() {
+    let roster = culprit_core::builtin_roster();
     let cancelled = CollectionCancellation::default();
     let spec = specification(&cancelled).await;
     let request = request();
@@ -84,7 +85,16 @@ async fn owned_settings_profile_uses_six_actual_phases_and_seals_the_original_re
         for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
             let row: ExportedRecord = serde_json::from_slice(line).unwrap();
             assert_eq!(row.capture, manifest.capture);
-            assert_eq!(row, ExportedRecord::new(source, &manifest.capture, row.record.clone()).unwrap());
+            assert_eq!(
+                row,
+                ExportedRecord::new_in(
+                    source,
+                    &manifest.capture,
+                    row.record.clone(),
+                    roster.require(&source.target.engine()).unwrap()
+                )
+                .unwrap()
+            );
             let TelemetryRecord::Setting(setting) = row.record else { panic!("Settings stream only") };
             assert!(setting.is_valid());
             retained.push(setting);
