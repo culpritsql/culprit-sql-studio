@@ -16,6 +16,7 @@ struct State {
     mode: AtomicUsize,
     entered: tokio::sync::Notify,
     progress: std::sync::Mutex<Option<culprit_core::QueryProgress>>,
+    live: std::sync::Mutex<Option<LiveState>>,
     hold_progress: bool,
     release_progress: tokio::sync::Notify,
     fail_finalization: std::sync::Mutex<Option<std::path::PathBuf>>,
@@ -107,7 +108,7 @@ impl Provider for FixtureProvider {
         Err(Error::internal("unused"))
     }
     async fn live(&self) -> Result<LiveState> {
-        Err(Error::internal("unused"))
+        self.state.live.lock().unwrap().clone().ok_or_else(|| Error::internal("no live fixture"))
     }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
         Err(Error::internal("unused"))
@@ -119,7 +120,7 @@ fn workspace(path: &std::path::Path, state: &Arc<State>, policy: ProviderConstru
         Engine::Postgres,
         ProviderRegistration::new(
             Arc::new(move |_, context| {
-                if state.progress.lock().unwrap().is_none() {
+                if state.progress.lock().unwrap().is_none() && state.live.lock().unwrap().is_none() {
                     assert!(context.is_observed(), "context reaches the factory before any provider method");
                 }
                 context.complete_reader_coverage();
@@ -337,6 +338,53 @@ async fn agent_progress_refuses_a_grant_revoked_during_the_provider_read() {
     let expected = crate::store::connection_not_found("pilot");
     assert_eq!(serde_json::to_vec(&result.unwrap_err()).unwrap(), serde_json::to_vec(&expected).unwrap());
     assert_eq!(state.factories.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn dashboard_checks_the_raw_census_before_building_the_frame() {
+    let fixtures: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/session-census.sample.json")).unwrap();
+    let mut census: ActivityCensusRead = serde_json::from_value(fixtures["postgres-worker"]["read"].clone()).unwrap();
+    let mssql: ActivityCensusRead = serde_json::from_value(fixtures["mars"]["read"].clone()).unwrap();
+    let foreign = mssql.observations[0].session_context.as_ref().unwrap().native.clone().unwrap();
+    let live = LiveState {
+        taken_at: "2020-01-01T12:00:01Z".into(),
+        activity_census: Some(Box::new(census.clone())),
+        session_census: None,
+        sessions: vec![],
+        waits: vec![],
+        notes: vec![],
+        session_actions: vec![],
+        session_actions_note: None,
+        session_action_route: None,
+        blocking: None,
+    };
+    let state = Arc::new(State::default());
+    let home = tempfile::tempdir().unwrap();
+    let mut ws = saved(home.path(), &state);
+    let report = serde_json::from_str(include_str!("../../../../fixtures/pg-demo.report.json")).unwrap();
+    let mut dashboard = crate::dashboard_report(&report);
+    dashboard.connection = "pilot".into();
+
+    *state.live.lock().unwrap() = Some(live.clone());
+    let control = ws.dashboard_live("pilot", dashboard.clone()).await.unwrap();
+    assert!(control.error.is_none());
+    assert!(control.live.unwrap().session_census.is_some());
+
+    census.observations[0].session_context.as_mut().unwrap().native = Some(foreign);
+    // Both faults are detectable. The frame's distinct error makes the call order observable.
+    census.observations.truncate(1);
+    let frame_error = census.frame().err().unwrap();
+    let expected = culprit_core::Error::from(culprit_core::EngineRefusal::InvalidSource);
+    assert_ne!(serde_json::to_vec(&frame_error).unwrap(), serde_json::to_vec(&expected).unwrap());
+    let live = LiveState { activity_census: Some(Box::new(census)), ..live };
+    *state.live.lock().unwrap() = Some(live);
+    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Postgres]).unwrap()] {
+        ws.roster = Arc::new(roster);
+        let reply = ws.dashboard_live("pilot", dashboard.clone()).await.unwrap();
+        assert!(reply.live.is_none());
+        assert_eq!(serde_json::to_vec(&reply.error.unwrap()).unwrap(), serde_json::to_vec(&expected).unwrap());
+    }
 }
 
 fn original_failure(original: OriginalProbeResult) -> Option<String> {

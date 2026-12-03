@@ -587,6 +587,7 @@ impl Execution<'_> {
             {
                 if let Some(read) = live.activity_census.as_deref() {
                     owner.require_owner(read.source.target.engine())?;
+                    self.reports.roster.admit_value(read)?;
                 }
                 if let Some(census) = live.session_census.as_deref() {
                     owner.require_owner(census.context.target.engine())?;
