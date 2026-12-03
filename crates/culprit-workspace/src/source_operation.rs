@@ -74,7 +74,11 @@ impl<'a> Connections<'a> {
         roster: &Roster,
     ) -> Result<ObservedProvider<'a>> {
         let operation = self.source_operation_on(route, ProviderOperationObservation::unobserved()).await?;
-        operation.opened_provider(self.provider_at_route_in(route, roster).await).await
+        let observed = operation.opened_provider(self.provider_at_route_in(route, roster).await).await?;
+        if let Err(error) = self.require_current_route(route) {
+            return observed.finish(Err(error)).await;
+        }
+        Ok(observed)
     }
 
     pub(crate) async fn observed_provider_in(&self, name: &str, roster: &Roster) -> Result<ObservedProvider<'a>> {
@@ -149,6 +153,12 @@ impl<'a> Connections<'a> {
             observation.bind_route(route.clone());
         }
         let journal = SourceAdmission::acquire(admission_path(self.paths)).await?;
+        #[cfg(test)]
+        BEFORE_SOURCE_GATE.with(|hook| {
+            if let Some(notify) = hook.take() {
+                notify.notify_one();
+            }
+        });
         let mut permit = match admitted_start_before {
             Some(deadline) => tokio::time::timeout_at(deadline, self.source_gate.acquire())
                 .await
@@ -168,10 +178,23 @@ impl<'a> Connections<'a> {
             None => culprit_read::admission::observation_identity()?.observation_id,
         };
         journal.started(id, route.clone()).await?;
+        // A start record is internal bookkeeping. A queued journal write can settle after
+        // revocation, but it may authorize neither the permit nor a native provider.
+        if let Some(saved) = saved_route
+            && let Err(error) = self.require_current_route(saved)
+        {
+            journal.confirmed_quiet().await?;
+            return Err(error);
+        }
         permit.begin()?;
         observation.admitted();
         Ok(SourceOperation { journal, permit, observation, native_started: false })
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_SOURCE_GATE: std::cell::Cell<Option<std::sync::Arc<tokio::sync::Notify>>> = const { std::cell::Cell::new(None) };
 }
 impl<'a> SourceOperation<'a> {
     async fn opened_provider(self, result: Result<Box<dyn culprit_core::Provider>>) -> Result<ObservedProvider<'a>> {

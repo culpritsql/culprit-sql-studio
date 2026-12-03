@@ -358,6 +358,14 @@ impl Store {
         Ok(self.load_locked()?.connections.into_iter().find(|(_, row)| row.id == id))
     }
 
+    pub(crate) fn lock_current(&self, route: &crate::connection::SavedRoute) -> Result<fs::File> {
+        let lock = private_fs::lock(&self.file).map_err(|error| io_error(&self.file, error))?;
+        if !self.find_by_id_locked(&route.stored.id)?.is_some_and(|(alias, row)| route.matches_row(&alias, &row)) {
+            return Err(route.changed_error());
+        }
+        Ok(lock)
+    }
+
     pub fn get(&self, name: &str) -> Result<StoredConnection> {
         self.load()?.connections.remove(name).ok_or_else(|| connection_not_found(name))
     }

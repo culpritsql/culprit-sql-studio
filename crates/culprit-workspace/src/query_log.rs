@@ -106,6 +106,7 @@ pub async fn attach(
     options: &SnapshotOptions,
     found: bool,
     engine: culprit_core::ResolvedEngine,
+    authorize: &(dyn Fn() -> Result<()> + Sync),
 ) -> Result<()> {
     let server = culprit_core::ResolvedServer::open(&snapshot.server, engine)?;
     let grammar = server.engine().grammar();
@@ -156,6 +157,7 @@ pub async fn attach(
     // statements; SQLite plans `?` placeholders as NULL. One the engine can't plan stays unplanned.
     let mut planned = 0;
     for q in workload.queries.iter_mut().take(options.plans as usize) {
+        authorize()?;
         if let Ok(plan) = provider.explain_recorded(culprit_core::RecordedStatement::unscoped(&q.text)).await {
             q.plan = Some(plan);
             planned += 1;
@@ -402,11 +404,11 @@ mod tests {
             .unwrap();
         let roster = culprit_core::builtin_roster();
         let engine = roster.resolve(&culprit_core::Engine::Sqlite).unwrap();
-        attach(&provider, &mut snapshot, &path, &options, false, engine).await.unwrap();
+        attach(&provider, &mut snapshot, &path, &options, false, engine, &|| Ok(())).await.unwrap();
         assert_eq!(snapshot.source_outcome("query log").unwrap().state, culprit_core::SourceState::Partial);
         assert_eq!(snapshot.workload.as_ref().unwrap().total_executions, 1.0);
         let mut snapshot = provider.snapshot("test", &options).await.unwrap();
-        attach(&provider, &mut snapshot, &root.join("missing.log"), &options, false, engine).await.unwrap();
+        attach(&provider, &mut snapshot, &root.join("missing.log"), &options, false, engine, &|| Ok(())).await.unwrap();
         let listed = culprit_sqlite_provider::sources::QUERY_LOG;
         let outcome = snapshot.source_outcome(listed.name).unwrap();
         assert_eq!(outcome.state, culprit_core::SourceState::Unavailable);

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use culprit_core::Engine;
 pub use culprit_core::changes::{ChangeRequest, iso, resolve};
 use culprit_core::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch};
-use culprit_core::{Changes, ResolvedEngine, Roster, TimelineSource, engines::PlanView, t};
+use culprit_core::{Changes, ResolvedEngine, Result, Roster, TimelineSource, engines::PlanView, t};
 use culprit_plans::ChangeKind;
 
 use crate::trends::{self, Counters, QueryMeta, StepKind};
@@ -295,7 +295,8 @@ pub(crate) async fn describe_switches(
     limit: usize,
     engine: ResolvedEngine,
     roster: &std::sync::Arc<Roster>,
-) -> culprit_core::Result<()> {
+    authorize: &(dyn Fn() -> Result<()> + Sync),
+) -> Result<()> {
     if changes.source != TimelineSource::QueryStore {
         return Ok(());
     }
@@ -309,10 +310,11 @@ pub(crate) async fn describe_switches(
             continue;
         }
         described += 1;
-        let (Some(a), Some(b)) = (
-            provider.stored_plan(&change.query_id, &switch.from).await?,
-            provider.stored_plan(&change.query_id, &switch.to).await?,
-        ) else {
+        authorize()?;
+        let a = provider.stored_plan(&change.query_id, &switch.from).await?;
+        authorize()?;
+        let b = provider.stored_plan(&change.query_id, &switch.to).await?;
+        let (Some(a), Some(b)) = (a, b) else {
             continue;
         };
         let before = PlanView::resolve(&a, roster)?.policy();

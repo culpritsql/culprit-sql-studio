@@ -589,7 +589,9 @@ impl AgentRead<'_> {
             .run_agent_error_route(async |route| {
                 self.require_query_grant()?;
                 self.workspace.run_approvals.consume(route, token, sql)?;
-                let result = execution.read_on(&route.name, Some(route), sql, limit, false).await;
+                let mut read_route = route.clone();
+                read_route.require_query();
+                let result = execution.read_on(&read_route.name, Some(&read_route), sql, limit, false).await;
                 self.require_query_grant()?;
                 result
             })

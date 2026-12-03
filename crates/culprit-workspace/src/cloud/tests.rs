@@ -59,3 +59,26 @@ async fn injected_discovery_uses_the_existing_workspace_api_with_or_without_buil
     assert_eq!(workspace.discover_aws(&[], &[]).await.unwrap().warnings, ["owned discovery response"]);
     assert_eq!(*requests.lock().unwrap(), [Cloud::Azure, Cloud::Aws]);
 }
+
+#[test]
+fn revoked_cloud_read_cannot_replace_the_cache() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = crate::Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    ws.add_connection(crate::NewConnection {
+        name: "orders".into(),
+        input: "postgres://reader@fixture.example.test/orders".into(),
+        auth: Some(culprit_core::AuthKind::None),
+        ..Default::default()
+    })
+    .unwrap();
+    let route = ws.connection_service().agent_route("orders").unwrap();
+    let directory = ws.paths().reports_dir(&route.stored.id);
+    let routes = ws.connection_service().durable_routes();
+    let cache = Cache { directory: &directory, routes: &routes, route: &route };
+    cache.write(b"previous measurements");
+    assert_eq!(cache.read().unwrap(), b"previous measurements");
+
+    ws.set_agent_access("orders", crate::AgentAccess::Off).unwrap();
+    cache.write(b"late measurements");
+    assert_eq!(cache.read().unwrap(), b"previous measurements");
+}

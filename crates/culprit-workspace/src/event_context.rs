@@ -99,7 +99,9 @@ impl Events<'_> {
                         Ok(culprit_core::changes::compare_in(&compare_name, engine, data, &compare_options))
                     })
                     .await?;
-                    changes::describe_switches(&mut out, provider, 5, engine, self.reports.roster).await?;
+                    let authorize = || self.connections.require_current_route(route);
+                    changes::describe_switches(&mut out, provider, 5, engine, self.reports.roster, &authorize).await?;
+                    authorize()?;
                     // Query Store periods run up to now; what the database dated since the last scan isn't saved yet.
                     let last_scan = context.taken_at.clone().unwrap_or_else(|| recent.start.clone());
                     let live = match self.connections.forget_rejected_on(
@@ -217,7 +219,16 @@ impl Events<'_> {
         let cloud_connection = (cloud != Some(false))
             .then(|| cloud::metadata(engine, &route.name, &route.stored.host, route.stored.database.as_deref()));
         if let Some(connection) = cloud_connection.filter(|connection| self.connections.cloud.recognizes(connection)) {
-            match cloud::signals(self.connections.cloud, &directory, &connection, start, end, false).await {
+            match cloud::signals(
+                self.connections.cloud,
+                (&directory, &self.connections.durable_routes(), route),
+                &connection,
+                start,
+                end,
+                false,
+            )
+            .await
+            {
                 Ok(signals) => events.extend(signals.events()),
                 Err(e) => notes.push(match e.hint {
                     Some(hint) => t!(
@@ -295,7 +306,7 @@ impl Events<'_> {
         let connection = cloud::metadata(engine, &route.name, &route.stored.host, route.stored.database.as_deref());
         let signals = cloud::signals(
             self.connections.cloud,
-            &self.reports.paths.reports_dir(&route.stored.id),
+            (&self.reports.paths.reports_dir(&route.stored.id), &self.connections.durable_routes(), route),
             &connection,
             start,
             end,

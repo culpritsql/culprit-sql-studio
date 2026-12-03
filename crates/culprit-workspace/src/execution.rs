@@ -225,6 +225,7 @@ impl Execution<'_> {
                             .with_hint(format!("{seen} {}", t!("engine.execution.analyze_production_hint"))));
                     }
                 }
+                self.connections.require_current_route(&route)?;
                 let plan =
                     self.connections.forget_rejected_on(name, Some(&route), provider.explain(sql, mode).await)?;
                 let (mut plan, policy) = self.bind_plan(plan)?;
@@ -447,6 +448,7 @@ impl Execution<'_> {
                 Some(&route),
                 provider.query_progress(session, with_plan).await,
             )?;
+            self.connections.require_current_route(&route)?;
             crate::progress_presentation::present_in(progress, session, engine, self.reports.roster)
         })
         .await;
@@ -654,6 +656,7 @@ impl Execution<'_> {
             {
                 return bind(plan, false);
             }
+            self.connections.require_current_route(route)?;
             if let Some(target) = report.and_then(|report| report.snapshot.identity.as_ref())
                 && let Some(plan) = provider.sampled_execution_plan(target, query).await?
             {
@@ -667,6 +670,7 @@ impl Execution<'_> {
             } else {
                 culprit_core::RecordedStatement::new(&query.text, &query.id, query.native_identity.as_ref())
             };
+            self.connections.require_current_route(route)?;
             match (provider.explain_recorded(statement).await, &query.plan) {
                 (Ok(plan), _) => bind(plan, false),
                 // Normalized text (`WHERE id = ?`) can't be planned again; the scan planned a real sample of it.
@@ -749,6 +753,7 @@ impl Execution<'_> {
             }
             // Lock details are read only when someone waits, so a quiet server costs one query per refresh.
             if live.blocking.is_none() && live.sessions.iter().any(|s| s.blocked_by.is_some()) {
+                self.connections.require_current_route(route)?;
                 let locks = match self.connections.forget_rejected_on(name, Some(route), provider.lock_waits().await) {
                     Ok(locks) => locks,
                     Err(error) if crate::source_operation::native_shutdown_uncertain(&error) => {
@@ -1000,6 +1005,7 @@ impl Execution<'_> {
                     Some(_) => true,
                     None => false,
                 };
+                self.connections.require_current_route(&route)?;
                 // Every built-in Provider::run / preview enforces its own read-only session or rolled-back transaction.
                 crate::RequestOperation::begin_commit()?;
                 let read = if preview {
@@ -1017,7 +1023,9 @@ impl Execution<'_> {
             },
         )
         .await;
-        observed.finish(result).await
+        let result = observed.finish(result).await;
+        self.connections.require_current_route(&route)?;
+        result
     }
 
     fn execution_route<'r>(&self, name: &str, route: Option<&'r SavedRoute>) -> Result<Cow<'r, SavedRoute>> {

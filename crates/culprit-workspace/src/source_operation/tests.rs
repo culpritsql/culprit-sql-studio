@@ -16,6 +16,10 @@ use std::sync::{
 struct State {
     factories: AtomicUsize,
     writes: AtomicUsize,
+    reads: AtomicUsize,
+    pause_classification: AtomicBool,
+    classification_entered: tokio::sync::Notify,
+    classification_release: tokio::sync::Notify,
     explains: AtomicUsize,
     after_hypothetical: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     plan: std::sync::Mutex<Option<Plan>>,
@@ -117,7 +121,15 @@ impl Provider for FixtureProvider {
         }
         Err(unused())
     }
+    async fn statement_types(&self, _: &str) -> Result<Option<Vec<culprit_core::ServerStatement>>> {
+        if self.0.pause_classification.load(Ordering::Acquire) {
+            self.0.classification_entered.notify_one();
+            self.0.classification_release.notified().await;
+        }
+        Ok(None)
+    }
     async fn run(&self, _: &str, _: usize) -> Result<ResultSet> {
+        self.0.reads.fetch_add(1, Ordering::Relaxed);
         Err(unused())
     }
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
@@ -899,6 +911,33 @@ async fn scan_does_not_open_a_replacement_while_queued() {
     assert!(ws.report_history(&replacement.name).unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn a_scoped_scan_held_at_the_source_gate_cannot_start_after_revocation() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let read = ws.agent_read("pilot").unwrap();
+    let permit = ws.source_gate.acquire().await.unwrap();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    BEFORE_SOURCE_GATE.set(Some(entered.clone()));
+    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+    let options = SnapshotOptions::default();
+    let mut scan = Box::pin(tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        read.scan(&options, observation.operation().unwrap()),
+    ));
+    tokio::select! {
+        _ = entered.notified() => {}
+        _ = &mut scan => panic!("the scan did not reach the held source gate"),
+    }
+    ws.set_agent_access("pilot", crate::AgentAccess::Off).unwrap();
+    drop(permit);
+    let error = scan.await.expect("the scan did not settle").err().unwrap();
+    assert_same_refusal(error, &crate::store::connection_not_found("pilot"), "queued scan");
+    assert_eq!(state.factories.load(Ordering::SeqCst), 0);
+    assert!(!ws.collection_admission_status().await.unwrap().source_quiescence_required);
+}
+
 #[test]
 fn lint_cache_does_not_hide_disputed_report_ownership() {
     let home = tempfile::tempdir().unwrap();
@@ -995,5 +1034,175 @@ async fn linking_a_discovered_log_supplies_the_scan_successor_but_a_later_edit_r
             assert_eq!(history[0].id, result.unwrap().snapshot.id);
             ws.connection_service().require_current_route(&successor).unwrap();
         }
+    }
+}
+
+fn assert_same_refusal(actual: Error, expected: &Error, entry: &str) {
+    assert_eq!(actual.detail, expected.detail, "{entry}: typed detail");
+    assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap(), "{entry}: public error");
+}
+
+#[tokio::test]
+async fn downgrading_query_access_during_classification_refuses_the_read() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    ws.set_agent_access("pilot", crate::AgentAccess::Query).unwrap();
+    let mut route = ws.connection_service().agent_route("pilot").unwrap();
+    route.require_query();
+    state.pause_classification.store(true, Ordering::Release);
+    let execution = ws.execution_service();
+    let read = execution.read_on("pilot", Some(&route), "SELECT 1", 1, false);
+    tokio::pin!(read);
+    tokio::select! {
+        _ = state.classification_entered.notified() => {}
+        _ = &mut read => panic!("read finished before classification was released"),
+    }
+    ws.set_agent_access("pilot", crate::AgentAccess::Stats).unwrap();
+    state.classification_release.notify_one();
+    assert_same_refusal(read.await.unwrap_err(), &crate::store::connection_not_found("pilot"), "read");
+    assert_eq!(state.reads.load(Ordering::Acquire), 0);
+}
+
+struct RevokeDuringAnalysis(crate::store::Store);
+
+impl culprit_core::Check for RevokeDuringAnalysis {
+    fn info_in(&self, _: culprit_core::CheckEngines<'_>) -> culprit_core::CheckInfo {
+        culprit_core::CheckInfo {
+            id: "fixture.revoke".into(),
+            title: "Revoke access".into(),
+            category: culprit_core::Category::Configuration,
+            engines: vec![Engine::Postgres],
+            requires: Vec::new(),
+            description: "Revokes the saved route during analysis.".into(),
+        }
+    }
+
+    fn run_in(
+        &self,
+        _: &Snapshot,
+        _: culprit_core::EngineAccess,
+        _: culprit_core::CheckPlans<'_>,
+    ) -> Vec<culprit_core::Finding> {
+        self.0.update("pilot", |row| row.agent = Some(crate::AgentAccess::Off)).unwrap();
+        Vec::new()
+    }
+}
+
+#[tokio::test]
+async fn revoking_access_during_analysis_does_not_publish_a_report() {
+    let home = tempfile::tempdir().unwrap();
+    let state = Arc::new(State::default());
+    let ws = configured(home.path(), &state);
+    let store = crate::store::Store::new(ws.paths());
+    let ws = ws.with_check(Arc::new(RevokeDuringAnalysis(store)));
+    let route = ws.connection_service().agent_route("pilot").unwrap();
+    let directory = ws.paths().reports_dir(&route.stored.id);
+    let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+    let result = ws.scan_on(&route, &SnapshotOptions::default(), observation.operation().unwrap()).await;
+    assert_same_refusal(
+        observation.finish_call(result).into_result().unwrap_err(),
+        &crate::store::connection_not_found("pilot"),
+        "scan",
+    );
+    assert_eq!(state.factories.load(Ordering::Relaxed), 1);
+    assert!(crate::reports::report_ids(&directory).is_empty());
+    assert!(!directory.exists());
+}
+
+#[tokio::test]
+async fn captured_tool_reads_refuse_changed_and_reassigned_rows() {
+    for replace in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let state = Arc::new(State::default());
+        let ws = configured(home.path(), &state);
+        let source = ws.agent_read("pilot").unwrap();
+        if replace {
+            ws.replace_connection_in(NewConnection {
+                name: "pilot".into(),
+                input: "postgres://reader@replacement.example.test/demo".into(),
+                auth: Some(AuthKind::None),
+                ..Default::default()
+            })
+            .unwrap();
+        } else {
+            ws.set_environment("pilot", culprit_core::Environment::Production).unwrap();
+        }
+        let hidden = crate::store::connection_not_found("pilot");
+        let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+        let scan = source.scan(&SnapshotOptions::default(), observation.operation().unwrap()).await;
+        assert_same_refusal(scan.err().unwrap(), &hidden, "scan");
+        assert_same_refusal(source.verify(&[]).await.err().unwrap(), &hidden, "verify");
+        assert_same_refusal(source.dashboard(None, true).await.err().unwrap(), &hidden, "dashboard");
+        assert_same_refusal(
+            source.query_plan("query", Some("plan")).await.err().unwrap(),
+            &hidden,
+            "query_plan / plan_insights",
+        );
+        assert_same_refusal(
+            source.last_actual_plan("query", Some("plan")).await.err().unwrap(),
+            &hidden,
+            "last_actual_plan",
+        );
+        assert_same_refusal(source.changes(&Default::default()).await.err().unwrap(), &hidden, "what_changed");
+        assert_same_refusal(source.events(&Default::default()).await.err().unwrap(), &hidden, "events");
+        assert_same_refusal(source.cloud_metrics(&Default::default()).await.err().unwrap(), &hidden, "cloud_metrics");
+        assert_same_refusal(source.wait_sample(1).await.err().unwrap(), &hidden, "waits");
+        assert_same_refusal(source.deadlocks(24.0).await.err().unwrap(), &hidden, "deadlocks");
+        assert_same_refusal(source.query_progress("1").await.err().unwrap(), &hidden, "query_progress");
+        assert_eq!(state.factories.load(Ordering::Acquire), 0);
+        assert!(ws.report_history("pilot").unwrap().is_empty());
+    }
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn scan_and_verify_return_a_grant_for_the_exact_query_log_successor() {
+    for verify in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+        let path = home.path().join("orders.sqlite3");
+        std::fs::write(&path, b"").unwrap();
+        ws.add_connection_in(NewConnection {
+            name: "orders".into(),
+            input: path.to_string_lossy().into_owned().into(),
+            engine: Some(Engine::Sqlite),
+            auth: Some(AuthKind::None),
+            ..Default::default()
+        })
+        .unwrap();
+        let options = SnapshotOptions::default();
+        if verify {
+            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+            let baseline = ws.scan("orders", &options, observation.operation().unwrap()).await;
+            observation.finish_call(baseline).into_result().unwrap();
+        }
+        let original = ws.agent_read("orders").unwrap();
+        std::fs::write(home.path().join("orders.jsonl"), br#"{"sql":"SELECT 1","ms":1}"#).unwrap();
+
+        let successor = if verify {
+            original.verify(&[]).await.unwrap().1
+        } else {
+            let observation = ws.begin_provider_read(culprit_core::ProviderReadKind::Scan).unwrap();
+            let (call, successor) = original.scan(&options, observation.operation().unwrap()).await.unwrap();
+            observation.finish_call(call).into_result().unwrap();
+            successor
+        };
+        assert_eq!(successor.local_capture_route().id, original.local_capture_route().id);
+        assert_ne!(successor.local_capture_route().revision, original.local_capture_route().revision);
+        assert!(original.current_grant().unwrap().is_none());
+        assert!(successor.dashboard(None, false).await.is_ok());
+
+        let mut replacement = ws.store.get("orders").unwrap();
+        replacement.id = crate::store::new_connection_id();
+        replacement.agent = Some(crate::AgentAccess::Off);
+        ws.store.insert_or_replace("orders", replacement, true).unwrap();
+        let hidden = crate::store::connection_not_found("orders");
+        assert_same_refusal(successor.dashboard(None, false).await.err().unwrap(), &hidden, "successor");
+        assert_same_refusal(
+            ws.agent_read("orders").unwrap().dashboard(None, false).await.err().unwrap(),
+            &hidden,
+            "replacement",
+        );
     }
 }

@@ -150,7 +150,7 @@ pub struct Workspace {
     run_approvals: execution::approval::Approvals,
     source_gate: Arc<culprit_read::admission::SourceGate>,
     #[cfg(feature = "collector")]
-    qualification_bindings: qualification_bindings::QualificationBindings,
+    qualification_bindings: Arc<qualification_bindings::QualificationBindings>,
 }
 
 impl Workspace {
@@ -694,6 +694,10 @@ impl Workspace {
                     return Ok(settled);
                 }
             };
+            if let Err(error) = connections.require_current_route(route) {
+                let settled = operation.finish_call(Err(error), provider.source_shutdown()).await;
+                return Ok(settled);
+            }
             operation.native_started();
             let result = async {
                 let snapshots = connections.forget_rejected_on(
@@ -703,7 +707,9 @@ impl Workspace {
                 )?;
                 ensure_source_quiet(provider.as_ref())?;
                 let log = query_log.map(|path| scan::QueryLog { path, discovered: found.is_some() });
-                scan.collect_inputs(provider.as_ref(), snapshots, name, options, log).await
+                let authorize = || connections.require_current_route(route);
+                authorize()?;
+                scan.collect_inputs(provider.as_ref(), snapshots, name, options, log, &authorize).await
             }
             .await;
             let call = operation.finish_call(result, provider.source_shutdown()).await;
@@ -736,7 +742,7 @@ impl Workspace {
                 collected.attach_cloud_posture(posture);
             }
             connections.require_current_route(route)?;
-            let completed = collected.finish().await;
+            let completed = collected.finish(connections.durable_routes(), route.clone()).await;
             connections.require_current_route(route)?;
             Ok(culprit_core::ProviderCall::completed(completed, finalization, acquisition))
         }

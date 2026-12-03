@@ -17,9 +17,9 @@ use crate::{
 };
 mod discovery;
 mod route;
-pub(crate) use route::SavedRoute;
 #[cfg(feature = "collector")]
 pub(crate) use route::revision as native_revision_for;
+pub(crate) use route::{RouteStore, SavedRoute};
 
 /// Cleanup results after the connection metadata has been removed.
 #[derive(Debug)]
@@ -72,10 +72,18 @@ pub(crate) struct Connections<'a> {
     pub ssh: &'a crate::ssh::Manager,
     pub source_gate: &'a culprit_read::admission::SourceGate,
     #[cfg(feature = "collector")]
-    pub qualification_bindings: &'a crate::qualification_bindings::QualificationBindings,
+    pub qualification_bindings: &'a std::sync::Arc<crate::qualification_bindings::QualificationBindings>,
 }
 
 impl Connections<'_> {
+    pub(crate) fn durable_routes(&self) -> RouteStore {
+        RouteStore {
+            store: Store::new(self.paths),
+            #[cfg(feature = "collector")]
+            qualifications: self.qualification_bindings.clone(),
+        }
+    }
+
     pub(crate) fn evict_cached_provider(&self, name: &str) {
         if let Ok(mut pool) = self.provider_pool.lock() {
             pool.remove(name);
@@ -405,6 +413,7 @@ impl Connections<'_> {
             revision: self.revision_for(&route.name, &stored)?,
             stored,
             changed: route.changed,
+            required_access: route.required_access,
         };
         Ok(Some((path, successor)))
     }
@@ -1016,6 +1025,7 @@ impl Connections<'_> {
             revision: self.revision_for(alias, &stored)?,
             stored,
             changed: store::connection_not_found,
+            required_access: Some(crate::AgentAccess::Stats),
         })
     }
 
@@ -1035,12 +1045,13 @@ impl Connections<'_> {
             revision: self.revision_for(name, &stored)?,
             stored,
             changed: |_| culprit_core::SessionActionTarget::changed(),
+            required_access: None,
         })
     }
 
     pub(crate) fn require_current_route(&self, route: &SavedRoute) -> Result<()> {
         let owner = self.store.find_route_owner(&route.name, &route.stored.id)?;
-        self.match_route_row(route, owner)?.map(|_| ()).ok_or_else(|| (route.changed)(&route.name))
+        self.match_route_row(route, owner)?.map(|_| ()).ok_or_else(|| route.changed_error())
     }
 
     pub(crate) fn current_route_row_locked(&self, route: &SavedRoute) -> Result<Option<StoredConnection>> {
@@ -1053,10 +1064,7 @@ impl Connections<'_> {
         current: Option<(String, StoredConnection)>,
     ) -> Result<Option<StoredConnection>> {
         let Some((name, row)) = current else { return Ok(None) };
-        if name != route.name
-            || row.generation != route.stored.generation
-            || self.revision_for(&name, &row)? != route.revision
-        {
+        if !route.matches_row(&name, &row) || self.revision_for(&name, &row)? != route.revision {
             return Ok(None);
         }
         Ok(Some(row))

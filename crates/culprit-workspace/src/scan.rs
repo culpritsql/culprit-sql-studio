@@ -75,6 +75,7 @@ impl<'a> Scan<'a> {
         name: &str,
         options: &SnapshotOptions,
         log: Option<QueryLog<'_>>,
+        authorize: &(dyn Fn() -> Result<()> + Sync),
     ) -> Result<CollectedPopulationScan> {
         snapshots.validate(options)?;
         let PopulationSnapshots { mut requested, populations, catalog } = snapshots;
@@ -90,7 +91,7 @@ impl<'a> Scan<'a> {
         // An application log has no native execution-group identity. It can supply the default view, while an
         // explicit native selection must retain its own unavailable evidence instead of borrowing log timings.
         if let Some(log) = log.filter(|_| options.workload_population.is_none() || snapshot.workload.is_some()) {
-            query_log::attach(provider, snapshot, log.path, options, log.discovered, self.engine).await?;
+            query_log::attach(provider, snapshot, log.path, options, log.discovered, self.engine, authorize).await?;
         }
         self.stamp(snapshot, name)?;
         let dir = self.dir.clone();
@@ -116,6 +117,7 @@ impl<'a> Scan<'a> {
         // Deadlocks over the scan's window, a day at least: graphs where the engine keeps them, Postgres's counter.
         // Neither fails the scan.
         let deadlock_hours = (f64::from(options.window_in_minutes()) / 60.0).clamp(24.0, 24.0 * 30.0);
+        authorize()?;
         let (deadlocks, recorded) = tokio::join!(
             crate::operation::within(
                 culprit_core::limits::OBSERVE_TIMEOUT,
@@ -260,14 +262,33 @@ impl CollectedPopulationScan {
         }
     }
 
-    pub async fn finish(self) -> Result<PopulationReports> {
+    pub async fn finish(
+        self,
+        routes: crate::connection::RouteStore,
+        route: crate::connection::SavedRoute,
+    ) -> Result<PopulationReports> {
         crate::RequestOperation::expect_reports(1 + self.populations.len());
-        let requested = self.requested.finish().await?;
-        let mut populations = Vec::with_capacity(self.populations.len());
-        for collected in self.populations {
-            populations.push(collected.finish().await?);
-        }
-        Ok(PopulationReports { requested, populations, catalog: self.catalog })
+        crate::run_blocking(move || {
+            let requested = self.requested.prepare()?;
+            let mut populations = Vec::with_capacity(self.populations.len());
+            for population in self.populations {
+                let prepared = population.prepare();
+                let failed = prepared.is_err();
+                populations.push(prepared);
+                if failed {
+                    break;
+                }
+            }
+            let _lock = routes.lock_current(&route)?;
+            let requested = requested.publish()?;
+            // A later population's preparation can fail after earlier reports are ready.
+            let populations = populations
+                .into_iter()
+                .map(|prepared| prepared.and_then(PreparedScan::publish))
+                .collect::<Result<Vec<_>>>()?;
+            Ok(PopulationReports { requested, populations, catalog: self.catalog })
+        })
+        .await
     }
 }
 
@@ -354,59 +375,69 @@ pub(crate) struct CollectedScan {
     collection: culprit_core::CollectionProvenance,
 }
 impl CollectedScan {
-    pub async fn finish(self) -> Result<Box<Report>> {
+    fn prepare(self) -> Result<PreparedScan> {
         let Self { dir, checks, roster, engine, mut snapshot, recorded, previous, collection } = self;
-        crate::run_blocking(move || {
-            let collected = snapshot.clone();
-            let recorded_evidence = recorded.clone();
-            let previous = previous
-                .filter(|p| p.id != snapshot.id)
-                .and_then(|p| reports::load_snapshot(&dir.join(format!("{}.json", p.id))).ok());
-            // A replica's usage counters are its own reads: set them aside before anything compares or judges them.
-            history::set_aside_replica_usage_in(&mut snapshot, engine);
-            let same_database = previous.as_ref().filter(|p| history::same_database(p, &snapshot));
-            let evictions = trends::evictions(&snapshot);
-            if snapshot.workload.as_ref().is_some_and(|w| w.is_cumulative()) {
-                // A source that can't say when it started counting (pg_stat_statements before 14) gets its window from the
-                // scan before.
-                trends::infer_window(&mut snapshot, same_database);
-                let history = reports::counters_history(&dir, &snapshot.taken_at);
-                if snapshot.workload.as_ref().is_some_and(|w| w.timeline.is_none()) {
-                    trends::from_scans(&mut snapshot, evictions, &history);
-                }
-                // Statements whose source doesn't say when they last ran get it from the scans that saw them grow.
-                trends::last_seen_from_scans(&mut snapshot, &history);
+        let collected = snapshot.clone();
+        let recorded_evidence = recorded.clone();
+        let previous = previous
+            .filter(|p| p.id != snapshot.id)
+            .and_then(|p| reports::load_snapshot(&dir.join(format!("{}.json", p.id))).ok());
+        // A replica's usage counters are its own reads: set them aside before anything compares or judges them.
+        history::set_aside_replica_usage_in(&mut snapshot, engine);
+        let same_database = previous.as_ref().filter(|p| history::same_database(p, &snapshot));
+        let evictions = trends::evictions(&snapshot);
+        if snapshot.workload.as_ref().is_some_and(|w| w.is_cumulative()) {
+            // A source that can't say when it started counting (pg_stat_statements before 14) gets its window from the
+            // scan before.
+            trends::infer_window(&mut snapshot, same_database);
+            let history = reports::counters_history(&dir, &snapshot.taken_at);
+            if snapshot.workload.as_ref().is_some_and(|w| w.timeline.is_none()) {
+                trends::from_scans(&mut snapshot, evictions, &history);
             }
-            // This scan's changes come before the checks: an index the scans saw appear this week isn't unused yet, nor
-            // one whose usage counters started over.
-            let changes = culprit_checks::history_diff::diff_in(
-                previous.as_ref(),
-                &snapshot,
-                recorded,
-                culprit_core::EngineAccess::admitted(engine),
-            );
-            let age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine)?;
-            // Lock escalations, index contention and operational counters are counted since startup with no time for each:
-            // compare against the earliest compatible scan covering the selected window.
-            reports::apply_counter_baselines_in(&dir, &mut snapshot, previous.as_ref(), engine);
-            reports::apply_compilation_baseline(&dir, &mut snapshot, previous.as_ref());
-            // pg_stat_statements' evictions are counted since its last reset: the oldest of Culprit's scans a day or more
-            // back tells the rate they go at now, else the previous scan's count tells new ones.
-            snapshot.evictions_before = reports::evictions_baseline(&dir, &snapshot).or_else(|| {
-                previous
-                    .as_ref()
-                    .filter(|p| history::same_database(p, &snapshot))
-                    .and_then(|p| culprit_core::CountBaseline::from_setting(p, &snapshot, trends::EVICTIONS_SETTING))
-            });
-            // How big each table was a day or more ago tells how fast it grows.
-            snapshot.sizes_before = history::growth_baseline(&dir, &snapshot);
-            let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);
-            let report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
-            reports::save(&dir, &report)?;
-            history::keep_scan(&dir, &report.snapshot, previous.as_ref(), &changes);
-            Ok(report)
-        })
-        .await
+            // Statements whose source doesn't say when they last ran get it from the scans that saw them grow.
+            trends::last_seen_from_scans(&mut snapshot, &history);
+        }
+        // This scan's changes come before the checks: an index the scans saw appear this week isn't unused yet, nor
+        // one whose usage counters started over.
+        let changes = culprit_checks::history_diff::diff_in(
+            previous.as_ref(),
+            &snapshot,
+            recorded,
+            culprit_core::EngineAccess::admitted(engine),
+        );
+        let age_inputs = history::date_new_indexes_admitted(&dir, &mut snapshot, &changes, engine)?;
+        // Lock escalations, index contention and operational counters are counted since startup with no time for each:
+        // compare against the earliest compatible scan covering the selected window.
+        reports::apply_counter_baselines_in(&dir, &mut snapshot, previous.as_ref(), engine);
+        reports::apply_compilation_baseline(&dir, &mut snapshot, previous.as_ref());
+        // pg_stat_statements' evictions are counted since its last reset: the oldest of Culprit's scans a day or more
+        // back tells the rate they go at now, else the previous scan's count tells new ones.
+        snapshot.evictions_before = reports::evictions_baseline(&dir, &snapshot).or_else(|| {
+            previous
+                .as_ref()
+                .filter(|p| history::same_database(p, &snapshot))
+                .and_then(|p| culprit_core::CountBaseline::from_setting(p, &snapshot, trends::EVICTIONS_SETTING))
+        });
+        // How big each table was a day or more ago tells how fast it grows.
+        snapshot.sizes_before = history::growth_baseline(&dir, &snapshot);
+        let input = analysis::Input::collected(snapshot, collected, collection, recorded_evidence, age_inputs);
+        let report = Box::new(analysis::admitted(input, &checks, &roster, engine)?);
+        Ok(PreparedScan { dir, report, previous, changes })
+    }
+}
+
+struct PreparedScan {
+    dir: PathBuf,
+    report: Box<Report>,
+    previous: Option<Snapshot>,
+    changes: Vec<culprit_core::ChangeEvent>,
+}
+
+impl PreparedScan {
+    fn publish(self) -> Result<Box<Report>> {
+        reports::save(&self.dir, &self.report)?;
+        history::keep_scan(&self.dir, &self.report.snapshot, self.previous.as_ref(), &self.changes);
+        Ok(self.report)
     }
 }
 
@@ -436,6 +467,51 @@ mod tests {
             let roster = Roster::new([engine]).unwrap();
             assert_eq!(ResolvedSnapshot::resolve(&snapshot, &roster).err(), Some(EngineRefusal::InvalidSource));
         }
+    }
+
+    #[tokio::test]
+    async fn a_later_population_preparation_error_keeps_the_committed_report_prefix() {
+        use culprit_core::{AuthKind, ComponentVersion, DatabaseIdentity, Engine, Roster};
+        let home = tempfile::tempdir().unwrap();
+        let roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+        let workspace = crate::Workspace::open_in(home.path(), roster.clone());
+        workspace
+            .add_connection_in(crate::NewConnection {
+                name: "orders".into(),
+                input: "postgres://reader@fixture.example.test/orders".into(),
+                auth: Some(AuthKind::None),
+                ..Default::default()
+            })
+            .unwrap();
+        let route = workspace.connection_service().saved_route("orders").unwrap();
+        let dir = workspace.paths().reports_dir(&route.stored.id);
+        let prepare = |snapshot: Snapshot| CollectedScan {
+            dir: dir.clone(),
+            checks: Vec::new(),
+            roster: roster.clone(),
+            engine: roster.require(&Engine::Postgres).unwrap(),
+            recorded: Vec::new(),
+            previous: None,
+            collection: culprit_core::CollectionProvenance {
+                collector: ComponentVersion::unknown("fixture"),
+                started_at: snapshot.taken_at.clone(),
+                completed_at: None,
+            },
+            snapshot,
+        };
+        let mut requested = recorded(Engine::Postgres);
+        requested.id = "20261110T080000Z".into();
+        let mut rejected = requested.clone();
+        rejected.id = "20261110T080001Z".into();
+        rejected.identity = Some(DatabaseIdentity::server(Engine::Mysql, "orders", "fixture.example.test", 3306, None));
+        let scan = CollectedPopulationScan {
+            requested: prepare(requested),
+            populations: vec![prepare(rejected)],
+            catalog: None,
+        };
+
+        assert!(scan.finish(workspace.connection_service().durable_routes(), route).await.is_err());
+        assert_eq!(reports::report_ids(&dir), ["20261110T080000Z"]);
     }
 
     #[test]

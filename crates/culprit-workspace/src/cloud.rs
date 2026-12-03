@@ -63,18 +63,26 @@ pub(crate) fn metadata(engine: ResolvedEngine, name: &str, host: &str, database:
         database: database.map(str::to_string),
     }
 }
-struct Cache<'a>(&'a Path);
+struct Cache<'a> {
+    directory: &'a Path,
+    routes: &'a crate::connection::RouteStore,
+    route: &'a crate::connection::SavedRoute,
+}
 impl MetricsCache for Cache<'_> {
     fn read(&self) -> Option<Vec<u8>> {
-        std::fs::read(self.0.join("cloud.json")).ok()
+        std::fs::read(self.directory.join("cloud.json")).ok()
     }
     fn write(&self, bytes: &[u8]) {
+        let Ok(_lock) = self.routes.lock_current(self.route) else {
+            RequestOperation::record(EffectReceipt::MeasurementsNotCached);
+            return;
+        };
         if RequestOperation::begin_commit().is_err() {
             RequestOperation::record(EffectReceipt::MeasurementsNotCached);
             return;
         }
-        let saved =
-            private_fs::create_dir(self.0).and_then(|_| private_fs::write_atomic(&self.0.join("cloud.json"), bytes));
+        let saved = private_fs::create_dir(self.directory)
+            .and_then(|_| private_fs::write_atomic(&self.directory.join("cloud.json"), bytes));
         RequestOperation::record(if saved.is_ok() {
             EffectReceipt::MeasurementsCached
         } else {
@@ -90,13 +98,15 @@ impl MetricsCache for Cache<'_> {
 }
 pub(crate) async fn signals(
     services: &CloudServices,
-    dir: &Path,
+    scope: (&Path, &crate::connection::RouteStore, &crate::connection::SavedRoute),
     connection: &CloudConnection,
     start: f64,
     end: f64,
     refresh: bool,
 ) -> Result<CloudSignals> {
-    services.signals(&Cache(dir), connection, start, end, refresh).await
+    let (directory, routes, route) = scope;
+    let cache = Cache { directory, routes, route };
+    services.signals(&cache, connection, start, end, refresh).await
 }
 #[cfg(test)]
 mod tests;

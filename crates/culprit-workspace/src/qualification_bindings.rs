@@ -1,12 +1,14 @@
 //! Per-saved-connection installed authority; only the authenticated restoration service can populate it.
 use culprit_collector::outbox::IssuedQualification;
 use culprit_core::{Result, telemetry::*};
-use std::sync::RwLock;
+use std::sync::{RwLock, RwLockReadGuard};
 
 #[derive(Default)]
 pub(crate) struct QualificationBindings {
     entries: RwLock<Vec<IssuedQualification>>,
 }
+
+pub(crate) struct QualificationFence<'a>(RwLockReadGuard<'a, Vec<IssuedQualification>>);
 impl QualificationBindings {
     pub(crate) fn install(&self, binding: IssuedQualification) -> Result<()> {
         let mut entries = self.entries.write().map_err(|_| invalid())?;
@@ -58,10 +60,18 @@ impl QualificationBindings {
             .cloned())
     }
     pub(crate) fn route_revision(&self, connection: &str, route: &str) -> Result<String> {
+        self.fence()?.revision(connection, route)
+    }
+
+    pub(crate) fn fence(&self) -> Result<QualificationFence<'_>> {
+        self.entries.read().map(QualificationFence).map_err(|_| invalid())
+    }
+}
+
+impl QualificationFence<'_> {
+    pub(crate) fn revision(&self, connection: &str, route: &str) -> Result<String> {
         let mut entries = self
-            .entries
-            .read()
-            .map_err(|_| invalid())?
+            .0
             .iter()
             .filter(|entry| entry.is_active() && entry.connection() == connection && entry.route_revision() == route)
             .map(|entry| entry.id())

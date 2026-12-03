@@ -7,11 +7,66 @@ pub(crate) struct SavedRoute {
     pub stored: StoredConnection,
     pub revision: String,
     pub(super) changed: fn(&str) -> Error,
+    pub(super) required_access: Option<crate::AgentAccess>,
 }
 
 impl SavedRoute {
     pub(crate) fn action_route(&self) -> culprit_core::SessionActionRoute {
         culprit_core::SessionActionRoute { connection: self.name.clone(), revision: self.revision.clone() }
+    }
+
+    pub(crate) fn require_query(&mut self) {
+        self.required_access = Some(crate::AgentAccess::Query);
+    }
+
+    pub(crate) fn matches_row(&self, alias: &str, row: &StoredConnection) -> bool {
+        if self.name != alias || self.stored.id != row.id || self.stored.generation != row.generation {
+            return false;
+        }
+        let access = row.agent.unwrap_or_default();
+        match self.required_access {
+            Some(crate::AgentAccess::Query) => access == crate::AgentAccess::Query,
+            Some(crate::AgentAccess::Stats) => access != crate::AgentAccess::Off,
+            _ => true,
+        }
+    }
+
+    pub(crate) fn changed_error(&self) -> Error {
+        (self.changed)(&self.name)
+    }
+}
+
+/// A durable route check keeps both the saved row and its installed qualifications at the commit boundary.
+pub(crate) struct RouteStore {
+    pub(super) store: Store,
+    #[cfg(feature = "collector")]
+    pub(super) qualifications: std::sync::Arc<crate::qualification_bindings::QualificationBindings>,
+}
+
+pub(crate) struct RouteCommitGuard<'a> {
+    _store: std::fs::File,
+    _route: &'a SavedRoute,
+    #[cfg(feature = "collector")]
+    _qualifications: crate::qualification_bindings::QualificationFence<'a>,
+}
+
+impl RouteStore {
+    pub(crate) fn lock_current<'a>(&'a self, route: &'a SavedRoute) -> Result<RouteCommitGuard<'a>> {
+        let store = self.store.lock_current(route)?;
+        let native = revision(&route.stored)?;
+        #[cfg(feature = "collector")]
+        let qualifications = self.qualifications.fence()?;
+        #[cfg(feature = "collector")]
+        let native = qualifications.revision(&route.name, &native)?;
+        if native != route.revision {
+            return Err(route.changed_error());
+        }
+        Ok(RouteCommitGuard {
+            _store: store,
+            _route: route,
+            #[cfg(feature = "collector")]
+            _qualifications: qualifications,
+        })
     }
 }
 

@@ -72,7 +72,12 @@ async fn live_issuance_changes_only_the_original_saved_connection_and_restart_re
     assert!(measured(&ws, "measured"));
     assert!(!measured(&ws, "same-engine"));
     assert!(ws.connection_service().require_current_route(&before).is_err());
+    let routes = ws.connection_service().durable_routes();
+    assert_eq!(ws.store.get("measured").unwrap().generation, before.stored.generation);
+    assert!(routes.lock_current(&before).is_err(), "a qualification-only change must fence durable publication");
     let approved = ws.connection_service().saved_route("measured").unwrap();
+    assert!(routes.lock_current(&approved).is_ok());
+    drop(routes);
     let receipt = match &ws.telemetry_recipes("measured").unwrap()[0].admission {
         RecipeAdmission::Measured(receipt) => receipt.as_ref().clone(),
         _ => panic!(),
