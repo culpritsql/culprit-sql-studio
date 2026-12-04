@@ -11,6 +11,14 @@ pub type ReplicationPressureFrame = ReplicationHistoryFrame;
 pub use mssql::observe_diagnostic_page_task;
 pub use originals::{DiagnosticOriginalEvidence, DiagnosticOriginalRow, observe_diagnostic_original};
 
+/// A retained source can request additional work against already collected evidence.
+pub enum RetainedDiagnosticRoute<'a> {
+    VerifyPageParents,
+    AnalyzePageTasks(&'a DiagnosticCaptureRef),
+    AttachPageContext,
+    QualifyCompilationAdmission,
+}
+
 pub type DiagnosticActivityRow<'a> = ReferencedObservation<'a, ActivityObservation>;
 
 impl DiagnosticActivityRow<'_> {

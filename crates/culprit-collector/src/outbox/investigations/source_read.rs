@@ -1,6 +1,6 @@
 //! One authenticated result retains bounded original rows only for closed answer families.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_model::locate_error;
 
 impl Files {
@@ -22,12 +22,12 @@ impl Files {
                 "SELECT parent_json FROM diagnostic_inputs WHERE controller_version=?1 AND acknowledged=1
              AND evidence_only=0 AND lineage_json=?2 LIMIT 2",
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let rows = query
             .query_map(params![DIAGNOSTIC_CONTROLLER_VERSION, encoded], |row| row.get::<_, String>(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         match rows.as_slice() {
             [] => Ok(None),
             [parent] => {

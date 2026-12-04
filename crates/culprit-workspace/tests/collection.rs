@@ -1161,7 +1161,17 @@ async fn journaled_collection_commits_local_bytes_before_exposing_a_ready_captur
     assert_eq!(status.ready, 1);
     assert_eq!(status.entries[0].state, OutboxCaptureState::Ready);
     let calls = state.calls.load(Ordering::SeqCst);
-    let replay = Outbox::replay(&root, &result.capture.observation_id, &dir.0.path().join("replay")).await.unwrap();
+    let excluded = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
+    let source = result.description.as_ref().unwrap().target.engine();
+    let refusal = excluded.require(&source).unwrap_err();
+    let denied = dir.0.path().join("denied");
+    let error = Outbox::replay(excluded, &root, &result.capture.observation_id, &denied).await.unwrap_err();
+    assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(refusal).unwrap());
+    assert!(std::fs::read_dir(denied).unwrap().next().is_none());
+    let replay =
+        Outbox::replay(ws.shared_roster(), &root, &result.capture.observation_id, &dir.0.path().join("replay"))
+            .await
+            .unwrap();
     assert_eq!(replay.capture, result.capture);
     assert_eq!(state.calls.load(Ordering::SeqCst), calls);
 }
@@ -1324,7 +1334,14 @@ async fn a_runtime_provider_can_capture_and_replay_resource_history_without_quer
     assert!(state.closed.load(Ordering::SeqCst));
     let calls = state.calls.load(Ordering::SeqCst);
     let output = dir.0.path().join("replayed");
-    Outbox::replay(&root, &manifest.capture.observation_id, &output).await.unwrap();
+    Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &root,
+        &manifest.capture.observation_id,
+        &output,
+    )
+    .await
+    .unwrap();
     assert_eq!(state.calls.load(Ordering::SeqCst), calls);
     assert!(output.join("resources.ndjson").exists());
     assert!(!output.join("runtime.ndjson").exists());
@@ -1591,7 +1608,14 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
         "recovery does not erase historical analysis debt"
     );
     let replay = dir.0.path().join("activity-replay");
-    Outbox::replay(&root, &next.capture.observation_id, &replay).await.unwrap();
+    Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &root,
+        &next.capture.observation_id,
+        &replay,
+    )
+    .await
+    .unwrap();
     for file in &next.files {
         let text = std::fs::read_to_string(replay.join(&file.file)).unwrap();
         assert!(!text.contains("activity-canary-secret"));
@@ -1654,7 +1678,14 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
         .collect::<Vec<_>>();
     assert_eq!(history.len(), 1, "the exact absence input has one immutable diagnostic result");
     let replay = dir.0.path().join("resolved-history");
-    Outbox::replay(&root, &history[0].capture.observation_id, &replay).await.unwrap();
+    Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &root,
+        &history[0].capture.observation_id,
+        &replay,
+    )
+    .await
+    .unwrap();
     let text = std::fs::read_to_string(replay.join(TelemetryStream::OperationalSamples.file_name())).unwrap();
     let revisions = text
         .lines()
@@ -1969,10 +2000,14 @@ async fn current_operational_facts_commit_and_replay_without_inventing_unknown_s
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.files.len(), 1);
     assert_eq!(manifest.files[0].file, "operations.ndjson");
-    let replay =
-        Outbox::replay(&dir.0.path().join("outbox"), &manifest.capture.observation_id, &dir.0.path().join("replay"))
-            .await
-            .unwrap();
+    let replay = Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &dir.0.path().join("outbox"),
+        &manifest.capture.observation_id,
+        &dir.0.path().join("replay"),
+    )
+    .await
+    .unwrap();
     assert_eq!(replay.batches, 1);
     let content = std::fs::read_to_string(dir.0.path().join("replay/operations.ndjson")).unwrap();
     let value: Value = serde_json::from_str(content.trim()).unwrap();
@@ -2017,7 +2052,14 @@ async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_
                 culprit_core::telemetry::SourceObservation::Snapshot { header: None, scope: None, .. }
             ));
             let replay = dir.0.path().join("replay");
-            Outbox::replay(&box_dir, &manifest.capture.observation_id, &replay).await.unwrap();
+            Outbox::replay(
+                std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+                &box_dir,
+                &manifest.capture.observation_id,
+                &replay,
+            )
+            .await
+            .unwrap();
             let original = box_dir.join("captures").join(&manifest.capture.observation_id);
             assert_eq!(
                 std::fs::read(original.join("operations.ndjson")).unwrap(),
@@ -2106,7 +2148,14 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
     drop(outbox);
     let reopened = Outbox::open(workspace.shared_roster(), &path).unwrap();
     assert_eq!(reopened.status(10, None).await.unwrap().ready, 1);
-    Outbox::replay(&path, &manifest.capture.observation_id, &dir.0.path().join("replay")).await.unwrap();
+    Outbox::replay(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &path,
+        &manifest.capture.observation_id,
+        &dir.0.path().join("replay"),
+    )
+    .await
+    .unwrap();
     let rows = std::fs::read_to_string(dir.0.path().join("replay/operations.ndjson")).unwrap();
     let record: culprit_core::telemetry::ExportedRecord = serde_json::from_str(rows.trim()).unwrap();
     let culprit_core::telemetry::TelemetryRecord::Operational(row) = record.record else { panic!("operational") };

@@ -211,3 +211,12 @@ impl MssqlDataset {
         }
     }
 }
+
+impl MssqlDataset {
+    pub(super) fn retained_point_family(self) -> Option<RetainedPointFamily> {
+        match self {
+            Self::DatabasePerformanceCounters | Self::HyperscaleLogComponents => Some(RetainedPointFamily::Commit),
+            _ => None,
+        }
+    }
+}

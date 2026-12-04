@@ -1,4 +1,5 @@
 //! Adapt the native capture manifest and reference roster to the record-file verifier.
+use crate::capture::CaptureAdmission;
 use crate::record_file::{self, ByteObserver, RecordFileContext, RecordObserver, RecordReferences};
 pub(crate) use crate::record_file::{ObservedFile, RecordFileErrors, read_error};
 use culprit_core::telemetry::{CollectionManifest, ExportedRecord, TelemetryRecord};
@@ -63,15 +64,21 @@ impl RecordReferences<TelemetryRecord> for ObservationReferences {
 
 pub(crate) type RecordVerification = record_file::RecordVerification<TelemetryRecord, ObservationReferences>;
 
+pub(crate) struct AdmittedRecords<'a> {
+    pub manifest: &'a CollectionManifest,
+    pub admission: &'a dyn CaptureAdmission,
+}
+
 pub(crate) fn verify_file(
     directory: &Path,
     file: &CollectedFile,
-    manifest: &CollectionManifest,
+    records: AdmittedRecords<'_>,
     destination: Option<&Path>,
     verification: &mut RecordVerification,
     observer: &mut dyn VerificationObserver,
     errors: RecordFileErrors,
 ) -> Result<()> {
+    let AdmittedRecords { manifest, admission } = records;
     let source = manifest
         .description
         .as_ref()
@@ -79,7 +86,14 @@ pub(crate) fn verify_file(
     record_file::verify_file(
         directory,
         file,
-        RecordFileContext { source, capture: &manifest.capture, max_line_bytes: manifest.request.budget.page_bytes },
+        RecordFileContext {
+            source,
+            capture: &manifest.capture,
+            max_line_bytes: manifest.request.budget.page_bytes,
+            validate_record: &|row| {
+                admission.check_record(source, row).map_err(|cause| (errors.integrity)().with_diagnostic_from(&cause))
+            },
+        },
         destination,
         verification,
         &mut NativeObserver(observer),

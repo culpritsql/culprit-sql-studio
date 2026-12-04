@@ -235,7 +235,9 @@ impl Runtime {
 }
 
 pub(super) async fn replay(path: &Path, capture: &CaptureIdentity, destination: &Path) -> Vec<ExportedRecord> {
-    let replayed = Outbox::replay(path, &capture.observation_id, destination).await.unwrap();
+    let replayed = Outbox::replay(crate::capture::test_capture_admission(), path, &capture.observation_id, destination)
+        .await
+        .unwrap();
     assert_eq!(replayed.capture, *capture);
     let manifest: CollectionManifest =
         serde_json::from_slice(&std::fs::read(destination.join("manifest.json")).unwrap()).unwrap();

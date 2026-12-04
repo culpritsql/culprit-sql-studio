@@ -1,7 +1,7 @@
 //! SQLite format checks must never open the main database for writing.
 use crate::{
     durable_fs,
-    failure::{io_failure, io_failure_at, sqlite_failure},
+    failure::{io_failure, io_failure_at, journal_failure},
 };
 use culprit_model::{Error, Result, locate_error};
 use rusqlite::{Connection, OpenFlags};
@@ -37,9 +37,10 @@ pub(crate) fn read_only(path: &Path, owner_excluded: bool, storage: fn() -> Erro
         }
         uri.push_str("?immutable=1");
         return Connection::open_with_flags(uri, flags | OpenFlags::SQLITE_OPEN_URI)
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite));
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error));
     }
-    Connection::open_with_flags(path, flags).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+    Connection::open_with_flags(path, flags)
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
 }
 
 fn sidecar(path: &Path, suffix: &str) -> PathBuf {

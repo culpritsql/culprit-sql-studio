@@ -1,9 +1,9 @@
 //! Local observation artifacts. A manifest is incomplete until source verification and file sealing finish.
 use crate::capture::CaptureAdmission;
 use crate::failure::{io_failure, io_failure_at};
-use crate::record_verification::NoObservation;
 use crate::record_verification::RecordFileErrors;
 use crate::record_verification::RecordVerification;
+use crate::record_verification::{AdmittedRecords, NoObservation};
 use crate::{
     capture::{CaptureResult, CaptureStop},
     durable_fs,
@@ -457,7 +457,7 @@ impl ObservationFiles {
             crate::record_verification::verify_file(
                 &self.directory,
                 file,
-                &self.manifest,
+                AdmittedRecords { manifest: &self.manifest, admission: self.admission.as_ref() },
                 None,
                 &mut verification,
                 &mut NoObservation,

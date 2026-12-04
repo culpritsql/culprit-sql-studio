@@ -53,19 +53,10 @@ pub(super) fn qualify_questions(
         }
         return source_read::qualify(input, assignment, update);
     }
-    use culprit_core::facts::EngineFact;
-    if let SourceObservation::Snapshot { header: None, scope: Some(scope), .. } = &input.source.observation {
-        let native = match scope {
-            EngineFact::Mssql(fact) => super::mssql::qualify(fact, input, assignment, update),
-            EngineFact::Postgres(fact) => super::postgres::qualify(fact, input, assignment, update),
-            EngineFact::Mysql(fact) => super::mysql::qualify(fact, input, assignment, update),
-            EngineFact::Yugabyte(fact) => super::yugabyte::qualify(fact, input, assignment, update),
-            EngineFact::Sqlite(fact) => super::sqlite::qualify(fact, input, assignment, update),
-            EngineFact::Clickhouse(fact) => super::clickhouse::qualify(fact, input, assignment, update),
-        };
-        if let Some(result) = native {
-            return result;
-        }
+    if let Some(route) = input.source.observation.retained_diagnostic_route()
+        && let Some(result) = super::mssql::qualify(route, input, assignment, update)
+    {
+        return result;
     }
     if input.source.observation.current_request_work_result().is_some() {
         return source_read::qualify(input, assignment, update);

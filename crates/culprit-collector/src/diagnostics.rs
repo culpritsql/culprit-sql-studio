@@ -2,14 +2,9 @@
 mod original_history;
 mod planning;
 pub(crate) use planning::{continuation_due, long_running_question, long_running_selectors};
-mod clickhouse;
 mod mssql;
-mod mysql;
-mod postgres;
 mod source_reads;
-mod sqlite;
 mod transition;
-mod yugabyte;
 #[cfg(test)]
 pub(crate) use transition::set_analysis;
 pub(crate) use transition::{record_investigation, set_question_analysis, set_source_read_issue};
@@ -206,19 +201,11 @@ async fn native_follow_up(
     recovery: Option<&dyn RecoveryStore>,
     cancellation: &CollectionCancellation,
 ) -> Result<FollowUp> {
-    use culprit_core::facts::EngineFact;
-    let SourceObservation::Snapshot { header: None, scope: Some(scope), .. } = &input.source.observation else {
+    let Some(route) = input.source.observation.retained_diagnostic_route() else {
         return Ok(FollowUp::Standard);
     };
     let context = FollowUpContext { outbox, input, policies, recovery, cancellation };
-    match scope {
-        EngineFact::Mssql(fact) => mssql::follow_up(fact, context).await,
-        EngineFact::Postgres(fact) => postgres::follow_up(fact, context).await,
-        EngineFact::Mysql(fact) => mysql::follow_up(fact, context).await,
-        EngineFact::Yugabyte(fact) => yugabyte::follow_up(fact, context).await,
-        EngineFact::Sqlite(fact) => sqlite::follow_up(fact, context).await,
-        EngineFact::Clickhouse(fact) => clickhouse::follow_up(fact, context).await,
-    }
+    mssql::follow_up(route, context).await
 }
 
 /// Drain sealed inputs inside an existing host turn. Each batch is bounded and yields; no source is opened.

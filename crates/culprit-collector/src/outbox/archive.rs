@@ -1,6 +1,6 @@
 //! Remote archive acknowledgement is independent of publication and remains durable while a baseline stays local.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::locate_error;
 impl Files {
@@ -35,7 +35,11 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         let empty_candidate = self.connection_original_expiry_candidate(manifest)?;
-        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let tx = self
+            .journal
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         journal::Journal::record_archive(
             &tx,
             &capture.identity.observation_id,
@@ -43,18 +47,18 @@ impl Files {
             committed.manifest_digest(),
         )?;
         if capture.request.collection() == TelemetryCollection::Diagnostics {
-            tx.execute("DELETE FROM diagnostic_pins WHERE owner IN (SELECT 'head:' || controller_key FROM diagnostic_heads WHERE observation_id=?1)", [&capture.identity.observation_id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            tx.execute("DELETE FROM diagnostic_pins WHERE owner IN (SELECT 'head:' || controller_key FROM diagnostic_heads WHERE observation_id=?1)", [&capture.identity.observation_id]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
         tx.execute(
             "DELETE FROM diagnostic_pins WHERE owner=?1",
             [format!("derived:{}", capture.identity.observation_id)],
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         investigations::retirement::archived(&tx, &capture.identity.observation_id)?;
         super::automatic_synthesis::archived(&tx, &capture.identity.observation_id)?;
         let empty_original =
             connection_control::archived(&tx, manifest, committed.manifest_digest(), empty_candidate.as_deref())?;
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if let Some(original) = empty_original {
             self.remove_capture(&original)?;
         }

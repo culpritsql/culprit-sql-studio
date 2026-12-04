@@ -1,6 +1,6 @@
 //! Native-group hints and selected reconciliation reuse the current journal and immutable artifact reader.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_evidence::delivery::originals::original_revision;
 use culprit_model::locate_error;
 
@@ -14,7 +14,7 @@ impl Files {
             .query_row("SELECT original_history_complete,original_history_generation FROM metadata", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
             })
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if generation < 0 {
             return Err(locate_error!(integrity()));
         }
@@ -70,7 +70,7 @@ impl Files {
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             if let Some((capture, ordinal)) = hint {
                 captures.entry(capture).or_default().local.push((key.clone(), ordinal));
             }
@@ -170,7 +170,7 @@ impl Files {
                 [observation],
                 |row| row.get(0),
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if let Some(previous) = previous {
             if previous != json {
                 return Err(locate_error!(DeliveryProblem::Conflict.error()));
@@ -186,13 +186,17 @@ impl Files {
         {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let tx = self
+            .journal
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute("UPDATE diagnostic_inputs SET original_history_json=?1,charged_bytes=charged_bytes+?2 WHERE observation_id=?3",
-            params![json,charged_bytes,observation]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            params![json,charged_bytes,observation]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         for reference in reconciled.values().flatten() {
             super::journal::pin(&tx, &format!("original-history:{observation}"), &reference.capture.observation_id)?;
         }
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(input)
     }
 }
@@ -263,9 +267,9 @@ pub(super) fn record_original_groups(
     for (ordinal, revision) in revisions.iter().enumerate() {
         let Some(key) = revision.episode.original_group_key()? else { continue };
         tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [format!("original-group:{key}")])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute("INSERT INTO diagnostic_original_groups VALUES(?1,?2,?3,?4) ON CONFLICT(group_key) DO UPDATE SET observation_id=excluded.observation_id,row_ordinal=excluded.row_ordinal",
-            params![key,capture.observation_id,ordinal as u32,ORIGINAL_INDEX_CHARGE]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            params![key,capture.observation_id,ordinal as u32,ORIGINAL_INDEX_CHARGE]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         super::journal::pin(tx, &format!("original-group:{key}"), &capture.observation_id)?;
         changed = true;
     }

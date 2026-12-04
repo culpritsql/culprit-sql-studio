@@ -1,6 +1,6 @@
 //! One static owner and bounded durable job checkpoints. Blocking writes retain ownership if their caller retires.
 use super::{scheduler::state_failed, work::Checkpoint};
-use crate::failure::{io_failure, io_failure_at, ownership_failure, sqlite_failure};
+use crate::failure::{io_failure, io_failure_at, journal_failure, ownership_failure};
 use crate::{blocking_state::BlockingState, durable_fs};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
@@ -30,11 +30,9 @@ impl FleetJournal {
         let assignment = digest(&serde_json::to_vec(&(shard, inventory)).map_err(|_| locate_error!(state_failed()))?);
         let directory = directory.to_owned();
         let stored_assignment = assignment.clone();
-        let files = tokio::task::spawn_blocking(move || {
-            Files::open(crate::capture::test_capture_admission(), &directory, &stored_assignment)
-        })
-        .await
-        .map_err(|_| locate_error!(state_failed()))??;
+        let files = tokio::task::spawn_blocking(move || Files::open(&directory, &stored_assignment))
+            .await
+            .map_err(|_| locate_error!(state_failed()))??;
         Ok(Self { files: BlockingState::new(files, state_failed), assignment })
     }
     pub(super) fn validate_assignment(&self, inventory: &FleetInventory, shard: &str) -> Result<()> {
@@ -112,16 +110,16 @@ impl Files {
             Err(io) => return Err(io_failure_at(locate_error!(state_failed()), &io, &path)),
         };
         let connection = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA mmap_size=0; PRAGMA max_page_count=16384; PRAGMA journal_size_limit=1048576;")
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         if created {
             let transaction = connection
                 .unchecked_transaction()
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             transaction
                 .pragma_update(None, "user_version", JOURNAL_VERSION)
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             transaction.execute_batch("CREATE TABLE assignment(id TEXT NOT NULL); CREATE TABLE jobs(id TEXT PRIMARY KEY,state_json TEXT NOT NULL); CREATE TABLE gaps(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,event_json TEXT NOT NULL);
                 CREATE TABLE admission_clock(id INTEGER PRIMARY KEY CHECK(id=1),state_json TEXT NOT NULL CHECK(length(state_json)<=4096));
                 CREATE TABLE admission_jobs(id TEXT PRIMARY KEY,state_json TEXT NOT NULL CHECK(length(state_json)<=4096));
@@ -131,24 +129,26 @@ impl Files {
                 CREATE TABLE admission_focus_families(id TEXT PRIMARY KEY,state_json TEXT NOT NULL CHECK(length(state_json)<=4096));
                 CREATE TABLE investigation_intents(id TEXT PRIMARY KEY,episode_id TEXT UNIQUE NOT NULL,stage_key TEXT UNIQUE NOT NULL,intent_json TEXT NOT NULL CHECK(length(intent_json)<=262144),intent_sha TEXT NOT NULL);
                 CREATE TABLE investigation_receipts(id TEXT PRIMARY KEY,episode_id TEXT NOT NULL,stage_key TEXT UNIQUE NOT NULL,receipt_json TEXT NOT NULL CHECK(length(receipt_json)<=4096));")
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             transaction
                 .execute("INSERT INTO assignment VALUES(?1)", [assignment])
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
-            transaction.commit().map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
+            transaction
+                .commit()
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             durable_fs::sync_directory(directory)
                 .map_err(|io| io_failure_at(locate_error!(state_failed()), &io, directory))?;
         }
         let version: i64 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         let stored: Vec<String> = connection
             .prepare("SELECT id FROM assignment")
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?
             .query_map([], |row| row.get(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?
             .collect::<std::result::Result<_, _>>()
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         if version != JOURNAL_VERSION || stored != [assignment] {
             return Err(locate_error!(culprit_model::Error::invalid(culprit_model::t!("fleet.assignment_changed"))));
         }
@@ -159,7 +159,7 @@ impl Files {
             .connection
             .query_row("SELECT state_json FROM jobs WHERE id=?1", [key], |row| row.get(0))
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         match json {
             Some(json) if json.len() <= MAX_CHECKPOINT_BYTES => {
                 serde_json::from_str(&json).map_err(|_| locate_error!(state_failed()))
@@ -172,13 +172,13 @@ impl Files {
         let transaction = self
             .connection
             .unchecked_transaction()
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         transaction
             .execute(
                 "INSERT INTO jobs VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json",
                 params![key, json],
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         if let Some(gap) = gap {
             let json = serde_json::to_string(&gap).map_err(|_| locate_error!(state_failed()))?;
             transaction
@@ -186,22 +186,23 @@ impl Files {
                     "INSERT INTO gaps(id,event_json) VALUES(?1,?2) ON CONFLICT(id) DO NOTHING",
                     params![gap.id, json],
                 )
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         }
-        transaction.commit().map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))
+        transaction.commit().map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))
     }
     fn gaps(&self, after: i64, limit: u32) -> Result<FleetGapPage> {
         let mut statement = self
             .connection
             .prepare("SELECT ordinal,event_json FROM gaps WHERE ordinal>?1 ORDER BY ordinal LIMIT ?2")
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         let rows = statement
             .query_map(params![after, limit + 1], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         let mut page = FleetGapPage { gaps: Vec::new(), cursor: after.to_string(), more: false };
         let mut bytes = 0usize;
         for row in rows {
-            let (ordinal, json) = row.map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            let (ordinal, json) =
+                row.map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             if json.len() > MAX_CHECKPOINT_BYTES {
                 return Err(locate_error!(state_failed()));
             }

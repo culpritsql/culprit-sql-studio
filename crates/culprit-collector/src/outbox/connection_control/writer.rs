@@ -1,7 +1,7 @@
 //! Projection runs on the existing Files worker/lease. The bounded source record was already frozen at settlement.
 use super::*;
 use crate::collection_files::ObservationFiles;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_model::locate_error;
 
 pub(super) fn request(pending: &Pending) -> Result<CollectionRequest> {
@@ -102,7 +102,11 @@ impl Files {
         // This exact local-only allocation was never Ready/published. Reuse it rather than accumulate failed retry rows.
         self.remove_capture_files(&identity.observation_id)?;
         let charge = capture.reservation_charge()?;
-        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let tx = self
+            .journal
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (count, used) = journal::capture_usage(&tx)?;
         let metadata = journal::metadata_bytes(&tx)?;
         let used = used
@@ -114,7 +118,7 @@ impl Files {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         Journal::retry_connection_control(&tx, &identity.observation_id, capture.state, charge)?;
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let entry = self.journal.capture(&identity.observation_id)?;
         Ok(Reservation { entry, directory: self.directory(&identity.observation_id) })
     }
@@ -148,7 +152,7 @@ pub(in crate::outbox) fn complete_output(
         "DELETE FROM diagnostic_pins WHERE owner=?1 AND observation_id=?2",
         params![format!("connection-control:{id}"), id],
     )
-    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }
 

@@ -3,8 +3,10 @@ use crate::delivery::{journal::DeliveryJournal, worker::DeliveryWorker};
 use crate::fleet::FleetRunner;
 use crate::lifecycle::with_background;
 use crate::outbox::Outbox;
-use culprit_core::telemetry::*;
+use culprit_core::telemetry::{FleetCollectionEvent, FleetSummary, MonitoringEnrollmentSummary};
+use culprit_model::error_detail::{CollectionStop, OutboxProblem};
 use culprit_model::{Error, Result};
+use culprit_protocol::{DeliveryBacklog, DeliveryEntry, OutboxRecovery, QuarantineCounts, RecoveredQuarantine};
 use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
 
@@ -145,6 +147,7 @@ async fn source_lifetime<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::error_detail::DeliveryProblem;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     struct Paused(tokio::sync::Notify);

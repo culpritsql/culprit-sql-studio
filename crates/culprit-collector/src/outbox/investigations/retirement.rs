@@ -1,13 +1,13 @@
 //! Archive acknowledgement retires local replay metadata; the recovery pending index owns old work admission.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_model::locate_error;
 use rusqlite::Connection;
 
 pub(in crate::outbox) fn generation(conn: &Connection) -> Result<i64> {
     let value = conn
         .query_row("SELECT diagnostic_gc_generation FROM metadata", [], |row| row.get::<_, i64>(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     if value < 0 {
         return Err(locate_error!(integrity()));
     }
@@ -20,12 +20,12 @@ pub(in crate::outbox) fn archived(tx: &Transaction<'_>, observation_id: &str) ->
         "UPDATE diagnostic_steps SET archived=1,update_json=NULL WHERE observation_id=?1 AND result_json IS NOT NULL",
         [observation_id],
     )
-    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-    tx.execute("UPDATE metadata SET original_history_complete=0 WHERE EXISTS(SELECT 1 FROM diagnostic_original_groups WHERE observation_id=?1)", [observation_id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-    tx.execute("DELETE FROM diagnostic_pins WHERE owner IN(SELECT 'original-group:'||group_key FROM diagnostic_original_groups WHERE observation_id=?1)", [observation_id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    tx.execute("UPDATE metadata SET original_history_complete=0 WHERE EXISTS(SELECT 1 FROM diagnostic_original_groups WHERE observation_id=?1)", [observation_id]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    tx.execute("DELETE FROM diagnostic_pins WHERE owner IN(SELECT 'original-group:'||group_key FROM diagnostic_original_groups WHERE observation_id=?1)", [observation_id]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     let removed = tx
         .execute("DELETE FROM diagnostic_original_groups WHERE observation_id=?1", [observation_id])
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     if removed > 0 {
         crate::outbox::journal::advance_original_history_generation(tx)?;
     }
@@ -38,19 +38,19 @@ pub(in crate::outbox) fn compact(tx: &Transaction<'_>) -> Result<()> {
     let steps = {
         let mut query = tx
             .prepare("SELECT observation_id FROM diagnostic_steps WHERE archived=1 AND result_json IS NOT NULL")
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         query
             .query_map([], |row| row.get::<_, String>(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
     };
     let mut changed = 0;
     for id in steps {
         if !protected.contains(&id) {
             changed += tx
                 .execute("DELETE FROM diagnostic_steps WHERE observation_id=?1", [&id])
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
     }
     let inputs = {
@@ -62,25 +62,25 @@ pub(in crate::outbox) fn compact(tx: &Transaction<'_>) -> Result<()> {
                    AND NOT EXISTS(SELECT 1 FROM diagnostic_steps s WHERE s.input_id=i.observation_id)
                    AND (c.observation_id IS NULL OR (c.source_work=?1 AND c.archive_range IS NOT NULL))",
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         query
             .query_map([encode(&SourceWorkState::Quiescent)?], |row| row.get::<_, String>(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
     };
     for id in inputs {
         if !protected.contains(&id) {
             // Restored bytes and their exact quota charge retire in this same atomic row deletion.
             changed += tx
                 .execute("DELETE FROM diagnostic_inputs WHERE observation_id=?1", [&id])
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
     }
     if changed > 0 {
         let next = generation(tx)?.checked_add(1).ok_or_else(|| locate_error!(integrity()))?;
         tx.execute("UPDATE metadata SET diagnostic_gc_generation=?1", [next])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     }
     Ok(())
 }
@@ -89,21 +89,26 @@ fn protected_captures(conn: &Connection) -> Result<BTreeSet<String>> {
     let mut protected = {
         let mut query = conn
             .prepare("SELECT DISTINCT observation_id FROM diagnostic_pins")
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         query
             .query_map([], |row| row.get::<_, String>(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
             .collect::<rusqlite::Result<BTreeSet<_>>>()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
     };
     protected.extend(crate::outbox::journal::unsettled_capture_ids(conn)?);
     let mut query = conn
         .prepare("SELECT observation_id,checkpoint_json FROM diagnostic_heads")
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-    let mut rows = query.query([]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-    while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
-        protected.insert(row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?);
-        let json: String = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    let mut rows =
+        query.query([]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+    while let Some(row) =
+        rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+    {
+        protected
+            .insert(row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?);
+        let json: String =
+            row.get(1).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if json.len() > MAX_CHECKPOINT_BYTES {
             return Err(locate_error!(integrity()));
         }

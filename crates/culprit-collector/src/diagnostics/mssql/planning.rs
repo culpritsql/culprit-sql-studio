@@ -4,21 +4,20 @@ use culprit_core::telemetry::MssqlFocusedRecipeKind;
 use culprit_model::locate_error;
 
 pub(in crate::diagnostics) fn qualify(
-    fact: &culprit_core::facts::MssqlFact,
+    route: RetainedDiagnosticRoute<'_>,
     input: &DiagnosticInput,
     assignment: &DiagnosticAssignment,
     update: &mut DiagnosticUpdate,
 ) -> Option<Result<()>> {
-    use culprit_core::facts::MssqlFact;
-    match fact {
-        MssqlFact::FocusedCompilationAdmissionScope { .. } => Some(source_read::qualify(input, assignment, update)),
-        MssqlFact::FocusedPageWaitScope { .. } => {
+    match route {
+        RetainedDiagnosticRoute::QualifyCompilationAdmission => Some(source_read::qualify(input, assignment, update)),
+        RetainedDiagnosticRoute::AttachPageContext => {
             Some(qualify_writer_question(input, assignment, assignment.recipes.as_deref()?, update))
         }
-        MssqlFact::PageWaitTargetsScope { original_activity: Some(_), .. } => {
+        RetainedDiagnosticRoute::AnalyzePageTasks(_) => {
             Some(qualify_task_questions(input, assignment, assignment.recipes.as_deref()?, update))
         }
-        _ => None,
+        RetainedDiagnosticRoute::VerifyPageParents => None,
     }
 }
 

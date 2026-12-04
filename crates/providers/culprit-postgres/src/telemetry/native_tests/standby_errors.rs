@@ -43,7 +43,9 @@ async fn verify(fixture: &mut ReadableSecondaryFixture) {
         let id = entry.capture.observation_id;
         let dest = directory.path().join(&id);
         let manifest = outbox.verify(&id).await.unwrap();
-        Outbox::replay(&path, &id, &dest).await.unwrap();
+        Outbox::replay(std::sync::Arc::new(culprit_portable_roster::builtin_roster()), &path, &id, &dest)
+            .await
+            .unwrap();
         for file in manifest.files {
             for line in std::fs::read_to_string(dest.join(&file.file)).unwrap().lines() {
                 let exported: ExportedRecord = serde_json::from_str(line).unwrap();

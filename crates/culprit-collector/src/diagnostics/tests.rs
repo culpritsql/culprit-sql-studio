@@ -388,7 +388,9 @@ fn missing(focus: ActivityWaitFocus, second: u32) -> Frame {
     }
 }
 async fn replay(path: &Path, capture: &CaptureIdentity, directory: &Path) -> Vec<ExportedRecord> {
-    let receipt = Outbox::replay(path, &capture.observation_id, directory).await.unwrap();
+    let receipt = Outbox::replay(crate::capture::test_capture_admission(), path, &capture.observation_id, directory)
+        .await
+        .unwrap();
     assert_eq!(receipt.capture, *capture);
     let manifest: CollectionManifest =
         serde_json::from_slice(&std::fs::read(directory.join("manifest.json")).unwrap()).unwrap();

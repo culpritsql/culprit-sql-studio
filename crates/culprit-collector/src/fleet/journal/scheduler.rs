@@ -1,6 +1,6 @@
 //! Admission updates share the existing owned SQLite journal; each native turn changes only its bounded rows.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use crate::fleet::scheduler::{
     Delay, FocusFamilyMutation, FocusFamilyState, FocusMutation, FocusState, FocusStatus, JobState,
     MAX_FOCUSED_FAMILIES, MAX_FOCUSED_JOBS, MAX_SCHEDULE_FAMILIES, MAX_SCHEDULED_JOBS, ResourceState, ScheduleClock,
@@ -82,12 +82,14 @@ impl Files {
         {
             return Err(locate_error!(state_failed()));
         }
-        let transaction =
-            self.connection.transaction().map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         if read_clock(&transaction)?.is_some() {
             return Err(locate_error!(state_failed()));
         }
-        let rows: i64 = transaction.query_row("SELECT (SELECT count(*) FROM admission_jobs)+(SELECT count(*) FROM admission_resources)+(SELECT count(*) FROM admission_families)+(SELECT count(*) FROM admission_focused)+(SELECT count(*) FROM admission_focus_families)+(SELECT count(*) FROM investigation_intents)", [], |row| row.get(0)).map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+        let rows: i64 = transaction.query_row("SELECT (SELECT count(*) FROM admission_jobs)+(SELECT count(*) FROM admission_resources)+(SELECT count(*) FROM admission_families)+(SELECT count(*) FROM admission_focused)+(SELECT count(*) FROM admission_focus_families)+(SELECT count(*) FROM investigation_intents)", [], |row| row.get(0)).map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         if rows != 0 {
             return Err(locate_error!(state_failed()));
         }
@@ -97,18 +99,20 @@ impl Files {
         insert_states(&transaction, "INSERT INTO admission_families VALUES(?1,?2)", state.families, &mut bytes)?;
         transaction
             .execute("INSERT INTO admission_clock VALUES(1,?1)", [encode(&state.clock)?])
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
-        transaction.commit().map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
+        transaction.commit().map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         Ok(state.clock)
     }
     fn update_scheduler(&mut self, state: ScheduleUpdate) -> Result<ScheduleClock> {
         if matches!(state.focused, Some(FocusMutation::Insert { .. } | FocusMutation::Remove { .. })) {
             return Err(locate_error!(state_failed()));
         }
-        let transaction =
-            self.connection.transaction().map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+        let transaction = self
+            .connection
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         apply_update(&transaction, &state)?;
-        transaction.commit().map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+        transaction.commit().map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         Ok(state.clock)
     }
 }
@@ -162,7 +166,7 @@ pub(super) fn apply_update(connection: &Connection, state: &ScheduleUpdate) -> R
     }
     connection
         .execute("UPDATE admission_clock SET state_json=?1 WHERE id=1", [encode(&state.clock)?])
-        .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
     Ok(())
 }
 
@@ -192,19 +196,19 @@ fn apply_focus(connection: &Connection, update: &ScheduleUpdate, mutation: &Focu
             validate_focus(connection, key, state, &update.resource.0)?;
             let count: u32 = connection
                 .query_row("SELECT count(*) FROM admission_focused", [], |row| row.get(0))
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             if count as usize >= MAX_FOCUSED_JOBS {
                 return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
             connection
                 .execute("INSERT INTO admission_focused VALUES(?1,?2)", params![key, encode(state)?])
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         }
         FocusMutation::Update { key, state } => {
             validate_focus(connection, key, state, &update.resource.0)?;
             let before: String = connection
                 .query_row("SELECT state_json FROM admission_focused WHERE id=?1", [key], |row| row.get(0))
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             let before: FocusState = decode(&before)?;
             if before.job != state.job
                 || matches!(before.status, FocusStatus::Completed { .. }) && before.status != state.status
@@ -224,7 +228,7 @@ fn apply_focus(connection: &Connection, update: &ScheduleUpdate, mutation: &Focu
             }
             let changed = connection
                 .execute("DELETE FROM admission_focused WHERE id=?1", [key])
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             if changed != 1 {
                 return Err(locate_error!(state_failed()));
             }
@@ -248,14 +252,14 @@ fn apply_family(connection: &Connection, mutation: &FocusFamilyMutation) -> Resu
             }
             let count: u32 = connection
                 .query_row("SELECT count(*) FROM admission_focus_families", [], |row| row.get(0))
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             let exists: bool = connection
                 .query_row("SELECT EXISTS(SELECT 1 FROM admission_focus_families WHERE id=?1)", [key], |row| row.get(0))
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             if !exists && count as usize >= MAX_FOCUSED_FAMILIES {
                 return Err(locate_error!(DeliveryProblem::Capacity.error()));
             }
-            connection.execute("INSERT INTO admission_focus_families VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json",params![key,encode(state)?]).map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            connection.execute("INSERT INTO admission_focus_families VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json",params![key,encode(state)?]).map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         }
         FocusFamilyMutation::Remove { key } => {
             let mut bytes = 0;
@@ -270,7 +274,7 @@ fn apply_family(connection: &Connection, mutation: &FocusFamilyMutation) -> Resu
             }
             let changed = connection
                 .execute("DELETE FROM admission_focus_families WHERE id=?1", [key])
-                .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
             if changed != 1 {
                 return Err(locate_error!(state_failed()));
             }
@@ -306,14 +310,14 @@ fn insert_states<T: Serialize>(
         }
         connection
             .execute(query, params![key, json])
-            .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
     }
     Ok(())
 }
 fn update_state(connection: &Connection, query: &str, key: &str, state: &impl Serialize) -> Result<()> {
     let changed = connection
         .execute(query, params![encode(state)?, key])
-        .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
     if changed != 1 {
         return Err(locate_error!(state_failed()));
     }
@@ -323,7 +327,7 @@ pub(super) fn read_clock(connection: &Connection) -> Result<Option<ScheduleClock
     let json: Option<String> = connection
         .query_row("SELECT substr(state_json,1,4097) FROM admission_clock WHERE id=1", [], |row| row.get(0))
         .optional()
-        .map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
     json.map(|json| decode(&json)).transpose()
 }
 fn read_states<T: DeserializeOwned>(
@@ -332,17 +336,24 @@ fn read_states<T: DeserializeOwned>(
     maximum: usize,
     bytes: &mut usize,
 ) -> Result<BTreeMap<String, T>> {
-    let mut statement =
-        connection.prepare(query).map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+    let mut statement = connection
+        .prepare(query)
+        .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
     let limit = maximum
         .checked_add(1)
         .and_then(|value| i64::try_from(value).ok())
         .ok_or_else(|| locate_error!(state_failed()))?;
-    let mut rows = statement.query([limit]).map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+    let mut rows = statement
+        .query([limit])
+        .map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
     let mut states = BTreeMap::new();
-    while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))? {
-        let key: String = row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
-        let json: String = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(state_failed()), &sqlite))?;
+    while let Some(row) =
+        rows.next().map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?
+    {
+        let key: String =
+            row.get(0).map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
+        let json: String =
+            row.get(1).map_err(|journal_error| journal_failure(locate_error!(state_failed()), &journal_error))?;
         *bytes = bytes.checked_add(key.len() + json.len()).ok_or_else(|| locate_error!(state_failed()))?;
         if states.len() == maximum || key.is_empty() || key.len() > 256 || *bytes > MAX_ADMISSION_BYTES {
             return Err(locate_error!(state_failed()));

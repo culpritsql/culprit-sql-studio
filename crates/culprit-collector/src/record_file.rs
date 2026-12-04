@@ -3,7 +3,8 @@ use crate::durable_fs;
 use crate::failure::{io_failure, io_failure_at};
 use culprit_model::{CaptureIdentity, Error, Result, error_detail::DeliveryProblem, locate_error};
 use culprit_protocol::{
-    CollectedFile, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION, RetainedRecord,
+    CaptureExport, CollectedFile, EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION,
+    RetainedRecord,
 };
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -73,16 +74,17 @@ impl<Row: RetainedRecord, References: RecordReferences<Row> + Default> RecordVer
     }
 }
 
-pub(crate) struct RecordFileContext<'a, Source> {
-    pub source: &'a Source,
+pub(crate) struct RecordFileContext<'a, Row: CaptureExport> {
+    pub source: &'a Row::Source,
     pub capture: &'a CaptureIdentity,
     pub max_line_bytes: u32,
+    pub validate_record: &'a dyn Fn(&Row) -> Result<()>,
 }
 
 pub(crate) fn verify_file<Row, References, Observer>(
     directory: &Path,
     file: &CollectedFile,
-    context: RecordFileContext<'_, Row::Source>,
+    context: RecordFileContext<'_, Row>,
     destination: Option<&Path>,
     verification: &mut RecordVerification<Row, References>,
     observer: &mut Observer,
@@ -162,6 +164,7 @@ where
         if expected != row || expected.payload_sha256()? != row.payload_sha256()? {
             return Err(locate_error!((errors.integrity)(), "outbox.record_file.row.matches_reconstruction"));
         }
+        (context.validate_record)(&row.record)?;
         verification.record(&row, errors)?;
         input.get_mut().observer.row(&row, count - 1)?;
         digest.update(&line);

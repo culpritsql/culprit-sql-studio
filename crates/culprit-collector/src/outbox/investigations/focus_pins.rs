@@ -1,6 +1,6 @@
 //! Queued investigation parents share the existing capture pin owner; they never authorize native work.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_model::locate_error;
 
 const OWNER_PREFIX: &str = "investigation:";
@@ -26,7 +26,7 @@ pub(super) fn pin_source_read_result(
         "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
         params![owner(&intent.key()?)?, result.observation_id],
     )
-    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }
 
@@ -51,17 +51,20 @@ impl Files {
             .checked_add(1)
             .and_then(|limit| i64::try_from(limit).ok())
             .ok_or_else(|| locate_error!(integrity()))?;
-        let transaction =
-            self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let transaction = self
+            .journal
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let parents = {
             let mut query = transaction
                 .prepare("SELECT observation_id FROM diagnostic_pins WHERE owner=?1 LIMIT ?2")
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             query
                 .query_map(params![owner, query_limit], |row| row.get::<_, String>(0))
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
                 .collect::<rusqlite::Result<BTreeSet<_>>>()
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
         };
         if !parents.is_empty() {
             if parents == expected {
@@ -75,16 +78,16 @@ impl Files {
                 [],
                 |row| row.get(0),
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if pins >= MAX_DIAGNOSTIC_EPISODES as u32 {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
         for parent in expected {
             transaction
                 .execute("INSERT INTO diagnostic_pins VALUES(?1,?2)", params![owner, parent])
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
-        transaction.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+        transaction.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
     pub(in crate::outbox) fn investigation_parent_keys(&self) -> Result<Vec<String>> {
@@ -94,12 +97,12 @@ impl Files {
             .prepare(
                 "SELECT DISTINCT owner FROM diagnostic_pins WHERE owner LIKE 'investigation:%' ORDER BY owner LIMIT ?1",
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let owners = query
             .query_map([(MAX_DIAGNOSTIC_EPISODES + 1) as u32], |row| row.get::<_, String>(0))
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
             .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if owners.len() > MAX_DIAGNOSTIC_EPISODES {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
@@ -120,7 +123,7 @@ impl Files {
         self.journal
             .conn
             .execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(key)?])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
 }

@@ -5,11 +5,10 @@ pub(super) use planning::qualify;
 mod tasks;
 mod writers;
 
-pub(super) async fn follow_up(fact: &culprit_core::facts::MssqlFact, context: FollowUpContext<'_>) -> Result<FollowUp> {
+pub(super) async fn follow_up(route: RetainedDiagnosticRoute<'_>, context: FollowUpContext<'_>) -> Result<FollowUp> {
     let FollowUpContext { outbox, input, policies, recovery, cancellation } = context;
-    use culprit_core::facts::MssqlFact;
-    match fact {
-        MssqlFact::PageWaitWritersScope { .. } | MssqlFact::PageTaskHoldersScope { .. } => {
+    match route {
+        RetainedDiagnosticRoute::VerifyPageParents => {
             return if writers::verify_parents(
                 outbox,
                 &input.connection,
@@ -24,7 +23,7 @@ pub(super) async fn follow_up(fact: &culprit_core::facts::MssqlFact, context: Fo
                 Ok(FollowUp::WaitingForParent)
             };
         }
-        MssqlFact::PageWaitTargetsScope { original_activity: Some(activity), .. } => {
+        RetainedDiagnosticRoute::AnalyzePageTasks(activity) => {
             let Some(original) =
                 tasks::resolve_original_activity(outbox, &input.connection, activity, recovery, cancellation).await?
             else {
@@ -33,8 +32,8 @@ pub(super) async fn follow_up(fact: &culprit_core::facts::MssqlFact, context: Fo
             let update = tasks::analyze(input, &original, &chrono::Utc::now().to_rfc3339())?;
             return Ok(FollowUp::Analyzed(Box::new(update)));
         }
-        MssqlFact::FocusedPageWaitScope { .. } => {}
-        _ => return Ok(FollowUp::Standard),
+        RetainedDiagnosticRoute::AttachPageContext => {}
+        RetainedDiagnosticRoute::QualifyCompilationAdmission => return Ok(FollowUp::Standard),
     }
     let mut update = super::analyze(input, &policies.for_input(input)?, &chrono::Utc::now().to_rfc3339())?;
     attach_page_contexts(outbox, input, &mut update).await?;

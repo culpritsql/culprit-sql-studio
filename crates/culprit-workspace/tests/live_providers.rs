@@ -632,7 +632,14 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
             assert!(checkpoint.episodes.iter().all(|episode| episode.first.capture == manifest.capture));
         }
         let replay_dir = root.path().join(format!("replay-{number}"));
-        let replay = Outbox::replay(&path, &manifest.capture.observation_id, &replay_dir).await.unwrap();
+        let replay = Outbox::replay(
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+            &path,
+            &manifest.capture.observation_id,
+            &replay_dir,
+        )
+        .await
+        .unwrap();
         assert_eq!(replay.capture, manifest.capture);
         let prepared =
             outbox.delivery().prepare(&manifest.capture.observation_id, contract.clone(), vec![]).await.unwrap();

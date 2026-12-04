@@ -1285,6 +1285,11 @@ def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
         relative = path.relative_to(root)
         code = without_doc_attributes(body)
         wire_names = model_wire_capability_spans(relative, code)
+        if relative.is_relative_to(Path("crates/culprit-collector")):
+            # The journal's dependency is an embedded storage driver. Ignore only
+            # the exact crate token in a Rust path, keeping capture engine names visible.
+            syntax = mask_tokens(code, literals=True)
+            wire_names = (*wire_names, *(token.span() for token in re.finditer(r"\brusqlite\b(?=\s*::)", syntax)))
         for match in ENGINE_NAME.finditer(code):
             if match[0].lower() not in allowed and not any(start <= match.start() < end for start, end in wire_names):
                 yield location(relative, body, match.start(), match[0])

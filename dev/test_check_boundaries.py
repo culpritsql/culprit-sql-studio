@@ -850,6 +850,27 @@ class FinalArchitectureTests(unittest.TestCase):
             (root / "Cargo.toml").write_text('[workspace.dependencies]\nculprit-core = "1"\n')
             return self.guard["Workspace"](root)
 
+    def test_collector_journal_driver_does_not_exempt_target_engine_names(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for package in ("culprit-collector", "culprit-evidence"):
+                crate = root / "crates" / package
+                (crate / "src").mkdir(parents=True)
+                (crate / "Cargo.toml").write_text(f'[package]\nname = "{package}"\n')
+                (crate / "src/lib.rs").write_text(
+                    'use rusqlite::Connection;\n'
+                    'const OWNER: &str = "sqlite";\n'
+                    'fn route() { let _ = Engine::Sqlite; }\n'
+                    'const TEXT: &str = "rusqlite::Connection";\n'
+                    'use my_rusqlite::Connection as Other;\n'
+                )
+            rust = BOUNDARIES.RustSources(root, strict=True)
+            collector = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-collector", rust))
+            evidence = list(BOUNDARIES.foundation_engine_sites(root, root / "crates/culprit-evidence", rust))
+            self.assertEqual([site.rsplit(":", 1)[1] for site in collector],
+                             ["2 sqlite", "3 Sqlite", "4 sqlite", "5 sqlite"])
+            self.assertEqual(len(evidence), len(collector) + 1)
+
     def test_final_roots_refuse_core_through_direct_transitive_and_optional_edges(self):
         knowledge = [(tag, f"culprit-{tag}", set(), set())
                      for tag in (*sorted(BOUNDARIES.ENGINE_DIRS), "postgres-family")]

@@ -1,5 +1,5 @@
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use culprit_model::locate_error;
 mod rows;
 pub(super) use rows::RowSelection;
@@ -88,7 +88,7 @@ impl Files {
                 acknowledged: row.get(3)?, evidence_only: row.get(4)?,
                 investigation: row.get(5)?,
             }),
-        ).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        ).optional().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let Some(stored) = stored else {
             return Ok(DiagnosticInputState::Missing);
         };
@@ -118,7 +118,7 @@ impl Files {
     ) -> Result<Option<DiagnosticInput>> {
         let id: Option<String> = self.journal.conn.query_row(
             "SELECT observation_id FROM diagnostic_inputs WHERE acknowledged=0 AND controller_version=?1 ORDER BY rowid LIMIT 1",
-            [controller_version], |row| row.get(0)).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            [controller_version], |row| row.get(0)).optional().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         id.map(|id| self.diagnostic_input(&id, controller_version)).transpose()
     }
     pub(in crate::outbox) fn diagnostic_input(&mut self, id: &str, controller_version: u32) -> Result<DiagnosticInput> {
@@ -161,7 +161,7 @@ impl Files {
         let ids = {
             let mut query = self.journal.conn.prepare(
                 "SELECT observation_id FROM diagnostic_pins WHERE owner=?1 AND observation_id<>?2 ORDER BY observation_id LIMIT ?3"
-            ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             query
                 .query_map(
                     params![
@@ -171,9 +171,9 @@ impl Files {
                     ],
                     |row| row.get::<_, String>(0),
                 )
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
                 .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
         };
         if ids.len() > max_count as usize {
             return Err(locate_error!(integrity()));
@@ -216,7 +216,7 @@ impl Files {
             [id], |row| Ok(DiagnosticInputContents {
                 parent: row.get(0)?, source: row.get(1)?, connection: row.get(2)?, version: row.get(3)?,
                 restored: row.get(4)?, checksum: row.get(5)?, investigation: row.get(6)?, original_history: row.get(7)?,
-            })).optional().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?
+            })).optional().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
             .ok_or_else(|| locate_error!(DeliveryProblem::Conflict.error()))?;
         let parent: DiagnosticCaptureRef = decode(&stored.parent)?;
         let source: CollectionDescription = decode(&stored.source)?;
@@ -266,7 +266,7 @@ impl Files {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (expected_head, checkpoint) = match head {
             Some((capture, json)) => {
                 let checkpoint: DiagnosticCheckpoint = decode(&json)?;
@@ -357,7 +357,7 @@ impl Files {
                 }),
             )
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let (parent, source, investigation, rows) =
             if let Some(stored) = restored.filter(|stored| stored.restored.is_some()) {
                 #[cfg(test)]
@@ -650,7 +650,7 @@ impl Files {
                 }),
             )
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if let Some(stored) = &existing {
             if decode::<DiagnosticCaptureRef>(&stored.parent)? != input.parent
                 || decode::<CollectionDescription>(&stored.source)? != input.source
@@ -667,12 +667,12 @@ impl Files {
                         .journal
                         .conn
                         .transaction()
-                        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     tx.execute(
                         "UPDATE diagnostic_inputs SET acknowledged=0,evidence_only=0 WHERE observation_id=?1",
                         [&input.parent.capture.observation_id],
                     )
-                    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     tx.execute(
                         "INSERT OR IGNORE INTO diagnostic_pins VALUES(?1,?2)",
                         params![
@@ -680,9 +680,9 @@ impl Files {
                             input.parent.capture.observation_id
                         ],
                     )
-                    .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                    .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                     pin_restored_focus(&tx, &input)?;
-                    tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                    tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                 }
                 return Ok(());
             }
@@ -719,13 +719,17 @@ impl Files {
         {
             return Err(locate_error!(problem(OutboxProblem::Capacity)));
         }
-        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let tx = self
+            .journal
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if existing.is_some() {
             tx.execute(
                 "UPDATE diagnostic_inputs SET restored_json=?1,charged_bytes=?2,restored_sha=?4 WHERE observation_id=?3",
                 params![encoded, super::super::journal::bytes_to_sql(charge)?, input.parent.capture.observation_id,checksum],
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         } else {
             tx.execute(
                 "INSERT INTO diagnostic_inputs(observation_id,controller_version,parent_json,source_json,connection,acknowledged,restored_json,charged_bytes,restored_sha,evidence_only,lineage_json) VALUES(?1,?2,?3,?4,?5,?9,?6,?7,?8,?9,?10)",
@@ -742,20 +746,20 @@ impl Files {
                     investigation
                 ],
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
         if installation == InputInstallation::Pending {
-            tx.execute("UPDATE diagnostic_inputs SET acknowledged=0,evidence_only=0 WHERE observation_id=?1 AND evidence_only=1",[&input.parent.capture.observation_id]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            tx.execute("UPDATE diagnostic_inputs SET acknowledged=0,evidence_only=0 WHERE observation_id=?1 AND evidence_only=1",[&input.parent.capture.observation_id]).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
         tx.execute(
             "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?2 AND acknowledged=0)",
             params![format!("input:{}", input.parent.capture.observation_id), input.parent.capture.observation_id],
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if installation == InputInstallation::Pending {
             pin_restored_focus(&tx, &input)?;
         }
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 }
 
@@ -764,7 +768,7 @@ fn pin_restored_focus(tx: &Transaction<'_>, input: &RestoredInput) -> Result<()>
         tx.execute(
             "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
             params![format!("focus:{}",input.parent.capture.observation_id),activity.capture.observation_id,input.parent.capture.observation_id],
-        ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     }
     let saved_focus = investigation_intent(&input.source, input.investigation.as_ref())?.map(|intent| intent.focus);
     if let Some(focus) = saved_focus.or_else(|| input.source.observation.diagnostic_focus()) {
@@ -773,7 +777,7 @@ fn pin_restored_focus(tx: &Transaction<'_>, input: &RestoredInput) -> Result<()>
             tx.execute(
                 "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
                 params![format!("focus:{}",input.parent.capture.observation_id),capture,input.parent.capture.observation_id],
-            ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
         if let Some(intent) = investigation_intent(&input.source, input.investigation.as_ref())?
             && let DiagnosticExecutionBinding::Shared { owner } = &intent.execution
@@ -781,7 +785,7 @@ fn pin_restored_focus(tx: &Transaction<'_>, input: &RestoredInput) -> Result<()>
             tx.execute(
                 "INSERT OR IGNORE INTO diagnostic_pins SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM diagnostic_inputs WHERE observation_id=?3 AND acknowledged=0)",
                 params![format!("focus:{}",input.parent.capture.observation_id),owner.capture.observation_id,input.parent.capture.observation_id],
-            ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
     }
     Ok(())
@@ -817,7 +821,7 @@ impl Files {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if let Some((receipt, json)) = existing {
             let before: DiagnosticCaptureRef = decode(&receipt)?;
             let previous: DiagnosticCheckpoint = decode(&json)?;
@@ -846,22 +850,26 @@ impl Files {
                 std::cmp::Ordering::Greater => {}
             }
         }
-        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let tx = self
+            .journal
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute(
             "INSERT INTO diagnostic_heads VALUES(?1,?2,?3,?4,?5) ON CONFLICT(controller_key) DO UPDATE SET controller_version=excluded.controller_version,observation_id=excluded.observation_id,checkpoint_json=excluded.checkpoint_json,capture_json=excluded.capture_json",
             params![key,checkpoint.controller_version, reference.capture.observation_id, encode(&checkpoint)?,encode(&reference)?],
         )
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         tx.execute("DELETE FROM diagnostic_episodes WHERE controller_key=?1", [&key])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         for episode in &checkpoint.episodes {
             tx.execute(
                 "INSERT INTO diagnostic_episodes VALUES(?1,?2,?3,?4)",
                 params![key, episode.id, episode.revision, encode(episode)?],
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 }
 
@@ -880,16 +888,20 @@ impl Files {
             None => "",
             _ => return Err(locate_error!(integrity())),
         };
-        let mut query=self.journal.conn.prepare("SELECT controller_key,checkpoint_json FROM diagnostic_heads WHERE controller_key>?1 AND controller_version=?3 ORDER BY controller_key LIMIT ?2").map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let mut query=self.journal.conn.prepare("SELECT controller_key,checkpoint_json FROM diagnostic_heads WHERE controller_key>?1 AND controller_version=?3 ORDER BY controller_key LIMIT ?2").map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut rows = query
             .query(params![after, limit + 1, version])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let mut checkpoints = Vec::new();
         let mut last = None;
         let mut more = false;
-        while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
-            let key: String = row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-            let json: String = row.get(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        while let Some(row) =
+            rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+        {
+            let key: String =
+                row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
+            let json: String =
+                row.get(1).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             let checkpoint: DiagnosticCheckpoint = decode(&json)?;
             if json.len() > MAX_CHECKPOINT_BYTES || !checkpoint.is_valid() || checkpoint.key()? != key {
                 return Err(locate_error!(integrity()));

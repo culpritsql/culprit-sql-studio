@@ -1,6 +1,6 @@
 //! Issuance association and its independent artifact pin commit atomically in the existing private journal.
 use super::*;
-use crate::failure::sqlite_failure;
+use crate::failure::journal_failure;
 use crate::outbox::{Files, RevisionAuthority, investigations};
 use culprit_model::locate_error;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -42,7 +42,11 @@ impl Files {
             return Err(locate_error!(integrity()));
         }
         let max_bytes = self.journal.limits.max_bytes;
-        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let tx = self
+            .journal
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let previous: Option<String> = tx
             .query_row(
                 "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
@@ -50,11 +54,11 @@ impl Files {
                 |row| row.get(0),
             )
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if previous.is_none() {
             let count: u32 = tx
                 .query_row("SELECT count(*) FROM qualifications", [], |row| row.get(0))
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             if count >= MAX_QUALIFICATION_BINDINGS {
                 return Err(locate_error!(capacity()));
             }
@@ -64,19 +68,23 @@ impl Files {
             binding.revision = previous.revision.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
             self.qualification_leases.retire(&previous.id()?);
             tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(&previous.id()?)])
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         }
         let id = binding.id()?;
         save_binding(&tx, &binding)?;
         investigations::journal::pin(&tx, &owner(&id), &binding.receipt.evidence.capture.observation_id)?;
         enforce_capacity(&tx, max_bytes)?;
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         self.qualification_leases.issue(binding)
     }
 
     pub(in crate::outbox) fn revoke_qualification(&mut self, connection: &str, recipe_id: &str) -> Result<bool> {
         let max_bytes = self.journal.limits.max_bytes;
-        let tx = self.journal.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let tx = self
+            .journal
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let previous: Option<String> = tx
             .query_row(
                 "SELECT binding_json FROM qualifications WHERE connection=?1 AND recipe_id=?2",
@@ -84,7 +92,7 @@ impl Files {
                 |row| row.get(0),
             )
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let Some(previous) = previous else { return Ok(false) };
         let mut binding = decode(&previous)?;
         if !binding.active {
@@ -96,9 +104,9 @@ impl Files {
         binding.revision = binding.revision.checked_add(1).ok_or_else(|| locate_error!(capacity()))?;
         save_binding(&tx, &binding)?;
         tx.execute("DELETE FROM diagnostic_pins WHERE owner=?1", [owner(&id)])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         enforce_capacity(&tx, max_bytes)?;
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(true)
     }
 
@@ -115,16 +123,18 @@ impl Files {
                 .journal
                 .conn
                 .prepare("SELECT length(CAST(binding_json AS BLOB)),binding_json FROM qualifications ORDER BY connection,recipe_id LIMIT ?1")
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             let mut rows = select
                 .query([MAX_QUALIFICATION_BINDINGS + 1])
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             let mut json = Vec::new();
             let mut bytes = 0u64;
-            while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
+            while let Some(row) =
+                rows.next().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?
+            {
                 control.check()?;
                 let signed_length: i64 =
-                    row.get(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                    row.get(0).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
                 let length = u64::try_from(signed_length).map_err(|_| locate_error!(integrity()))?;
                 if length > MAX_BINDING_BYTES as u64 || json.len() >= MAX_QUALIFICATION_BINDINGS as usize {
                     return Err(locate_error!(integrity()));
@@ -133,7 +143,10 @@ impl Files {
                 if bytes > budget.max_bytes || json.len() >= budget.max_rows as usize {
                     return Err(locate_error!(DeliveryProblem::Capacity.error()));
                 }
-                json.push(row.get::<_, String>(1).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?);
+                json.push(
+                    row.get::<_, String>(1)
+                        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?,
+                );
             }
             (json, bytes)
         };
@@ -157,7 +170,7 @@ impl Files {
                     params![owner(&id), binding.receipt.evidence.capture.observation_id],
                     |row| row.get(0),
                 )
-                .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+                .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
             let capture = self.journal.capture(&binding.receipt.evidence.capture.observation_id)?;
             if !pinned
                 || capture.connection != binding.connection
@@ -179,7 +192,7 @@ fn save_binding(conn: &Connection, binding: &Binding) -> Result<()> {
     conn.execute(
         "INSERT INTO qualifications VALUES(?1,?2,?3,?4) ON CONFLICT(connection,recipe_id) DO UPDATE SET binding_json=excluded.binding_json,charged_bytes=excluded.charged_bytes",
         params![binding.connection,binding.receipt.recipe_id,json,crate::outbox::journal::bytes_to_sql(charge)?],
-    ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+    ).map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     Ok(())
 }
 fn enforce_capacity(conn: &Connection, max_bytes: u64) -> Result<()> {
@@ -195,7 +208,7 @@ fn enforce_capacity(conn: &Connection, max_bytes: u64) -> Result<()> {
 pub(in crate::outbox) fn charged_bytes(conn: &Connection) -> Result<u64> {
     let bytes: i64 = conn
         .query_row("SELECT coalesce(sum(charged_bytes),0) FROM qualifications", [], |row| row.get(0))
-        .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
     crate::outbox::journal::bytes_from_sql(bytes)
 }
 fn owner(id: &str) -> String {

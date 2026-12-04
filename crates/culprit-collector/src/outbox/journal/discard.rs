@@ -12,7 +12,7 @@ impl Journal {
         self.conn
             .query_row("SELECT observation_id FROM capture_discard WHERE slot=1", [], |row| row.get(0))
             .optional()
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 
     pub(in crate::outbox) fn check_discard(&self, id: &str) -> Result<()> {
@@ -32,7 +32,7 @@ impl Journal {
                 [id],
                 |row| row.get(0),
             )
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if !matches!(capture.state, OutboxCaptureState::Incomplete | OutboxCaptureState::Interrupted)
             || capture.request.collection().is_local_output()
             || referenced
@@ -48,24 +48,27 @@ impl Journal {
     pub(in crate::outbox) fn record_discard(&mut self, id: &str) -> Result<()> {
         self.conn
             .execute("INSERT INTO capture_discard(slot,observation_id) VALUES(1,?1)", [id])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         Ok(())
     }
 
     pub(in crate::outbox) fn complete_discard(&mut self, id: &str) -> Result<()> {
-        let tx = self.conn.transaction().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         let recorded = tx
             .execute("DELETE FROM capture_discard WHERE slot=1 AND observation_id=?1", [id])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if recorded != 1 {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
         let removed = tx
             .execute("DELETE FROM captures WHERE observation_id=?1", [id])
-            .map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
+            .map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))?;
         if removed != 1 {
             return Err(locate_error!(problem(OutboxProblem::Integrity)));
         }
-        tx.commit().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))
+        tx.commit().map_err(|journal_error| journal_failure(locate_error!(storage()), &journal_error))
     }
 }

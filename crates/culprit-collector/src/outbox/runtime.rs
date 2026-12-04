@@ -352,13 +352,20 @@ impl Outbox {
             .await
             .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
-    pub async fn replay(path: &Path, observation_id: &str, destination: &Path) -> Result<OutboxReplay> {
+    pub async fn replay(
+        capture_admission: Arc<dyn CaptureAdmission>,
+        path: &Path,
+        observation_id: &str,
+        destination: &Path,
+    ) -> Result<OutboxReplay> {
         let path = path.to_owned();
         let observation_id = observation_id.to_owned();
         let destination = destination.to_owned();
-        tokio::task::spawn_blocking(move || Files::replay(&path, &observation_id, &destination))
-            .await
-            .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
+        tokio::task::spawn_blocking(move || {
+            Files::replay(capture_admission.as_ref(), &path, &observation_id, &destination)
+        })
+        .await
+        .map_err(|_| locate_error!(problem(OutboxProblem::Storage)))?
     }
     pub async fn status(&self, limit: u32, cursor: Option<&str>) -> Result<OutboxStatus> {
         self.delivery().status(limit, cursor).await

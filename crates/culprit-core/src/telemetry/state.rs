@@ -40,7 +40,29 @@ pub enum SnapshotDataset {
     Mysql(MysqlDataset),
     Postgres(PostgresDataset),
 }
+
+/// The role an original point can play when enriching a retained observation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RetainedPointFamily {
+    Commit,
+    ReplicationGroup,
+    TransactionMetadata,
+    Statement,
+}
+
 impl SnapshotDataset {
+    pub fn retained_point_family(self) -> Option<RetainedPointFamily> {
+        use RetainedPointFamily::*;
+        match self {
+            Self::Operational | Self::Cleanup | Self::Replication | Self::MaintenanceProgress => Some(Commit),
+            Self::StatementCounters | Self::StatementDefinitions => Some(Statement),
+            Self::Mssql(dataset) => dataset.retained_point_family(),
+            Self::Mysql(dataset) => dataset.retained_point_family(),
+            Self::Postgres(dataset) => Some(dataset.retained_point_family()),
+            _ => None,
+        }
+    }
+
     fn admission_owner(&self) -> Option<crate::EngineId> {
         match self {
             Self::Mssql(_) => Some(crate::engines::admission_ids::MSSQL),
