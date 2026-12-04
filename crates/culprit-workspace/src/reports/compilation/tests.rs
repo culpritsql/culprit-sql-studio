@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{
-    BaselinePurpose, CompilationComparisonIssue, Snapshot, SourceOutcome, SourceState,
+    BaselinePurpose, CompilationComparisonIssue, Engine, Roster, Snapshot, SourceOutcome, SourceState,
     telemetry::{CompilationSnapshot, NativeIdentity, NativeReadContext, TelemetryRecord},
 };
 use culprit_evidence::analytical::test_support::compilation_interval_evidence;
@@ -40,20 +40,38 @@ fn snapshot(point: usize) -> Snapshot {
     snapshot
 }
 
-fn comparison(snapshot: Snapshot) -> culprit_core::CompilationComparisonReport {
-    culprit_checks::analyze(snapshot).operational.query_compilation.unwrap().comparison.unwrap()
+fn comparison(snapshot: Snapshot, roster: &Roster) -> culprit_core::CompilationComparisonReport {
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    culprit_checks::analyze_admitted(snapshot, &[], roster, owner)
+        .unwrap()
+        .operational
+        .query_compilation
+        .unwrap()
+        .comparison
+        .unwrap()
 }
 
 #[test]
 fn history_uses_one_original_default_read_without_summing_runtime_population_copies() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let previous = snapshot(0);
-    save(directory.path(), &culprit_checks::analyze(previous.clone())).unwrap();
+    save(
+        directory.path(),
+        &culprit_checks::analyze_admitted(previous.clone(), &[], &roster, roster.require(&Engine::Mssql).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
     let mut selected = previous.clone();
     selected.id = "20200101T120030.000Z".into();
     selected.taken_at = "2020-01-01T12:00:30Z".into();
     selected.options.as_mut().unwrap().workload_population = Some(NativeIdentity::new("native-runtime-group"));
-    save(directory.path(), &culprit_checks::analyze(selected.clone())).unwrap();
+    save(
+        directory.path(),
+        &culprit_checks::analyze_admitted(selected.clone(), &[], &roster, roster.require(&Engine::Mssql).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
     let mut current = snapshot(1);
     apply(directory.path(), &mut current, Some(&selected));
     let before = current.compilations_before.as_ref().unwrap();
@@ -64,11 +82,11 @@ fn history_uses_one_original_default_read_without_summing_runtime_population_cop
         references.iter().filter(|reference| reference.purpose == BaselinePurpose::Compilation).collect::<Vec<_>>();
     assert_eq!(references.len(), 1);
     assert!(references[0].measurement.is_none());
-    let report = comparison(current.clone());
+    let report = comparison(current.clone(), &roster);
     assert_eq!(report.entries[0].compilations, "1");
     current.options.as_mut().unwrap().workload_population = selected.options.unwrap().workload_population;
     assert_eq!(
-        comparison(current).entries[0].compilations,
+        comparison(current, &roster).entries[0].compilations,
         "1",
         "the same query-global change is not a runtime-group share"
     );
@@ -76,17 +94,23 @@ fn history_uses_one_original_default_read_without_summing_runtime_population_cop
 
 #[test]
 fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let previous = snapshot(0);
     let mut current = snapshot(1);
     apply(directory.path(), &mut current, Some(&previous));
     let expected = current.compilations_before.clone().unwrap();
-    save(directory.path(), &culprit_checks::analyze(current.clone())).unwrap();
+    save(
+        directory.path(),
+        &culprit_checks::analyze_admitted(current.clone(), &[], &roster, roster.require(&Engine::Mssql).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
     let path = directory.path().join(format!("{}.json", current.id));
     let mut restored = load_snapshot(&path).unwrap();
     apply(directory.path(), &mut restored, None);
     assert_eq!(restored.compilations_before, Some(expected));
-    let report = comparison(restored);
+    let report = comparison(restored, &roster);
     assert_eq!(report.baseline.as_ref().unwrap().id.as_deref(), Some(previous.id.as_str()));
     assert_eq!(report.entries[0].compilations, "1");
     assert!(!directory.path().join(format!("{}.json", previous.id)).exists());
@@ -94,6 +118,7 @@ fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
 
 #[test]
 fn original_namespace_changes_stay_explicit_and_do_not_fall_back_to_endpoint_or_older_counts() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut previous = snapshot(0);
     let mut context = culprit_core::facts::mssql::query_compilation(&previous).unwrap().context.clone().unwrap();
@@ -103,7 +128,7 @@ fn original_namespace_changes_stay_explicit_and_do_not_fall_back_to_endpoint_or_
     culprit_core::facts::mssql::query_compilation_mut(&mut previous).unwrap().context = Some(context);
     let mut current = snapshot(1);
     apply(directory.path(), &mut current, Some(&previous));
-    let report = comparison(current);
+    let report = comparison(current, &roster);
     assert!(report.entries.is_empty());
     assert_eq!(report.issues, [CompilationComparisonIssue::DifferentSource]);
     assert!(report.baseline.is_some(), "the original unavailable comparison remains inspectable");
@@ -121,13 +146,14 @@ fn a_foreign_source_attached_to_another_snapshot_is_not_a_baseline_candidate() {
 
 #[test]
 fn scan_locator_order_preserves_subsecond_precision_without_supplying_native_counter_time() {
+    let roster = Roster::new([Engine::Mssql]).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut before = snapshot(0);
     let mut after = snapshot(1);
     before.taken_at = "2026-11-13T10:00:00.000000001Z".into();
     after.taken_at = "2026-11-13T10:00:00.000000002Z".into();
     apply(directory.path(), &mut after, Some(&before));
-    let report = comparison(after);
+    let report = comparison(after, &roster);
     assert_eq!(report.entries[0].compilations, "1");
     assert_eq!(report.observed_from.as_deref(), Some("2020-01-01T12:00:00Z"));
     assert_eq!(report.observed_until.as_deref(), Some("2020-01-01T12:01:01Z"));

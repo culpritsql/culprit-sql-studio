@@ -864,6 +864,8 @@ mod tests {
 
     #[test]
     fn plan_sample_provenance_is_saved_as_a_fact_and_worded_when_read() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Mysql).unwrap();
         use culprit_core::{PlanSampleSource, i18n::scope};
         let dir = std::env::temp_dir().join(format!("culprit-sample-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -872,7 +874,9 @@ mod tests {
         let query = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
         let query_id = query.id.clone();
         query.plan.as_mut().unwrap().facts.sample_source = Some(PlanSampleSource::Digest);
-        scope("fr", || save(&dir, &culprit_checks::analyze(snapshot.clone())).unwrap());
+        scope("fr", || {
+            save(&dir, &culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap()).unwrap()
+        });
         let path = dir.join(format!("{}.json", snapshot.id));
         for language in ["en", "fr", "de", "es"] {
             scope(language, || {
@@ -887,6 +891,8 @@ mod tests {
 
     #[test]
     fn saved_source_labels_render_for_the_reader_and_keep_counter_identity() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
         use culprit_core::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-source-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -945,7 +951,9 @@ mod tests {
         let resources = culprit_core::facts::yugabyte::node_resources_mut(&mut snapshot).unwrap();
         resources.source.set(resources_source.clone());
         resources.nodes[0].process_memory.as_mut().unwrap().name.set(tracker_name.clone());
-        scope("fr", || save(&dir, &culprit_checks::analyze(snapshot.clone())).unwrap());
+        scope("fr", || {
+            save(&dir, &culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap()).unwrap()
+        });
         let stored: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join(format!("{}.json", snapshot.id))).unwrap()).unwrap();
         let stored_activity = stored["snapshot"]["observations"]
@@ -999,19 +1007,22 @@ mod tests {
 
     #[test]
     fn compact_summaries_render_nested_cost_and_period_arguments_for_the_reader() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
         use culprit_core::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-summary-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-        let french = scope("fr", || culprit_checks::analyze(snapshot.clone()));
+        let french = scope("fr", || culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap());
         save(&dir, &french).unwrap();
         let stored: serde_json::Value = serde_json::from_slice(&fs::read(summary_path(&dir, None)).unwrap()).unwrap();
         assert_eq!(stored["headline"], "");
         assert!(stored["takeaway"].is_null());
         for language in ["en", "de", "fr", "es"] {
             scope(language, || {
-                let expected = culprit_checks::analyze(snapshot.clone()).summary;
+                let expected =
+                    culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap().summary;
                 let summary = latest_summary(&dir, None).unwrap();
                 assert_eq!(summary.headline, expected.headline);
                 assert_eq!(summary.takeaway, expected.takeaway);
@@ -1032,6 +1043,8 @@ mod tests {
 
     #[test]
     fn saved_capability_reasons_and_actions_follow_the_reader_while_sql_stays_exact() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
         use culprit_core::i18n::scope;
         let dir = std::env::temp_dir().join(format!("culprit-capability-language-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1050,7 +1063,7 @@ mod tests {
                 .with_fix(culprit_core::message!("provider.postgres.capability.statements.create", sql = sql))
                 .with_action(sql, Some(culprit_core::message!("provider.postgres.capability.statements.preloaded"))),
             );
-            save(&dir, &culprit_checks::analyze(snapshot.clone())).unwrap();
+            save(&dir, &culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap()).unwrap();
         });
         for language in ["en", "fr", "de"] {
             scope(language, || {
@@ -1191,6 +1204,8 @@ mod tests {
 
     #[test]
     fn client_reports_keep_unavailable_replication_evidence_without_retained_replay_copies() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
         use culprit_core::telemetry::*;
         use std::time::SystemTime;
         let mut snapshot = fixture_report("20261021T100000.000Z", 60).snapshot;
@@ -1204,7 +1219,7 @@ mod tests {
             )],
             observations: vec![],
         }));
-        let report = culprit_checks::analyze(snapshot);
+        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         let explanation = report.replication.as_ref().expect("native source unavailability remains visible");
         assert!(explanation.entries.is_empty());
         assert_eq!(explanation.sources[0].state, culprit_core::SourceState::Unavailable);

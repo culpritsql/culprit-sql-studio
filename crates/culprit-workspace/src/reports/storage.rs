@@ -343,6 +343,8 @@ mod tests {
 
     #[test]
     fn recorded_notes_keep_raw_arguments_and_render_after_loading_or_replay() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
         use culprit_core::i18n::{MessageValue, scope};
         let mut snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
@@ -350,7 +352,7 @@ mod tests {
             "query log",
             culprit_core::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0)),
         ));
-        let report = scope("en", || culprit_checks::analyze(snapshot));
+        let report = scope("en", || culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap());
         let encoded = encode(&report).unwrap();
         let stored: Value = serde_json::from_slice(&encoded).unwrap();
         let note =
@@ -364,7 +366,7 @@ mod tests {
         assert_ne!(message(&en), message(&fr));
         let replay = scope("fr", || {
             let input = analysis_input(serde_json::from_slice(&encoded).unwrap()).unwrap();
-            culprit_checks::analyze(*input.snapshot)
+            culprit_checks::analyze_admitted(*input.snapshot, &[], &roster, engine).unwrap()
         });
         assert_eq!(message(&fr), message(&replay));
     }
@@ -407,12 +409,14 @@ mod tests {
 
     #[test]
     fn compact_reports_preserve_all_evidence_without_repeating_native_plans() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
         let mut snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let native = "retained-native-plan-canary".repeat(20_000);
         snapshot.workload.as_mut().unwrap().queries.iter_mut().find_map(|q| q.plan.as_mut()).unwrap().raw =
             Some(native.clone().into());
-        let mut report = culprit_checks::analyze(snapshot.clone());
+        let mut report = culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap();
         let evidence = report.evidence.as_mut().unwrap();
         evidence.collected = Some(Box::new(snapshot));
         evidence.input.indexes[0].counters_since = Some("2026-10-01T00:00:00Z".into());
@@ -461,9 +465,11 @@ mod tests {
 
     #[test]
     fn replay_recomputes_output_and_rejects_invalid_retained_data() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
         let snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let report = culprit_checks::analyze(snapshot);
+        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         let mut value = serde_json::from_slice::<Value>(&encode(&report).unwrap()).unwrap();
         value["findings"] = serde_json::json!({"obsolete": "finding format"});
         value["summary"] = serde_json::json!("obsolete summary format");
@@ -481,9 +487,11 @@ mod tests {
 
     #[test]
     fn identical_collection_is_cloned_after_decoding_and_keeps_shared_native_text() {
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+        let engine = roster.require(&culprit_core::Engine::Mssql).unwrap();
         let snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
-        let mut report = culprit_checks::analyze(snapshot);
+        let mut report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         let evidence = report.evidence.as_mut().unwrap();
         evidence.collected = Some(evidence.input.clone());
         let value: Value = serde_json::from_slice(&encode(&report).unwrap()).unwrap();

@@ -51,7 +51,8 @@ fn selected_reports_need_an_explicit_file_when_no_default_digest_exists() {
     assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
     let explicit = service.digest(Some("shop"), Some(&path), None, 5, 5).unwrap();
     assert_eq!(explicit.taken_at, report.snapshot.taken_at);
-    let shared = culprit_core::redact::redact_snapshot(&report.snapshot);
+    let checked = culprit_core::ResolvedSnapshot::resolve(&report.snapshot, &roster).unwrap();
+    let shared = culprit_core::redact::redact_snapshot_in(&checked).unwrap();
     assert_eq!(explicit.measurement.unwrap().population, shared.workload.unwrap().population);
     assert!(explicit.since.is_none());
 }
@@ -315,11 +316,12 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
     let paths = paths(home.path());
     let store = crate::store::Store::new(&paths);
     let roster = Arc::new(culprit_core::builtin_roster());
+    let engine = roster.require(&culprit_core::Engine::Sqlite).unwrap();
     let excluded = Roster::new([Engine::Mysql]).unwrap();
     let service = Reports { paths: &paths, store: &store, roster: &roster, checks: &[] };
     let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
     let query = collected.queries()[0].id.clone();
-    let mut report = culprit_checks::analyze(collected.clone());
+    let mut report = culprit_checks::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
     let mut other_database = collected.clone();
     other_database.identity =
         Some(DatabaseIdentity::file(Engine::Sqlite, &collected.server.database, "/data/other.db".into()));
@@ -362,12 +364,14 @@ fn reopen_binds_collected_evidence_to_the_decoded_acquisition_before_resolving_t
 
 #[test]
 fn replay_keeps_authentic_collection_history_and_changes_byte_for_byte() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
+    let engine = roster.require(&culprit_core::Engine::Sqlite).unwrap();
     use culprit_core::{BaselinePurpose, BaselineReference, ChangeEvent, EventKind, EventSource, ScanReference};
 
     let home = tempfile::tempdir().unwrap();
     let directory = home.path();
     let collected: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.json")).unwrap();
-    let mut report = culprit_checks::analyze(collected.clone());
+    let mut report = culprit_checks::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
     let provenance = report.provenance.as_mut().unwrap();
     provenance.collection = Some(culprit_core::CollectionProvenance {
         collector: culprit_core::ComponentVersion::package("fixture-collector", "1", None),

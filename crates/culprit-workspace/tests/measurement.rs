@@ -101,6 +101,8 @@ fn another_endpoints_counters_cannot_make_a_query_look_stopped() {
 
 #[test]
 fn invalid_scope_cannot_enter_database_findings_or_cumulative_trends() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
     let old = snapshot("first.example", "2026-10-10T00:00:00Z", 100.0, 10.0);
     let mut current = snapshot("first.example", "2026-10-11T00:00:00Z", 1_000_000.0, 1_000.0);
     // Counters kept per node, some of which can't say when they started counting: not this database's alone.
@@ -112,7 +114,7 @@ fn invalid_scope_cannot_enter_database_findings_or_cumulative_trends() {
     assert_eq!(current.workload_measurement().unwrap().scope, MeasurementScope::Unknown);
     build(&mut current, &[Counters::from_snapshot(&old).unwrap()]);
     assert!(current.workload.as_ref().unwrap().timeline.is_none());
-    let report = culprit_checks::analyze(current);
+    let report = culprit_checks::analyze_admitted(current, &[], &roster, engine).unwrap();
     assert!(report.snapshot.workload.is_none());
     assert!(report.findings.iter().all(|f| f.queries.is_empty()));
     assert!(report.snapshot.notes.iter().any(|n| n.message.text().contains("does not isolate this database")));
@@ -149,8 +151,22 @@ fn every_counter_baseline_checks_database_identity_itself() {
 
 #[test]
 fn verification_and_digest_do_not_call_another_database_a_fix() {
-    let before = culprit_checks::analyze(snapshot("first.example", "2026-10-10T00:00:00Z", 1_000_000.0, 1_000.0));
-    let mut after = culprit_checks::analyze(snapshot("second.example", "2026-10-11T00:00:00Z", 1_000_000.0, 1_000.0));
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let before = culprit_checks::analyze_admitted(
+        snapshot("first.example", "2026-10-10T00:00:00Z", 1_000_000.0, 1_000.0),
+        &[],
+        &roster,
+        engine,
+    )
+    .unwrap();
+    let mut after = culprit_checks::analyze_admitted(
+        snapshot("second.example", "2026-10-11T00:00:00Z", 1_000_000.0, 1_000.0),
+        &[],
+        &roster,
+        engine,
+    )
+    .unwrap();
     assert!(!before.findings.is_empty());
     after.findings.clear();
     let verification = culprit_core::compare_reports(
@@ -160,15 +176,25 @@ fn verification_and_digest_do_not_call_another_database_a_fix() {
     );
     assert!(verification.findings.iter().all(|f| f.status == VerifyStatus::Unknown));
     assert!(verification.new_findings.is_empty());
-    let baseline = culprit_checks::digest(&before, None, 5, 5);
-    let digest = culprit_checks::digest_since(&after, &baseline, 5, 5);
+    let access = culprit_core::EngineAccess::admitted(engine);
+    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+    let baseline = culprit_checks::digest_in(&before, None, 5, 5, access, plans).unwrap();
+    let digest = culprit_checks::digest_since_in(&after, &baseline, 5, 5, access, plans).unwrap();
     assert!(digest.since.is_none());
-    assert!(culprit_checks::digest(&after, Some(&before), 5, 5).since.is_none());
+    assert!(culprit_checks::digest_in(&after, Some(&before), 5, 5, access, plans).unwrap().since.is_none());
 }
 
 #[test]
 fn different_selected_windows_do_not_verify_query_findings_as_fixed() {
-    let before = culprit_checks::analyze(snapshot("first.example", "2026-10-10T00:00:00Z", 1_000_000.0, 1_000.0));
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let before = culprit_checks::analyze_admitted(
+        snapshot("first.example", "2026-10-10T00:00:00Z", 1_000_000.0, 1_000.0),
+        &[],
+        &roster,
+        engine,
+    )
+    .unwrap();
     let query = before.findings.iter().find(|f| !f.queries.is_empty()).expect("planted query finding");
     let mut after = before.clone();
     after.findings.clear();
@@ -244,12 +270,15 @@ fn every_selected_window_retains_actual_source_coverage() {
 
 #[test]
 fn persisted_growth_and_reread_baselines_skip_another_endpoint() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
     let dir = std::env::temp_dir().join(format!("culprit-measurement-baselines-{}", std::process::id()));
     let mut old = snapshot("first.example", "2026-10-09T00:00:00Z", 100.0, 10.0);
     old.indexes.truncate(1);
     old.indexes[0].contention = Some(native_contention());
     let indexes = old.indexes.clone();
-    culprit_workspace::reports::save(&dir, &culprit_checks::analyze(old)).unwrap();
+    culprit_workspace::reports::save(&dir, &culprit_checks::analyze_admitted(old, &[], &roster, engine).unwrap())
+        .unwrap();
     let mut current = snapshot("second.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
     current.indexes = indexes;
     assert!(history::growth_baseline(&dir, &current).is_none());
@@ -266,12 +295,21 @@ fn persisted_growth_and_reread_baselines_skip_another_endpoint() {
 
 #[test]
 fn public_comparisons_reject_a_scan_whose_identity_names_another_database() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
     let before = snapshot("db.example", "2026-10-10T00:00:00Z", 100.0, 10.0);
     let mut after = snapshot("db.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
     after.server.database = "orders".into();
     assert!(!before.report_comparison(&after).allows_comparison());
     assert!(Counters::from_snapshot(&after).is_none());
-    let digest = culprit_checks::digest(&culprit_checks::analyze(before), None, 5, 5);
+    assert_eq!(
+        culprit_core::ResolvedSnapshot::resolve(&after, &roster).err(),
+        Some(culprit_core::EngineRefusal::InvalidSource)
+    );
+    let report = culprit_checks::analyze_admitted(before, &[], &roster, engine).unwrap();
+    let access = culprit_core::EngineAccess::admitted(engine);
+    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+    let digest = culprit_checks::digest_in(&report, None, 5, 5, access, plans).unwrap();
     assert!(!digest.comparison(&after).allows_comparison());
 }
 
