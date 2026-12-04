@@ -1,8 +1,9 @@
 //! One native Activity frame establishes participation and session blocking direction, not lock acquisition by SQL.
 use culprit_core::{
-    MaintenanceClassification, MaintenanceDirection, MaintenanceKind, MaintenanceParticipation, MaintenanceReference,
-    MaintenanceRelationIssue, MaintenanceReport, Metric, Result, SourceState, classify_maintenance, format, key,
-    maintenance::{MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY},
+    EngineAccess, MaintenanceClassification, MaintenanceDirection, MaintenanceKind, MaintenanceParticipation,
+    MaintenanceReference, MaintenanceRelationIssue, MaintenanceReport, Metric, ResolvedEngine, Result, SourceState,
+    format, key,
+    maintenance::{MAX_MAINTENANCE_ENTRIES, MAX_MAINTENANCE_REFERENCES_PER_ENTRY, classify_maintenance_for_grammar},
     t,
     telemetry::*,
 };
@@ -14,13 +15,35 @@ pub fn explain(
     read_complete: bool,
 ) -> Result<MaintenanceReport> {
     let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
+    let owner = culprit_core::builtin_roster().require(&source.target.engine())?;
+    Ok(explain_frame(&frame, rows, owner))
+}
+
+pub fn explain_in(
+    source: &CollectionDescription,
+    rows: &[ActivityFrameRow<'_>],
+    read_complete: bool,
+    owner: ResolvedEngine,
+) -> Result<MaintenanceReport> {
+    let frame = ActivityFrameEvidence::new(source, rows, read_complete)?;
+    EngineAccess::admitted(owner).require_owner(source.target.engine())?;
+    Ok(explain_frame(&frame, rows, owner))
+}
+
+fn explain_frame(
+    frame: &ActivityFrameEvidence<'_>,
+    rows: &[ActivityFrameRow<'_>],
+    owner: ResolvedEngine,
+) -> MaintenanceReport {
     let native = frame.native();
+    let read_complete = frame.read_complete();
     let qualified = frame.is_qualified();
-    let dependents = blocking_dependents(rows, &frame);
+    let dependents = blocking_dependents(rows, frame);
     let mut maintenance = Vec::new();
     let mut unclassified_requests = 0u32;
+    let grammar = owner.grammar();
     for row in rows {
-        match classify_maintenance(source.target.engine(), row.observation) {
+        match classify_maintenance_for_grammar(grammar, row.observation) {
             MaintenanceClassification::Maintenance { kind } => maintenance.push((row, kind)),
             MaintenanceClassification::Unresolved { .. } if row.observation.key.request.is_some() => {
                 unclassified_requests += 1
@@ -32,7 +55,7 @@ pub fn explain(
     let entries = maintenance
         .into_iter()
         .take(MAX_MAINTENANCE_ENTRIES)
-        .map(|(row, kind)| render(row, kind, &frame, &dependents))
+        .map(|(row, kind)| render(row, kind, frame, &dependents))
         .collect();
     let source_state = if !read_complete && matches!(native.coverage.state, SourceState::Collected | SourceState::Empty)
     {
@@ -68,8 +91,8 @@ pub fn explain(
         limitations
             .push(t!("view.maintenance.limit.entries", count = format::digits(MAX_MAINTENANCE_ENTRIES.to_string())));
     }
-    Ok(MaintenanceReport {
-        source: source.source.clone(),
+    MaintenanceReport {
+        source: frame.source().source.clone(),
         context: frame.context(),
         native_epoch: native.epoch.clone(),
         population: native.population,
@@ -84,7 +107,7 @@ pub fn explain(
         title: t!("view.maintenance.title"),
         summary: t!("view.maintenance.summary", count = format::digits(maintenance_observations.to_string())),
         limitations,
-    })
+    }
 }
 
 #[derive(Default)]

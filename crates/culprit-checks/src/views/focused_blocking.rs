@@ -117,7 +117,10 @@ fn explain_with(
         None => culprit_core::blocking::analyze_activity(&frame)?,
     }
     .map(Box::new);
-    let maintenance = super::maintenance::explain(source, rows, read_complete)?;
+    let maintenance = match owner {
+        Some(owner) => super::maintenance::explain_in(source, rows, read_complete, owner)?,
+        None => super::maintenance::explain(source, rows, read_complete)?,
+    };
     let metadata_queue = metadata_queue::explain(&frame)?;
     let output_retention = output_retention::explain(&frame)?;
     let mut limitations =

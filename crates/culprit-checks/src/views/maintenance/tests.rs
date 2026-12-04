@@ -85,6 +85,21 @@ fn report(
 }
 
 #[test]
+fn scoped_maintenance_requires_the_activity_source_owner() {
+    let maintenance = current("57", "ALTER INDEX ix ON dbo.orders REBUILD");
+    let rows = [ActivityFrameRow { observation: &maintenance, reference: None }];
+    let source = frame(1);
+    let roster = culprit_core::Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    let scoped = explain_in(&source, &rows, true, owner).unwrap();
+    let standalone = explain(&source, &rows, true).unwrap();
+    assert_eq!(scoped.entries.len(), 1);
+    assert_eq!(serde_json::to_value(scoped).unwrap(), serde_json::to_value(standalone).unwrap());
+    let foreign = roster.require(&Engine::Postgres).unwrap();
+    assert!(explain_in(&source, &rows, true, foreign).is_err());
+}
+
+#[test]
 fn native_lock_references_distinguish_maintenance_blocking_waiting_and_both_directions() {
     let maintenance = current("57", "ALTER INDEX ix ON dbo.orders REBUILD");
     let waiter = waiting(current("58", "SELECT id FROM dbo.orders"), &maintenance);
