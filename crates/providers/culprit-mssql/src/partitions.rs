@@ -50,7 +50,16 @@ WHERE t.is_ms_shipped=0 {predicate}
 ORDER BY t.object_id,i.index_id,pp.parameter_id,prv.boundary_id OPTION(MAXDOP 1)"#
     )
 }
+#[cfg(test)]
 pub(crate) fn decode(row: &Rec, maximum_bytes: usize) -> Result<Boundary> {
+    decode_in(row, maximum_bytes, crate::conn::standalone_owner().grammar())
+}
+
+pub(crate) fn decode_in(
+    row: &Rec,
+    maximum_bytes: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<Boundary> {
     let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
     let boundary_id =
         optional_integer(row, "boundary_id")?.map(|id| id.try_into().map_err(|_| invalid_data())).transpose()?;
@@ -95,7 +104,7 @@ pub(crate) fn decode(row: &Rec, maximum_bytes: usize) -> Result<Boundary> {
             boundary_id.is_some(),
             "boundary",
             maximum_bytes,
-            CatalogExpression::partition_bound,
+            |raw, maximum| CatalogExpression::partition_bound_for_grammar(raw, grammar, maximum),
         )?,
     };
     if !definition.is_valid() {
@@ -115,7 +124,10 @@ pub(crate) async fn application(reader: &mut impl NativeRead) -> Result<Vec<Boun
     if rows.len() > MAX_APPLICATION_BOUNDARIES {
         return Err(CollectionStop::RowLimit.error());
     }
-    let values = rows.iter().map(|row| decode(row, MAX_CATALOG_EXPRESSION_BYTES)).collect::<Result<Vec<_>>>()?;
+    let values = rows
+        .iter()
+        .map(|row| decode_in(row, MAX_CATALOG_EXPRESSION_BYTES, reader.engine().grammar()))
+        .collect::<Result<Vec<_>>>()?;
     for value in &values {
         if value.definition.index_id > 1 {
             return Err(invalid_data());

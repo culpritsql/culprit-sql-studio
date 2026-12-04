@@ -134,11 +134,23 @@ pub struct MssqlProvider {
 
 impl MssqlProvider {
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        let config = conn::build_config(spec)?;
-        let endpoint_port = culprit_core::Engine::Mssql.network_port(spec.port)?;
+        Self::new_with_read_context(spec, culprit_core::ProviderReadContext::unobserved())
+    }
+
+    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
+        let engine = match context.admitted_engine() {
+            Some(engine) => {
+                culprit_core::EngineAccess::admitted(engine).require_owner(Engine::Mssql)?;
+                culprit_core::ResolvedConnection::open(spec, engine)?;
+                engine
+            }
+            None => conn::standalone_owner(),
+        };
+        let (config, endpoint_port) = conn::build_config_in(spec, engine)?;
+        context.complete_reader_coverage();
         Ok(MssqlProvider {
             environment: spec.environment,
-            pool: std::sync::Arc::new(Pool::new(config, spec.transport.clone())),
+            pool: std::sync::Arc::new(Pool::with_owner(config, spec.transport.clone(), engine, context)),
             endpoint_host: spec.host.trim().into(),
             endpoint_port,
         })
@@ -148,6 +160,9 @@ impl MssqlProvider {
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
         let pool = std::sync::Arc::get_mut(&mut self.pool)
             .ok_or_else(|| culprit_core::telemetry::DeliveryProblem::Integrity.error())?;
+        if let Some(engine) = context.admitted_engine() {
+            culprit_core::EngineAccess::admitted(engine).require_owner(pool.engine().id())?;
+        }
         context.complete_reader_coverage();
         pool.observation = context;
         Ok(self)
@@ -240,7 +255,7 @@ impl Provider for MssqlProvider {
     async fn probe(&self) -> Result<ServerInfo> {
         let probe = self.pool.observe(|c| Box::pin(probe::run(c))).await?;
         let (have, missing) = probe::expected_capabilities(&probe);
-        Ok(probe::server_info(&probe, have, missing))
+        Ok(probe::server_info(&probe, have, missing, self.pool.engine()))
     }
 
     async fn snapshot(&self, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
@@ -382,13 +397,13 @@ impl Provider for MssqlProvider {
     }
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
+        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
         let mut client = self.user_session().await?;
         statement::run_read_only(&mut client, statement, limit).await
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?;
+        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.pool.engine())?;
         let mut client = self.user_session().await?;
         let sql = statement.to_owned();
         let pool = self.pool.clone();
@@ -437,7 +452,7 @@ impl Provider for MssqlProvider {
     /// sends statements here that the classifier proved read, or that the person confirmed.
     async fn execute(&self, sql: &str, limit: usize) -> Result<ResultSet> {
         let mut client = self.user_session().await?;
-        if !statement::returns_rows(sql) {
+        if !statement::returns_rows(sql, self.pool.engine()) {
             // "2 rows changed, committed." — the same words MySQL and PostgreSQL use.
             return statement::run_changes(&mut client, sql).await;
         }

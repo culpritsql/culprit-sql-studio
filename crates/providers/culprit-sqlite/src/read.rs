@@ -58,9 +58,6 @@ impl FileReader {
     pub(crate) fn shutdown(&self) -> SourceShutdown {
         if self.fence.is_uncertain() { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
     }
-    pub(crate) fn template_grammar(&self) -> Option<&'static culprit_core::dialect::GrammarProfile> {
-        self.observation.template_grammar()
-    }
 
     pub(crate) async fn execute<T: Send + 'static>(
         &self,

@@ -90,7 +90,8 @@ impl AwsCli {
         user: &str,
         region: &str,
     ) -> Result<culprit_core::Secret> {
-        self.iam_token_for_profile(engine, host, port, user, region, engine.spec()).await
+        let owner = culprit_core::Roster::new([engine]).expect("standalone IAM roster").require(&engine)?;
+        self.iam_token_for_profile(engine, host, port, user, region, owner.spec()).await
     }
 
     async fn iam_token_for_profile(
@@ -194,8 +195,9 @@ impl culprit_auth::DatabaseTokenProvider for AwsCli {
         &self,
         request: culprit_auth::DatabaseTokenRequest<'_>,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        let profile = request.engine.spec();
-        self.database_token_for_profile(request, profile).await
+        let owner =
+            culprit_core::Roster::new([request.engine]).expect("standalone IAM roster").require(&request.engine)?;
+        self.database_token_for_profile(request, owner.spec()).await
     }
 }
 

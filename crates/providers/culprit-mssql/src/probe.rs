@@ -313,13 +313,18 @@ pub(crate) fn expected_capabilities(p: &Probe) -> (Vec<Capability>, Vec<MissingC
     (have, missing)
 }
 
-pub(crate) fn server_info(p: &Probe, capabilities: Vec<Capability>, missing: Vec<MissingCapability>) -> ServerInfo {
+pub(crate) fn server_info(
+    p: &Probe,
+    capabilities: Vec<Capability>,
+    missing: Vec<MissingCapability>,
+    engine: culprit_core::ResolvedEngine,
+) -> ServerInfo {
     ServerInfo {
         engine: Engine::Mssql,
         product: p.product(),
         version: p.version.clone(),
         edition: Some(p.edition.clone()).filter(|e| !e.is_empty()),
-        cloud: p.platform().map(|c| c.label(culprit_core::Engine::Mssql).to_string()),
+        cloud: p.platform().map(|c| c.label_in(engine.spec()).to_string()),
         platform: p.platform(),
         database: p.database.clone(),
         database_size_bytes: p.data_bytes,

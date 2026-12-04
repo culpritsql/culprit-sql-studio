@@ -26,7 +26,16 @@ WHERE cc.is_ms_shipped=0 AND t.is_ms_shipped=0 ORDER BY cc.object_id OPTION(MAXD
 "#
     )
 }
+#[cfg(test)]
 pub(crate) fn decode(row: &Rec, limit: usize) -> Result<MssqlCheckConstraint> {
+    decode_in(row, limit, crate::conn::standalone_owner().grammar())
+}
+
+pub(crate) fn decode_in(
+    row: &Rec,
+    limit: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<MssqlCheckConstraint> {
     let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
     let database_id = narrow("database_id")?;
     let constraint = MssqlCheckConstraint {
@@ -46,7 +55,8 @@ pub(crate) fn decode(row: &Rec, limit: usize) -> Result<MssqlCheckConstraint> {
         parent_schema: text(row, "parent_schema")?,
         parent_table: text(row, "parent_table")?,
         parent_column_id: narrow("parent_column_id")?,
-        definition: crate::catalog_expression::decode(row, true, "definition", limit)?.ok_or_else(invalid_data)?,
+        definition: crate::catalog_expression::decode(row, true, "definition", limit, grammar)?
+            .ok_or_else(invalid_data)?,
         disabled: boolean(row, "is_disabled")?,
         trusted: !boolean(row, "is_not_trusted")?,
         not_for_replication: boolean(row, "is_not_for_replication")?,

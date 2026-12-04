@@ -34,7 +34,16 @@ pub(crate) struct NativeColumn {
     default_sql: Option<String>,
 }
 
+#[cfg(test)]
 pub(crate) fn decode(row: &Rec, limit: usize) -> Result<NativeColumn> {
+    decode_in(row, limit, crate::conn::standalone_owner().grammar())
+}
+
+pub(crate) fn decode_in(
+    row: &Rec,
+    limit: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<NativeColumn> {
     let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
     let default_present = integer(row, "default_object_id")? > 0;
     let definition = MssqlColumnDefinition {
@@ -57,8 +66,8 @@ pub(crate) fn decode(row: &Rec, limit: usize) -> Result<NativeColumn> {
         scale: integer(row, "scale")?.try_into().map_err(|_| invalid_data())?,
         nullable: boolean(row, "is_nullable")?,
         identity: boolean(row, "is_identity")?,
-        default: crate::catalog_expression::decode(row, default_present, "default", limit)?,
-        computed: crate::catalog_expression::decode(row, boolean(row, "is_computed")?, "computed", limit)?,
+        default: crate::catalog_expression::decode(row, default_present, "default", limit, grammar)?,
+        computed: crate::catalog_expression::decode(row, boolean(row, "is_computed")?, "computed", limit, grammar)?,
         collation: optional_text(row, "collation_name")?,
     };
     if !definition.is_valid() {
@@ -79,7 +88,11 @@ pub(crate) async fn application<R: NativeRead>(reader: &mut R) -> Result<Vec<Col
     if rows.len() > APPLICATION_COLUMNS {
         return Err(CollectionStop::RowLimit.error());
     }
-    rows.iter().map(|row| decode(row, MAX_CATALOG_EXPRESSION_BYTES).and_then(NativeColumn::project)).collect()
+    rows.iter()
+        .map(|row| {
+            decode_in(row, MAX_CATALOG_EXPRESSION_BYTES, reader.engine().grammar()).and_then(NativeColumn::project)
+        })
+        .collect()
 }
 impl NativeColumn {
     fn project(self) -> Result<ColumnInfo> {

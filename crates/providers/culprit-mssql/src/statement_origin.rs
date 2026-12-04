@@ -1,6 +1,6 @@
 //! One owner for SQL tagging, template identity and provenance decoding, shared by every native source.
 use crate::{read::integer, value::Rec};
-use culprit_core::{Engine, telemetry::StatementOrigin};
+use culprit_core::telemetry::StatementOrigin;
 pub(crate) const PROVENANCE_PREFIX_CHARACTERS: usize = 2048;
 /// Native boxed editions have no cloud-internal query population. Other products remain unknown.
 /// https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-query-store-query-transact-sql
@@ -51,20 +51,35 @@ pub(crate) struct Provenance {
     pub origin: StatementOrigin,
     pub template_id: Option<String>,
 }
+#[cfg(test)]
 pub(crate) fn read(row: &Rec, text: Option<&str>) -> Provenance {
+    read_in(row, text, crate::conn::standalone_owner().grammar())
+}
+
+pub(crate) fn read_in(row: &Rec, text: Option<&str>, grammar: &culprit_core::dialect::GrammarProfile) -> Provenance {
     let Some(text) = text else { return Provenance { origin: internal(row), template_id: None } };
-    let Ok(Some(comments)) = culprit_core::sql::block_comments(text, Engine::Mssql) else {
+    let Ok(Some(comments)) = culprit_core::sql::block_comments_for_grammar(text, grammar) else {
         return Provenance { origin: StatementOrigin::Unknown, template_id: None };
     };
     from_comments(row, &comments)
 }
+#[cfg(test)]
+fn read_prefix(row: &Rec, text: Option<&str>, complete: bool) -> Provenance {
+    read_prefix_in(row, text, complete, crate::conn::standalone_owner().grammar())
+}
+
 /// A truncated prefix can prove a completed Culprit marker, but cannot prove application ownership.
-pub(crate) fn read_prefix(row: &Rec, text: Option<&str>, complete: bool) -> Provenance {
+pub(crate) fn read_prefix_in(
+    row: &Rec,
+    text: Option<&str>,
+    complete: bool,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Provenance {
     if complete {
-        return read(row, text);
+        return read_in(row, text, grammar);
     }
     let Some(text) = text else { return Provenance { origin: internal(row), template_id: None } };
-    let Ok(Some(comments)) = culprit_core::sql::block_comments_in_prefix(text, Engine::Mssql) else {
+    let Ok(Some(comments)) = culprit_core::sql::block_comments_in_prefix_for_grammar(text, grammar) else {
         return Provenance { origin: StatementOrigin::Unknown, template_id: None };
     };
     let mut provenance = from_comments(row, &comments);

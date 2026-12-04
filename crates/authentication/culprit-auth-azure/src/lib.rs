@@ -147,10 +147,12 @@ impl AzureCredential {
     }
     /// Host validation applies before acquisition, including when a token already exists in memory.
     pub async fn database_token(&self, engine: Engine, host: &str) -> Result<culprit_core::Secret> {
-        if !culprit_core::entra_host_allowed(engine, host) {
+        let owner = culprit_core::Roster::new([engine]).expect("standalone Azure identity roster").require(&engine)?;
+        if !culprit_core::connection::entra_host_allowed_for_suffixes(host, owner.spec().entra_allowed_host_suffixes())
+        {
             return Err(Error::new(
                 ErrorCode::PermissionDenied,
-                t!("engine.entra.host_refused", host = host, engine = engine.label()),
+                t!("engine.entra.host_refused", host = host, engine = owner.label()),
             ));
         }
         self.token(&Audience::database(engine)?).await

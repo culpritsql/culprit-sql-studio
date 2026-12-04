@@ -74,7 +74,16 @@ pub(crate) struct NativeIndex {
     raw_filter: Option<String>,
     display_last_read: Option<String>,
 }
+#[cfg(test)]
 pub(crate) fn decode(row: &Rec, layout: &Layout) -> Result<NativeIndex> {
+    decode_in(row, layout, crate::conn::standalone_owner().grammar())
+}
+
+pub(crate) fn decode_in(
+    row: &Rec,
+    layout: &Layout,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<NativeIndex> {
     let narrow = |field| integer(row, field)?.try_into().map_err(|_| invalid_data());
     let type_code = narrow("type")?;
     let parent_kind = match text(row, "parent_native_type")?.as_str() {
@@ -125,7 +134,13 @@ pub(crate) fn decode(row: &Rec, layout: &Layout) -> Result<NativeIndex> {
         columns: columns.native,
         columnstore: None,
         configuration: None,
-        filter: crate::catalog_expression::decode(row, boolean(row, "has_filter")?, "filter", layout.expression_limit)?,
+        filter: crate::catalog_expression::decode(
+            row,
+            boolean(row, "has_filter")?,
+            "filter",
+            layout.expression_limit,
+            grammar,
+        )?,
         reserved_bytes: optional_text(row, "reserved_bytes")?,
         usage,
     };
@@ -165,7 +180,8 @@ pub(crate) async fn application<R: NativeRead>(reader: &mut R, with_dmvs: bool) 
     }
     let parent_prefix_complete = rows.len() <= APPLICATION_INDEXES;
     // Even the unretained lookahead must satisfy the original kind, identity, value and scope contract.
-    let mut native = rows.iter().map(|row| decode(row, &layout)).collect::<Result<Vec<_>>>()?;
+    let mut native =
+        rows.iter().map(|row| decode_in(row, &layout, reader.engine().grammar())).collect::<Result<Vec<_>>>()?;
     if !mssql_index_rows_are_consistent(native.iter().map(|index| &index.snapshot)) {
         return Err(CollectionStop::SourceChanged.error());
     }

@@ -198,7 +198,7 @@ pub(crate) async fn archive(
             } else if row.sample_complete != 1 {
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
             } else {
-                DefinitionPayload::sql(&row.sample_sql, culprit_core::Engine::Clickhouse)
+                DefinitionPayload::sql_with_grammar(&row.sample_sql, client.engine().grammar())
             };
             Ok(ClickHouseObservation::QueryFamily(row.fact(owner, window, sample)?))
         })

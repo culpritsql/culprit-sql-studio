@@ -5,7 +5,7 @@ use crate::{
     value::{Rec, Val},
 };
 use culprit_core::{
-    Engine, MeasurementScope, Result, Setting,
+    MeasurementScope, Result, Setting,
     telemetry::{CollectionStop, SettingDefaultSource, SettingNature, SettingObservation},
 };
 
@@ -162,7 +162,9 @@ async fn read_family<R: NativeRead>(
             let [row] = rows.as_slice() else { return Err(invalid_data()) };
             query_store_options(row)?
         }
-        Kind::Scoped | Kind::Server => rows.iter().map(|row| named_row(row, kind)).collect::<Result<_>>()?,
+        Kind::Scoped | Kind::Server => {
+            rows.iter().map(|row| named_row(row, kind, reader.engine().spec())).collect::<Result<_>>()?
+        }
     };
     if values.len() > limit {
         return Err(CollectionStop::RowLimit.error());
@@ -212,7 +214,7 @@ fn database_settings(
         .collect(),
     )
 }
-fn named_row(row: &Rec, kind: Kind) -> Result<SettingObservation> {
+fn named_row(row: &Rec, kind: Kind, profile: &culprit_core::Profile) -> Result<SettingObservation> {
     let field = if kind == Kind::Scoped { "value_text" } else { "value" };
     let mut value = base(kind, text(row, "name")?, optional_text(row, field)?, SettingNature::Configuration);
     if kind == Kind::Scoped {
@@ -224,7 +226,7 @@ fn named_row(row: &Rec, kind: Kind) -> Result<SettingObservation> {
         }
     } else {
         value.value_in_use = optional_text(row, "value_in_use")?;
-        value.default_value = Engine::Mssql.spec().default_setting_value(&value.name).map(str::to_string);
+        value.default_value = profile.default_setting_value(&value.name).map(str::to_string);
         if value.default_value.is_some() {
             value.default_source = SettingDefaultSource::EngineSpec;
         }

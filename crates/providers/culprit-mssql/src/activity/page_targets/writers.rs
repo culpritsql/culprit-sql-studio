@@ -98,7 +98,7 @@ impl<R: NativeRead> ActivityReader<R> {
         }
         let payloads = self.writer_payloads(focus, &before, cap).await?;
         let after = self.writer_requests(focus, false).await?;
-        qualify_candidates(focus, &context, &before, &after, payloads, &mut observation)?;
+        qualify_candidates(focus, &context, &before, &after, payloads, &mut observation, self.io.engine())?;
 
         // The current mapping and the original waiter must still be observed AFTER the selected plan reads.
         // Rechecking only the source process would attach contemporary writers to a vanished older wait.
@@ -187,7 +187,7 @@ impl<R: NativeRead> ActivityReader<R> {
                     &focus.candidates[check.ordinal].statement_identity,
                 ) == RequestState::SameStatement
             {
-                crate::activity::rows::record(row)?
+                crate::activity::rows::record_in(row, self.io.engine())?
             } else {
                 None
             };
@@ -371,6 +371,7 @@ fn qualify_candidates(
     after: &BTreeMap<usize, RequestPoint>,
     mut payloads: BTreeMap<usize, (Payload, Payload)>,
     observation: &mut PageWaitWriterObservation,
+    engine: culprit_core::ResolvedEngine,
 ) -> Result<()> {
     for (index, (original, current)) in focus.candidates.iter().zip(&mut observation.candidates).enumerate() {
         let first = before.get(&index).ok_or_else(invalid_data)?;
@@ -391,11 +392,11 @@ fn qualify_candidates(
         let Some((statement, xml)) = payloads.remove(&index) else { continue };
         let request = current.request.as_mut().ok_or_else(invalid_data)?;
         request.statement = match &statement {
-            Payload::Text(raw) => DefinitionPayload::sql(raw, culprit_core::Engine::Mssql),
+            Payload::Text(raw) => DefinitionPayload::sql_with_grammar(raw, engine.grammar()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
         };
         current.plan = match &xml {
-            Payload::Text(raw) => DefinitionPayload::plan(raw, culprit_core::Engine::Mssql),
+            Payload::Text(raw) => DefinitionPayload::plan_in(raw, engine.plan_policy()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },
         };
         let (Some(statement), Some(xml)) = (statement.text(), xml.text()) else { continue };

@@ -6,6 +6,7 @@ pub(crate) fn from_point(
     point: &MssqlCurrentExecutionProfilePoint,
     request_query_hash: Option<&str>,
     original: Option<Box<OriginalCacheInputs>>,
+    grammar: &culprit_core::dialect::GrammarProfile,
 ) -> (MssqlExecutionOperators, Option<Box<MssqlExecutionRelationalInputs>>) {
     let missing = |reason| (unavailable(reason), None);
     let Some(work) = &point.work else { return missing(MssqlExecutionOperatorsUnavailable::PlanUnavailable) };
@@ -13,7 +14,9 @@ pub(crate) fn from_point(
         MssqlExecutionProfiles::Observed { rows, .. } => rows.as_slice(),
         MssqlExecutionProfiles::Unavailable { .. } => &[],
     };
-    let Some(original) = original else { return (selected(&work.current_plan, request_query_hash, rows), None) };
+    let Some(original) = original else {
+        return (selected(&work.current_plan, request_query_hash, rows, grammar), None);
+    };
     let MssqlCurrentRequestPlan::Observed { context, plan: DefinitionPayload::Available { sha256, .. }, .. } =
         &work.current_plan
     else {
@@ -51,7 +54,7 @@ pub(crate) fn from_point(
         plan_native_sha256: digest(original.plan.as_bytes()),
         proof: None,
     };
-    let projected = project(&plan, context, sha256, rows);
+    let projected = project(&plan, context, sha256, rows, grammar);
     let MssqlExecutionOperators::Observed { nodes, .. } = &projected else { return (projected, None) };
     let bindings = nodes.iter().filter_map(MssqlExecutionOperator::variable_input_binding).collect::<Vec<_>>();
     if !bindings.is_empty() {

@@ -6,6 +6,7 @@ pub(super) struct CachedDefinitions;
 pub(super) struct Layout {
     limits: cached_definitions::Limits,
     bindings: crate::relational_inputs::Bindings,
+    engine: culprit_core::ResolvedEngine,
 }
 
 #[async_trait::async_trait]
@@ -24,15 +25,20 @@ impl SnapshotRecipe for CachedDefinitions {
         }
         Ok(())
     }
-    async fn layout<R: NativeRead>(&self, _: &mut R, budget: &CollectionBudget) -> Result<Option<Self::Layout>> {
-        Ok(Some(Layout { limits: cached_definitions::Limits::from_budget(budget)?, bindings: Default::default() }))
+    async fn layout<R: NativeRead>(&self, reader: &mut R, budget: &CollectionBudget) -> Result<Option<Self::Layout>> {
+        Ok(Some(Layout {
+            limits: cached_definitions::Limits::from_budget(budget)?,
+            bindings: Default::default(),
+            engine: reader.engine(),
+        }))
     }
     fn query(&self, layout: &Self::Layout) -> String {
         cached_definitions::acquisition_sql(&layout.limits)
     }
     fn decode(&self, row: &Rec, layout: &Self::Layout, source: &CollectionDescription) -> Result<TelemetryRecord> {
-        let admitted = layout.bindings.contains(&crate::cached_statements::context(row)?);
-        let mut definition = cached_definitions::decode(row, &layout.limits, admitted.then_some(source))?;
+        let admitted = layout.bindings.contains(&crate::cached_statements::context_in(row, layout.engine.grammar())?);
+        let mut definition =
+            cached_definitions::decode_in(row, &layout.limits, admitted.then_some(source), layout.engine)?;
         if !admitted {
             definition.estimated_plan.payload =
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };

@@ -83,9 +83,13 @@ pub(crate) fn selected_statements_for(selected: bool) -> String {
     sql
 }
 pub(crate) fn context(row: &Rec) -> Result<CachedStatementContext> {
+    context_in(row, crate::conn::standalone_owner().grammar())
+}
+
+pub(crate) fn context_in(row: &Rec, grammar: &culprit_core::dialect::GrammarProfile) -> Result<CachedStatementContext> {
     let prefix = optional_text(row, "text_prefix")?;
     let complete = optional_boolean(row, "text_complete")? == Some(true);
-    let provenance = crate::statement_origin::read_prefix(row, prefix.as_deref(), complete);
+    let provenance = crate::statement_origin::read_prefix_in(row, prefix.as_deref(), complete, grammar);
     let value = CachedStatementContext {
         identity: CachedStatementIdentity {
             plan_handle: text(row, "plan_handle")?,

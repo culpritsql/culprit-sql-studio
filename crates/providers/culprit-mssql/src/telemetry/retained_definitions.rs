@@ -37,6 +37,7 @@ pub(super) struct Layout {
     native: retained_definitions::Layout,
     bindings: crate::relational_inputs::Bindings,
     selection: Option<CachedStatementContext>,
+    engine: culprit_core::ResolvedEngine,
 }
 #[async_trait::async_trait]
 impl SnapshotRecipe for RetainedPlans {
@@ -52,6 +53,7 @@ impl SnapshotRecipe for RetainedPlans {
             native,
             bindings: Default::default(),
             selection: None,
+            engine: reader.engine(),
         }))
     }
     fn select(&self, layout: &mut Self::Layout, request: &CollectionRequest) -> Result<()> {
@@ -82,12 +84,13 @@ impl SnapshotRecipe for RetainedPlans {
         Ok(parameters)
     }
     fn decode(&self, row: &Rec, layout: &Self::Layout, source: &CollectionDescription) -> Result<TelemetryRecord> {
-        let context = crate::cached_statements::context(row)?;
+        let context = crate::cached_statements::context_in(row, layout.engine.grammar())?;
         if layout.selection.as_ref().is_some_and(|selected| !selected.matches_locator(&context)) {
             return Err(CollectionStop::SourceChanged.error());
         }
         let admitted = layout.bindings.contains(&context);
-        let mut definition = retained_definitions::decode(row, &layout.native, admitted.then_some(source))?;
+        let mut definition =
+            retained_definitions::decode_in(row, &layout.native, admitted.then_some(source), layout.engine)?;
         if !admitted {
             definition.batch_plan.payload = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
             definition.module_parameters = None;

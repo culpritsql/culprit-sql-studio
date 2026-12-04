@@ -229,7 +229,8 @@ impl EntraAuth {
 
     /// A token for `spec`'s host, refused unless the host is an Azure database host for that engine.
     pub async fn token(&self, engine: Engine, spec: &ConnectionSpec, secrets: &dyn SecretStore) -> Result<Secret> {
-        self.token_for_profile(engine, spec, secrets, engine.spec()).await
+        let owner = culprit_core::Roster::new([engine]).expect("standalone Entra roster").require(&engine)?;
+        self.token_for_profile(engine, spec, secrets, owner.spec()).await
     }
 
     async fn token_for_profile(

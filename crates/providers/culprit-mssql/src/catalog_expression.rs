@@ -3,7 +3,7 @@ use crate::{
     read::{invalid_data, optional_integer, optional_text},
     value::Rec,
 };
-use culprit_core::{Engine, Result, telemetry::*};
+use culprit_core::{Result, telemetry::*};
 
 pub(crate) fn require_available(expression: &CatalogExpression) -> Result<()> {
     match &expression.payload {
@@ -23,15 +23,21 @@ pub(crate) fn select(expression: &str, prefix: &str, limit: usize) -> String {
         "DATALENGTH({expression}) AS {prefix}_bytes, CASE WHEN DATALENGTH({expression})<={limit} THEN {expression} END AS {prefix}_value"
     )
 }
-pub(crate) fn decode(row: &Rec, present: bool, prefix: &str, limit: usize) -> Result<Option<CatalogExpression>> {
-    decode_using(row, present, prefix, limit, CatalogExpression::sql)
+pub(crate) fn decode(
+    row: &Rec,
+    present: bool,
+    prefix: &str,
+    limit: usize,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<Option<CatalogExpression>> {
+    decode_using(row, present, prefix, limit, |raw, limit| CatalogExpression::sql_for_grammar(raw, grammar, limit))
 }
 pub(crate) fn decode_using(
     row: &Rec,
     present: bool,
     prefix: &str,
     limit: usize,
-    make: fn(&str, Engine, usize) -> CatalogExpression,
+    make: impl FnOnce(&str, usize) -> CatalogExpression,
 ) -> Result<Option<CatalogExpression>> {
     let bytes = optional_integer(row, &format!("{prefix}_bytes"))?;
     let raw = optional_text(row, &format!("{prefix}_value"))?;
@@ -46,11 +52,7 @@ pub(crate) fn decode_using(
     let value = match (bytes, raw) {
         (Some(bytes), None) if bytes > limit as i64 => unavailable(PayloadUnavailable::Oversized),
         (Some(bytes), Some(raw)) if bytes <= limit as i64 && raw.encode_utf16().count() as i64 * 2 == bytes => {
-            if raw.len() > limit {
-                unavailable(PayloadUnavailable::Oversized)
-            } else {
-                make(&raw, Engine::Mssql, limit)
-            }
+            if raw.len() > limit { unavailable(PayloadUnavailable::Oversized) } else { make(&raw, limit) }
         }
         (None, None) => unavailable(PayloadUnavailable::Restricted),
         _ => return Err(invalid_data()),

@@ -53,12 +53,22 @@ FROM selected qs OUTER APPLY(SELECT {statement} AS statement_text) body
 OPTION(MAXDOP 1)"#
     ))
 }
+#[cfg(test)]
 pub(crate) fn decode(
     row: &Rec,
     limits: &Limits,
     source: Option<&CollectionDescription>,
 ) -> Result<MssqlCachedDefinition> {
-    let context = cached_statements::context(row)?;
+    decode_in(row, limits, source, crate::conn::standalone_owner())
+}
+
+pub(crate) fn decode_in(
+    row: &Rec,
+    limits: &Limits,
+    source: Option<&CollectionDescription>,
+    engine: culprit_core::ResolvedEngine,
+) -> Result<MssqlCachedDefinition> {
+    let context = cached_statements::context_in(row, engine.grammar())?;
     let module_parameters = crate::relational_inputs::parameters(row, &context)?;
     let current_type_schema = crate::relational_inputs::type_schema::decode(row, &context, module_parameters.as_ref())?;
     let (statement, statement_bytes) = cached_payload::read(row, "statement_bytes", "statement_text", limits.sql)?;
@@ -80,8 +90,12 @@ pub(crate) fn decode(
     let mut value = MssqlCachedDefinition {
         context,
         query_plan_hash: optional_text(row, "query_plan_hash")?,
-        statement: cached_payload::from_raw(statement, statement_bytes, limits.sql, DefinitionPayload::sql)?,
-        estimated_plan: cached_payload::from_raw(plan, plan_bytes, limits.plan, DefinitionPayload::plan)?,
+        statement: cached_payload::from_raw(statement, statement_bytes, limits.sql, |raw| {
+            DefinitionPayload::sql_with_grammar(raw, engine.grammar())
+        })?,
+        estimated_plan: cached_payload::from_raw(plan, plan_bytes, limits.plan, |raw| {
+            DefinitionPayload::plan_in(raw, engine.plan_policy())
+        })?,
         module_parameters,
         current_type_schema,
         relational_input_proof: None,

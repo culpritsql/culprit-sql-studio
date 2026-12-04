@@ -171,11 +171,16 @@ async fn main() {
     let mut args = std::env::args().skip(1);
     let batches: usize = args.next().and_then(|n| n.parse().ok()).unwrap_or(5_000);
     let seed: u64 = args.next().and_then(|n| n.parse().ok()).unwrap_or(0x5eed_c0de);
-    let provider = MssqlProvider::new(&parse_ado(ado.expose_secret()).expect("valid ADO string")).expect("valid spec");
+    let roster = culprit_core::Roster::new([Engine::Mssql]).expect("SQL Server roster");
+    let engine = roster.require(&Engine::Mssql).expect("SQL Server owner");
+    let context = culprit_core::ProviderReadContext::unobserved().with_admitted_template_grammar(engine);
+    let provider =
+        MssqlProvider::new_with_read_context(&parse_ado(ado.expose_secret()).expect("valid ADO string"), context)
+            .expect("valid spec");
 
     // The reads alone must pass both: otherwise the run proves nothing.
     for read in READS {
-        assert!(sql::reads_only(read, Engine::Mssql), "classifier refuses a plain read: {read}");
+        assert!(sql::reads_only_for_grammar(read, engine), "classifier refuses a plain read: {read}");
         let types = provider.statement_types(read).await.expect("server reads a plain read").unwrap_or_default();
         assert!(types.len() == 1 && types[0].reads_only, "{read}: {types:?}");
     }
@@ -184,7 +189,9 @@ async fn main() {
     let (mut accepted, mut agreed, mut server_error, mut gaps) = (0, 0, 0, Vec::new());
     for _ in 0..batches {
         let text = batch(&mut rng);
-        if sql::single_statement(&text, Engine::Mssql).is_err() || !sql::reads_only(&text, Engine::Mssql) {
+        if sql::single_statement_for_grammar(&text, engine.grammar()).is_err()
+            || !sql::reads_only_for_grammar(&text, engine)
+        {
             continue;
         }
         accepted += 1;

@@ -88,7 +88,8 @@ impl<R: NativeRead> ActivityReader<R> {
                 work.checked_until = after.check.at.clone();
                 work.request_plan = first.check.identities(&after.check).and_then(|(_, plan)| plan);
                 if let Some((left, right)) = caches {
-                    work.current_plan = qualify_cache(left, right, work.request_plan.as_ref(), &mut statement)?;
+                    work.current_plan =
+                        qualify_cache(left, right, work.request_plan.as_ref(), &mut statement, self.io.engine())?;
                 }
                 observations.push(MssqlCurrentRequestWorkObservation {
                     observed_at: first.check.at,
@@ -267,7 +268,7 @@ impl<R: NativeRead> ActivityReader<R> {
         let context = if crate::read::optional_integer(row, "plan_generation_num")?.is_some()
             && crate::read::optional_integer(row, "database_id")?.is_some()
         {
-            let context = crate::cached_statements::context(row)?;
+            let context = crate::cached_statements::context_in(row, self.io.engine().grammar())?;
             if focus.statement_identity.qualifiers.get("database_id") != Some(&context.database_id.to_string()) {
                 unavailable = MssqlCurrentPlanUnavailable::Unsupported;
                 None
@@ -315,14 +316,16 @@ pub(super) fn qualify_cache(
     right: CacheReading,
     request_plan: Option<&NativeIdentity>,
     statement: &mut DefinitionPayload,
+    engine: culprit_core::ResolvedEngine,
 ) -> Result<MssqlCurrentRequestPlan> {
-    qualify_cache_inputs(left, right, request_plan, statement).map(|(plan, _)| plan)
+    qualify_cache_inputs(left, right, request_plan, statement, engine).map(|(plan, _)| plan)
 }
 pub(super) fn qualify_cache_inputs(
     left: CacheReading,
     right: CacheReading,
     request_plan: Option<&NativeIdentity>,
     statement: &mut DefinitionPayload,
+    engine: culprit_core::ResolvedEngine,
 ) -> Result<(MssqlCurrentRequestPlan, Option<Box<OriginalCacheInputs>>)> {
     let (left, right) = match (left, right) {
         (CacheReading::Observed(left), CacheReading::Observed(right)) => (left, right),
@@ -346,7 +349,7 @@ pub(super) fn qualify_cache_inputs(
     });
     *statement = if left.bodies.statement.text() == right.bodies.statement.text() {
         match left.bodies.statement {
-            Payload::Text(raw) => DefinitionPayload::sql(&raw, Engine::Mssql),
+            Payload::Text(raw) => DefinitionPayload::sql_with_grammar(&raw, engine.grammar()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
         }
     } else {
@@ -368,7 +371,7 @@ pub(super) fn qualify_cache_inputs(
     }
     let plan = if left.bodies.plan.text() == right.bodies.plan.text() {
         match left.bodies.plan {
-            Payload::Text(raw) => DefinitionPayload::plan(&raw, Engine::Mssql),
+            Payload::Text(raw) => DefinitionPayload::plan_in(&raw, engine.plan_policy()),
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
         }
     } else {

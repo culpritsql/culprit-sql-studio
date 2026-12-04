@@ -4,10 +4,11 @@ use crate::{
     read::{invalid_data, optional_integer},
     value::Rec,
 };
-use culprit_core::{Engine, Result, telemetry::*};
+use culprit_core::{Result, telemetry::*};
 pub(crate) fn columns(expression: &str, bytes_alias: &str, value_alias: &str, limit: &str) -> String {
-    let bytes_alias = Engine::Mssql.dialect().quote(bytes_alias);
-    let value_alias = Engine::Mssql.dialect().quote(value_alias);
+    let dialect = crate::conn::standalone_owner().spec().dialect();
+    let bytes_alias = dialect.quote(bytes_alias);
+    let value_alias = dialect.quote(value_alias);
     format!(
         "CAST(DATALENGTH({expression}) AS bigint) AS {bytes_alias},CASE WHEN DATALENGTH({expression})<={limit} THEN {expression} END AS {value_alias}"
     )
@@ -25,12 +26,12 @@ pub(crate) fn from_raw(
     body: Payload,
     bytes: Option<usize>,
     maximum: usize,
-    redact: fn(&str, Engine) -> DefinitionPayload,
+    redact: impl FnOnce(&str) -> DefinitionPayload,
 ) -> Result<MssqlCachedPayload> {
     let native_sha256 = body.text().map(|text| digest(text.as_bytes()));
     let payload = match body {
         Payload::Text(raw) => {
-            let payload = redact(&raw, Engine::Mssql);
+            let payload = redact(&raw);
             if raw.len() > maximum || matches!(&payload,DefinitionPayload::Available {text,..} if text.len()>maximum) {
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
             } else {

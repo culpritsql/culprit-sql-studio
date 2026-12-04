@@ -1,12 +1,12 @@
 use crate::client::{Client, QueryOutput, invalid_response};
-use culprit_core::{Engine, Error, ErrorCode, ExplainMode, Plan, Result, ResultSet, limits, message, sql};
+use culprit_core::{Error, ErrorCode, ExplainMode, Plan, Result, ResultSet, limits, message, sql};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Instant;
 
-fn read(sql: &str) -> Result<&str> {
-    let statement = sql::single_statement(sql, Engine::Clickhouse)?;
-    if !sql::reads_only(statement, Engine::Clickhouse) {
+fn read(sql: &str, engine: culprit_core::ResolvedEngine) -> Result<&str> {
+    let statement = sql::single_statement_for_grammar(sql, engine.grammar())?;
+    if !sql::reads_only_for_grammar(statement, engine) {
         return Err(Error::invalid(message!("provider.clickhouse.readonly")));
     }
     Ok(statement)
@@ -27,7 +27,7 @@ async fn result_table(client: &Client, statement: &str, output: QueryOutput) -> 
 
 pub async fn run(client: &Client, statement: &str, requested: usize) -> Result<ResultSet> {
     let started = Instant::now();
-    let statement = read(statement)?;
+    let statement = read(statement, client.engine())?;
     let limit = requested.clamp(1, limits::MAX_RESULT_ROWS);
     let table = result_table(client, statement, QueryOutput::Display { rows: limit + 1 }).await?;
     let mut budget = limits::ResultBudget::new(limit);
@@ -51,7 +51,7 @@ pub async fn explain(client: &Client, statement: &str, mode: ExplainMode) -> Res
     if mode != ExplainMode::Estimated {
         return Err(Error::new(ErrorCode::Unsupported, message!("core.engines.clickhouse.plan_format")));
     }
-    let statement = read(statement)?;
+    let statement = read(statement, client.engine())?;
     // ClickHouse applies the HTTP limit setting to the explained SELECT and can insert a synthetic Limit step.
     // The plan fits in one JSON cell. Transport and source budgets still bound this read.
     let version = match client.cached_version() {

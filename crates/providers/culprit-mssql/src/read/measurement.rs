@@ -389,6 +389,10 @@ impl ReadSession {
 
 #[async_trait::async_trait]
 impl NativeRead for MeasuredRead {
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.owner.engine()
+    }
+
     fn observe_session_work(&mut self, observation: super::session_work::Observation) {
         self.owner.observe_session_work(observation);
     }

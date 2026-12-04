@@ -194,7 +194,7 @@ impl<R: NativeRead> EventSource<R> {
                     resources: graph.resources,
                     pattern: graph.pattern,
                 };
-                row.redact(culprit_core::Engine::Mssql);
+                row.redact_for_grammar(self.io.engine().grammar());
                 self.records.push(TelemetryRecord::Deadlock(row));
             }
         }

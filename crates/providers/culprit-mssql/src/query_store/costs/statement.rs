@@ -13,14 +13,22 @@ pub(crate) struct CompilationStatement {
 }
 
 impl CompilationStatement {
+    #[cfg(test)]
     pub fn from_definition(definition: &Definition) -> Option<Self> {
+        Self::from_definition_in(definition, crate::conn::standalone_owner().grammar())
+    }
+
+    pub fn from_definition_in(
+        definition: &Definition,
+        grammar: &culprit_core::dialect::GrammarProfile,
+    ) -> Option<Self> {
         let identity = definition.query.clone()?;
         if definition.plan.is_some() || identity.query_id != definition.id {
             return None;
         }
         let statement = match &definition.payload {
             Payload::Text(text) if text.len() <= MAX_RETAINED_STATEMENT_BYTES => {
-                DefinitionPayload::sql(text, culprit_core::Engine::Mssql)
+                DefinitionPayload::sql_with_grammar(text, grammar)
             }
             Payload::Text(_) => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
             Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason: *reason },

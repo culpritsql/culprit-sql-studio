@@ -271,8 +271,8 @@ pub(crate) async fn run_changes(client: &mut MsClient, sql: &str) -> Result<Resu
 }
 
 /// Whether a statement can return rows, so the results grid is worth reading (SELECT, OUTPUT clauses, procedures).
-pub(crate) fn returns_rows(sql: &str) -> bool {
-    let verb = culprit_core::sql::check(sql, culprit_core::Engine::Mssql).verb;
+pub(crate) fn returns_rows(sql: &str, engine: culprit_core::ResolvedEngine) -> bool {
+    let verb = culprit_core::sql::check_for_grammar(sql, engine).verb;
     let output = sql.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w.eq_ignore_ascii_case("OUTPUT"));
     output
         || !matches!(verb.as_str(), "INSERT" | "UPDATE" | "DELETE" | "MERGE" | "TRUNCATE" | "CREATE" | "ALTER" | "DROP")
@@ -284,12 +284,12 @@ mod changes_tests {
 
     #[test]
     fn writes_without_output_take_the_count_path() {
-        assert!(!returns_rows("UPDATE shop.orders SET status = 'x' WHERE id = 1"));
-        assert!(!returns_rows("delete from t where id = 1"));
-        assert!(returns_rows("UPDATE t SET a = 1 OUTPUT inserted.id WHERE id = 1"));
-        assert!(returns_rows("SELECT 1"));
-        assert!(returns_rows("EXEC dbo.report"));
-        assert!(returns_rows("DECLARE @x int = 1; SELECT @x"));
+        assert!(!returns_rows("UPDATE shop.orders SET status = 'x' WHERE id = 1", crate::conn::standalone_owner()));
+        assert!(!returns_rows("delete from t where id = 1", crate::conn::standalone_owner()));
+        assert!(returns_rows("UPDATE t SET a = 1 OUTPUT inserted.id WHERE id = 1", crate::conn::standalone_owner()));
+        assert!(returns_rows("SELECT 1", crate::conn::standalone_owner()));
+        assert!(returns_rows("EXEC dbo.report", crate::conn::standalone_owner()));
+        assert!(returns_rows("DECLARE @x int = 1; SELECT @x", crate::conn::standalone_owner()));
     }
 }
 

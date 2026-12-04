@@ -55,10 +55,20 @@ fn select_projection(
         "WITH selected AS ({selected}) SELECT {projection} FROM selected qs OUTER APPLY sys.dm_exec_query_plan_stats(qs.plan_handle) ps {current_types_relation} OPTION(MAXDOP 1)"
     ))
 }
+#[cfg(test)]
 pub(crate) fn decode(
     row: &Rec,
     layout: &Layout,
     source: Option<&CollectionDescription>,
+) -> Result<MssqlRetainedPlanDefinition> {
+    decode_in(row, layout, source, crate::conn::standalone_owner())
+}
+
+pub(crate) fn decode_in(
+    row: &Rec,
+    layout: &Layout,
+    source: Option<&CollectionDescription>,
+    engine: culprit_core::ResolvedEngine,
 ) -> Result<MssqlRetainedPlanDefinition> {
     let native = retained::decode(row, layout.maximum_bytes, layout.maximum_statement_bytes).inspect_err(|_error| {
         #[cfg(test)]
@@ -89,7 +99,7 @@ pub(crate) fn decode(
             native.statement,
             native.statement_utf16_bytes,
             layout.maximum_statement_bytes,
-            DefinitionPayload::sql,
+            |raw| DefinitionPayload::sql_with_grammar(raw, engine.grammar()),
         )
         .inspect_err(|_error| {
             #[cfg(test)]
@@ -99,12 +109,9 @@ pub(crate) fn decode(
         current_type_schema: native.current_type_schema,
         relational_input_proof: None,
         parameter_context_proof: None,
-        batch_plan: cached_payload::from_raw(
-            native.payload,
-            native.source_utf16_bytes,
-            layout.maximum_bytes,
-            DefinitionPayload::plan,
-        )
+        batch_plan: cached_payload::from_raw(native.payload, native.source_utf16_bytes, layout.maximum_bytes, |raw| {
+            DefinitionPayload::plan_in(raw, engine.plan_policy())
+        })
         .inspect_err(|_error| {
             #[cfg(test)]
             diagnostics::report("plan-payload", row, source, None, _error);

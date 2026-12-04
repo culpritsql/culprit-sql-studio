@@ -634,7 +634,7 @@ async fn acquire(
         environment: provider.environment,
         taken_at: taken_at.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
         duration_ms: started.elapsed().as_secs_f64() * 1_000.0,
-        server: probe::server_info(&probe, have, missing),
+        server: probe::server_info(&probe, have, missing, provider.pool.engine()),
         runtime_populations: None,
         workload: None,
         tables,

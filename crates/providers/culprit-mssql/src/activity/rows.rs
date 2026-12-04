@@ -34,6 +34,10 @@ fn counters(row: &Rec, prefix: &str) -> Result<ActivityCounters> {
     })
 }
 pub(super) fn record(row: &Rec) -> Result<Option<ActivityRecord>> {
+    record_in(row, crate::conn::standalone_owner())
+}
+
+pub(super) fn record_in(row: &Rec, engine: culprit_core::ResolvedEngine) -> Result<Option<ActivityRecord>> {
     let Some(session) = optional_counter(row, "session_id")? else {
         return Ok(None);
     };
@@ -117,6 +121,7 @@ pub(super) fn record(row: &Rec) -> Result<Option<ActivityRecord>> {
     let previous_locator = if observation.idle && request.is_none() { previous_locator(row)? } else { None };
     Ok(Some(ActivityRecord {
         facts: observation,
+        engine,
         current_sql: NativeStatement::Unavailable(if request.is_none() || current_locator.is_some() {
             PayloadUnavailable::NotCollected
         } else {

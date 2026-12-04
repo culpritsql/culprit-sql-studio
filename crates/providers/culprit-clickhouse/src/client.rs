@@ -53,6 +53,8 @@ struct Endpoint {
     outstanding: AtomicBool,
     server_version: OnceLock<String>,
     context: ProviderReadContext,
+    engine: culprit_core::ResolvedEngine,
+    port: u16,
 }
 
 #[derive(Clone, Copy)]
@@ -73,8 +75,15 @@ impl Client {
         if spec.transport.is_some() || spec.ssh.is_some() || spec.engine != Some(Engine::Clickhouse) {
             return Err(invalid());
         }
+        let engine = match context.admitted_engine() {
+            Some(engine) if engine.id() == Engine::Clickhouse => engine,
+            Some(_) => return Err(invalid()),
+            None => culprit_core::Roster::new([Engine::Clickhouse])
+                .expect("ClickHouse roster")
+                .require(&Engine::Clickhouse)?,
+        };
         let host = authority(&spec.host).ok_or_else(invalid)?;
-        let security = Engine::Clickhouse.spec().connection_security().ok_or_else(invalid)?;
+        let security = engine.spec().connection_security().ok_or_else(invalid)?;
         let scheme = match security.resolve_raw_mode(spec)?.value.as_str() {
             "verify-full" => "https",
             "disable" => "http",
@@ -85,7 +94,7 @@ impl Client {
         if [user, password].iter().any(|v| ureq::http::HeaderValue::from_str(v).is_err()) {
             return Err(invalid());
         }
-        let port = Engine::Clickhouse.network_port(spec.port)?;
+        let port = spec.port.or_else(|| engine.spec().default_port()).ok_or_else(invalid)?;
         let mut builder = ureq::Agent::config_builder()
             .max_redirects(0)
             .proxy(None)
@@ -118,12 +127,22 @@ impl Client {
                 outstanding: AtomicBool::new(false),
                 server_version: OnceLock::new(),
                 context,
+                engine,
+                port,
             }),
             timeout: STATEMENT_TIMEOUT,
             deadline: None,
             session: None,
             admission: None,
         })
+    }
+
+    pub(crate) fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.endpoint.engine
+    }
+
+    pub(crate) fn port(&self) -> u16 {
+        self.endpoint.port
     }
 
     pub(crate) fn with_timeout(&self, timeout: Duration) -> Self {

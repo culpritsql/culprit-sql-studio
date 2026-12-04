@@ -3,7 +3,7 @@ use crate::query_store::{catalog_sql as sql, decode};
 use crate::read::{NativeRead, Parameter, ReadError};
 use crate::value::Rec;
 use culprit_core::{
-    Engine, Result,
+    ResolvedEngine, Result,
     telemetry::{
         CollectionBudget, CollectionDescription, CollectionRead, CollectionStop, DefinitionPayload, MAX_CURSOR_BYTES,
         NativeDefinitionReference, NativeIdentity, NativePlanIdentity, NativeQueryIdentity, PayloadUnavailable,
@@ -144,11 +144,8 @@ impl Definitions {
         .await?;
         let variant_families = layout.variants == crate::query_store::variants_sql::Availability::Readable;
         let mut records = Vec::with_capacity(count);
-        for (row, id) in rows.iter().zip(selected) {
-            if decode::integer(row, "id")? != *id {
-                return Err(decode::malformed().into());
-            }
-            records.push(self.decode(row, *id, source, stream, limit, variant_families)?);
+        for selected_row in rows.iter().zip(selected) {
+            records.push(self.decode(selected_row, source, stream, limit, variant_families, session.engine())?);
         }
         let next = offset + count;
         let next_cursor =
@@ -169,13 +166,16 @@ impl Definitions {
 
     fn decode(
         &self,
-        row: &Rec,
-        id: i64,
+        (row, &id): (&Rec, &i64),
         source: &CollectionDescription,
         stream: TelemetryStream,
         limit: usize,
         variant_families: bool,
+        engine: ResolvedEngine,
     ) -> Result<TelemetryRecord> {
+        if decode::integer(row, "id")? != id {
+            return Err(decode::malformed());
+        }
         let bytes = optional_size(row)?;
         match stream {
             TelemetryStream::QueryDefinitions => {
@@ -198,7 +198,7 @@ impl Definitions {
                 .filter_map(|name| row.str(name).map(|value| (name.into(), value)))
                 .collect();
                 let native = native_payload(row, bytes, limit);
-                let provenance = crate::statement_origin::read(row, native.text());
+                let provenance = crate::statement_origin::read_in(row, native.text(), engine.grammar());
                 let variant_family =
                     if variant_families { crate::query_store::variants_sql::decode(row)? } else { None };
                 Ok(TelemetryRecord::QueryDefinition(QueryDefinition {
@@ -210,7 +210,7 @@ impl Definitions {
                     context,
                     context_available: row.str("observed_context_settings_id").is_some(),
                     source_text_bytes: bytes.map(|bytes| bytes.to_string()),
-                    sql: payload(native, stream),
+                    sql: payload(native, stream, engine),
                 }))
             }
             TelemetryStream::PlanDefinitions => {
@@ -231,7 +231,7 @@ impl Definitions {
                     )]
                     .into(),
                     source_text_bytes: bytes.map(|bytes| bytes.to_string()),
-                    plan: payload(native_payload(row, bytes, limit), stream),
+                    plan: payload(native_payload(row, bytes, limit), stream, engine),
                 }))
             }
             _ => Err(decode::malformed()),
@@ -292,12 +292,16 @@ fn native_payload(row: &Rec, bytes: Option<usize>, limit: usize) -> crate::query
     crate::query_store::payload::Payload::read(row, bytes, limit)
         .unwrap_or(crate::query_store::payload::Payload::Unavailable(PayloadUnavailable::SourceUnavailable))
 }
-fn payload(native: crate::query_store::payload::Payload, stream: TelemetryStream) -> DefinitionPayload {
+fn payload(
+    native: crate::query_store::payload::Payload,
+    stream: TelemetryStream,
+    engine: ResolvedEngine,
+) -> DefinitionPayload {
     use crate::query_store::payload::Payload;
     match native {
         Payload::Text(raw) => match stream {
-            TelemetryStream::QueryDefinitions => DefinitionPayload::sql(&raw, Engine::Mssql),
-            TelemetryStream::PlanDefinitions => DefinitionPayload::plan(&raw, Engine::Mssql),
+            TelemetryStream::QueryDefinitions => DefinitionPayload::sql_with_grammar(&raw, engine.grammar()),
+            TelemetryStream::PlanDefinitions => DefinitionPayload::plan_in(&raw, engine.plan_policy()),
             _ => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Missing },
         },
         Payload::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
@@ -309,7 +313,7 @@ mod tests {
     use super::*;
     use crate::{query_store::tests::definition_row, resources::test_support::replace, value::Val};
     fn export_row(row: &Rec, stream: TelemetryStream, bytes: Option<usize>, limit: usize) -> DefinitionPayload {
-        payload(native_payload(row, bytes, limit), stream)
+        payload(native_payload(row, bytes, limit), stream, crate::conn::standalone_owner())
     }
 
     #[test]

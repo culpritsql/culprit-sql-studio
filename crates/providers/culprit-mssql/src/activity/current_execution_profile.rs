@@ -82,8 +82,12 @@ impl<R: NativeRead> ActivityReader<R> {
             profiles,
             relational_inputs: None,
         });
-        let (operators, inputs) =
-            progress::operators::from_point(&point, request_query_hash.as_deref(), original_inputs);
+        let (operators, inputs) = progress::operators::from_point(
+            &point,
+            request_query_hash.as_deref(),
+            original_inputs,
+            self.io.engine().grammar(),
+        );
         point.relational_inputs = inputs;
         if let MssqlExecutionProfiles::Observed { operators: selected, .. } = &mut point.profiles {
             *selected = operators;
@@ -172,8 +176,13 @@ impl<R: NativeRead> ActivityReader<R> {
         work.checked_until = after.check.at.clone();
         work.request_plan = first.check.identities(&after.check).and_then(|(_, plan)| plan);
         let mut statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected };
-        let (current_plan, original_inputs) =
-            request_work::qualify_cache_inputs(cache_before, cache_after, work.request_plan.as_ref(), &mut statement)?;
+        let (current_plan, original_inputs) = request_work::qualify_cache_inputs(
+            cache_before,
+            cache_after,
+            work.request_plan.as_ref(),
+            &mut statement,
+            self.io.engine(),
+        )?;
         work.current_plan = current_plan;
         let original_inputs = original_inputs
             .filter(|input| progress::operators::original_context_matches(&input.context, first.check.query_hash()));

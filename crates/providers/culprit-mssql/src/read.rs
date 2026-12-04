@@ -132,6 +132,13 @@ impl ReadQuery {
 
 #[async_trait::async_trait]
 pub(crate) trait NativeRead: Send {
+    #[cfg(not(test))]
+    fn engine(&self) -> culprit_core::ResolvedEngine;
+    #[cfg(test)]
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        crate::conn::standalone_owner()
+    }
+
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>>;
     fn queries(&self) -> u32;
     /// Currently owned transport generation, not the last acquisition counter. None before first acquisition,
@@ -540,6 +547,10 @@ impl Drop for ReadSession {
 
 #[async_trait::async_trait]
 impl NativeRead for ReadSession {
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.pool.engine()
+    }
+
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<Vec<Rec>> {
         ReadSession::query(self, sql, parameters, row_limit).await
     }

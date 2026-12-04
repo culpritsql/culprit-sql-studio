@@ -164,6 +164,7 @@ pub(crate) struct ActivityRecord {
     pub previous_sql: NativeStatement,
     current_locator: Option<RequestLocator>,
     previous_locator: Option<PreviousBatchLocator>,
+    engine: culprit_core::ResolvedEngine,
 }
 impl ActivityRecord {
     pub(crate) fn can_identify_session(&self) -> bool {
@@ -172,7 +173,7 @@ impl ActivityRecord {
     pub(crate) fn into_redacted_observation(self) -> ActivityObservation {
         let mut observation = self.facts;
         observation.statement = match self.current_sql {
-            NativeStatement::Available(text) => DefinitionPayload::sql(&text, Engine::Mssql),
+            NativeStatement::Available(text) => DefinitionPayload::sql_with_grammar(&text, self.engine.grammar()),
             NativeStatement::Unavailable(reason) => DefinitionPayload::Unavailable { reason },
         };
         observation
@@ -372,7 +373,7 @@ impl<R: NativeRead> ActivityReader<R> {
                 represented = false;
                 continue;
             }
-            if let Some(record) = rows::record(row)? {
+            if let Some(record) = rows::record_in(row, self.io.engine())? {
                 records.push(record);
             }
         }

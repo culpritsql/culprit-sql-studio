@@ -486,7 +486,12 @@ pub(crate) async fn read_query_store<R: crate::read::NativeRead>(
         query_identities,
         compilation_statements: texts
             .values()
-            .filter_map(crate::query_store::costs::CompilationStatement::from_definition)
+            .filter_map(|definition| {
+                crate::query_store::costs::CompilationStatement::from_definition_in(
+                    definition,
+                    reader.engine().grammar(),
+                )
+            })
             .map(|definition| (definition.identity.query_id.clone(), definition))
             .collect(),
         waits,

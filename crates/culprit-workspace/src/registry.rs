@@ -118,7 +118,7 @@ pub(crate) fn driver_registration(engine: Engine) -> std::result::Result<Provide
         #[cfg(feature = "sqlite")]
         Engine::Sqlite => Some(ProviderRegistration::new(
             Arc::new(|spec, context| {
-                Ok(Box::new(culprit_sqlite_provider::SqliteProvider::new(spec)?.with_read_context(context)?))
+                Ok(Box::new(culprit_sqlite_provider::SqliteProvider::new_with_read_context(spec, context)?))
             }),
             crate::ProviderConstructionPolicy::DeferredNativeWork,
             culprit_sqlite_provider::telemetry_recipes(),
@@ -213,7 +213,7 @@ fn profile_intake(registration: ProviderRegistration) -> Result<ProviderRegistra
 fn mssql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| {
-            Ok(Box::new(culprit_mssql_provider::MssqlProvider::new(spec)?.with_read_context(context)?))
+            Ok(Box::new(culprit_mssql_provider::MssqlProvider::new_with_read_context(spec, context)?))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_mssql_provider::telemetry_recipes(),

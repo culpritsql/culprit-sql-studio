@@ -11,7 +11,7 @@ use crate::{
     sources,
 };
 use culprit_core::{
-    Coverage, Engine, Error, ErrorCode, NativeLogLimits, Result, Snapshot, t,
+    Coverage, Error, ErrorCode, NativeLogLimits, Result, Snapshot, t,
     telemetry::{
         CollectionBudget, CollectionDescription, CollectionRequest, CollectionSelection, CollectionStop,
         CollectionSubject, CollectionTarget, MSSQL_DATABASE_EVENTS_SOURCE, MSSQL_SYSTEM_HEALTH_EVENTS_SOURCE,
@@ -398,7 +398,7 @@ impl<R: NativeRead> ObservationReader for Reader<R> {
                 if let Err(mismatch) = description.matches_request(request) {
                     return Err(invalid_data().with_diagnostic_from(&mismatch));
                 }
-                let records = to_operational_records(batch.observations)?;
+                let records = to_operational_records(batch.observations, self.io.engine().grammar())?;
                 self.state = Some(VerifiedOwner::SystemHealth { instance, target });
                 Ok(FrozenObservation { description, records })
             }
@@ -584,7 +584,7 @@ WHERE s.name=@P1 AND c.event_session_id=@P2 AND {generation_matches}
             )],
         }),
     };
-    let records = to_operational_records(observations.clone())?;
+    let records = to_operational_records(observations.clone(), io.engine().grammar())?;
     Ok(DatabaseCapture {
         description,
         records,
@@ -694,12 +694,15 @@ async fn collect_staged<R: NativeRead>(
     Ok((snapshot, batch.complete_scope))
 }
 
-fn to_operational_records(observations: Vec<MssqlExtendedEventObservation>) -> Result<Vec<TelemetryRecord>> {
+fn to_operational_records(
+    observations: Vec<MssqlExtendedEventObservation>,
+    grammar: &culprit_core::dialect::GrammarProfile,
+) -> Result<Vec<TelemetryRecord>> {
     observations
         .into_iter()
         .map(|mut observation| {
             if let culprit_core::telemetry::DefinitionPayload::Available { text, .. } = &observation.statement {
-                observation.statement = culprit_core::telemetry::DefinitionPayload::sql(text, Engine::Mssql);
+                observation.statement = culprit_core::telemetry::DefinitionPayload::sql_with_grammar(text, grammar);
             }
             Ok(TelemetryRecord::Operational(culprit_core::Observation::sample(
                 sources::NATIVE_FAILURES.name,

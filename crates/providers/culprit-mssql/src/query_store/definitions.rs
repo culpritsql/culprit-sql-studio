@@ -143,7 +143,7 @@ pub(crate) async fn read<R: NativeRead>(
                     id,
                     Definition {
                         id: id.to_string(),
-                        origin: crate::statement_origin::read(row, payload.text()).origin,
+                        origin: crate::statement_origin::read_in(row, payload.text(), reader.engine().grammar()).origin,
                         query,
                         plan,
                         variant_family,

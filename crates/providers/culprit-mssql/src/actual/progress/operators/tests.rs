@@ -7,7 +7,7 @@ fn plan(xml: &str) -> MssqlCurrentRequestPlan {
         observed_from: "2020-01-01T06:00:00.2Z".into(),
         observed_until: "2020-01-01T06:00:00.7Z".into(),
         context: Box::new(crate::cached_statements::context(&native::cache("2020-01-01T06:00:00.2Z", 4)).unwrap()),
-        plan: DefinitionPayload::plan_in(xml, roster.require(&Engine::Mssql).unwrap().plan_policy()),
+        plan: DefinitionPayload::plan_in(xml, roster.require(&culprit_core::Engine::Mssql).unwrap().plan_policy()),
     }
 }
 fn rows() -> Vec<MssqlOperatorThreadProfile> {
@@ -27,7 +27,7 @@ fn rows() -> Vec<MssqlOperatorThreadProfile> {
 #[test]
 fn selected_parser_supplies_typed_node_context_without_copying_cached_runtime_or_raw_literals() {
     let native = plan(native::XML);
-    let result = selected(&native, Some("0123456789ABCDEF"), &rows());
+    let result = selected(&native, Some("0123456789ABCDEF"), &rows(), crate::conn::standalone_owner().grammar());
     let MssqlExecutionOperators::Observed { context, plan_sha256, nodes } = result else { panic!() };
     assert_eq!(context.identity.plan_generation, "4");
     assert_eq!(nodes.len(), 1);
@@ -50,12 +50,15 @@ fn selected_parser_supplies_typed_node_context_without_copying_cached_runtime_or
 #[test]
 fn unknown_or_foreign_query_and_ambiguous_native_statement_or_node_never_choose_a_representative() {
     for query in [None, Some("0000000000000000"), Some("FEDCBA9876543210")] {
-        assert!(matches!(selected(&plan(native::XML), query, &rows()), MssqlExecutionOperators::Unavailable { .. }));
+        assert!(matches!(
+            selected(&plan(native::XML), query, &rows(), crate::conn::standalone_owner().grammar()),
+            MssqlExecutionOperators::Unavailable { .. }
+        ));
     }
     let mut wrong = rows();
     wrong[0].node_id = 1;
     assert!(matches!(
-        selected(&plan(native::XML), Some("0123456789ABCDEF"), &wrong),
+        selected(&plan(native::XML), Some("0123456789ABCDEF"), &wrong, crate::conn::standalone_owner().grammar()),
         MssqlExecutionOperators::Unavailable { reason: MssqlExecutionOperatorsUnavailable::AmbiguousNode }
     ));
     let duplicate = native::XML.replace(
@@ -67,7 +70,7 @@ fn unknown_or_foreign_query_and_ambiguous_native_statement_or_node_never_choose_
         ),
     );
     assert!(matches!(
-        selected(&plan(&duplicate), Some("0123456789ABCDEF"), &rows()),
+        selected(&plan(&duplicate), Some("0123456789ABCDEF"), &rows(), crate::conn::standalone_owner().grammar()),
         MssqlExecutionOperators::Unavailable { .. }
     ));
 }

@@ -1,5 +1,5 @@
 //! The existing selected-statement parser owns XML/semantic decisions. No runtime from cached XML is copied.
-use culprit_core::{Engine, PlanNode, telemetry::*};
+use culprit_core::{PlanNode, dialect::GrammarProfile, telemetry::*};
 use culprit_plans::mssql;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,6 +7,7 @@ pub(crate) fn selected(
     plan: &MssqlCurrentRequestPlan,
     request_query_hash: Option<&str>,
     profiles: &[MssqlOperatorThreadProfile],
+    grammar: &GrammarProfile,
 ) -> MssqlExecutionOperators {
     let MssqlCurrentRequestPlan::Observed { context, plan: DefinitionPayload::Available { text, sha256, .. }, .. } =
         plan
@@ -27,17 +28,18 @@ pub(crate) fn selected(
     if plan.facts().query_hash.as_deref().is_none_or(|hash| !same_hash(hash, cached_hash)) {
         return unavailable(MssqlExecutionOperatorsUnavailable::QueryIdentityUnavailable);
     }
-    project(&plan, context, sha256, profiles)
+    project(&plan, context, sha256, profiles, grammar)
 }
 fn project(
     plan: &culprit_core::Plan,
     context: &CachedStatementContext,
     sha256: &str,
     profiles: &[MssqlOperatorThreadProfile],
+    grammar: &GrammarProfile,
 ) -> MssqlExecutionOperators {
     let selected = profiles.iter().map(|profile| profile.node_id).collect::<BTreeSet<_>>();
     let mut nodes = BTreeMap::new();
-    if !collect(&plan.root, None, &selected, &mut nodes) || nodes.len() != selected.len() {
+    if !collect(&plan.root, None, &selected, &mut nodes, grammar) || nodes.len() != selected.len() {
         return unavailable(MssqlExecutionOperatorsUnavailable::AmbiguousNode);
     }
     let nodes = nodes.into_values().collect::<Vec<_>>();
@@ -51,6 +53,7 @@ fn collect(
     parent: Option<u32>,
     selected: &BTreeSet<u32>,
     result: &mut BTreeMap<u32, MssqlExecutionOperator>,
+    grammar: &GrammarProfile,
 ) -> bool {
     if selected.contains(&node.id) {
         let facts = node.facts();
@@ -65,14 +68,14 @@ fn collect(
             native_operator: node.op.clone(),
             object: node.object.clone(),
             index: node.index.clone(),
-            predicate: predicate(node.predicate.as_deref()),
-            seek_predicate: predicate(node.seek_predicate.as_deref()),
+            predicate: predicate(node.predicate.as_deref(), grammar),
+            seek_predicate: predicate(node.seek_predicate.as_deref(), grammar),
         };
         if result.insert(node.id, operator).is_some() {
             return false;
         }
     }
-    node.children.iter().all(|child| collect(child, Some(node.id), selected, result))
+    node.children.iter().all(|child| collect(child, Some(node.id), selected, result, grammar))
 }
 pub(crate) fn original_context_matches(context: &CachedStatementContext, request_hash: Option<&str>) -> bool {
     context.is_valid()
@@ -87,10 +90,10 @@ fn same_hash(left: &str, right: &str) -> bool {
         && !left.bytes().all(|byte| byte == b'0')
         && left.eq_ignore_ascii_case(right)
 }
-fn predicate(text: Option<&str>) -> DefinitionPayload {
+fn predicate(text: Option<&str>, grammar: &GrammarProfile) -> DefinitionPayload {
     match text {
         Some(text) if text.len() <= MAX_EXECUTION_PROFILE_PREDICATE_BYTES => {
-            DefinitionPayload::sql(text, Engine::Mssql)
+            DefinitionPayload::sql_with_grammar(text, grammar)
         }
         Some(_) => DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized },
         None => DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },

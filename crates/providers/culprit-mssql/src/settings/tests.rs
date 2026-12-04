@@ -8,7 +8,7 @@ pub(crate) fn database() -> Rec {
     crate::database_properties::tests::row("2020-01-01T06:02:00Z")
 }
 fn target() -> culprit_core::telemetry::CollectionTarget {
-    culprit_core::DatabaseIdentity::server(Engine::Mssql, "sample", "fixture.invalid", 1433, None).into()
+    culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "sample", "fixture.invalid", 1433, None).into()
 }
 pub(crate) fn scoped() -> Rec {
     Rec::of(&[

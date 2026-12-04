@@ -4,8 +4,8 @@ use std::time::Duration;
 use crate::read::connection_work::{core_phase, native_phase};
 use culprit_core::telemetry::{ReadConnectionAttemptRecorder, ReadConnectionStage, ReadConnectionUse};
 use culprit_core::{
-    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, Result,
-    entra_host_allowed, t,
+    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, ResolvedEngine,
+    Result, entra_host_allowed, t,
 };
 use futures_util::future::BoxFuture;
 use tiberius::{AuthMethod, Client, Config, EncryptionLevel};
@@ -69,15 +69,31 @@ pub(crate) enum SessionKind {
     User,
 }
 
+pub(crate) fn standalone_owner() -> ResolvedEngine {
+    culprit_core::Roster::new([Engine::Mssql])
+        .expect("SQL Server roster")
+        .require(&Engine::Mssql)
+        .expect("SQL Server owner")
+}
+
+pub(crate) fn invalid_port() -> Error {
+    Error::new(ErrorCode::Unsupported, t!("core.connection.network_port_unavailable"))
+}
+
+#[cfg(test)]
 pub(crate) fn build_config(spec: &ConnectionSpec) -> Result<Config> {
+    build_config_in(spec, standalone_owner()).map(|(config, _)| config)
+}
+
+pub(crate) fn build_config_in(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<(Config, u16)> {
     spec.check_transport()?;
     if spec.host.trim().is_empty() {
         return Err(Error::invalid(t!("provider.mssql.connect.host_required")));
     }
-    let port = Engine::Mssql.network_port(spec.port)?;
-    let auth = auth_method(spec)?;
+    let port = spec.port.or_else(|| engine.spec().default_port()).ok_or_else(invalid_port)?;
+    let auth = auth_method(spec, engine)?;
     let mut config = Config::new();
-    configure_tls(&mut config, spec)?;
+    configure_tls(&mut config, spec, engine)?;
     config.host(spec.host.trim());
     config.port(port);
     if let Some(database) = spec.database.as_deref().filter(|d| !d.is_empty()) {
@@ -90,10 +106,10 @@ pub(crate) fn build_config(spec: &ConnectionSpec) -> Result<Config> {
     if spec.option("applicationIntent").is_some_and(|v| v.eq_ignore_ascii_case("readonly")) {
         config.readonly(true);
     }
-    Ok(config)
+    Ok((config, port))
 }
 
-fn auth_method(spec: &ConnectionSpec) -> Result<AuthMethod> {
+fn auth_method(spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<AuthMethod> {
     // Tiberius owns the exposed credential in the authentication configuration retained by the pool.
     match spec.auth {
         AuthKind::Password => {
@@ -108,7 +124,10 @@ fn auth_method(spec: &ConnectionSpec) -> Result<AuthMethod> {
             ))
         }
         AuthKind::Entra => {
-            if !entra_host_allowed(Engine::Mssql, &spec.host) {
+            if !culprit_core::connection::entra_host_allowed_for_suffixes(
+                &spec.host,
+                engine.spec().entra_allowed_host_suffixes(),
+            ) {
                 return Err(Error::new(ErrorCode::PermissionDenied, t!("provider.mssql.connect.entra_host")));
             }
             let token = spec.token.as_ref().map(culprit_core::Secret::expose_secret).ok_or_else(|| {
@@ -123,8 +142,8 @@ fn auth_method(spec: &ConnectionSpec) -> Result<AuthMethod> {
     }
 }
 
-fn configure_tls(config: &mut Config, spec: &ConnectionSpec) -> Result<EncryptionLevel> {
-    let security = Engine::Mssql.spec().connection_security().expect("SQL Server has network security settings");
+fn configure_tls(config: &mut Config, spec: &ConnectionSpec, engine: ResolvedEngine) -> Result<EncryptionLevel> {
+    let security = engine.spec().connection_security().expect("SQL Server has network security settings");
     let (level, mode, trust_any_certificate) = encryption_policy(spec, &security)?;
     let ca = spec.option("trustServerCertificateCA").filter(|path| !path.is_empty());
     let hostname = spec.option("hostNameInCertificate");
@@ -164,7 +183,7 @@ fn encryption_policy<'a>(
 /// Report the native encryption setting without opening a native connection.
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
-    Ok(match configure_tls(&mut Config::new(), spec)? {
+    Ok(match configure_tls(&mut Config::new(), spec, standalone_owner())? {
         EncryptionLevel::Off => "false",
         EncryptionLevel::Required => "true",
         EncryptionLevel::Strict => "strict",
@@ -176,7 +195,7 @@ pub fn parsed_tls_mode(spec: &ConnectionSpec) -> Result<&'static str> {
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, bool)> {
     let mut config = Config::new();
-    let level = configure_tls(&mut config, spec)?;
+    let level = configure_tls(&mut config, spec, standalone_owner())?;
     // The pinned client exposes its private trust bypass through Config's Debug output.
     let config = format!("{config:?}");
     let chain = config.contains("bypass: false");
@@ -187,7 +206,7 @@ pub fn parsed_tls_verification(spec: &ConnectionSpec) -> Result<(bool, bool, boo
 #[cfg(any(test, all(feature = "native-test-support", debug_assertions)))]
 pub fn configured_ca_extends_system_roots(spec: &ConnectionSpec) -> Result<bool> {
     let mut config = Config::new();
-    configure_tls(&mut config, spec)?;
+    configure_tls(&mut config, spec, standalone_owner())?;
     // Tiberius exposes TrustConfig through its curated Debug representation.
     Ok(format!("{config:?}").contains("trust: TrustConfig { source: Native, extra_cas: [File("))
 }
@@ -387,17 +406,33 @@ pub(crate) struct Pool {
     idle: Mutex<Vec<IdleClient>>,
     uncertain: culprit_read::ReadFence,
     pub(crate) observation: culprit_core::ProviderReadContext,
+    engine: ResolvedEngine,
 }
 
 impl Pool {
+    #[cfg(any(test, feature = "native-test-support"))]
     pub(crate) fn new(config: Config, transport: Option<Arc<dyn ConnectionTransport>>) -> Self {
+        Self::with_owner(config, transport, standalone_owner(), culprit_core::ProviderReadContext::unobserved())
+    }
+
+    pub(crate) fn with_owner(
+        config: Config,
+        transport: Option<Arc<dyn ConnectionTransport>>,
+        engine: ResolvedEngine,
+        observation: culprit_core::ProviderReadContext,
+    ) -> Self {
         Pool {
             config,
             transport,
             idle: Mutex::new(Vec::new()),
             uncertain: culprit_read::ReadFence::default(),
-            observation: culprit_core::ProviderReadContext::unobserved(),
+            observation,
+            engine,
         }
+    }
+
+    pub(crate) fn engine(&self) -> ResolvedEngine {
+        self.engine
     }
 
     pub(crate) async fn connect(&self, kind: SessionKind) -> Result<MsClient> {
@@ -679,26 +714,32 @@ mod tests {
         input.options.insert("trustServerCertificate".into(), "true".into());
         let mut config = Config::new();
         let before = format!("{config:?}");
-        let error = configure_tls(&mut config, &input).unwrap_err();
+        let error = configure_tls(&mut config, &input, standalone_owner()).unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidInput);
         assert_eq!(error.message, t!("core.connection_security.unsupported_certificate_options"));
         assert_eq!(error.hint.as_deref(), Some("Turn off trustServerCertificate to use Strict encryption."));
         assert_eq!(format!("{config:?}"), before);
         input.options.remove("trustServerCertificate");
-        assert!(matches!(configure_tls(&mut config, &input).unwrap(), EncryptionLevel::Strict));
+        assert!(matches!(configure_tls(&mut config, &input, standalone_owner()).unwrap(), EncryptionLevel::Strict));
         input.options.insert("encrypt".into(), "true".into());
         input.options.insert("trustServerCertificate".into(), "true".into());
-        assert!(matches!(configure_tls(&mut Config::new(), &input).unwrap(), EncryptionLevel::Required));
+        assert!(matches!(
+            configure_tls(&mut Config::new(), &input, standalone_owner()).unwrap(),
+            EncryptionLevel::Required
+        ));
     }
 
     #[test]
     fn encryption_defaults_to_required() {
-        assert!(matches!(configure_tls(&mut Config::new(), &spec()).unwrap(), EncryptionLevel::Required));
+        assert!(matches!(
+            configure_tls(&mut Config::new(), &spec(), standalone_owner()).unwrap(),
+            EncryptionLevel::Required
+        ));
         let mut s = spec();
         s.options.insert("Encrypt".into(), "false".into());
-        assert!(matches!(configure_tls(&mut Config::new(), &s).unwrap(), EncryptionLevel::Off));
+        assert!(matches!(configure_tls(&mut Config::new(), &s, standalone_owner()).unwrap(), EncryptionLevel::Off));
         s.options.insert("Encrypt".into(), "strict".into());
-        assert!(matches!(configure_tls(&mut Config::new(), &s).unwrap(), EncryptionLevel::Strict));
+        assert!(matches!(configure_tls(&mut Config::new(), &s, standalone_owner()).unwrap(), EncryptionLevel::Strict));
     }
 
     #[test]

@@ -379,6 +379,10 @@ fn empty_metrics() -> ReadWorkMetrics {
 }
 #[async_trait::async_trait]
 impl<R: QualificationSession> NativeRead for QualificationRead<R> {
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.observer.engine()
+    }
+
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         self.start().await?;
         let result = self.owner()?.query(sql, parameters, limit).await;

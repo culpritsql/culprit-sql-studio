@@ -545,6 +545,10 @@ impl<R: NativeRead> Reader<R> {
 
 #[async_trait::async_trait]
 impl<R: NativeRead> NativeRead for Reader<R> {
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.io.engine()
+    }
+
     async fn query(
         &mut self,
         sql: &str,

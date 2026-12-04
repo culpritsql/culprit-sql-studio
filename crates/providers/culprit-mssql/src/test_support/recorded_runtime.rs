@@ -21,6 +21,10 @@ impl<R> RecordedRuntime<R> {
 }
 #[async_trait::async_trait]
 impl<R: NativeRead> NativeRead for RecordedRuntime<R> {
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.io.engine()
+    }
+
     async fn query(&mut self, sql: &str, parameters: Vec<Parameter>, limit: usize) -> ReadResult<Vec<Rec>> {
         let rows = self.io.query(sql, parameters, limit).await?;
         if sql.contains(" AS known_executions") {

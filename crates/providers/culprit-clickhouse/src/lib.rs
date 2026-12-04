@@ -39,12 +39,8 @@ pub struct ClickHouseProvider {
 }
 impl ClickHouseProvider {
     pub fn new(spec: &ConnectionSpec, context: ProviderReadContext) -> Result<Self> {
-        Ok(Self {
-            client: client::Client::new(spec, context)?,
-            host: spec.host.clone(),
-            port: Engine::Clickhouse.network_port(spec.port)?,
-            environment: spec.environment,
-        })
+        let client = client::Client::new(spec, context)?;
+        Ok(Self { host: spec.host.clone(), port: client.port(), client, environment: spec.environment })
     }
     fn require_settled(&self) -> Result<()> {
         match self.client.shutdown() {

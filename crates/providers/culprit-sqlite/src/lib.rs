@@ -41,14 +41,32 @@ pub struct SqliteProvider {
     path: PathBuf,
     environment: culprit_core::Environment,
     reader: read::FileReader,
+    engine: culprit_core::ResolvedEngine,
 }
 
 impl SqliteProvider {
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
+        if let Some(engine) = context.admitted_engine() {
+            culprit_core::EngineAccess::admitted(engine).require_owner(Engine::Sqlite)?;
+            self.engine = engine;
+        }
         self.reader = self.reader.with_read_context(context);
         Ok(self)
     }
+
     pub fn new(spec: &ConnectionSpec) -> Result<Self> {
+        Self::new_with_read_context(spec, culprit_core::ProviderReadContext::unobserved())
+    }
+
+    pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
+        let engine = match context.admitted_engine() {
+            Some(engine) => {
+                culprit_core::EngineAccess::admitted(engine).require_owner(Engine::Sqlite)?;
+                culprit_core::ResolvedConnection::open(spec, engine)?;
+                engine
+            }
+            None => culprit_core::Roster::new([Engine::Sqlite]).expect("SQLite roster").require(&Engine::Sqlite)?,
+        };
         if spec.ssh.is_some() || spec.transport.is_some() {
             return Err(Error::new(ErrorCode::Unsupported, t!("provider.sqlite.open.no_ssh")));
         }
@@ -59,7 +77,12 @@ impl SqliteProvider {
             .filter(|p| !p.is_empty())
             .ok_or_else(|| Error::invalid(t!("provider.sqlite.open.path_required")))?;
         let path = culprit_core::expand_home(path);
-        Ok(SqliteProvider { reader: read::FileReader::new(path.clone()), path, environment: spec.environment })
+        Ok(SqliteProvider {
+            reader: read::FileReader::new(path.clone()).with_read_context(context),
+            path,
+            environment: spec.environment,
+            engine,
+        })
     }
 }
 
@@ -178,9 +201,9 @@ impl Provider for SqliteProvider {
 
     async fn explain(&self, sql: &str, mode: ExplainMode) -> Result<Plan> {
         if mode == ExplainMode::Analyze {
-            return Err(Engine::Sqlite.refused(Ability::MeasuresRuns));
+            return Err(culprit_core::EngineAccess::admitted(self.engine).refused(Ability::MeasuresRuns));
         }
-        let grammar = self.reader.template_grammar().unwrap_or_else(|| Engine::Sqlite.grammar());
+        let grammar = self.engine.grammar();
         let statement = culprit_core::sql::single_statement_for_grammar(sql, grammar)?.to_string();
         self.reader
             .execute(culprit_core::limits::OBSERVE_TIMEOUT, move |conn, _| plan::explain(conn, &statement, grammar))
@@ -188,16 +211,16 @@ impl Provider for SqliteProvider {
     }
 
     async fn live(&self) -> Result<LiveState> {
-        Err(Engine::Sqlite.refused(Ability::Sessions))
+        Err(culprit_core::EngineAccess::admitted(self.engine).refused(Ability::Sessions))
     }
 
     async fn run(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?.to_string();
+        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
         self.reader.execute(STATEMENT_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit)).await
     }
 
     async fn preview(&self, sql: &str, limit: usize) -> Result<ResultSet> {
-        let statement = culprit_core::sql::read_only_statement(sql, self.engine())?.to_string();
+        let statement = culprit_core::sql::read_only_statement_for_grammar(sql, self.engine)?.to_string();
         self.reader
             .execute(culprit_core::limits::PREVIEW_TIMEOUT, move |conn, _| collect::run(conn, &statement, limit))
             .await
