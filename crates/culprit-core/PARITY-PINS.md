@@ -11,7 +11,13 @@ The expected SHA-256 values bind complete saved-path outputs. To audit them, use
 | `redact/tests.rs::scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans` | The same saved redactor serialization | One snapshot with foreign current and retained plans |
 | `redact/tests.rs::scoped_finding_redaction_matches_saved_for_each_engine` | `serde_json::to_string(&saved).unwrap().into_bytes()` after the saved finding redactor | Built-in roster presentation order |
 | `redact/tests.rs::scoped_partition_bounds_use_the_engines_default_quotes` | `serde_json::to_vec(&redact_snapshot(&snapshot)).unwrap()` | MySQL then PostgreSQL |
-| `sql/scoped_parity.rs::scoped_write_target_resolution_matches_saved_entry` | `serde_json::to_vec(&serde_json::to_value(saved).unwrap()).unwrap()` after `resolve_write_targets` | Built-in roster presentation order |
+| `sql/scoped_parity.rs::scoped_write_target_resolution_matches_saved_entry` | `serde_json::to_vec(&serde_json::to_value(saved).unwrap()).unwrap()` after `resolve_write_targets` on the `UPDATE orders` input | SQL Server, PostgreSQL, YugabyteDB, MySQL, SQLite, ClickHouse |
 | `telemetry/contracts_tests.rs::export_refusals_distinguish_payload_identity_and_normalized_row` | `serde_json::to_vec(&saved).unwrap()` after `ExportedRecord::new` | The original two literal test rows in their original order |
 
 For the SQL Server constraint row, use the fixture in `fe5e8629a:crates/culprit-core/src/telemetry/contracts_tests.rs` in `scoped_export_checks_the_dataset_and_record_owner_before_normalizing`. After the fixture builds `matched`, `capture` and `native_row`, capture `ExportedRecord::new(&matched, &capture, native_row.clone()).unwrap().payload_sha256().unwrap()`. The saved digest method already hashes the complete record in its wire representation. Do not serialize it again or hash the digest string.
+
+## Stage 3 plan wire migration
+
+The five whole-snapshot tests above pin 12 outputs on the current wire. The audit captured each output at `20a22b069`. Compared with the fixtures and serializer at `089e6d41d`, the changes are the populated operator `names.relation` and `names.index` fields and the two SQL Server index hints whose typed `target` fields were previously null. Plan redaction strips catalog qualifiers from typed relation names and hint targets when the plan's policy requires it. The fixtures at `089e6d41d` already have snapshot format 64 and plan version 1.
+
+To check the original digest for each case, remove the operator `names`, replace each typed hint `target` with its corresponding legacy `table` string, remove each `plan_version`, and set the snapshot `format` to 63. Keep all other JSON bytes in order, including the scalar spellings. All 12 normalized outputs reproduced the existing saved-path digests. The test for CTE write targets separately checks that `UPDATE q` resolves to `orders` and that changing the statement to `UPDATE orders` clears the resolved CTE target.
