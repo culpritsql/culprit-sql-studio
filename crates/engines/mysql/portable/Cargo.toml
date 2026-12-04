@@ -11,7 +11,10 @@ doctest = false
 
 [features]
 default = []
+plan-codecs = []
 native-profile = ["culprit-model/native-profile"]
 
 [dependencies]
 culprit-model = { path = "../../../culprit-model", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
