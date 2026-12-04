@@ -1,5 +1,10 @@
 use super::*;
 
+fn mssql_fixture_grammar() -> &'static culprit_core::dialect::GrammarProfile {
+    let id = culprit_core::Engine::Mssql;
+    culprit_core::Roster::new([id]).unwrap().require(&id).unwrap().grammar()
+}
+
 #[tokio::test]
 async fn runtime_distributions_preserve_native_bounds_independent_clocks_and_per_source_coverage() {
     for (source, records) in test_support::runtime_distribution_evidence_cases() {
@@ -316,8 +321,10 @@ async fn retained_memory_failures_keep_duplicate_native_rows_signed_values_and_u
 
 #[tokio::test]
 async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_retention_scope() {
-    let sql =
-        DefinitionPayload::sql("SELECT payload FROM dbo.orders WHERE customer_id=9264", culprit_core::Engine::Mssql);
+    let sql = DefinitionPayload::sql_with_grammar(
+        "SELECT payload FROM dbo.orders WHERE customer_id=9264",
+        mssql_fixture_grammar(),
+    );
     for (source, records) in [
         test_support::request_memory_evidence(sql, true),
         test_support::request_memory_evidence(
@@ -418,7 +425,7 @@ async fn exact_operational_reads_keep_nested_request_sql_grant_unknowns_and_rete
 async fn a_truncated_nested_request_statement_requires_recovery_without_fetching_native_payloads() {
     let sql = format!("SELECT {}last_column FROM dbo.orders", "column_name,".repeat(200));
     let (source, records) =
-        test_support::request_memory_evidence(DefinitionPayload::sql(&sql, culprit_core::Engine::Mssql), true);
+        test_support::request_memory_evidence(DefinitionPayload::sql_with_grammar(&sql, mssql_fixture_grammar()), true);
     let fixture = Fixture::new(source, records).await;
     fixture.replies(vec![fixture.rows.clone()]);
     let result = fixture
@@ -435,7 +442,7 @@ async fn a_truncated_nested_request_statement_requires_recovery_without_fetching
 #[tokio::test]
 async fn changed_payload_inventory_pointer_type_or_digest_cannot_hide_behind_a_native_hash() {
     let (source, records) = test_support::request_memory_evidence(
-        DefinitionPayload::sql("SELECT payload FROM dbo.orders", culprit_core::Engine::Mssql),
+        DefinitionPayload::sql_with_grammar("SELECT payload FROM dbo.orders", mssql_fixture_grammar()),
         true,
     );
     let fixture = Fixture::new(source, records).await;

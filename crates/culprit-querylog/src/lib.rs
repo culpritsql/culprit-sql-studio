@@ -476,10 +476,14 @@ pub fn read<'a>(
 mod budget_tests {
     use super::*;
 
+    fn sqlite_grammar() -> &'static GrammarProfile {
+        culprit_core::Roster::new([Engine::Sqlite]).unwrap().require(&Engine::Sqlite).unwrap().grammar()
+    }
+
     #[test]
     fn finite_durations_cannot_overflow_report_totals() {
         for distinct_shapes in [false, true] {
-            let mut a = Aggregator::new(Engine::Sqlite);
+            let mut a = Aggregator::with_grammar(sqlite_grammar());
             for i in 0..3 {
                 a.add(&Entry {
                     sql: format!("SELECT * FROM t_{}", if distinct_shapes { i } else { 0 }),
@@ -501,7 +505,7 @@ mod budget_tests {
 
     #[test]
     fn standard_deviation_does_not_square_large_durations() {
-        let mut a = Aggregator::new(Engine::Sqlite);
+        let mut a = Aggregator::with_grammar(sqlite_grammar());
         for ms in [1e200, 3e200] {
             a.add(&Entry { sql: "SELECT * FROM items".into(), ms, ..Default::default() });
         }
@@ -515,7 +519,7 @@ mod budget_tests {
 
     #[test]
     fn distinct_shapes_and_long_statements_are_bounded() {
-        let mut a = Aggregator::new(Engine::Sqlite);
+        let mut a = Aggregator::with_grammar(sqlite_grammar());
         for i in 0..=MAX_SHAPES {
             a.add(&Entry { sql: format!("SELECT * FROM t_{i}"), ms: 1.0, ..Default::default() });
         }
@@ -523,7 +527,7 @@ mod budget_tests {
         let w = a.workload("test", usize::MAX);
         assert_eq!(w.query_count, MAX_SHAPES as f64);
         assert_eq!(w.total_executions, MAX_SHAPES as f64);
-        let mut a = Aggregator::new(Engine::Sqlite);
+        let mut a = Aggregator::with_grammar(sqlite_grammar());
         a.add(&Entry { sql: "x".repeat(MAX_STATEMENT_BYTES + 1), ms: 1.0, ..Default::default() });
         assert!(a.limited() && a.entries() == 0);
     }
@@ -534,7 +538,7 @@ mod budget_tests {
             "Executed DbCommand (1ms) [Parameters=[], CommandType='Text', CommandTimeout='30']",
             "  SELECT value FROM items",
         ];
-        let mut reader = Reader::detect(sample, Engine::Sqlite).unwrap();
+        let mut reader = Reader::detect_with_grammar(sample, sqlite_grammar()).unwrap();
         for line in sample {
             reader.line(line);
         }
@@ -547,7 +551,7 @@ mod budget_tests {
 
     #[test]
     fn request_samples_have_a_global_bound_and_report_truncation() {
-        let mut a = Aggregator::new(Engine::Sqlite);
+        let mut a = Aggregator::with_grammar(sqlite_grammar());
         for shape in 0..7 {
             for request in 0..10_000 {
                 a.add(&Entry {

@@ -238,18 +238,20 @@ async fn conflicting_sql_with_the_same_definition_id_and_native_hash_is_rejected
 async fn truncated_sql_and_plan_payloads_remain_explicit_recovery_gaps_with_references_intact() {
     for large_sql in [true, false] {
         let (source, mut records) = test_support::query_evidence();
+        let id = source.target.engine();
+        let owner = culprit_core::Roster::new([id]).unwrap().require(&id).unwrap();
         let (record, stream) = if large_sql {
             let TelemetryRecord::QueryDefinition(query) = &mut records[0] else { panic!() };
-            query.sql = DefinitionPayload::sql(
+            query.sql = DefinitionPayload::sql_with_grammar(
                 &format!("SELECT {}last_column FROM public.orders", "column_name,".repeat(200)),
-                source.target.engine(),
+                owner.grammar(),
             );
             (0, TelemetryStream::QueryDefinitions)
         } else {
             let TelemetryRecord::PlanDefinition(plan) = &mut records[1] else { panic!() };
-            plan.plan = DefinitionPayload::plan(
+            plan.plan = DefinitionPayload::plan_in(
                 &json!({"Plan":{"Node Type":"Append","Plans":vec![json!({"Node Type":"Seq Scan"});100]}}).to_string(),
-                source.target.engine(),
+                owner.plan_policy(),
             );
             (1, TelemetryStream::PlanDefinitions)
         };

@@ -1,11 +1,21 @@
 //! Whole logs as frameworks write them, read the way a scan reads them: the format told from the lines, repeats of one
 //! statement shape added up.
 
-use culprit_core::{Engine, Workload};
+use culprit_core::{Engine, Roster, Workload};
+use culprit_querylog::{Aggregator, Reader};
+
+fn read_sample<'a>(lines: impl IntoIterator<Item = &'a str> + Clone) -> Option<(&'static str, Aggregator)> {
+    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let mut reader = Reader::detect_with_grammar(lines.clone(), roster.require(&Engine::Sqlite).unwrap().grammar())?;
+    for line in lines {
+        reader.line(line);
+    }
+    Some((reader.format(), reader.finish()))
+}
 
 fn read(name: &str) -> (&'static str, Workload) {
     let text = std::fs::read_to_string(format!("{}/tests/data/{name}", env!("CARGO_MANIFEST_DIR"))).expect("sample");
-    let (format, aggregator) = culprit_querylog::read(text.lines(), Engine::Sqlite).expect("a format Culprit reads");
+    let (format, aggregator) = read_sample(text.lines()).expect("a format Culprit reads");
     (format, aggregator.workload(format, 50))
 }
 
@@ -49,13 +59,13 @@ fn json_lines() {
 #[test]
 fn a_log_with_no_statement_is_no_format() {
     let lines = ["GET /health 200 1ms", "worker started"];
-    assert!(culprit_querylog::read(lines.iter().copied(), Engine::Sqlite).is_none());
+    assert!(read_sample(lines.iter().copied()).is_none());
 }
 
 #[test]
 fn another_database_s_statements_leave_the_totals_too() {
     let text = std::fs::read_to_string(format!("{}/tests/data/rails.log", env!("CARGO_MANIFEST_DIR"))).expect("sample");
-    let (_, mut aggregator) = culprit_querylog::read(text.lines(), Engine::Sqlite).expect("Rails");
+    let (_, mut aggregator) = read_sample(text.lines()).expect("Rails");
     let before = aggregator.entries();
     let left_out = aggregator.retain(|text| !text.contains("\"color\""));
     assert_eq!(left_out, 1);
@@ -74,7 +84,7 @@ fn structured_errors_without_durations_keep_evidence_without_inventing_fast_runs
         r#"{"sql":"SELECT * FROM items", "ms":2, "error":false}"#,
         r#"{"sql":"INSERT INTO items(name) VALUES ('secret')", "error_code":2067}"#,
     ];
-    let (format, aggregator) = culprit_querylog::read(lines, Engine::Sqlite).unwrap();
+    let (format, aggregator) = read_sample(lines).unwrap();
     let failures = aggregator.failures();
     assert_eq!(failures.iter().map(|e| e.count).sum::<f64>(), 3.0);
     let busy = failures.iter().find(|e| e.code == "SQLITE_BUSY").unwrap();
@@ -101,7 +111,7 @@ fn request_counts_need_explicit_nonempty_ids_and_never_export_them() {
     for _ in 0..12 {
         lines.push(r#"{"sql":"SELECT * FROM items WHERE id = 1","ms":1,"request_id":""}"#.into());
     }
-    let (format, aggregator) = culprit_querylog::read(lines.iter().map(String::as_str), Engine::Sqlite).unwrap();
+    let (format, aggregator) = read_sample(lines.iter().map(String::as_str)).unwrap();
     let w = aggregator.workload(format, 50);
     let r = w.queries[0].requests.as_ref().unwrap();
     assert_eq!((r.requests, r.repeated_requests, r.most_calls), (3, 3, 12));
@@ -120,7 +130,7 @@ fn unrelated_trace_fields_do_not_establish_request_repetition_or_change_observed
         })
         .collect();
     let plain: Vec<_> = records.iter().map(serde_json::Value::to_string).collect();
-    let (format, aggregator) = culprit_querylog::read(plain.iter().map(String::as_str), Engine::Sqlite).unwrap();
+    let (format, aggregator) = read_sample(plain.iter().map(String::as_str)).unwrap();
     let baseline = aggregator.workload(format, 50);
     assert_eq!((baseline.total_executions, baseline.total_time_ms, baseline.queries.len()), (12.0, 78.0, 1));
     assert!(baseline.queries[0].requests.is_none());
@@ -134,8 +144,7 @@ fn unrelated_trace_fields_do_not_establish_request_repetition_or_change_observed
                 record.to_string()
             })
             .collect();
-        let (format, aggregator) =
-            culprit_querylog::read(decorated.iter().map(String::as_str), Engine::Sqlite).unwrap();
+        let (format, aggregator) = read_sample(decorated.iter().map(String::as_str)).unwrap();
         assert_eq!(aggregator.entries(), 12);
         assert!(!aggregator.limited());
         let observed = aggregator.workload(format, 50);
@@ -150,9 +159,9 @@ fn span_only_json_is_unrecognized_and_cannot_add_work_to_an_ordinary_log() {
         r#"{"startTimeUnixNano":"1760529600000000000","endTimeUnixNano":"1760529600012500000","attributes":{"db.statement":"SELECT * FROM orders"}}"#,
         r#"{"duration_ms":12.5,"spanAttributes":[{"key":"db.query.text","value":{"stringValue":"SELECT * FROM orders"}}]}"#,
     ];
-    assert!(culprit_querylog::read(spans, Engine::Sqlite).is_none());
+    assert!(read_sample(spans).is_none());
     let ordinary = r#"{"fields":{"sql":"SELECT * FROM orders WHERE id = 1","duration_ms":2,"request_id":"explicit-request"},"timestamp":"2026-10-15T12:00:00Z"}"#;
-    let (format, aggregator) = culprit_querylog::read([spans[0], ordinary, spans[1]], Engine::Sqlite).unwrap();
+    let (format, aggregator) = read_sample([spans[0], ordinary, spans[1]]).unwrap();
     assert_eq!(format, "JSON lines");
     assert_eq!(aggregator.entries(), 1);
     assert!(aggregator.failures().is_empty());
@@ -177,7 +186,7 @@ fn explicit_request_aliases_keep_repetition_counts_when_a_trace_is_also_present(
                 lines.push(record.to_string());
             }
         }
-        let (format, aggregator) = culprit_querylog::read(lines.iter().map(String::as_str), Engine::Sqlite).unwrap();
+        let (format, aggregator) = read_sample(lines.iter().map(String::as_str)).unwrap();
         let workload = aggregator.workload(format, 50);
         assert_eq!((workload.total_executions, workload.total_time_ms, workload.queries.len()), (36.0, 36.0, 1));
         let evidence = workload.queries[0].requests.as_ref().unwrap();
@@ -195,7 +204,7 @@ fn tagged_statements_do_not_contribute_to_the_application_workload() {
         r#"{"sql":"SELECT name FROM items WHERE note = 'internal' /* culprit */","ms":70,"at":"2026-01-01T11:00:00Z"}"#,
         r#"{"sql":"SELECT name FROM items WHERE note = '/* culprit */'","ms":2,"at":"2026-01-01T12:00:00Z"}"#,
     ];
-    let (_, log) = culprit_querylog::read(lines, Engine::Sqlite).unwrap();
+    let (_, log) = read_sample(lines).unwrap();
     assert_eq!(log.entries(), 1);
     let workload = log.workload("fixture", 10);
     assert_eq!(workload.queries.len(), 1);

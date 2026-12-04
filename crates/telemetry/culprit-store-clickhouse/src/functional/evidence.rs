@@ -2,6 +2,11 @@ use super::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
 
+fn mssql_fixture_grammar() -> &'static culprit_core::dialect::GrammarProfile {
+    let id = culprit_core::Engine::Mssql;
+    culprit_core::Roster::new([id]).unwrap().require(&id).unwrap().grammar()
+}
+
 #[tokio::test]
 #[ignore = "requires the owned ClickHouse container from dev/smoke-clickhouse.py"]
 async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter_epochs() {
@@ -133,8 +138,10 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     let error = reader.read_capture(&scenario.range, &families, budget, None).await.unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
 
-    let sql =
-        DefinitionPayload::sql("SELECT payload FROM dbo.orders WHERE customer_id=9264", culprit_core::Engine::Mssql);
+    let sql = DefinitionPayload::sql_with_grammar(
+        "SELECT payload FROM dbo.orders WHERE customer_id=9264",
+        mssql_fixture_grammar(),
+    );
     for (index, (family, (source, records))) in [
         test_support::request_memory_evidence(sql, true),
         test_support::request_memory_evidence(
@@ -228,7 +235,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     }
     let sql = format!("SELECT {}last_column FROM dbo.orders", "column_name,".repeat(200));
     let (source, records) =
-        test_support::request_memory_evidence(DefinitionPayload::sql(&sql, culprit_core::Engine::Mssql), true);
+        test_support::request_memory_evidence(DefinitionPayload::sql_with_grammar(&sql, mssql_fixture_grammar()), true);
     let scenario = Scenario::new(
         &server,
         Recovery::capture(server.client.destination(), catalog.digest(), source, records, 110_100),
