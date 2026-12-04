@@ -27,10 +27,12 @@ impl<'a, F: Fn(&str) -> Option<Option<&'a str>>> Columns<F> {
         self.number(name)?.ok_or_else(invalid)
     }
 
+    fn finite(&self, name: &str) -> Result<Option<f64>> {
+        self.number::<f64>(name)?.map(|value| value.is_finite().then_some(value).ok_or_else(invalid)).transpose()
+    }
+
     fn real(&self, name: &str) -> Result<Option<f64>> {
-        self.number::<f64>(name)?
-            .map(|value| (value.is_finite() && value >= 0.0).then_some(value).ok_or_else(invalid))
-            .transpose()
+        self.finite(name)?.map(|value| (value >= 0.0).then_some(value).ok_or_else(invalid)).transpose()
     }
 
     fn at(&self, name: &str) -> Result<Option<UtcInstant>> {
@@ -63,9 +65,9 @@ impl crate::DocdbRead {
                 query: row.required("query")?,
                 id: row.required("id")?,
                 calls: row.counter("calls")?.filter(|calls| calls.get() > 0).ok_or_else(invalid)?,
-                total_ms: row.real("total_ms")?,
-                mean_ms: row.real("mean_ms")?,
-                max_ms: row.real("max_ms")?,
+                total_ms: row.finite("total_ms")?.filter(|value| *value >= 0.0),
+                mean_ms: row.finite("mean_ms")?.filter(|value| *value >= 0.0),
+                max_ms: row.finite("max_ms")?.filter(|value| *value >= 0.0),
                 first: row.at("first")?,
                 last: row.at("last")?,
             }),

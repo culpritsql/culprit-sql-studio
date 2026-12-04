@@ -20,7 +20,10 @@ pub const SLOW_LOG: &str = "slow query log";
 pub const MAX_DIGESTS: usize = 128;
 pub const MAX_TOTAL_BINS: usize = 4_096;
 pub const MAX_SLOW_LOG_ROWS: usize = 10_000;
-const TEMPORARY_COLUMNS: [&str; 2] = ["SUM_CREATED_TMP_TABLES", "SUM_CREATED_TMP_DISK_TABLES"];
+pub const CREATED_TABLES: &str = "SUM_CREATED_TMP_TABLES";
+pub const DISK_TABLES: &str = "SUM_CREATED_TMP_DISK_TABLES";
+pub const SORT_MERGE_PASSES: &str = "SUM_SORT_MERGE_PASSES";
+const TEMPORARY_COLUMNS: [&str; 3] = [CREATED_TABLES, DISK_TABLES, SORT_MERGE_PASSES];
 const OUTCOME_COLUMNS: [&str; 2] = ["SUM_ERRORS", "SUM_WARNINGS"];
 
 /// Fixed projection columns only. The driver binds the database. A missing optional column stays NULL.
@@ -46,10 +49,26 @@ pub fn digest_query(available: &BTreeSet<String>) -> String {
         p99 = p99,
         affected = optional("SUM_ROWS_AFFECTED"),
         lock = optional("SUM_LOCK_TIME"),
-        temporary = TEMPORARY_COLUMNS.map(optional).join(", "),
-        outcomes = OUTCOME_COLUMNS.map(optional).join(", "),
+        temporary = temporary_projection(available),
+        outcomes = outcome_projection(available),
     )
 }
+pub fn temporary_projection(columns: &BTreeSet<String>) -> String {
+    nullable_projection(columns, &TEMPORARY_COLUMNS)
+}
+
+pub fn outcome_projection(columns: &BTreeSet<String>) -> String {
+    nullable_projection(columns, &OUTCOME_COLUMNS)
+}
+
+fn nullable_projection(columns: &BTreeSet<String>, names: &[&str]) -> String {
+    names
+        .iter()
+        .map(|&name| if columns.contains(name) { name.to_owned() } else { format!("NULL AS {name}") })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn ms_of(column: &str) -> String {
     format!(
         "(HOUR({column}) * 3600 + MINUTE({column}) * 60 + SECOND({column}) + MICROSECOND({column}) / 1000000) * 1000"
@@ -181,6 +200,7 @@ pub struct DigestRow {
     pub rows_affected: Option<Counter>,
     pub temp_tables: Option<Counter>,
     pub disk_temp_tables: Option<Counter>,
+    pub sort_merge_passes: Option<Counter>,
     pub full_joins: Option<Counter>,
     pub table_scans: Option<Counter>,
     pub sorted_rows: Option<Counter>,

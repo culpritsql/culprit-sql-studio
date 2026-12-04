@@ -8,7 +8,7 @@ use culprit_pgwire::NoticeRead;
 use culprit_pgwire::{BorrowedRead, ObservedSession};
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
-    docdb::{Population, Visibility, Window, activity_sql},
+    docdb::{NodeId, Population, Visibility, Window, activity_sql},
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,15 +36,6 @@ pub(crate) async fn collect(
         );
     }
     Some(history)
-}
-
-pub(super) fn observe_window(now: &str, start: f64) -> Result<Window> {
-    // The sample clocks use microseconds. Preserve the observed fraction when subtracting whole minutes.
-    let at = culprit_core::telemetry::canonical_time(now)?;
-    let (_, fraction) = at.split_once('.').ok_or_else(crate::row::invalid)?;
-    let whole = culprit_core::format::iso_from_epoch(start);
-    let from = format!("{}.{fraction}", whole.strip_suffix('Z').ok_or_else(crate::row::invalid)?);
-    Window::new(&culprit_model::UtcInstant::parse(&from)?, &culprit_model::UtcInstant::parse(&at)?)
 }
 
 #[cfg(test)]
@@ -93,48 +84,14 @@ async fn read_history(
     let before = session.notices();
     let inventory =
         if probe.global { Some(Ok::<_, culprit_core::Error>(global::nodes_from(session).await?)) } else { None };
-    let role = probe
-        .statement_role
-        .map(|id| format!(" AND ysql_userid={id}"))
-        .unwrap_or_else(|| format!(" AND {}", crate::probe::ALL_STATS));
-    let node = if probe.global {
-        "server_uuid::text".into()
-    } else {
-        format!("'{}'::text", probe.node.as_deref().unwrap_or("unknown"))
-    };
     let limit = limit.clamp(1, MAX_SAMPLES);
-    // Constant bounds are important: global views otherwise ship each node's entire circular buffer before
-    // evaluating now(). Only the local collector needs native request and origin IDs to correlate storage waits.
+    let local_node = probe.node.as_deref().and_then(|node| NodeId::parse(node).ok());
+    let population = if probe.global { Population::Cluster } else { Population::Local(local_node.as_ref()) };
+    let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
+    let bounds = Window::from_epoch_seconds(start, end)?;
     let collect_requests = include_requests && probe.ash_request_ids && !probe.global && probe.node.is_some();
-    let request_fields = if collect_requests {
-        ",root_request_id::text AS root_request,top_level_node_id::text AS origin_node"
-    } else {
-        ""
-    };
     let mut request_waits = request_waits::RequestWaits::default();
-    let declared = probe.global.then(|| observe_window(&probe.now, start).ok()).flatten();
-    let sql = if let Some(window) = declared {
-        let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
-        activity_sql(Population::Cluster, visibility, probe.oid, &window, false, limit as u32)
-    } else {
-        // The local native function requires explicit bounds. The legacy long-window API also exceeds
-        // the one-day limit of the declaration, and retains its bounded query until that policy moves.
-        let relation = if probe.global {
-            "pg_catalog.\"gv$yb_active_session_history\"".into()
-        } else {
-            format!("pg_catalog.yb_active_session_history(to_timestamp({start}),to_timestamp({end}))")
-        };
-        format!(
-            "SELECT {} AS at,query_id::text AS query,wait_event_component AS component,
-            wait_event_type AS kind,wait_event AS event,sample_weight::float8 AS weight,{node} AS node{request_fields}
-            FROM {relation} WHERE ysql_dbid={} AND sample_time >= to_timestamp({start})
-            AND sample_time < to_timestamp({end}){role}
-            ORDER BY sample_time DESC,query_id,wait_event_component,wait_event LIMIT {}",
-            crate::probe::timestamp("sample_time"),
-            probe.oid,
-            limit + 1
-        )
-    };
+    let sql = activity_sql(population, visibility, probe.oid, &bounds, collect_requests, limit as u32);
     let rows = session.query(&sql, limit + 1).await?;
     let truncated = rows.len() > limit;
     let rows = rows.into_iter().take(limit);
@@ -283,7 +240,7 @@ mod tests {
     fn the_declared_window_keeps_microsecond_endpoints() {
         let until = "2026-11-15T10:00:00.123456Z";
         let epoch = culprit_core::format::epoch_seconds(until).unwrap();
-        let window = observe_window(until, epoch - 60.0).unwrap();
+        let window = Window::from_epoch_seconds(epoch - 60.0, epoch).unwrap();
         let at = |text| UtcInstant::parse(text).unwrap();
         assert!(!window.contains(&at("2026-11-15T09:59:00.123455Z")));
         assert!(window.contains(&at("2026-11-15T09:59:00.123456Z")));

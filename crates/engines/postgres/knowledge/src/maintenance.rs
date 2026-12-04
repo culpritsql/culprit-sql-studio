@@ -13,6 +13,10 @@ pub struct HeapStorage {
     pub dead_rows: Option<Counter>,
     pub planner_rows: Option<f64>,
     pub fillfactor: Option<f64>,
+    pub counter_hours: Option<f64>,
+    pub options: Vec<String>,
+    pub partition_bound: Option<String>,
+    pub triggers: Vec<String>,
     pub last_autovacuum: Option<UtcInstant>,
     pub bloat_bytes: Option<f64>,
 }
@@ -72,32 +76,87 @@ pub struct CronJob {
     pub active: bool,
 }
 
-pub fn heap_storage_sql(version: u32, limit: u32) -> String {
-    let new_page = if version >= 160_000 { "s.n_tup_newpage_upd::text" } else { "NULL::text" };
-    let limit = crate::bounded_rows(limit);
-    format!("SELECT s.relid::text AS relation_oid,s.schemaname AS schema_name,s.relname AS table_name,
-        s.n_tup_hot_upd::text AS hot_updates,{new_page} AS new_page_updates,s.n_dead_tup::text AS dead_rows,
-        CASE WHEN c.reltuples>=0 THEN c.reltuples::float8 END AS planner_rows,
-        (SELECT substring(o FROM 'fillfactor=([0-9]+)')::float8 FROM unnest(c.reloptions) o WHERE o LIKE 'fillfactor=%' LIMIT 1) AS fillfactor,
-        s.last_autovacuum,NULL::float8 AS bloat_bytes FROM pg_catalog.pg_stat_user_tables s
-        JOIN pg_catalog.pg_class c ON c.oid=s.relid WHERE c.relkind='r' ORDER BY s.relid LIMIT {limit}")
+/// The scan keeps heap options, partition bounds, triggers and the database reset clock.
+pub fn heap_storage_sql(version_num: u32) -> String {
+    let new_page = if version_num >= 160_000 { "s.n_tup_newpage_upd" } else { "NULL::float8" };
+    let partition_bound = if version_num >= 100_000 {
+        "CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END"
+    } else {
+        "NULL::text"
+    };
+    // The counters run from the database's last statistics reset. PostgreSQL 15+ leaves stats_reset empty until the
+    // first one, and the counters outlive a clean restart: their age is then unknown, never the server's uptime.
+    format!(
+        "SELECT s.relid::text AS relation_oid, s.schemaname AS schema_name, s.relname AS table_name, s.n_tup_hot_upd AS hot, {new_page} AS new_page,
+                (SELECT substring(o FROM 'fillfactor=([0-9]+)')::float8 FROM unnest(c.reloptions) AS o
+                  WHERE o LIKE 'fillfactor=%') AS fillfactor,
+                CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS planner_rows,
+                (SELECT extract(epoch FROM now() - d.stats_reset) / 3600 FROM pg_stat_database d
+                  WHERE d.datname = current_database()) AS counter_hours,
+                array_to_string(c.reloptions, ',') AS options,
+                {partition_bound} AS partition_bound,
+                (SELECT string_agg(
+                            tg.tgname || ':' ||
+                            CASE WHEN (tg.tgtype & 4) <> 0 THEN 'I' ELSE '' END ||
+                            CASE WHEN (tg.tgtype & 8) <> 0 THEN 'D' ELSE '' END ||
+                            CASE WHEN (tg.tgtype & 16) <> 0 THEN 'U' ELSE '' END,
+                            chr(31) ORDER BY tg.tgname)
+                   FROM pg_trigger tg
+                  WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 28) <> 0) AS triggers
+           FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid"
+    )
 }
 
-pub fn freeze_sql(limit: u32) -> String {
-    let limit = crate::bounded_rows(limit);
-    format!("SELECT current_database() AS subject,age(datfrozenxid)::text AS xid_age,mxid_age(datminmxid)::text AS multixact_age,
-        current_setting('autovacuum_multixact_freeze_max_age',true) AS freeze_max_age
-        FROM pg_catalog.pg_database WHERE datname=current_database()
-        UNION ALL SELECT quote_ident(n.nspname)||'.'||quote_ident(c.relname),age(c.relfrozenxid)::text,
-        mxid_age(c.relminmxid)::text,current_setting('autovacuum_multixact_freeze_max_age',true)
-        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind IN ('r','m') AND n.nspname NOT IN ('pg_catalog','information_schema') LIMIT {limit}")
-}
+/// Keep relation overrides and exclude session-local temporary relations.
+pub const FREEZE_SQL: &str = "SELECT current_database() AS subject, mxid_age(datminmxid)::text AS age,
+ current_setting('autovacuum_multixact_freeze_max_age') AS freeze_max
+ FROM pg_database WHERE datname = current_database()
+ UNION ALL SELECT n.nspname || '.' || c.relname, mxid_age(c.relminmxid)::text,
+ COALESCE((SELECT split_part(o, '=', 2) FROM unnest(c.reloptions) o WHERE o LIKE 'autovacuum_multixact_freeze_max_age=%'), current_setting('autovacuum_multixact_freeze_max_age'))
+ FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_temp_%'";
 
 pub fn wal_sql(version: u32) -> Option<&'static str> {
-    (version >= 140_000).then_some("SELECT stats_reset,wal_bytes::text,wal_buffers_full::text,
-        CASE WHEN current_setting('track_wal_io_timing')='on' THEN wal_write_time END AS write_ms,
-        CASE WHEN current_setting('track_wal_io_timing')='on' THEN wal_sync_time END AS sync_ms FROM pg_catalog.pg_stat_wal")
+    match version {
+        180_000.. => Some("SELECT wal_buffers_full FROM pg_catalog.pg_stat_wal"),
+        140_000.. => Some("SELECT stats_reset,wal_bytes::text,wal_buffers_full::text,
+            CASE WHEN current_setting('track_wal_io_timing')='on' THEN wal_write_time END AS write_ms,
+            CASE WHEN current_setting('track_wal_io_timing')='on' THEN wal_sync_time END AS sync_ms FROM pg_catalog.pg_stat_wal"),
+        _ => None,
+    }
+}
+
+pub(crate) fn iso_seconds(expression: &str) -> String {
+    format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
+}
+
+/// Before PostgreSQL 18 the WAL flush counts and time are still in pg_stat_wal.
+pub fn wal_flush_sql(version: u32) -> Option<String> {
+    (140_000..180_000).contains(&version).then(|| {
+        format!(
+            "SELECT wal_sync, wal_sync_time, wal_bytes, {} AS stats_reset FROM pg_stat_wal",
+            iso_seconds("stats_reset")
+        )
+    })
+}
+
+/// From PostgreSQL 18, WAL flush timing and exact I/O bytes come from pg_stat_io.
+pub fn file_io_sql(version_num: u32) -> String {
+    let bytes = if version_num >= 180_000 {
+        ("sum(read_bytes)", "sum(write_bytes + extend_bytes)")
+    } else {
+        ("sum(reads * op_bytes)", "sum((writes + extends) * op_bytes)")
+    };
+
+    format!(
+        "SELECT object, {reset} AS stats_reset, sum(reads) AS reads, sum(read_time) AS read_ms, {} AS read_bytes,
+                    sum(writes + extends) AS writes, sum(write_time + extend_time) AS write_ms, {} AS write_bytes,
+                    sum(fsyncs) AS fsyncs, sum(fsync_time) AS fsync_ms
+               FROM pg_stat_io GROUP BY object",
+        bytes.0,
+        bytes.1,
+        reset = iso_seconds("min(stats_reset)")
+    )
 }
 
 pub fn checkpoints_sql(version: u32) -> &'static str {
@@ -200,4 +259,34 @@ pub fn bloat_bytes(
     let row = align(offset, 8.0);
     let per_page = ((block - 24.0) * fillfactor / 100.0 / (4.0 + row)).floor().max(1.0);
     Some(((relpages - (reltuples / per_page).ceil()) * block).max(0.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heap_and_freeze_queries_keep_native_options_and_counter_populations() {
+        let older = heap_storage_sql(150_000);
+        assert!(older.contains("NULL::float8 AS new_page"));
+        let current = heap_storage_sql(160_000);
+        for field in ["s.n_tup_newpage_upd", "counter_hours", "c.reloptions", "partition_bound", "AS triggers"] {
+            assert!(current.contains(field), "{field}");
+        }
+        assert!(FREEZE_SQL.contains("autovacuum_multixact_freeze_max_age=%"));
+        assert!(FREEZE_SQL.contains("n.nspname NOT LIKE 'pg_temp_%'"));
+    }
+
+    #[test]
+    fn postgresql_18_gets_wal_flushes_and_bytes_from_io_without_old_wal_columns() {
+        let legacy = file_io_sql(170_000);
+        assert!(legacy.contains("op_bytes"));
+        assert!(wal_flush_sql(170_000).unwrap().contains("wal_sync_time"));
+        let current = file_io_sql(180_000);
+        assert!(current.contains("sum(write_bytes + extend_bytes)"));
+        assert!(current.contains("sum(fsync_time)"));
+        assert!(!current.contains("op_bytes"));
+        assert!(wal_flush_sql(180_000).is_none());
+        assert_eq!(wal_sql(180_000), Some("SELECT wal_buffers_full FROM pg_catalog.pg_stat_wal"));
+    }
 }

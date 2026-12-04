@@ -327,36 +327,7 @@ impl SettingRow {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct ReplicationRow {
-    pub channel: String,
-    pub receiver_running: Option<bool>,
-    pub applier_running: Option<bool>,
-    pub delay_seconds: Option<Counter>,
-    pub receiver_error: Option<Counter>,
-    pub applier_error: Option<Counter>,
-}
-impl ReplicationRow {
-    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
-        if !self.channel.is_empty() {
-            self.channel = mask_name(&self.channel);
-        }
-        self
-    }
-}
-
-impl ReplicationRow {
-    pub fn is_valid(&self) -> bool {
-        self.channel.is_empty() || label(&self.channel)
-    }
-
-    /// Retain the native reading even when applier status cannot establish a live lag measurement.
-    pub fn live_delay(&self) -> Option<Counter> {
-        self.delay_seconds.filter(|_| self.applier_running == Some(true))
-    }
-}
+pub use crate::replication::ReplicationRow;
 
 const MEMBERS: &str = "replication_group_members";
 const STATISTICS: &str = "replication_group_member_stats";
@@ -483,16 +454,7 @@ pub const GROUP_STATISTICS_SOURCE: &str = "group-replication-statistics";
 pub const GROUP_LAYOUT: &str = "/* culprit */ SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name
     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='performance_schema'
     AND TABLE_NAME IN ('replication_group_members','replication_group_member_stats') LIMIT 65";
-const GALERA_STATUS_FIELDS: &[&str] = &[
-    "wsrep_ready",
-    "wsrep_connected",
-    "wsrep_cluster_status",
-    "wsrep_local_state_comment",
-    "wsrep_flow_control_paused",
-];
-pub fn galera_status_query() -> String {
-    show_global("STATUS", GALERA_STATUS_FIELDS.iter().copied())
-}
+pub use crate::galera::{GaleraRow, galera_status_query};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
@@ -552,22 +514,5 @@ impl GroupRow {
             && label(observer)
             && label(member)
             && label(channel)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
-#[serde(deny_unknown_fields)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
-pub struct GaleraRow {
-    pub ready: Option<bool>,
-    pub connected: Option<bool>,
-    pub primary_component: Option<bool>,
-    pub local_state: Option<String>,
-    pub flow_control_paused: Option<f64>,
-}
-impl GaleraRow {
-    pub fn is_valid(&self) -> bool {
-        self.local_state.as_deref().is_none_or(label)
-            && self.flow_control_paused.is_none_or(|ratio| ratio.is_finite() && (0.0..=1.0).contains(&ratio))
     }
 }

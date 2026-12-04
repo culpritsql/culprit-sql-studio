@@ -11,9 +11,7 @@ use culprit_model::{Counter, UtcInstant};
 use culprit_mysql_knowledge::workload::{HistogramRow, SummaryRow};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use culprit_mysql_knowledge::workload::{
-    HISTOGRAM, MAX_DIGESTS, MAX_TOTAL_BINS, SUMMARY, native_digest, summary_projection,
-};
+pub(crate) use culprit_mysql_knowledge::workload::{HISTOGRAM, MAX_DIGESTS, MAX_TOTAL_BINS, SUMMARY, native_digest};
 
 pub(crate) fn summary(row: &Rec) -> Option<RuntimeDistribution> {
     let mut issue = None;

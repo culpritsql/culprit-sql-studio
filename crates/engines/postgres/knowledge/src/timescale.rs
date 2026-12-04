@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use culprit_model::{Counter, SourceState};
 
+pub mod jobs;
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_postgres_portable::ID)]
 pub struct Hypertable {

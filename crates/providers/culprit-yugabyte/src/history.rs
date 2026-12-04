@@ -145,24 +145,12 @@ pub(crate) async fn collect(
 }
 
 fn history_row(row: &crate::read::Row) -> Result<culprit_yugabyte_knowledge::docdb::PlanHistoryRow> {
-    use crate::row::{Columns, invalid};
-    use culprit_model::{Counter, UtcInstant};
-    let c = Columns(row);
-    let at = |name| c.value(name)?.map(UtcInstant::parse).transpose();
-    let calls = Counter::parse(c.text("calls")?)?;
-    if calls.get() == 0 {
-        return Err(invalid());
-    }
-    Ok(culprit_yugabyte_knowledge::docdb::PlanHistoryRow {
-        query: c.required("query")?,
-        id: c.required("id")?,
-        calls: calls,
-        total_ms: c.finite("total_ms")?.filter(|value| *value >= 0.0),
-        mean_ms: c.finite("mean_ms")?.filter(|value| *value >= 0.0),
-        max_ms: c.finite("max_ms")?.filter(|value| *value >= 0.0),
-        first: at("first")?,
-        last: at("last")?,
-    })
+    let culprit_yugabyte_knowledge::YugabyteRow::PlanHistory(row) =
+        DocdbRead::PlanHistory.decode(|name| row.value(name))?
+    else {
+        return Err(crate::row::invalid());
+    };
+    Ok(row)
 }
 
 pub(crate) async fn capture(

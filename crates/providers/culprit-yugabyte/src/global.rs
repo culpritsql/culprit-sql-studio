@@ -12,6 +12,10 @@ pub(crate) async fn configured(
     base: &str,
     profile: &culprit_core::Profile,
 ) -> Result<Option<String>> {
+    Ok(configured_name(client, base).await?.map(|(schema, name)| profile.dialect().qualified(&[&schema, &name])))
+}
+
+pub(crate) async fn configured_name(client: &mut impl QueryRead, base: &str) -> Result<Option<(String, String)>> {
     // Only internal callers select a known catalog name. Qualified names come from the catalog and are quoted.
     let base = base.replace('\'', "''");
     Ok(query_one(
@@ -25,7 +29,7 @@ pub(crate) async fn configured(
         ),
     )
     .await?
-    .map(|r| profile.dialect().qualified(&[&r.string("schema"), &r.string("name")])))
+    .map(|row| (row.string("schema"), row.string("name"))))
 }
 
 #[cfg(test)]

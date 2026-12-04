@@ -152,7 +152,8 @@ async fn optional_columns_are_projected_as_unknown_and_malformed_required_native
         &view,
         &TimescaleJobRunWindow { from: "2026-11-14T00:00:00Z".into(), until: "2026-11-15T00:00:00Z".into() },
         4,
-    );
+    )
+    .unwrap();
     assert!(!sql.contains("r.pid"));
     assert!(!sql.contains("r.proc_schema"));
     assert!(!sql.contains("r.sqlerrcode"));

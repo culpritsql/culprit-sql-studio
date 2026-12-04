@@ -9,29 +9,28 @@ use culprit_core::{
     CounterScope, CounterSet, Coverage, ErrorDetail, QueryStat, Result, Spread, Workload, WorkloadKind,
     signals::QueryCosts, t,
 };
-use culprit_yugabyte_knowledge::{DocdbRead, YugabyteRow, retries::RetryCounts};
+use culprit_yugabyte_knowledge::{
+    DocdbRead, YugabyteRow,
+    docdb::{StatementEpochSource, statement_epochs_sql},
+    retries::RetryCounts,
+};
 use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
 
-async fn epochs(
-    session: &mut impl NoticeRead,
-    probe: &Probe,
-    coverage: &mut Coverage,
-    profile: &culprit_core::Profile,
-) -> Result<(CounterSet, bool)> {
+async fn epochs(session: &mut impl NoticeRead, probe: &Probe, coverage: &mut Coverage) -> Result<(CounterSet, bool)> {
     let mut result = CounterSet {
         scope: if probe.cluster { CounterScope::Cluster } else { CounterScope::Node },
         members: BTreeMap::new(),
         complete: false,
     };
     let relation = if probe.cluster {
-        let found = match crate::global::configured(session, "pg_stat_statements_info", profile).await {
+        let found = match crate::global::configured_name(session, "pg_stat_statements_info").await {
             Err(error) if terminal(&error) => return Err(error),
             result => result.ok().flatten(),
         };
         match found {
-            Some(relation) => relation,
+            Some(relation) => Some(relation),
             None => {
                 coverage.partial(
                     &DocdbRead::CounterEpochs.source(),
@@ -41,25 +40,17 @@ async fn epochs(
             }
         }
     } else {
-        profile
-            .dialect()
-            .qualified(&[probe.statement_schema.as_deref().unwrap_or("pg_catalog"), "pg_stat_statements_info"])
+        None
     };
     let before = session.notices();
-    let reset_available = probe.cluster || probe.statement_info;
-    let sql = format!(
-        "SELECT {} AS reset{}{}",
-        if reset_available { crate::probe::timestamp("stats_reset") } else { "NULL::text".into() },
-        if probe.cluster {
-            ",server_uuid::text AS node".into()
-        } else {
-            format!(
-                ",pg_catalog.replace(yb_get_local_tserver_uuid()::text,'-','') AS node,{} AS started",
-                crate::probe::timestamp("pg_catalog.pg_postmaster_start_time()")
-            )
-        },
-        if reset_available { format!(" FROM {relation}") } else { String::new() }
-    );
+    let source = if let Some((schema, relation)) = relation.as_ref() {
+        StatementEpochSource::Global { schema, relation }
+    } else {
+        StatementEpochSource::Local {
+            info_schema: probe.statement_info.then(|| probe.statement_schema.as_deref().unwrap_or("pg_catalog")),
+        }
+    };
+    let sql = statement_epochs_sql(source);
     let mut local_owner = false;
     let response = match query(session, &sql).await {
         Err(error) if terminal(&error) => return Err(error),
@@ -123,9 +114,8 @@ async fn observed_epochs(
     session: &mut impl NoticeRead,
     probe: &Probe,
     coverage: &mut Coverage,
-    profile: &culprit_core::Profile,
 ) -> Option<(CounterSet, bool)> {
-    match epochs(session, probe, coverage, profile).await {
+    match epochs(session, probe, coverage).await {
         Ok(point) => Some(point),
         Err(error) => {
             let _ = coverage.read::<()>(&DocdbRead::CounterEpochs.source(), Err(error));
@@ -226,7 +216,7 @@ pub(crate) async fn read(
     if probe.cluster {
         coverage.read(&sources::WORKLOAD, crate::global::nodes_from(session).await)?;
     }
-    let (mut counter_set, before_owner) = observed_epochs(session, probe, coverage, profile).await?;
+    let (mut counter_set, before_owner) = observed_epochs(session, probe, coverage).await?;
     let relation = if probe.cluster {
         "pg_catalog.\"gv$pg_stat_statements\"".into()
     } else {
@@ -261,7 +251,7 @@ pub(crate) async fn read(
         return None;
     }
     let partial = session.notices() != before;
-    let (after, after_owner) = observed_epochs(session, probe, coverage, profile).await?;
+    let (after, after_owner) = observed_epochs(session, probe, coverage).await?;
     let point_owner = before_owner && after_owner && counter_set == after && !partial;
     if counter_set != after || partial {
         counter_set.complete = false;

@@ -1,5 +1,6 @@
 //! Read bounded aggregate configuration and qualified materialization metadata.
 use super::*;
+use culprit_postgres_knowledge::timescale::jobs;
 
 pub(super) struct MaterializationRead<'a> {
     pub available: bool,
@@ -22,14 +23,11 @@ pub(super) async fn read<R: QueryRead>(
     if limit == 0 {
         return Ok(exhausted(TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE));
     }
-    let config_sql = sql(view, limit + 1);
+    let granular_refresh = view.has("granular_refresh_enabled");
+    let config_sql = jobs::continuous_aggregate_sql(granular_refresh, limit + 1);
     let max_rows = limit as usize + 1;
     let query = if materialization.available {
-        let join = include_str!("continuous_aggregates/materialization.sql");
-        format!(
-            "SELECT cfg.*,frontier.mat_hypertable_id::text,frontier.watermark::text,frontier.lowest_modified_value::text,frontier.greatest_modified_value::text \
-             FROM ({config_sql}) cfg {join} ORDER BY cfg.view_schema,cfg.view_name"
-        )
+        jobs::continuous_aggregate_materialization_sql(granular_refresh, limit + 1)
     } else {
         config_sql.clone()
     };
@@ -55,7 +53,9 @@ pub(super) async fn read<R: QueryRead>(
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            let mut point = decode(row, index as u32 + 1)?;
+            let native = jobs::ContinuousAggregateRow::decode(|name| row.value(name))?;
+            let materialization_id = native.materialization.as_ref().and_then(|state| state.native_id.clone());
+            let mut point = project(native, index as u32 + 1)?;
             if point.materialized_only
                 && let Some(state) = point.materialization.as_mut()
                 && let Some(minutes) = materialization.objectives.for_view(&point.view)
@@ -65,7 +65,10 @@ pub(super) async fn read<R: QueryRead>(
                     max_lag_minutes: minutes,
                     extension: extension.clone(),
                     server_started_at: materialization.server_started_at.into(),
-                    materialization_id: text(row, "mat_hypertable_id")?.parse().map_err(|_| invalid())?,
+                    materialization_id: materialization_id
+                        .as_deref()
+                        .and_then(|id| id.parse().ok())
+                        .ok_or_else(invalid)?,
                 });
             }
             Ok(culprit_core::Observation::sample(
@@ -90,55 +93,22 @@ fn missing_catalog(error: &culprit_core::Error) -> bool {
     error.detail.is_none() && matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::Unsupported)
 }
 
-fn materialization(row: &Row) -> Result<Option<TimescaleMaterialization>> {
-    let Some(watermark) = row.text("watermark") else { return Ok(None) };
-    let watermark: i64 = watermark.parse().map_err(|_| invalid())?;
-    let range = match (row.text("lowest_modified_value"), row.text("greatest_modified_value")) {
-        (Some(from), Some(through)) => {
-            Some((from.parse().map_err(|_| invalid())?, through.parse().map_err(|_| invalid())?))
-        }
-        (None, None) => None,
-        _ => return Err(invalid()),
-    };
-    TimescaleMaterialization::from_native_micros(watermark, range).map(Some)
-}
-
-fn sql(view: &discovery::View, limit: u32) -> String {
-    let granular = if view.has("granular_refresh_enabled") { "c.granular_refresh_enabled::text" } else { "NULL::text" };
-    format!(
-        "WITH stamp AS (SELECT pg_catalog.clock_timestamp() AS at) SELECT {} AS observed_at,\
-         c.hypertable_schema::text,c.hypertable_name::text,c.view_schema::text,c.view_name::text,\
-         c.view_owner::text,c.materialized_only::text,c.compression_enabled::text,\
-         c.materialization_hypertable_schema::text,c.materialization_hypertable_name::text,\
-         {granular} AS granular_refresh_enabled FROM timescaledb_information.continuous_aggregates c CROSS JOIN stamp \
-         ORDER BY c.view_schema,c.view_name LIMIT {limit}",
-        iso("stamp.at"),
-    )
-}
-
-fn relation(row: &Row, schema: &str, name: &str) -> Result<TimescaleRelationLabel> {
-    Ok(TimescaleRelationLabel { schema: text(row, schema)?, name: text(row, name)? })
-}
-fn decode(row: &Row, position: u32) -> Result<TimescaleContinuousAggregate> {
+fn project(row: jobs::ContinuousAggregateRow, position: u32) -> Result<TimescaleContinuousAggregate> {
+    let relation = |value: jobs::Relation| TimescaleRelationLabel { schema: value.schema, name: value.name };
     let point = TimescaleContinuousAggregate {
         position,
-        materialization: materialization(row)?,
-        observed_at: text(row, "observed_at")?,
-        view: relation(row, "view_schema", "view_name")?,
-        source_hypertable: relation(row, "hypertable_schema", "hypertable_name")?,
-        materialization_hypertable: relation(
-            row,
-            "materialization_hypertable_schema",
-            "materialization_hypertable_name",
-        )?,
-        owner: text(row, "view_owner")?,
-        materialized_only: flag(row, "materialized_only")?,
-        compression_enabled: flag(row, "compression_enabled")?,
-        granular_refresh_enabled: match row.value("granular_refresh_enabled") {
-            Some(None) => None,
-            Some(Some(_)) => Some(flag(row, "granular_refresh_enabled")?),
-            None => return Err(invalid()),
-        },
+        materialization: row
+            .materialization
+            .map(|state| TimescaleMaterialization::from_native_micros(state.watermark, state.modified_range))
+            .transpose()?,
+        observed_at: row.observed_at,
+        view: relation(row.view),
+        source_hypertable: relation(row.source_hypertable),
+        materialization_hypertable: relation(row.materialization_hypertable),
+        owner: row.owner,
+        materialized_only: row.materialized_only,
+        compression_enabled: row.compression_enabled,
+        granular_refresh_enabled: row.granular_refresh_enabled,
     };
     point.is_valid().then_some(point).ok_or_else(invalid)
 }

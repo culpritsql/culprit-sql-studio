@@ -278,6 +278,7 @@ fn check_verdicts_require_their_native_amount_and_attribution() {
         primary_component: Some(true),
         local_state: Some("Synced".into()),
         flow_control_paused: Some(0.0),
+        selected: None,
     };
     assert!(checks::decide_cluster_health(&quiet).is_none());
     let mut busy = quiet.clone();

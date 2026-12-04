@@ -7,9 +7,11 @@ use culprit_protocol::CollectionStop;
 pub mod activity;
 pub mod catalog;
 pub mod checks;
+pub mod galera;
 pub mod jobs;
 pub mod operations;
 pub mod reads;
+pub mod replication;
 pub mod workload;
 
 fn invalid() -> culprit_model::Error {

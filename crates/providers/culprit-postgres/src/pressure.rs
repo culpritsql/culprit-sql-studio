@@ -200,13 +200,7 @@ pub async fn collect(
             );
         }
     }
-    // From version 18, the timing columns are no longer in the WAL view. The buffer counter still is.
-    let wal = if probe.version_num >= 180_000 {
-        Some("SELECT wal_buffers_full FROM pg_catalog.pg_stat_wal")
-    } else {
-        culprit_postgres_knowledge::maintenance::wal_sql(probe.version_num)
-    };
-    if let Some(sql) = wal
+    if let Some(sql) = culprit_postgres_knowledge::maintenance::wal_sql(probe.version_num)
         && let Ok(Some(r)) = query_one(client, sql).await
         && let Some(full) = r.number("wal_buffers_full").filter(|n| *n > 0.0)
     {

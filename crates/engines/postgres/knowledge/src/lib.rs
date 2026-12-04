@@ -19,7 +19,7 @@ impl EngineTypes for PostgresCapture {
 }
 
 macro_rules! reads {
-    ($($kind:ident($row:ty) => ($name:literal, $description:expr, $capabilities:expr)),+ $(,)?) => {
+    ($($kind:ident($row:ty) => ($name:expr, $description:expr, $capabilities:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
         #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
         #[serde(rename_all = "kebab-case")]
@@ -75,6 +75,7 @@ reads! {
     Replication(replication::ReplicationRow) => ("replication", catalog_key!("provider.postgres.source.replication"), &[]),
     Autovacuum(maintenance::AutovacuumWorker) => ("open transactions", catalog_key!("provider.postgres.source.open_transactions"), &[]),
     CronJobs(maintenance::CronJob) => ("pg-cron-jobs", catalog_key!("provider.postgres.source.jobs"), &[]),
+    ContinuousAggregates(timescale::jobs::ContinuousAggregateRow) => (timescale::jobs::CONTINUOUS_AGGREGATES.name, timescale::jobs::CONTINUOUS_AGGREGATES.reads, &[]),
     Hypertables(timescale::Hypertable) => ("timescale-hypertables", catalog_key!("provider.postgres.source.hypertables"), &[culprit_model::Capability::TableStats, culprit_model::Capability::Statistics, culprit_model::Capability::IndexUsage]),
     Chunks(timescale::Chunk) => ("timescale-chunks", catalog_key!("provider.postgres.source.chunks"), &[]),
     HypertableIndexes(timescale::IndexSize) => ("timescale-indexes", catalog_key!("provider.postgres.source.hypertable_indexes"), &[]),

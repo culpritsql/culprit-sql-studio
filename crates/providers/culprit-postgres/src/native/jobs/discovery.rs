@@ -80,7 +80,7 @@ pub(super) async fn read<R: QueryRead>(
 ) -> Result<(Discovery, Option<String>)> {
     let anchor = canonical_time(anchor)?;
     // PostgreSQL's JSON conversion quotes oid values. Cast to bigint to preserve the numeric column-type contract.
-    let materialization_catalog = include_str!("continuous_aggregates/materialization_catalog.sql");
+    let materialization_catalog = culprit_postgres_knowledge::timescale::jobs::MATERIALIZATION_CATALOG;
     let sql = format!(
         r#"WITH names(name) AS (VALUES ('jobs'),('job_stats'),('job_history'),('job_errors'),('continuous_aggregates'))
       SELECT names.name AS view_name,e.oid::text AS extension_oid,e.extversion AS extension_version,

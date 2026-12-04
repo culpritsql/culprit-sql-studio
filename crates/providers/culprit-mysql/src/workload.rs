@@ -48,32 +48,8 @@ pub(crate) async fn collect_workload(
         };
     }
     let available = crate::native::statements::columns(conn).await?;
-    let has = |c: &str| available.iter().any(|a| a == c);
-    let optional = |c: &str| if has(c) { c.to_string() } else { format!("NULL AS {c}") };
-    let [p95, p99] = distributions::summary_projection(&available);
-    // Rows examined stands in for "logical reads": MySQL counts rows the storage engine handed to the server, not pages.
-    // EXPLAINs and ANALYZEs are Culprit's own planning; `SELECT @@…` digests are driver handshakes, never actionable.
-    let sql = format!(
-        "SELECT DIGEST AS digest, SCHEMA_NAME AS schema_name, DIGEST_TEXT AS digest_text, COUNT_STAR AS calls, SUM_TIMER_WAIT AS total_ps,
-                MAX_TIMER_WAIT AS max_ps, MIN_TIMER_WAIT AS min_ps, SUM_ROWS_SENT AS rows_sent, SUM_ROWS_EXAMINED AS rows_examined,
-                {temporary}, SUM_NO_INDEX_USED AS no_index, {lock}, {outcomes},
-                {cpu}, {sample}, {p95}, {p99}, {affected},
-                DATE_FORMAT(FIRST_SEEN, '%Y-%m-%dT%H:%i:%sZ') AS first_seen,
-                DATE_FORMAT(LAST_SEEN, '%Y-%m-%dT%H:%i:%sZ') AS last_seen,
-                DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at
-           FROM performance_schema.events_statements_summary_by_digest
-          WHERE SCHEMA_NAME = ? AND DIGEST IS NOT NULL AND DIGEST_TEXT NOT LIKE 'EXPLAIN %'
-            AND DIGEST_TEXT NOT LIKE 'ANALYZE FORMAT%' AND DIGEST_TEXT NOT LIKE 'SHOW ANALYZE%'
-            AND DIGEST_TEXT NOT LIKE 'SHOW EXPLAIN%' AND DIGEST_TEXT NOT LIKE 'SELECT @@%'",
-        cpu = optional("SUM_CPU_TIME"),
-        sample = optional("QUERY_SAMPLE_TEXT"),
-        p95 = p95,
-        p99 = p99,
-        affected = optional("SUM_ROWS_AFFECTED"),
-        lock = optional(crate::native::statements::LOCK_TIME_COLUMN),
-        temporary = crate::native::statements::temporary_projection(&available),
-        outcomes = crate::native::statements::outcome_projection(&available),
-    );
+    let has = |column: &str| available.contains(column);
+    let sql = culprit_mysql_knowledge::workload::digest_query(&available);
     let native_rows = query_with(conn, &sql, vec![Value::from(probe.database.clone())]).await?;
     let rows = native_rows
         .iter()
@@ -804,6 +780,8 @@ mod tests {
         let mut layout = temporary_layout();
         let columns = statements::temporary_projection(&layout.columns);
         assert_eq!(columns, "SUM_CREATED_TMP_TABLES,SUM_CREATED_TMP_DISK_TABLES,SUM_SORT_MERGE_PASSES");
+        let scan = culprit_mysql_knowledge::workload::digest_query(&layout.columns);
+        assert!(scan.contains(&columns));
         let counters = layout.query(false, 129, 4096).unwrap();
         for column in columns.split(',') {
             assert!(counters.contains(column));
@@ -814,6 +792,8 @@ mod tests {
             statements::temporary_projection(&layout.columns),
             "SUM_CREATED_TMP_TABLES,NULL AS SUM_CREATED_TMP_DISK_TABLES,SUM_SORT_MERGE_PASSES"
         );
+        let scan = culprit_mysql_knowledge::workload::digest_query(&layout.columns);
+        assert!(scan.contains("NULL AS SUM_CREATED_TMP_DISK_TABLES"));
         assert!(!layout.query(false, 129, 4096).unwrap().contains("SUM_CREATED_TMP_DISK_TABLES"));
     }
 

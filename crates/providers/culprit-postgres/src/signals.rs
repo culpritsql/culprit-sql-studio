@@ -208,51 +208,17 @@ async fn storage(
     client: &mut impl QueryRead,
     version_num: u32,
 ) -> culprit_core::Result<HashMap<(String, String), TableStorage>> {
-    let new_page = if version_num >= 160_000 { "s.n_tup_newpage_upd" } else { "NULL::float8" };
-    let partition_bound = if version_num >= 100_000 {
-        "CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END"
-    } else {
-        "NULL::text"
-    };
-    // The counters run from the database's last statistics reset. PostgreSQL 15+ leaves stats_reset empty until the
-    // first one, and the counters outlive a clean restart: their age is then unknown, never the server's uptime.
-    let sql = format!(
-        "SELECT s.relid::text AS relation_oid, s.schemaname AS schema_name, s.relname AS table_name, s.n_tup_hot_upd AS hot, {new_page} AS new_page,
-                (SELECT substring(o FROM 'fillfactor=([0-9]+)')::float8 FROM unnest(c.reloptions) AS o
-                  WHERE o LIKE 'fillfactor=%') AS fillfactor,
-                CASE WHEN c.reltuples >= 0 THEN c.reltuples::float8 END AS planner_rows,
-                (SELECT extract(epoch FROM now() - d.stats_reset) / 3600 FROM pg_stat_database d
-                  WHERE d.datname = current_database()) AS counter_hours,
-                array_to_string(c.reloptions, ',') AS options,
-                {partition_bound} AS partition_bound,
-                (SELECT string_agg(
-                            tg.tgname || ':' ||
-                            CASE WHEN (tg.tgtype & 4) <> 0 THEN 'I' ELSE '' END ||
-                            CASE WHEN (tg.tgtype & 8) <> 0 THEN 'D' ELSE '' END ||
-                            CASE WHEN (tg.tgtype & 16) <> 0 THEN 'U' ELSE '' END,
-                            chr(31) ORDER BY tg.tgname)
-                   FROM pg_trigger tg
-                  WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal AND tg.tgenabled <> 'D' AND (tg.tgtype & 28) <> 0) AS triggers
-           FROM pg_stat_user_tables s JOIN pg_class c ON c.oid = s.relid"
-    );
+    let sql = culprit_postgres_knowledge::maintenance::heap_storage_sql(version_num);
     let mut out: HashMap<(String, String), TableStorage> = query(client, &sql)
         .await?
         .iter()
         .map(|r| {
             let native = heap_storage(r)?;
-            // Storage parameters hold no commas; their values are numbers and booleans.
-            let mut options: Vec<String> = r
-                .text("options")
-                .map(|o| o.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
-                .unwrap_or_default();
-            if let Some(bound) = r.text("partition_bound").filter(|b| !b.is_empty()) {
+            let mut options = native.options;
+            if let Some(bound) = native.partition_bound {
                 options.push(format!("partition_bound={bound}"));
             }
-            for trg in r.list("triggers") {
-                if !trg.is_empty() {
-                    options.push(format!("trigger={trg}"));
-                }
-            }
+            options.extend(native.triggers.into_iter().map(|trigger| format!("trigger={trigger}")));
             Ok((
                 (native.schema_name, native.table_name),
                 TableStorage {
@@ -262,7 +228,7 @@ async fn storage(
                     new_page_updates: native.new_page_updates.map(|count| count.get() as f64),
                     fillfactor: Some(native.fillfactor.unwrap_or(100.0)),
                     bloat_bytes: None,
-                    counter_hours: r.number("counter_hours").filter(|h| *h > 0.0),
+                    counter_hours: native.counter_hours,
                     planner_rows: native.planner_rows,
                     options,
                 },
@@ -304,6 +270,16 @@ fn heap_storage(row: &Row) -> culprit_core::Result<culprit_postgres_knowledge::m
         dead_rows: None,
         planner_rows: real("planner_rows")?,
         fillfactor: real("fillfactor")?,
+        counter_hours: row.number("counter_hours").filter(|hours| *hours > 0.0),
+        // Storage parameters hold no commas; their values are numbers and booleans.
+        options: row
+            .text("options")
+            .map(|options| {
+                options.split(',').map(str::trim).filter(|option| !option.is_empty()).map(str::to_owned).collect()
+            })
+            .unwrap_or_default(),
+        partition_bound: row.text("partition_bound").filter(|value| !value.is_empty()),
+        triggers: row.list("triggers").into_iter().filter(|value| !value.is_empty()).collect(),
         last_autovacuum: None,
         bloat_bytes: None,
     })
@@ -393,19 +369,7 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
         .is_some_and(|r| r.flag("io"));
     let mut out = Vec::new();
     if version_num >= 160_000 {
-        let bytes = if version_num >= 180_000 {
-            ("sum(read_bytes)", "sum(write_bytes + extend_bytes)")
-        } else {
-            ("sum(reads * op_bytes)", "sum((writes + extends) * op_bytes)")
-        };
-        let sql =
-            format!(
-            "SELECT object, {reset} AS stats_reset, sum(reads) AS reads, sum(read_time) AS read_ms, {} AS read_bytes,
-                    sum(writes + extends) AS writes, sum(write_time + extend_time) AS write_ms, {} AS write_bytes,
-                    sum(fsyncs) AS fsyncs, sum(fsync_time) AS fsync_ms
-               FROM pg_stat_io GROUP BY object",
-            bytes.0, bytes.1, reset = iso("min(stats_reset)")
-        );
+        let sql = culprit_postgres_knowledge::maintenance::file_io_sql(version_num);
         for r in query(client, &sql).await? {
             let object = r.string("object");
             let (name, kind) = match object.as_str() {
@@ -476,16 +440,8 @@ async fn files(client: &mut impl QueryRead, version_num: u32) -> culprit_core::R
             });
         }
     }
-    // WAL flushes before 18 live in pg_stat_wal (14+), timed with track_wal_io_timing.
-    if (140_000..180_000).contains(&version_num)
-        && let Some(r) = query_one(
-            client,
-            &format!(
-                "SELECT wal_sync, wal_sync_time, wal_bytes, {} AS stats_reset FROM pg_stat_wal",
-                iso("stats_reset")
-            ),
-        )
-        .await?
+    if let Some(sql) = culprit_postgres_knowledge::maintenance::wal_flush_sql(version_num)
+        && let Some(r) = query_one(client, &sql).await?
         && let Some(syncs) = r.number("wal_sync").filter(|n| *n > 0.0)
     {
         out.push(FileIo {

@@ -6,17 +6,10 @@ use culprit_core::{Coverage, FileScope, Snapshot};
 
 pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut Snapshot) {
     let mut coverage = Coverage::default();
-    // Keep relation overrides and exclude session-local temporary relations.
-    let age_sql = "SELECT current_database() AS subject, mxid_age(datminmxid)::text AS age,
- current_setting('autovacuum_multixact_freeze_max_age') AS freeze_max
- FROM pg_database WHERE datname = current_database()
- UNION ALL SELECT n.nspname || '.' || c.relname, mxid_age(c.relminmxid)::text,
- COALESCE((SELECT split_part(o, '=', 2) FROM unnest(c.reloptions) o WHERE o LIKE 'autovacuum_multixact_freeze_max_age=%'), current_setting('autovacuum_multixact_freeze_max_age'))
- FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_temp_%'";
-    if let Some(rows) =
-        coverage.read_rows(&culprit_postgres_knowledge::PostgresRead::Freeze.source(), query(client, age_sql).await)
-    {
+    if let Some(rows) = coverage.read_rows(
+        &culprit_postgres_knowledge::PostgresRead::Freeze.source(),
+        query(client, culprit_postgres_knowledge::maintenance::FREEZE_SQL).await,
+    ) {
         culprit_core::facts::postgres::set_multixacts(
             snapshot,
             rows.iter()

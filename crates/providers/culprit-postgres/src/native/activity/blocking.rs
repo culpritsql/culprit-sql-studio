@@ -253,11 +253,11 @@ async fn owner_context<R: QueryRead>(
          owner_context AS (SELECT owner_pid,array_agg(DISTINCT waiter_pid) AS blocking_waiters
             FROM native_owners WHERE owner_pid IN ({ids}) GROUP BY owner_pid),"
     );
-    let sql = metadata_query(
+    let sql = culprit_postgres_family_knowledge::activity::metadata_query(
         options.version >= 140_000,
         ",pg_catalog.array_to_json(a.blocking_waiters)::text AS blocking_waiters",
         "SELECT a.*,c.blocking_waiters FROM pg_catalog.pg_stat_activity a JOIN owner_context c ON c.owner_pid=a.pid WHERE a.pid<>pg_catalog.pg_backend_pid()",
-        owners.len() + 1,
+        u32::try_from(owners.len() + 1).map_err(|_| invalid())?,
         &ctes,
     );
     let observed = observe_limited(reader, &sql, options.database_oid, owners.len()).await?;

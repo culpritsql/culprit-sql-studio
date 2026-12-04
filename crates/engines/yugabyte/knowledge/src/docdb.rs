@@ -11,6 +11,7 @@ const ALL_STATS: &str = "(EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_us
 const MAX_NODES: u32 = 1_000;
 const MAX_ACTIVITY: u32 = 10_000;
 const MAX_HISTORY: u32 = 1_000;
+const MAX_HISTORY_WINDOW_SECONDS: f64 = 90.0 * 86_400.0;
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_yugabyte_portable::ID)]
@@ -136,7 +137,7 @@ pub enum TerminationReason {
 }
 
 pub enum Population<'a> {
-    Local(&'a NodeId),
+    Local(Option<&'a NodeId>),
     Cluster,
 }
 
@@ -175,19 +176,34 @@ fn iso(expression: &str) -> String {
     format!("pg_catalog.to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")
 }
 
-pub fn epochs_sql(population: Population<'_>, qualified_info_schema: Option<&str>, limit: u32) -> Option<String> {
-    let limit = limit.clamp(1, MAX_NODES) + 1;
-    let (relation, node) = match population {
-        Population::Cluster => ("pg_catalog.\"gv$pg_stat_statements_info\"".into(), "server_uuid::text".into()),
-        Population::Local(node) => (
-            format!(
-                "{}.pg_stat_statements_info",
-                culprit_yugabyte_portable::PROFILE.grammar().quote_strict(qualified_info_schema?)
-            ),
-            format!("'{}'::text", node.as_str()),
+/// A global relation must come from the provider's configured-view probe. Local reads return its process clock
+/// even when no statement reset relation exists.
+pub enum StatementEpochSource<'a> {
+    Global { schema: &'a str, relation: &'a str },
+    Local { info_schema: Option<&'a str> },
+}
+
+pub fn statement_epochs_sql(source: StatementEpochSource<'_>) -> String {
+    let dialect = culprit_yugabyte_portable::PROFILE.dialect();
+    match source {
+        StatementEpochSource::Global { schema, relation } => format!(
+            "SELECT {} AS reset,server_uuid::text AS node FROM {}",
+            iso("stats_reset"),
+            dialect.qualified(&[schema, relation])
         ),
-    };
-    Some(format!("SELECT {node} AS node,{} AS reset FROM {relation} ORDER BY node LIMIT {limit}", iso("stats_reset")))
+        StatementEpochSource::Local { info_schema } => {
+            let (reset, relation) = info_schema.map_or_else(
+                || ("NULL::text".into(), String::new()),
+                |schema| {
+                    (iso("stats_reset"), format!(" FROM {}", dialect.qualified(&[schema, "pg_stat_statements_info"])))
+                },
+            );
+            format!(
+                "SELECT {reset} AS reset,pg_catalog.replace(yb_get_local_tserver_uuid()::text,'-','') AS node,{} AS started{relation}",
+                iso("pg_catalog.pg_postmaster_start_time()")
+            )
+        }
+    }
 }
 
 /// Index-use epochs are database counters. A statement reset cannot qualify this measurement.
@@ -279,7 +295,11 @@ impl Window {
     pub fn new(from: &UtcInstant, until: &UtcInstant) -> Result<Self> {
         let start = format::epoch_seconds(from.as_str()).ok_or_else(invalid)?;
         let end = format::epoch_seconds(until.as_str()).ok_or_else(invalid)?;
-        if end <= start || end - start > 86_400.0 {
+        Self::from_epoch_seconds(start, end)
+    }
+
+    pub fn from_epoch_seconds(start: f64, end: f64) -> Result<Self> {
+        if !start.is_finite() || !end.is_finite() || end <= start || end - start > MAX_HISTORY_WINDOW_SECONDS {
             return Err(invalid());
         }
         Ok(Self { start, end })
@@ -288,6 +308,11 @@ impl Window {
     pub fn contains(&self, at: &UtcInstant) -> bool {
         format::epoch_seconds(at.as_str()).is_some_and(|at| self.start <= at && at < self.end)
     }
+}
+
+fn local_node(node: Option<&NodeId>) -> String {
+    // An ambiguous local sample is read for coverage, but the row decoder cannot admit it as an owned point.
+    format!("'{}'::text", node.map_or("unknown", NodeId::as_str))
 }
 
 pub fn activity_sql(
@@ -299,10 +324,13 @@ pub fn activity_sql(
     limit: u32,
 ) -> String {
     let (relation, node, request) = match population {
-        Population::Cluster => ("pg_catalog.\"gv$yb_active_session_history\"", "server_uuid::text".into(), ""),
+        Population::Cluster => ("pg_catalog.\"gv$yb_active_session_history\"".into(), "server_uuid::text".into(), ""),
         Population::Local(node) => (
-            "pg_catalog.yb_active_session_history",
-            format!("'{}'::text", node.as_str()),
+            format!(
+                "pg_catalog.yb_active_session_history(to_timestamp({}),to_timestamp({}))",
+                window.start, window.end
+            ),
+            local_node(node),
             if request_ids {
                 ",root_request_id::text AS root_request,top_level_node_id::text AS origin_node"
             } else {
@@ -335,7 +363,7 @@ pub fn terminations_sql(
     let (relation, node) = match (population, visibility) {
         (Population::Cluster, Visibility::OwnRole(_)) => return Err(invalid()),
         (Population::Cluster, _) => ("pg_catalog.\"gv$yb_terminated_queries\"", "server_uuid::text".into()),
-        (Population::Local(node), _) => ("pg_catalog.yb_terminated_queries", format!("'{}'::text", node.as_str())),
+        (Population::Local(node), _) => ("pg_catalog.yb_terminated_queries", local_node(node)),
     };
     let role = match visibility {
         Visibility::OwnRole(id) => format!(
@@ -366,6 +394,40 @@ pub fn resources_sql(limit: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_window_bounds_local_ash_function_and_termination_filter() {
+        let start = 1_700_000_000.125;
+        let end = start + 90.0 * 86_400.0;
+        let window = Window::from_epoch_seconds(start, end).unwrap();
+        assert!(Window::from_epoch_seconds(start - 1.0, end).is_err());
+        let local = activity_sql(Population::Local(None), Visibility::OwnRole(8), 42, &window, true, 10_000);
+        assert!(local.contains(&format!("yb_active_session_history(to_timestamp({start}),to_timestamp({end}))")));
+        assert!(local.contains(&format!("sample_time<to_timestamp({end}) AND ysql_userid=8")));
+        assert!(local.contains("top_level_node_id") && local.ends_with("LIMIT 10001"));
+        let cluster = activity_sql(Population::Cluster, Visibility::AllStatistics, 42, &window, true, 10_000);
+        assert!(cluster.contains(r#"pg_catalog."gv$yb_active_session_history""#));
+        assert!(!cluster.contains("root_request_id"));
+        let ended = terminations_sql(Population::Local(None), Visibility::OwnRole(8), &window, 1000).unwrap();
+        assert!(ended.contains(&format!("query_end_time<to_timestamp({end})")));
+        assert!(ended.contains("databasename=current_database()") && ended.contains("oid=8"));
+        assert!(ended.ends_with("LIMIT 1001"));
+    }
+
+    #[test]
+    fn epoch_sql_keeps_configured_global_relation_and_local_process_witness() {
+        let global = statement_epochs_sql(StatementEpochSource::Global {
+            schema: "stats views",
+            relation: "gv$pg_stat_statements_info",
+        });
+        assert!(global.contains(r#"FROM "stats views"."#));
+        assert!(global.contains("gv$pg_stat_statements_info") && global.contains("server_uuid::text"));
+        assert!(!global.contains("pg_postmaster_start_time"));
+        let local = statement_epochs_sql(StatementEpochSource::Local { info_schema: None });
+        assert!(local.contains("NULL::text AS reset"));
+        assert!(local.contains("pg_catalog.pg_postmaster_start_time()") && local.contains(" AS started"));
+        assert!(!local.contains("pg_stat_statements_info"));
+    }
 
     #[test]
     fn denied_or_partial_docdb_inventory_does_not_establish_a_measured_zero() {

@@ -8,7 +8,7 @@ use culprit_pgwire::NoticeRead;
 use culprit_pgwire::{BorrowedRead, ObservedSession};
 use culprit_yugabyte_knowledge::{
     DocdbRead, YugabyteRow,
-    docdb::{NodeId, Population, TerminationReason as NativeReason, Visibility, terminations_sql},
+    docdb::{NodeId, Population, TerminationReason as NativeReason, Visibility, Window, terminations_sql},
 };
 use std::collections::BTreeSet;
 
@@ -60,43 +60,13 @@ pub(crate) async fn read_from(
     // logins instead of relying on a remote view's privilege mapping to establish a role boundary.
     let cluster = probe.global && probe.statement_role.is_none();
     let inventory = if cluster { Some(Ok::<_, culprit_core::Error>(global::nodes_from(session).await?)) } else { None };
-    let relation = if cluster { "pg_catalog.\"gv$yb_terminated_queries\"" } else { "pg_catalog.yb_terminated_queries" };
-    let node = if cluster {
-        "server_uuid::text".into()
-    } else {
-        format!("'{}'::text", probe.node.as_deref().unwrap_or("unknown"))
-    };
-    let privilege = match probe.statement_role {
-        Some(role) => format!(
-            "NOT {} AND EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND oid={role})",
-            crate::probe::ALL_STATS,
-        ),
-        None => crate::probe::ALL_STATS.to_owned(),
-    };
     let limit = limit.clamp(1, MAX_RECORDS);
     let local_node = probe.node.as_deref().and_then(|node| NodeId::parse(node).ok());
-    let population = if cluster { Some(Population::Cluster) } else { local_node.as_ref().map(Population::Local) };
-    let bounds = crate::ash::observe_window(&probe.now, start).ok();
+    let population = if cluster { Population::Cluster } else { Population::Local(local_node.as_ref()) };
+    let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
+    let bounds = Window::from_epoch_seconds(start, end)?;
     // Never fetch query text, backend PIDs or arbitrary native messages.
-    let sql = if let Some((population, bounds)) = population.zip(bounds) {
-        let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
-        terminations_sql(population, visibility, &bounds, limit as u32)?
-    } else {
-        // Keep the existing bounded query for long windows and for an unidentified local member.
-        format!(
-            "SELECT query_id::text AS query,{node} AS node,{} AS started,{} AS ended,
-            CASE WHEN termination_reason='Terminated by SIGKILL' THEN 'sigkill'
-            WHEN termination_reason='Terminated by SIGSEGV' THEN 'sigsegv'
-            WHEN termination_reason LIKE 'temporary file size exceeds temp_file_limit%' THEN 'temp-file-limit'
-            ELSE 'other' END AS reason FROM {relation}
-            WHERE databasename='{}' AND query_end_time>=to_timestamp({start}) AND query_end_time<to_timestamp({end})
-            AND {privilege} ORDER BY query_end_time DESC,query_start_time DESC,query_id LIMIT {}",
-            crate::probe::timestamp("query_start_time"),
-            crate::probe::timestamp("query_end_time"),
-            probe.database.replace('\'', "''"),
-            limit + 1
-        )
-    };
+    let sql = terminations_sql(population, visibility, &bounds, limit as u32)?;
     let rows = session.query(&sql, limit + 1).await?;
     let truncated = rows.len() > limit;
     let rows = rows.into_iter().take(limit);

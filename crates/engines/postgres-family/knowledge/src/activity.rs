@@ -8,7 +8,8 @@ use culprit_model::{Counter, UtcInstant};
 pub struct ActivityRow {
     pub observed_at: UtcInstant,
     pub pid: u32,
-    pub database_oid: u32,
+    /// An instance actor can be a blocker without owning a database session.
+    pub database_oid: Option<u32>,
     pub backend_start: Option<UtcInstant>,
     pub query_start: Option<UtcInstant>,
     pub transaction_start: Option<UtcInstant>,
