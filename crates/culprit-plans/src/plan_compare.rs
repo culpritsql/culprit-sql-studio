@@ -77,11 +77,20 @@ pub(crate) fn compare_native_pair_for(
         name_b,
         catalogs,
     );
-    let inputs = [PlanInput::Resolved(source_a), PlanInput::Resolved(source_b)];
-    if let Some(scenario) = scalar_reuse::scenario(&pair, inputs, name_a, name_b) {
+    append_native_scenario(&mut diff, &pair, [source_a, source_b], name_a, name_b);
+    diff
+}
+
+pub(crate) fn append_native_scenario(
+    diff: &mut PlanDiff,
+    pair: &NativeRuntimeInputPair<'_>,
+    views: [PlanView<'_>; 2],
+    name_a: &str,
+    name_b: &str,
+) {
+    if let Some(scenario) = scalar_reuse::scenario(pair, views.map(PlanInput::Resolved), name_a, name_b) {
         diff.scenarios.push(scenario);
     }
-    diff
 }
 
 /// Estimates must differ by this factor, and the larger reach this many rows, to be a scenario.

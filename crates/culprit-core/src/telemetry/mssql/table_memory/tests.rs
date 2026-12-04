@@ -64,7 +64,7 @@ fn independent_native_kibibytes_preserve_wide_zero_null_and_capture_identity() {
     let row = TelemetryRecord::Operational(crate::Observation::sample(
         MSSQL_TABLE_MEMORY_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
             Box::new(point.clone()),
         ))),
     ));
@@ -176,9 +176,9 @@ fn selected_header_rejects_wrong_object_source_native_owner_and_clock() {
         let row = TelemetryRecord::Operational(crate::Observation::sample(
             MSSQL_TABLE_MEMORY_SOURCE,
             point().key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::MssqlTableMemory(Box::new(point())),
-            )),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
+                Box::new(point()),
+            ))),
         ));
         assert!(
             ExportedRecord::new_in(
@@ -261,7 +261,7 @@ fn captured(source: CollectionDescription, point: MssqlTableMemory, id: &str) ->
     let row = crate::Observation::sample(
         MSSQL_TABLE_MEMORY_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlTableMemory(
             Box::new(point),
         ))),
     );

@@ -180,7 +180,7 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
     );
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -190,7 +190,7 @@ fn original_receipts_reject_tampering_and_sharing_withdraws_membership_without_a
     ));
     let rendered = {
         let snapshot = shared;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }

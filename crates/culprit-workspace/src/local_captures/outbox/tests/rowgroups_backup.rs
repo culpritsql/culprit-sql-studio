@@ -24,8 +24,12 @@ async fn snapshot(
     Ok(value)
 }
 fn reader(fixture: &LocalCaptureFixture) -> OutboxCaptureReader {
-    OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-        .unwrap()
+    OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap()
 }
 #[tokio::test]
 async fn selected_rowgroups_keep_the_original_target_selection_and_every_native_outcome_in_one_local_read() {

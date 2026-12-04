@@ -26,7 +26,12 @@ async fn original_group_members_and_statistics_are_reanalysed_locally_without_na
         let (source, records) = galera_evidence(case);
         let fixture = LocalCaptureFixture::snapshot(source, records).await;
         let outbox = fixture.outbox.as_ref().unwrap();
-        let reader = OutboxCaptureReader::delivery(outbox.delivery(), CompletedCaptureBudget::default()).unwrap();
+        let reader = OutboxCaptureReader::delivery(
+            outbox.delivery(),
+            CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap();
         let analysis = analyze(
             &reader,
             "local-evidence",
@@ -56,9 +61,12 @@ async fn original_group_members_and_statistics_are_reanalysed_locally_without_na
 async fn wrong_saved_connection_or_analysis_kind_cannot_attach_a_group_read() {
     let (source, records) = galera_evidence(GaleraCase::Queued);
     let fixture = LocalCaptureFixture::snapshot(source, records).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let id = &fixture.manifest.capture.observation_id;
     assert!(
         analyze(

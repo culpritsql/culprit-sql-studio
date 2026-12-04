@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{EngineId, ErrorCode, SourceState};
+use crate::{ErrorCode, SourceState};
 const DATABASE: &str = "10000000-0000-0000-0000-000000000001";
 pub(crate) fn point() -> MssqlBackupHistoryObservation {
     let native = NativeIdentity::new("5")
@@ -85,7 +85,7 @@ fn row(point: MssqlBackupHistoryObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(crate::Observation::sample(
         MSSQL_BACKUP_HISTORY_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlBackupHistory(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlBackupHistory(
             Box::new(point),
         ))),
     ))

@@ -1,6 +1,5 @@
 pub use culprit_model::dialect::{
-    CatalogIdentifier, catalog_identifier_parts_for_grammar, identifier_token_end_for_grammar,
-    statement_identifier_prefix_for_grammar,
+    CatalogIdentifier, catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar,
 };
 
 #[cfg(test)]
@@ -72,7 +71,7 @@ mod tests {
         .into_iter()
         .map(|index| answers[index]);
         let spelling = |parts: Option<Vec<CatalogIdentifier>>| {
-            parts.map(|parts| parts.into_iter().map(|p| (p.spelling, p.case_can_be_ambiguous)).collect::<Vec<_>>())
+            parts.map(|parts| parts.into_iter().map(|p| p.into_parts()).collect::<Vec<_>>())
         };
         for owner in culprit_portable_roster::builtin_roster().engines() {
             let engine = owner.id();

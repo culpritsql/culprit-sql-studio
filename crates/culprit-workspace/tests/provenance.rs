@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use culprit_core::operations::{OperationalCounter, OperationalCounterKind};
 use culprit_core::{
     AnalysisOrigin, AuthKind, BaselinePurpose, CollectionProvenance, ComponentVersion, ContentionBaseline,
-    CountBaseline, DatabaseIdentity, EngineId, Error, EscalationBaseline, ExplainMode, FileScope, IndexContention,
-    LiveState, Plan, Provider, Result, ResultSet, Setting, SizeBaseline, Snapshot, SnapshotOptions,
+    CountBaseline, DatabaseIdentity, Error, EscalationBaseline, ExplainMode, FileScope, IndexContention, LiveState,
+    Plan, Provider, Result, ResultSet, Setting, SizeBaseline, Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{
     NewConnection, Workspace, reading, reports,
@@ -146,8 +146,8 @@ fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collec
 struct ReplicaReplay;
 #[async_trait]
 impl Provider for ReplicaReplay {
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<culprit_core::ServerInfo> {
         Ok(replica().server)

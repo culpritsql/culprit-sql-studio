@@ -156,7 +156,7 @@ fn separately_opened_plans_receive_the_same_catalog_facts_as_snapshot_plans() {
         root.index = Some(index_name.clone());
         root.predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[shop].[orders].[status],0)=[@p1]".into());
         root.facts_mut().possible_index_names = vec![index_name];
-        let mut standalone = plan(engine, root);
+        let mut standalone = plan(engine.clone(), root);
         standalone.statement = Some("SELECT status FROM shop.orders WHERE status = @p1".into());
         let w = snapshot.workload.as_mut().unwrap();
         w.queries.truncate(1);

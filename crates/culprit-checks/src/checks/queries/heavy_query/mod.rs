@@ -40,7 +40,7 @@ check!(
 pub(crate) fn heavy_query(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &HeavyQueryCheck,
@@ -312,7 +312,7 @@ fn decide_in<'a>(
                 _ if culprit_core::sql::is_session_statement(&q.text) => Expect::Session,
                 // A fix that cuts runs leaves what one run reads as it was (or more, once the cheap runs are skipped
                 // or a batch carries more rows): what moves is how often it runs, and its time with it.
-                _ if super::chatty_query::counter_advice(snapshot, q, engine).is_some() => Expect::Counter,
+                _ if super::chatty_query::counter_advice(snapshot, q, Some(engine)).is_some() => Expect::Counter,
                 _ if lever == Shows::FewerRuns => Expect::FewerRuns,
                 _ => Expect::CheaperRuns,
             };
@@ -324,7 +324,7 @@ fn decide_in<'a>(
         (remedy, verify) = (Remedy::StatisticsMaintenance, Verify::StatisticsRefreshes);
     }
     let mut actionability = culprit_core::Actionability::default();
-    if let Some(rewrite) = input.and_then(|p| late_filter_rewrite_in(snapshot, q, p, engine)) {
+    if let Some(rewrite) = input.and_then(|p| late_filter_rewrite_in(snapshot, q, p, Some(engine))) {
         plan_node = rewrite.nodes.first().copied();
         verify = Verify::Quoted(rewrite.verify.clone());
         remedy = Remedy::Rewrite(rewrite);

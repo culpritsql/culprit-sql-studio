@@ -104,8 +104,14 @@ impl CapturedScanEvidence {
         culprit_checks::pool_settings::explain_captured(&read)?;
         Ok(Self::PoolSettings(read))
     }
-    pub(crate) fn database_performance_counters(read: Box<CapturedOperationalRead>) -> Result<Self> {
-        culprit_checks::performance_counters::explain_database_captured(&read)?;
+    pub(crate) fn database_performance_counters(
+        read: Box<CapturedOperationalRead>,
+        owner: culprit_core::ResolvedEngine,
+    ) -> Result<Self> {
+        culprit_checks::performance_counters::explain_database_captured(
+            &read,
+            culprit_core::EngineAccess::admitted(owner),
+        )?;
         Ok(Self::DatabasePerformanceCounters(read))
     }
 

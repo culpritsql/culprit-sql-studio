@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DatabaseIdentity, EngineId, ErrorDetail, MeasurementScope, ResetMarker, SourceState};
+use crate::{DatabaseIdentity, ErrorDetail, MeasurementScope, ResetMarker, SourceState};
 
 fn read() -> Box<StatementCounterSnapshot> {
     let point = StatementCounterSample {

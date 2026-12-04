@@ -14,7 +14,8 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         test_support::assert_operational_capture(&capture, &source, &rows);
-        let analysis = collected_resources::database_properties(&capture).unwrap();
+        let analysis =
+            collected_resources::database_properties_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.report.native_source.as_ref(), Some(&source.observation.snapshot().unwrap().sources[0]));
         assert_eq!(analysis.report.read_complete, Some(true));
@@ -29,7 +30,13 @@ async fn database_properties_replay_keeps_original_native_namespace_codes_unknow
             true,
         )
         .unwrap();
-        let expected = culprit_checks::database_properties::explain(&read).unwrap();
+        let expected = culprit_checks::database_properties::explain_in(
+            &read,
+            culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            ),
+        )
+        .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(fixture.recovery_object_reads(), opened);
         if case == DatabasePropertiesCase::Exact {
@@ -209,7 +216,8 @@ async fn missing_property_body_preserves_original_source_count_and_partial_read_
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis = collected_resources::database_properties(&capture).unwrap();
+    let analysis =
+        collected_resources::database_properties_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.report.native_source.as_ref().unwrap().records, 1);
     assert_eq!(analysis.report.source_state, Some(SourceState::Partial));

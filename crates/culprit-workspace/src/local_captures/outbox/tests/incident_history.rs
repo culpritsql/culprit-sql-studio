@@ -23,6 +23,7 @@ async fn actual_durable_revisions_remain_readable_after_resolved_work_leaves_the
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let result = history(&reader, &fixture).await.unwrap();
@@ -51,7 +52,12 @@ async fn actual_durable_revisions_remain_readable_after_resolved_work_leaves_the
 async fn history_keeps_original_connection_tamper_rows_bytes_and_cancellation_admission_strict() {
     let fixture = LocalCaptureFixture::diagnostic_history(true).await;
     let delivery = fixture.outbox.as_ref().unwrap().delivery();
-    let reader = OutboxCaptureReader::delivery(delivery.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        delivery.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let error = reader
         .analyze(LocalCaptureRequest {
@@ -84,6 +90,7 @@ async fn history_keeps_original_connection_tamper_rows_bytes_and_cancellation_ad
     let too_small = OutboxCaptureReader::delivery(
         delivery,
         CompletedCaptureBudget { max_bytes: fixture.original_bytes() - 1, ..Default::default() },
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     assert!(history(&too_small, &fixture).await.is_err());

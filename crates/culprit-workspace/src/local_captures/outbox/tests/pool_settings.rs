@@ -27,6 +27,7 @@ async fn original_pool_settings_replay_locally_with_common_snapshot_receipts_and
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let result = analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
@@ -50,12 +51,22 @@ async fn local_pool_settings_refuse_wrong_connection_cancelled_byte_limited_and_
     let (source, rows) = pool_settings_evidence(PoolSettingsCase::Exact);
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
     drop(fixture.outbox.take());
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let id = &fixture.manifest.capture.observation_id;
     assert!(analyze(&reader, "foreign-connection", id).await.is_err());
     assert!(analyze(&reader, "local-evidence", id).await.is_ok());
     let budget = CompletedCaptureBudget { max_bytes: 1, ..Default::default() };
-    let small = OutboxCaptureReader::directory(fixture.directory.clone(), budget).unwrap();
+    let small = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        budget,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     assert!(analyze(&small, "local-evidence", id).await.is_err());
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let operation = guard.handle();
@@ -87,9 +98,12 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
     let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let (source, rows) = pool_settings_evidence(PoolSettingsCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source.clone(), rows.clone()).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let original =
         analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap().into_read();
     let mut snapshot: culprit_core::Snapshot =
@@ -104,9 +118,12 @@ async fn independent_saved_pool_original_is_idempotent_never_rebound_to_current_
     };
     assert_eq!(read.description, source);
     let other = LocalCaptureFixture::snapshot(source, rows).await;
-    let reader =
-        OutboxCaptureReader::delivery(other.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        other.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let replacement =
         analyze(&reader, "local-evidence", &other.manifest.capture.observation_id).await.unwrap().into_read();
     assert!(crate::scan::CapturedScanEvidence::pool_settings(replacement).unwrap().attach(&mut snapshot).is_err());

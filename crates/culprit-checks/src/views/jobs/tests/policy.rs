@@ -56,9 +56,9 @@ fn replace_target(snapshot: &mut culprit_core::Snapshot, change: &str) {
 fn matching_namespace_reuses_the_raw_view_without_modification_or_inferred_attribution() {
     let snapshot = snapshot();
     let raw = snapshot.jobs_fact().unwrap();
-    let expected = explain(raw).unwrap();
+    let expected = explain(raw, crate::test_access(&culprit_core::engine_ids::POSTGRES)).unwrap();
     let before = serde_json::to_value(raw).unwrap();
-    let actual = explain_snapshot(&snapshot).unwrap().unwrap();
+    let actual = explain_snapshot(&snapshot, crate::test_engine_access(&snapshot)).unwrap().unwrap();
     assert_eq!(serde_json::to_value(actual).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(serde_json::to_value(raw).unwrap(), before);
 }
@@ -74,8 +74,8 @@ fn valid_foreign_job_namespaces_are_rejected_without_invalidating_independent_ar
         let read = snapshot.jobs_fact().unwrap();
         assert!(read.is_valid_jobs_read(), "{change}: the original source remains individually valid");
         let before = serde_json::to_value(read).unwrap();
-        assert!(explain_snapshot(&snapshot).is_err(), "{change}");
-        let independent = explain(read).unwrap();
+        assert!(explain_snapshot(&snapshot, crate::test_engine_access(&snapshot)).is_err(), "{change}");
+        let independent = explain(read, crate::test_access(&culprit_core::engine_ids::POSTGRES)).unwrap();
         assert_eq!((independent.native_rows, independent.observed_rows), (1, 1));
         assert!(independent.entries[0].metrics.iter().any(|metric| metric.text.as_deref() == Some("9007199254740993")));
         assert_eq!(serde_json::to_value(read).unwrap(), before);
@@ -97,7 +97,7 @@ fn unknown_outer_identity_keeps_exact_independent_positives_with_explicit_namesp
             read.jobs_context().unwrap().target.snapshot_namespace_comparison(&snapshot).reason(),
             Some(&ComparisonReason::UnknownIdentity)
         );
-        let actual = explain_snapshot(&snapshot).unwrap().unwrap();
+        let actual = explain_snapshot(&snapshot, crate::test_engine_access(&snapshot)).unwrap().unwrap();
         assert_eq!(
             actual.context,
             *read.jobs_context().unwrap(),
@@ -114,7 +114,7 @@ fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_sour
     let original = serde_json::to_value(snapshot.jobs_fact()).unwrap();
     let report = {
         let snapshot = *snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

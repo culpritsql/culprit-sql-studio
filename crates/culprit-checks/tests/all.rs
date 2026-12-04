@@ -85,7 +85,7 @@ pub fn words(f: &culprit_core::Finding) -> String {
 
 /// What the built-in check `id` finds in `s` on its own, before the report refines its findings.
 pub fn run(id: &str, s: &culprit_core::Snapshot) -> Vec<culprit_core::Finding> {
-    let roster = culprit_portable_roster::builtin_subset(&[s.server.engine.clone()]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
     let owner = roster.require(&s.server.engine).unwrap();
     let engines = culprit_core::CheckEngines::Admitted(&roster);
     culprit_checks::all().into_iter().find(|check| check.info_in(engines).id == id).expect("a built-in check").run_in(

@@ -20,9 +20,7 @@ impl PostgresSessionContext {
         &self,
         visitor: &mut crate::OwnerVisitor<'_, crate::EngineId>,
     ) -> crate::OwnerWalkResult {
-        visitor.check_context(|id| {
-            matches!(id, crate::engines::admission_ids::POSTGRES | crate::engines::admission_ids::YUGABYTE)
-        })
+        visitor.check_context(crate::engines::admission_ids::pg_format_owner)
     }
 
     pub fn client_database_oid(actor: &ActivityObservation) -> Option<&str> {

@@ -156,7 +156,7 @@ fn scoped_session_action_checks_structure_before_the_claimed_engine_syntax() {
     use crate::telemetry::{NativeActivityIdentity, SharedResourceIdentity, SharedResourceKind, SourcePartition};
 
     let engine = crate::engine_ids::POSTGRES;
-    let admitted = culprit_portable_roster::builtin_subset(&[engine.clone()]).unwrap();
+    let admitted = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
     let excluded = culprit_portable_roster::builtin_subset(&[crate::engine_ids::SQLITE]).unwrap();
     let mut request = SessionActionRequest {
         route: SessionActionRoute { connection: "staging".into(), revision: crate::telemetry::digest(b"route") },
@@ -165,7 +165,7 @@ fn scoped_session_action_checks_structure_before_the_claimed_engine_syntax() {
                 target: crate::DatabaseIdentity::server(engine.clone(), "orders", "fixture.invalid", 5432, None).into(),
                 partition: SourcePartition::InstanceLocal {
                     member: Some(SharedResourceIdentity {
-                        engine,
+                        engine: engine.clone(),
                         kind: SharedResourceKind::Instance,
                         namespace: NativeIdentity::new("cluster"),
                         native: NativeIdentity::new("member"),

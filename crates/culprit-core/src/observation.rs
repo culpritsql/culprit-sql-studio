@@ -179,7 +179,7 @@ impl Observation {
     }
 
     pub fn engine_sample(source: impl Into<SourceId>, key: impl Into<String>, fact: EngineFact) -> Self {
-        Self::sample(source, key, ObservationBody::EngineId(fact))
+        Self::sample(source, key, ObservationBody::Engine(fact))
     }
 
     pub fn from_counters(source: impl Into<SourceId>, counters: NativeCounterSet) -> Result<Self> {
@@ -279,7 +279,7 @@ pub enum ObservationBody {
     DiagnosticRevision(Box<DiagnosticRevision>),
 
     // Engine-owned fact catalog
-    EngineId(EngineFact),
+    Engine(EngineFact),
 }
 
 impl ObservationBody {
@@ -313,14 +313,14 @@ impl ObservationBody {
 
     pub fn engine_fact(&self) -> Option<&EngineFact> {
         match self {
-            Self::EngineId(fact) => Some(fact),
+            Self::Engine(fact) => Some(fact),
             _ => None,
         }
     }
 
     pub fn engine_fact_mut(&mut self) -> Option<&mut EngineFact> {
         match self {
-            Self::EngineId(fact) => Some(fact),
+            Self::Engine(fact) => Some(fact),
             _ => None,
         }
     }
@@ -333,7 +333,7 @@ impl ObservationBody {
             },
             Self::CounterSample(sample) => sample.scope,
             Self::CounterSet(set) => set.scope,
-            Self::EngineId(fact) => fact.default_sample_scope(),
+            Self::Engine(fact) => fact.default_sample_scope(),
             _ => MeasurementScope::Database,
         }
     }
@@ -355,7 +355,7 @@ impl ObservationBody {
             Self::DiagnosticRevision(revision) => revision.is_valid(),
             Self::CounterSet(counters) => counters.is_valid_sample_payload(),
             Self::CatalogCounters(counters) => counters.is_valid(),
-            Self::EngineId(fact) => fact.is_valid_sample(),
+            Self::Engine(fact) => fact.is_valid_sample(),
             Self::Space(_)
             | Self::Counter(_)
             | Self::LogFailure(_)
@@ -369,7 +369,7 @@ impl ObservationBody {
 
     pub(crate) fn matches_sample_key(&self, key: &str) -> bool {
         let expected = match self {
-            Self::EngineId(fact) => return fact.matches_sample_key(key),
+            Self::Engine(fact) => return fact.matches_sample_key(key),
             Self::CounterSet(counters) => counters.key(),
             Self::CatalogCounters(counters) => counters.catalog.key(),
             Self::StatementCounters(counters) => counters.key(),
@@ -383,7 +383,7 @@ impl ObservationBody {
 
     pub(crate) fn matches_sample_source(&self, source: &str) -> bool {
         match self {
-            Self::EngineId(fact) => fact.matches_sample_source(source),
+            Self::Engine(fact) => fact.matches_sample_source(source),
             Self::CounterSet(sample) => sample.matches_sample_source(source),
             Self::OperationalSpace(space) => space.matches_sample_source(source),
             Self::RuntimeDistribution(obs) => obs.distribution.source == source,
@@ -394,7 +394,7 @@ impl ObservationBody {
     pub(crate) fn redact_sample(&mut self, profile: &crate::Profile) {
         match self {
             Self::CatalogCounters(counters) => counters.catalog.redact(profile.grammar()),
-            Self::EngineId(fact) => fact.redact_sample(profile),
+            Self::Engine(fact) => fact.redact_sample(profile),
             _ => {}
         }
     }
@@ -416,7 +416,7 @@ impl ObservationBody {
             .into_iter()
             .flatten()
             .collect(),
-            Self::EngineId(fact) => fact.definition_fields("/record/data/body/data/fact/data"),
+            Self::Engine(fact) => fact.definition_fields("/record/data/body/data/fact/data"),
             _ => Vec::new(),
         }
     }

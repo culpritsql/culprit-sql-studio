@@ -451,7 +451,7 @@ async fn unrelated_commit_wait_does_not_import_transaction_metadata_actor_or_xmi
 
 #[tokio::test]
 async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyzer() {
-    use culprit_core::{DatabaseIdentity, EngineId};
+    use culprit_core::DatabaseIdentity;
     use culprit_evidence::analytical::test_support::{MssqlSchemaCatalogCase, mssql_schema_catalog_evidence};
 
     let full = culprit_portable_roster::builtin_roster;
@@ -565,7 +565,6 @@ async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
 
 #[tokio::test]
 async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership() {
-    use culprit_core::EngineId;
     use culprit_evidence::analytical::test_support::{self, QueryCohortCase};
 
     for (point_role, wrong_target) in [(false, false), (true, true), (true, false)] {
@@ -668,7 +667,6 @@ fn point_binding(
 
 #[tokio::test]
 async fn ordinary_waiter_has_no_frozen_commit_witness() {
-    use culprit_core::EngineId;
     let mut full_error = None;
     for exclude in [false, true] {
         let temporary = tempfile::tempdir().unwrap();

@@ -3,11 +3,11 @@ use culprit_model::roster::{admit_claims, collect_claims};
 use std::borrow::Borrow;
 
 use crate::{
-    ConnectionSpec, EngineId, Error, Plan, PlanPolicy, ResolveResult, ResolvedEngine, ResolvedServer, Result, Roster,
+    ConnectionSpec, EngineId, Error, Plan, PlanPolicy, ResolveResult, ResolvedEngine, Result, Roster,
     dialect::GrammarProfile, t,
 };
 #[cfg(feature = "telemetry")]
-use crate::{Report, Snapshot};
+use crate::{Report, ResolvedServer, Snapshot};
 
 /// The admitted engine policy for a check and its helpers.
 #[derive(Clone, Copy)]
@@ -178,6 +178,7 @@ impl<'a> ResolvedReport<'a> {
     }
 }
 
+#[cfg(feature = "telemetry")]
 fn admit_children(
     claims: culprit_model::engine_owners::OwnerClaims<EngineId>,
     root: EngineId,
@@ -264,7 +265,7 @@ pub(super) fn invalid_source() -> Error {
 #[cfg(all(test, feature = "telemetry"))]
 mod tests {
     use super::*;
-    use crate::{BaselinePurpose, BaselineReference, EngineId, EngineRefusal, ReportEvidence, ScanReference};
+    use crate::{BaselinePurpose, BaselineReference, EngineRefusal, ReportEvidence, ScanReference};
 
     #[test]
     fn admitted_access_keeps_its_owner_and_profile_after_prepare() {

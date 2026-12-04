@@ -752,7 +752,7 @@ mod native_admission_tests;
 
 #[cfg(all(test, feature = "telemetry"))]
 mod admission_tests {
-    use crate::{EngineId, Report, ResolvedReport, Roster, engines::ValueAdmissionError};
+    use crate::{Report, ResolvedReport, engines::ValueAdmissionError};
 
     fn sqlite_report() -> Report {
         serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.report.json")).unwrap()

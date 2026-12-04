@@ -71,7 +71,7 @@ fn canonical_receipts_reject_foreign_incarnations_clocks_and_changed_native_limi
     reference.validate_canonical_record(&source, &exported.record).unwrap();
     let mut changed = exported.record.clone();
     let TelemetryRecord::Operational(row) = &mut changed else { panic!() };
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::ConfiguredLogRateLimits(changed_point),
     )) = &mut row.body
     else {

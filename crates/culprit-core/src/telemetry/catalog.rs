@@ -125,7 +125,7 @@ pub enum ObjectDefinitionFact {
     Statement(Box<QueryDefinition>),
     RetainedPlan(Box<NativeRetainedPlan>),
     NativeCatalog(Box<NativeCatalogDefinition>),
-    EngineId(crate::facts::EngineFact),
+    Engine(crate::facts::EngineFact),
 }
 impl ObjectDefinitionFact {
     pub fn key(&self) -> Result<String> {
@@ -135,7 +135,7 @@ impl ObjectDefinitionFact {
             Self::Statement(statement) => serde_json::to_vec(&statement.identity)
                 .map(|bytes| digest(&bytes))
                 .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error())),
-            Self::EngineId(fact) => fact.definition_key(),
+            Self::Engine(fact) => fact.definition_key(),
         }
     }
     pub fn is_valid(&self) -> bool {
@@ -143,7 +143,7 @@ impl ObjectDefinitionFact {
             Self::NativeCatalog(catalog) => catalog.is_valid(),
             Self::RetainedPlan(plan) => plan.is_valid(),
             Self::Statement(statement) => statement.is_valid(),
-            Self::EngineId(fact) => fact.is_valid_definition(),
+            Self::Engine(fact) => fact.is_valid_definition(),
         }
     }
     fn redact(&mut self, profile: &crate::Profile) -> Result<()> {
@@ -156,7 +156,7 @@ impl ObjectDefinitionFact {
                     statement.sql = DefinitionPayload::sql_with_grammar(text, grammar);
                 }
             }
-            Self::EngineId(fact) => fact.redact_definition(profile)?,
+            Self::Engine(fact) => fact.redact_definition(profile)?,
         }
         Ok(())
     }

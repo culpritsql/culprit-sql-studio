@@ -13,7 +13,7 @@ fn deadlock_groups_keep_their_identity_and_order_when_labels_change_language() {
     use culprit_core::{Deadlock, DeadlockPattern, DeadlockReport, i18n};
     let mut report = {
         let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -96,13 +96,14 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
     snapshot.server.missing[0].fix = Some("Instructions mention CREATE TABLE example; without authorizing it.".into());
     let report = {
         let snapshot = snapshot.clone();
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let dashboard = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         crate::dashboard_in(
             report,
@@ -123,7 +124,8 @@ fn capability_actions_are_facts_and_their_sentences_stay_intact() {
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::dashboard_in(
                 report,
@@ -165,7 +167,7 @@ fn the_first_of_equally_severe_findings_leads() {
     use culprit_core::{Category, SubjectKind};
     let mut report = {
         let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -231,7 +233,7 @@ fn wait_categories_read_mid_sentence() {
 fn admitted_dashboard_and_digest_match_saved_entry_output() {
     let report = {
         let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::POSTGRES);
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -254,7 +256,7 @@ fn admitted_dashboard_and_digest_match_saved_entry_output() {
 fn refused_plan_dashboard_tile_matches_missing_plan() {
     let mut r = {
         let snapshot = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

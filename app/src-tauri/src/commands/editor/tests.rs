@@ -12,8 +12,8 @@ struct Writer(Arc<AtomicUsize>);
 
 #[async_trait::async_trait]
 impl Provider for Writer {
-    fn engine(&self) -> culprit_core::EngineId {
-        culprit_core::engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap()
     }
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
         self.0.fetch_add(1, Ordering::SeqCst);

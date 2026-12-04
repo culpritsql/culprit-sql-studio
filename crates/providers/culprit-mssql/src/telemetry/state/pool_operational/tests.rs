@@ -248,7 +248,14 @@ async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_
     let perf =
         native.sources.iter().find(|source| source.source == culprit_core::source_id::PERFORMANCE_COUNTERS).unwrap();
     let perfs = observations.iter().filter(|row| row.source == perf.source).collect::<Vec<_>>();
-    let report = culprit_checks::performance_counters::explain_source(&original, perf, &perfs, true).unwrap();
+    let report = culprit_checks::performance_counters::explain_source_in(
+        &original,
+        perf,
+        &perfs,
+        true,
+        culprit_core::EngineAccess::admitted(crate::native_owner()),
+    )
+    .unwrap();
     assert_eq!(report.population, culprit_core::PerformanceCounterPopulation::SharedPool);
     let resources = culprit_checks::instance_resources::explain_source(&original, &observations, true).unwrap();
     assert_eq!(resources.schedulers.unwrap().entries.len(), 1);

@@ -1,7 +1,7 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
 use super::*;
+use crate::SourceState;
 use crate::telemetry::MssqlDataset;
-use crate::{EngineId, SourceState};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -129,7 +129,7 @@ impl SuspectPageHistoryRead {
         let observation = match rows {
             [] => None,
             [row] if row.is_valid() && row.source == crate::source_id::SUSPECT_PAGES => {
-                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::SuspectPageHistory(point),
                 )) = &row.body
                 else {

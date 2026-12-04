@@ -272,7 +272,13 @@ fn verify_original(
             ActivityFrameRow { observation: actor, reference: Some(&row.reference) }
         })
         .collect::<Vec<_>>();
-    let report = culprit_checks::focused_blocking::explain(&focused.source, &rows, true).unwrap();
+    let report = culprit_checks::focused_blocking::explain_in_roster(
+        &focused.source,
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     assert_eq!(report.original, original.reference);
     assert!(report.context.has_qualified_local_owner());
     let owner =

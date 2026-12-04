@@ -77,7 +77,7 @@ fn landing_two_pin_stopped_catalog_requires_known_and_unambiguous_names() {
 use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::{
-    EngineId, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
+    Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
     telemetry::*,
 };
 
@@ -90,8 +90,8 @@ struct PlanReader {
 
 #[async_trait]
 impl Provider for PlanReader {
-    fn engine(&self) -> EngineId {
-        engine_ids::MSSQL
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("not needed"))

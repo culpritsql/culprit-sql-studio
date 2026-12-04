@@ -31,7 +31,7 @@ struct NativeFailure {
 
 impl NativeFailure {
     fn fixture_snapshot(&self) -> Snapshot {
-        let name = format!("{}-demo.json", culprit_core::wire_name(&self.native.engine()));
+        let name = format!("{}-demo.json", culprit_core::wire_name(&self.native.engine().id()));
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name);
         serde_json::from_slice(&std::fs::read(path).expect("fixture")).expect("snapshot")
     }
@@ -39,7 +39,7 @@ impl NativeFailure {
 
 #[async_trait]
 impl Provider for NativeFailure {
-    fn engine(&self) -> culprit_core::EngineId {
+    fn engine(&self) -> culprit_core::ResolvedEngine {
         self.native.engine()
     }
 

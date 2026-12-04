@@ -89,6 +89,7 @@ async fn prove(fixture: &mut Fixture) -> Result<()> {
             &[],
             Some(&SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None }),
             Some(PageWaitActivityEvidence::Focused { source, original: &focus.participant, frame }),
+            culprit_core::EngineAccess::admitted(crate::native_owner()),
         )
     })?;
     require_original_incident(&focus, &report)?;

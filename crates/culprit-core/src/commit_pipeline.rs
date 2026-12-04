@@ -75,7 +75,7 @@ pub enum CommitPipelineFact {
     Allocation { original: CommitPipelineOriginal, point: Box<OperationalSpace> },
     Replica { original: CommitPipelineOriginal, entry: Box<ReplicationEntry> },
     ConfiguredRates { original: CommitPipelineOriginal, point: Box<ConfiguredLogRateLimits> },
-    EngineId { original: CommitPipelineOriginal, fact: crate::facts::EngineFact },
+    Engine { original: CommitPipelineOriginal, fact: crate::facts::EngineFact },
 }
 impl CommitPipelineFact {
     pub fn original(&self) -> &CommitPipelineOriginal {
@@ -85,7 +85,7 @@ impl CommitPipelineFact {
             | Self::Allocation { original, .. }
             | Self::Replica { original, .. }
             | Self::ConfiguredRates { original, .. }
-            | Self::EngineId { original, .. } => original,
+            | Self::Engine { original, .. } => original,
         }
     }
 }

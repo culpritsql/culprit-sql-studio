@@ -83,7 +83,8 @@ async fn azure_flexible_posture(client: &AzureCloud, engine: &EngineId, server: 
         password_auth: Option<String>,
         retention_days: Option<u32>,
     }
-    let kind = crate::metrics::azure::flexible_provider(engine).ok_or_else(crate::invalid)?;
+    let kind = crate::metrics::azure::flexible_provider(engine)
+        .ok_or_else(|| Error::invalid(t!("collection.invalid_source")))?;
     let query = format!(
         "resources | where type =~ 'microsoft.{kind}/flexibleservers' and name =~ '{server}' \
          | project public_network = tostring(properties.network.publicNetworkAccess), \

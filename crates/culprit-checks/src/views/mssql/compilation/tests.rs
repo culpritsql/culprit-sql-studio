@@ -5,7 +5,13 @@ pub(crate) fn explain_native(
     observations: &[&culprit_core::Observation],
     source: Option<&SourceOutcome>,
 ) -> Result<CompilationReport> {
-    super::explain(CompilationEvidence { context: None, observations, source, definitions: None })
+    super::explain(CompilationEvidence {
+        engine: crate::test_access(&culprit_core::engine_ids::MSSQL),
+        context: None,
+        observations,
+        source,
+        definitions: None,
+    })
 }
 
 pub(crate) fn observation(count: &str) -> culprit_core::Observation {

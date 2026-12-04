@@ -1,5 +1,4 @@
 use super::{Token, readings_for_grammar};
-#[cfg(test)]
 use crate::engines::native_filter_grammar;
 
 const MAX_RELATIONAL_REFERENCES: usize = 64;

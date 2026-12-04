@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EngineId, ErrorCode, Snapshot, SourceState};
+use crate::{ErrorCode, Snapshot, SourceState};
 fn read() -> MssqlAgentJobsSnapshot {
     let member = SharedResourceIdentity {
         engine: crate::engine_ids::MSSQL,
@@ -8,7 +8,7 @@ fn read() -> MssqlAgentJobsSnapshot {
         native: NativeIdentity::new("PRIVATE-agent-instance"),
     };
     let facts = [
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJob(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentJob(
             Box::new(MssqlAgentJob {
                 observed_at: FROM.into(),
                 job_id: JOB.into(),
@@ -21,7 +21,7 @@ fn read() -> MssqlAgentJobsSnapshot {
                 activity: None,
             }),
         ))),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
             Box::new(MssqlAgentHistory {
                 observed_at: UNTIL.into(),
                 job_id: JOB.into(),
@@ -86,10 +86,10 @@ fn read() -> MssqlAgentJobsSnapshot {
             .enumerate()
             .map(|(index, fact)| {
                 let key = match &fact {
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlAgentJob(point),
                     )) => point.key().unwrap(),
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlAgentHistory(point),
                     )) => point.key().unwrap(),
                     _ => panic!("the fixture contains only Agent jobs and retained history"),
@@ -151,7 +151,7 @@ fn canonical_native_groups_keep_local_tokens_nullable_values_and_original_counts
         serde_json::from_slice::<MssqlAgentJobsSnapshot>(&serde_json::to_vec(&restored).unwrap()).unwrap(),
         restored
     );
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
         point,
     ))) = &restored.observations[1].body
     else {
@@ -210,7 +210,7 @@ fn native_scope_profile_membership_duplicates_and_every_body_row_are_checked_bef
             }
             "undeclared" => changed.sources[0].source = "unreported-native-source".into(),
             _ => {
-                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlAgentHistory(point),
                 )) = &mut changed.observations[1].body
                 else {
@@ -274,7 +274,7 @@ fn only_a_failed_job_summary_opens_an_agent_incident() {
     let read = read();
     let source = description(&read);
     let original = read.observations.last().unwrap();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
         run,
     ))) = &original.body
     else {
@@ -288,7 +288,7 @@ fn only_a_failed_job_summary_opens_an_agent_incident() {
         let row = TelemetryRecord::Operational(crate::Observation::sample(
             MSSQL_AGENT_HISTORY_SOURCE,
             run.key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlAgentHistory(run),
             )),
         ));
@@ -303,7 +303,7 @@ fn only_a_failed_job_summary_opens_an_agent_incident() {
 #[test]
 fn failed_steps_require_an_unbroken_history_and_the_recorded_run_window_on_one_server() {
     let read = read();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
         history,
     ))) = &read.observations[1].body
     else {

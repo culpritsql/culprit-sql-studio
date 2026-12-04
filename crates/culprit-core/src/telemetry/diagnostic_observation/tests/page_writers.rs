@@ -261,7 +261,7 @@ fn writer_read(
     let row = crate::Observation::sample(
         source.source.clone(),
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
             Box::new(point),
         ))),
     );
@@ -496,7 +496,7 @@ fn writer_input_validation_rejects_a_replaced_roster_or_an_unsealed_raw_payload(
     let scenario = scenario(2);
     let (source, input, reference, row) = writer_read(&scenario, PageWriterTargetState::CurrentMapped, true);
     let mut changed = row.clone();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
         point,
     ))) = &mut changed.body
     else {
@@ -542,7 +542,7 @@ fn a_bound_object_writer_plan_explains_the_original_incident_without_becoming_a_
     else {
         panic!()
     };
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(
         point,
     ))) = &mut row.body
     else {

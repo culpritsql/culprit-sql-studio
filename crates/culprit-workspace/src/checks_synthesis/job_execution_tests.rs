@@ -38,7 +38,8 @@ async fn canonical_job_profiles_share_one_projection_and_publish_only_actual_utc
         let raw = serde_json::to_value(capture.source()).unwrap();
         let read = crate::collected_resources::jobs::from_original(&original).unwrap();
         let projection = culprit_checks::jobs::execution_projection(&read).unwrap();
-        let via_sdk = crate::collected_resources::jobs(&capture).unwrap();
+        let via_sdk =
+            crate::collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(via_sdk.report.executions, projection, "{case:?}");
         let output = policy().synthesize_captures(&capture, &[], "2026-11-22T10:01:00Z", &display()).unwrap();
         let DerivedChangeEvaluation::JobExecutions { input, assessment } = &output.description.change_evaluations[0]
@@ -85,12 +86,14 @@ async fn canonical_job_profiles_share_one_projection_and_publish_only_actual_utc
 #[tokio::test]
 async fn summary_retry_and_step_records_are_not_summed_as_runs_or_attached_to_current_definitions() {
     let capture = read_case(Case::AgentSummaryAndRetries).await;
-    let report = crate::collected_resources::jobs(&capture).unwrap().report;
+    let report =
+        crate::collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
     assert_eq!((report.executions.assessment.run_records, report.executions.assessment.step_records), (1, 2));
     assert!(report.executions.events.is_empty());
     assert!(report.executions.entries.iter().any(|entry|matches!(&entry.diagnostics,JobExecutionDiagnostics::Mssql {retries_attempted,native_status:2,..} if retries_attempted=="2")));
     let edited = read_case(Case::AgentEditedDefinition).await;
-    let report = crate::collected_resources::jobs(&edited).unwrap().report;
+    let report =
+        crate::collected_resources::jobs_in(&edited, &culprit_portable_roster::builtin_roster()).unwrap().report;
     let entry = &report.executions.entries[0];
     assert_eq!(entry.label.as_ref().unwrap().text, "Original recorded step");
     assert_eq!(entry.label.as_ref().unwrap().origin, JobExecutionLabelOrigin::Stored);
@@ -102,7 +105,8 @@ async fn native_local_dst_zero_unknown_and_restart_do_not_acquire_utc_or_sql_ses
         [Case::AgentDst, Case::AgentZeroDate, Case::AgentUnknownStatus, Case::AgentRestart, Case::MysqlLastStart]
     {
         let capture = read_case(case).await;
-        let report = crate::collected_resources::jobs(&capture).unwrap().report;
+        let report =
+            crate::collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
         assert!(report.executions.events.is_empty(), "{case:?}");
         assert!(report.executions.assessment.unplaced_records > 0);
         for entry in &report.executions.entries {
@@ -128,7 +132,14 @@ async fn duplicate_run_identity_is_withheld_before_display_cap_and_errors_only_n
     let capture = read_case(Case::TimescaleDuplicateRun).await;
     let original = capture.verified_original().unwrap();
     let read = crate::collected_resources::jobs::from_original(&original).unwrap();
-    let report = culprit_checks::jobs::explain_bounded(&read, 1).unwrap();
+    let report = culprit_checks::jobs::explain_bounded(
+        &read,
+        1,
+        culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&original.source().target.engine()).unwrap(),
+        ),
+    )
+    .unwrap();
     assert_eq!(report.executions.entries.len(), 1);
     assert!(report.executions.events.is_empty());
     assert_eq!(report.executions.assessment.unplaced_records, 2);
@@ -136,7 +147,8 @@ async fn duplicate_run_identity_is_withheld_before_display_cap_and_errors_only_n
         report.executions.entries.iter().all(|entry| entry.placement == JobExecutionPlacement::AmbiguousNativeIdentity)
     );
     let errors = read_case(Case::TimescaleErrorsOnly).await;
-    let report = crate::collected_resources::jobs(&errors).unwrap().report;
+    let report =
+        crate::collected_resources::jobs_in(&errors, &culprit_portable_roster::builtin_roster()).unwrap().report;
     assert_eq!(report.executions.assessment.run_records, 0);
     assert_eq!(report.executions.assessment.error_records, 1);
     assert_eq!(report.executions.entries[0].status, JobExecutionStatus::Unknown);
@@ -206,7 +218,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/postgres-demo.json")))
             .unwrap();
     let database = read.jobs_context().unwrap().target.database().unwrap().clone();
-    snapshot.server.engine = database.engine;
+    snapshot.server.engine = database.engine.clone();
     snapshot.server.database = database.database.clone();
     snapshot.bind_identity(database);
     snapshot.taken_at = "2026-11-15T12:01:00Z".into();
@@ -231,7 +243,7 @@ async fn saved_scan_timeline_requires_the_same_original_namespace_and_preserves_
     assert!(culprit_checks::jobs::execution_events_snapshot(&unknown).unwrap().is_empty());
     let original_scope = serde_json::to_value(unknown.jobs_fact()).unwrap();
     assert!(
-        culprit_checks::jobs::explain_snapshot(&unknown)
+        culprit_checks::jobs::explain_snapshot(&unknown, access)
             .unwrap()
             .unwrap()
             .limitations
@@ -317,7 +329,8 @@ async fn source_qualified_agent_active_windows_publish_bounded_utc_changes_and_w
     assert!(!serde_json::to_string(&output).unwrap().contains("2026-11-15T13:59:00.000Z"));
     for unconfirmed in [Case::AgentRestart, Case::AgentActiveUnconfirmedService, Case::AgentActiveChangedLayout] {
         let capture = read_case(unconfirmed).await;
-        let report = crate::collected_resources::jobs(&capture).unwrap().report;
+        let report =
+            crate::collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
         let active = report
             .executions
             .entries

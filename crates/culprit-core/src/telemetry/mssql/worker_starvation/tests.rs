@@ -193,7 +193,7 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
     let mut wrong = row.clone();
     wrong.source = crate::source_id::PENDING_GRANTS.into();
     assert!(!positive_worker_queue(&wrong));
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
         &mut wrong.body
     else {
         panic!()
@@ -201,7 +201,7 @@ fn positive_worker_queue_is_not_a_task_count_foreign_source_or_absence_claim() {
     queue.kind = QueueKind::MemoryGrants;
     assert!(!positive_worker_queue(&wrong));
     let mut zero = row;
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) =
         &mut zero.body
     else {
         panic!()
@@ -236,7 +236,7 @@ fn source_binding_requires_this_question_dataset_clock_and_native_member_without
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         source.source.clone(),
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlWorkerStarvation(Box::new(point.clone())),
         )),
     ));

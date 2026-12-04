@@ -6,6 +6,7 @@ use crate::model::Capability;
 
 #[cfg(feature = "telemetry")]
 mod connection_outcomes;
+#[cfg(feature = "telemetry")]
 use culprit_mysql_portable as portable;
 pub use culprit_mysql_portable::ID;
 #[cfg(feature = "telemetry")]
@@ -49,13 +50,6 @@ fn mysql_product(server: &ServerInfo) -> &'static ProductDescriptor {
 #[cfg(feature = "telemetry")]
 fn index_visibility(server: &ServerInfo) -> IndexVisibility {
     mysql_product(server).index_visibility.unwrap_or(IndexVisibility::Invisible)
-}
-
-fn supports_index_hiding(visibility: IndexVisibility, version: (u32, u32)) -> bool {
-    match visibility {
-        IndexVisibility::Ignored => version >= (10, 6),
-        IndexVisibility::Invisible => version >= (8, 0),
-    }
 }
 
 /// Performance Schema names encode their instrument class in the path. A lock protecting a redo
@@ -130,6 +124,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mysql {
+    fn record_profile(&self) -> Option<&'static super::Profile> {
+        Some(&culprit_mysql_portable::PROFILE)
+    }
+
     #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS

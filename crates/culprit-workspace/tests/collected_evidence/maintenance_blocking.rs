@@ -30,8 +30,14 @@ async fn two_authenticated_reads_reuse_both_standalone_reports_and_keep_each_ori
         let progress = earlier.read_families(PROGRESS).await;
         let blocking = later.read_families(BLOCKING).await;
         let expected_progress = collected_resources::maintenance_progress(&progress).unwrap();
-        let expected_blocking = collected_resources::blocking(&blocking).unwrap();
-        let composed = collected_resources::maintenance_blocking(&progress, &blocking).unwrap();
+        let expected_blocking =
+            collected_resources::blocking_in(&blocking, &culprit_portable_roster::builtin_roster()).unwrap();
+        let composed = collected_resources::maintenance_blocking_in(
+            &progress,
+            &blocking,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         assert_eq!(
             serde_json::to_value(&composed.report.maintenance).unwrap(),
             serde_json::to_value(expected_progress.report).unwrap(),
@@ -97,7 +103,12 @@ async fn warehouse_omissions_remain_independent_and_do_not_rewrite_native_member
         }
         let progress = earlier.read_families(PROGRESS).await;
         let blocking = later.read_families(BLOCKING).await;
-        let composed = collected_resources::maintenance_blocking(&progress, &blocking).unwrap();
+        let composed = collected_resources::maintenance_blocking_in(
+            &progress,
+            &blocking,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         assert_eq!(composed.report.maintenance.read_complete, !missing_progress);
         assert_eq!(composed.report.blocking.read_complete, missing_progress);
         if missing_progress {
@@ -134,7 +145,12 @@ async fn unavailable_and_limited_sources_keep_their_own_verdict_and_never_inheri
         let (earlier, later) = fixtures(maintenance_blocking_evidence(case)).await;
         let progress = earlier.read_families(PROGRESS).await;
         let blocking = later.read_families(BLOCKING).await;
-        let composed = collected_resources::maintenance_blocking(&progress, &blocking).unwrap();
+        let composed = collected_resources::maintenance_blocking_in(
+            &progress,
+            &blocking,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         assert!(composed.report.maintenance.read_complete && composed.report.blocking.read_complete);
         match case {
             MaintenanceBlockingCase::ProgressUnavailable => {
@@ -165,7 +181,12 @@ async fn matching_display_ids_and_sql_never_link_foreign_originals_native_genera
         let (earlier, later) = fixtures(maintenance_blocking_evidence(case)).await;
         let progress = earlier.read_families(PROGRESS).await;
         let blocking = later.read_families(BLOCKING).await;
-        let error = collected_resources::maintenance_blocking(&progress, &blocking).unwrap_err();
+        let error = collected_resources::maintenance_blocking_in(
+            &progress,
+            &blocking,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap_err();
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)), "{case:?}");
     }
     let mut evidence = maintenance_blocking_evidence(MaintenanceBlockingCase::Matched);
@@ -178,9 +199,10 @@ async fn matching_display_ids_and_sql_never_link_foreign_originals_native_genera
     snapshot.observed_until = "2020-01-01T12:00:00.4Z".into();
     snapshot.at = "2020-01-01T12:00:00.2Z".into();
     let (earlier, later) = fixtures(evidence).await;
-    let error = collected_resources::maintenance_blocking(
+    let error = collected_resources::maintenance_blocking_in(
         &earlier.read_families(PROGRESS).await,
         &later.read_families(BLOCKING).await,
+        &culprit_portable_roster::builtin_roster(),
     )
     .unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
@@ -192,8 +214,25 @@ async fn absent_families_or_swapped_categories_do_not_trigger_an_alternate_read_
     let before = (earlier.recovery_object_reads(), later.recovery_object_reads());
     let progress = earlier.read_families(PROGRESS).await;
     let blocking = later.read_families(BLOCKING).await;
-    assert!(collected_resources::maintenance_blocking(&blocking, &progress).is_err());
-    assert!(collected_resources::maintenance_blocking(&earlier.read_families(BLOCKING).await, &blocking).is_err());
-    assert!(collected_resources::maintenance_blocking(&progress, &later.read_families(PROGRESS).await).is_err());
+    assert!(
+        collected_resources::maintenance_blocking_in(&blocking, &progress, &culprit_portable_roster::builtin_roster())
+            .is_err()
+    );
+    assert!(
+        collected_resources::maintenance_blocking_in(
+            &earlier.read_families(BLOCKING).await,
+            &blocking,
+            &culprit_portable_roster::builtin_roster()
+        )
+        .is_err()
+    );
+    assert!(
+        collected_resources::maintenance_blocking_in(
+            &progress,
+            &later.read_families(PROGRESS).await,
+            &culprit_portable_roster::builtin_roster()
+        )
+        .is_err()
+    );
     assert_eq!((earlier.recovery_object_reads(), later.recovery_object_reads()), before);
 }

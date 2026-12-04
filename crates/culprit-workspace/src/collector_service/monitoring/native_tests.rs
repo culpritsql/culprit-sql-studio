@@ -334,7 +334,13 @@ fn verify_original(fixture: &MaintenanceFixture, baseline: &DiagnosticInput, cur
             ActivityFrameRow { observation: activity, reference: Some(&row.reference) }
         })
         .collect::<Vec<_>>();
-    let report = culprit_checks::focused_blocking::explain(&current.source, &rows, true).unwrap();
+    let report = culprit_checks::focused_blocking::explain_in_roster(
+        &current.source,
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     assert_eq!(report.original, original.reference);
     assert!(report.context.has_qualified_local_owner());
     let original_holder = baseline

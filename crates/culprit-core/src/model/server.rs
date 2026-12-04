@@ -3,7 +3,6 @@ pub use culprit_model::{ServerInfo, version_at_least};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Platform;
 
     #[test]
     fn core_review_platform_refuses_a_foreign_owner_without_mutation() {

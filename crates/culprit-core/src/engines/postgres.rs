@@ -2,7 +2,9 @@
 
 use super::*;
 
+#[cfg(feature = "telemetry")]
 use culprit_postgres_portable as portable;
+#[cfg(feature = "telemetry")]
 pub use culprit_postgres_portable::ID;
 #[cfg(feature = "telemetry")]
 pub(super) use portable::PRIMARY_PRODUCT;
@@ -50,39 +52,6 @@ pub(super) fn postgres_wait_class(
     }
 }
 
-/// Settings of context `user` in pg_settings: a database's owner sets them for that database (`ALTER DATABASE … SET`),
-/// no superuser needed, so they work on a managed service too. Settings of context `superuser` (track_io_timing,
-/// pg_stat_statements.track, wal_compression) are left out: a managed service's admin role isn't a superuser.
-const USER_SETTINGS: &[&str] = &[
-    "random_page_cost",
-    "seq_page_cost",
-    "cpu_tuple_cost",
-    "cpu_index_tuple_cost",
-    "cpu_operator_cost",
-    "parallel_setup_cost",
-    "parallel_tuple_cost",
-    "min_parallel_table_scan_size",
-    "min_parallel_index_scan_size",
-    "effective_cache_size",
-    "effective_io_concurrency",
-    "work_mem",
-    "maintenance_work_mem",
-    "hash_mem_multiplier",
-    "temp_buffers",
-    "max_parallel_workers_per_gather",
-    "jit",
-    "jit_above_cost",
-    "jit_inline_above_cost",
-    "jit_optimize_above_cost",
-    "default_statistics_target",
-    "from_collapse_limit",
-    "join_collapse_limit",
-    "plan_cache_mode",
-    "statement_timeout",
-    "lock_timeout",
-    "idle_in_transaction_session_timeout",
-];
-
 pub(super) const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
     columns: "/* culprit */ SELECT c.table_schema, c.table_name, t.table_type, c.column_name, c.data_type
                FROM information_schema.columns c
@@ -129,6 +98,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Postgres {
+    fn record_profile(&self) -> Option<&'static super::Profile> {
+        Some(&culprit_postgres_portable::PROFILE)
+    }
+
     #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS

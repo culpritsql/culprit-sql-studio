@@ -18,6 +18,7 @@ use std::{
     time::Duration,
 };
 
+use culprit_core::ConnectionSecuritySpecExt;
 const STATEMENT_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_ROWS_READ: &str = "2000000";
 const MAX_BYTES_READ: &str = "134217728";

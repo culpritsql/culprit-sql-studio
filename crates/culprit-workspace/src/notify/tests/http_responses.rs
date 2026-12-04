@@ -73,7 +73,14 @@ async fn dispatch_replies(
         "resource_alias": "shop", "headline": "Alert", "summary": "Example incident", "observed_at": OBSERVED_AT
     }))
     .unwrap();
-    notifier.enqueue_events(&[event.sanitized()], &routes, OBSERVED_AT, &mut state).unwrap();
+    notifier
+        .enqueue_events(
+            &[event.sanitized_in(&culprit_portable_roster::builtin_roster())],
+            &routes,
+            OBSERVED_AT,
+            &mut state,
+        )
+        .unwrap();
     let replies: Vec<_> = replies.into_iter().collect();
     let expected_calls = replies.len();
     let transport = RecordedTransport::with_observed_replies(replies);

@@ -228,28 +228,28 @@ impl MssqlSessionReadWork {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub enum NativeSessionReadWork {
-    EngineId(crate::facts::EngineFact),
+    Engine(crate::facts::EngineFact),
 }
 impl NativeSessionReadWork {
     pub fn mssql(work: MssqlSessionReadWork) -> Self {
-        Self::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(Box::new(work))))
+        Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(Box::new(work))))
     }
 
     pub fn as_mssql(&self) -> Option<&MssqlSessionReadWork> {
         match self {
-            Self::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {
+            Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {
                 Some(work)
             }
-            Self::EngineId(_) => None,
+            Self::Engine(_) => None,
         }
     }
 
     pub fn as_mssql_mut(&mut self) -> Option<&mut MssqlSessionReadWork> {
         match self {
-            Self::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {
+            Self::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(work))) => {
                 Some(work)
             }
-            Self::EngineId(_) => None,
+            Self::Engine(_) => None,
         }
     }
 

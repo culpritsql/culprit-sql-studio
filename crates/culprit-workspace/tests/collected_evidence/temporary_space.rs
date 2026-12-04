@@ -6,7 +6,7 @@ fn history() -> (CollectionDescription, Vec<TelemetryRecord>) {
     records.truncate(2);
     let engine = culprit_core::engine_ids::POSTGRES;
     let CollectionTarget::Database(database) = &mut source.target else { panic!() };
-    database.engine = engine;
+    database.engine = engine.clone();
     source.source = "embedding-native-runtime-history".into();
     let interval = source.query_history().unwrap().interval.clone();
     let TelemetryRecord::QueryDefinition(definition) = &mut records[0] else { panic!() };

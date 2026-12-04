@@ -71,7 +71,6 @@ pub fn append(
         .unwrap_or_default();
 
     let parameter_mechanism = if native.parameter_context_proof.is_some() {
-        let roster = roster.ok_or(culprit_core::EngineRefusal::InvalidSource)?;
         retained_parameter_mechanism_in(culprit_core::engines::PlanView::resolve(&plan, roster)?)
     } else {
         None

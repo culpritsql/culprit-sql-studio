@@ -38,7 +38,7 @@ pub fn explain_in_roster(
         |id| {
             roster.admit_value(source)?;
             for row in rows {
-                roster.admit_value(&FocusedActivityOwner { engine: id, observation: row.observation })?;
+                roster.admit_value(&FocusedActivityOwner { engine: id.clone(), observation: row.observation })?;
             }
             roster.require(&id)
         },

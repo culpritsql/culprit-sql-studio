@@ -32,7 +32,7 @@ impl CompilationCounterPoint {
         if !row.is_valid() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
-        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(native),
         )) = &row.body
         else {

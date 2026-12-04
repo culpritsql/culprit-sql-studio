@@ -198,7 +198,7 @@ impl MssqlAgentJobsMetadata {
             return false;
         };
         match &row.body {
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlAgentJob(point),
             )) => {
                 row.source == MSSQL_AGENT_JOBS_SOURCE
@@ -207,21 +207,21 @@ impl MssqlAgentJobsMetadata {
                     && (point.activity.is_none()
                         || self.available(MssqlAgentObject::Activity) && self.available(MssqlAgentObject::Sessions))
             }
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlAgentStep(point),
             )) => {
                 row.source == MSSQL_AGENT_STEPS_SOURCE
                     && self.available(MssqlAgentObject::Steps)
                     && bounds.contains(&point.observed_at)
             }
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlAgentHistory(point),
             )) => {
                 row.source == MSSQL_AGENT_HISTORY_SOURCE
                     && self.available(MssqlAgentObject::History)
                     && bounds.contains(&point.observed_at)
             }
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlAgentContext(point),
             )) => {
                 row.source == MSSQL_AGENT_CONTEXT_SOURCE

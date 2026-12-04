@@ -272,7 +272,7 @@ fn node_warnings_require_consecutive_minutes_on_one_running_node_and_cannot_grad
         let record = TelemetryRecord::Operational(crate::Observation::sample(
             point.source_name(),
             point.identity().key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Clickhouse(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
                 crate::facts::ClickhouseFact::Observation(Box::new(point.clone())),
             )),
         ));

@@ -21,7 +21,16 @@ fn original_governor_output_keeps_native_ids_local_clock_and_partial_unknown_val
                 (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
             })
             .collect::<Vec<_>>();
-        let report = culprit_checks::performance_counters::explain_source(&source, coverage, &rows, true).unwrap();
+        let report = culprit_checks::performance_counters::explain_source_in(
+            &source,
+            coverage,
+            &rows,
+            true,
+            culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            ),
+        )
+        .unwrap();
         let original = serde_json::to_value(&report).unwrap();
         let text = performance_counters(&report);
         assert_eq!(serde_json::to_value(&report).unwrap(), original);
@@ -69,12 +78,17 @@ fn report(case: PerformanceCounterCase, missing: bool) -> PerformanceCounterRepo
             (!missing && row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
         })
         .collect::<Vec<_>>();
-    culprit_checks::performance_counters::explain(PerformanceCounterEvidence::Captured {
-        context: &context,
-        coverage,
-        observations: &rows,
-        read_complete: !missing,
-    })
+    culprit_checks::performance_counters::explain_in(
+        PerformanceCounterEvidence::Captured {
+            context: &context,
+            coverage,
+            observations: &rows,
+            read_complete: !missing,
+        },
+        culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        ),
+    )
     .unwrap()
 }
 
@@ -88,7 +102,16 @@ fn database_report(case: DatabasePerformanceCounterCase) -> PerformanceCounterRe
             row
         })
         .collect::<Vec<_>>();
-    culprit_checks::performance_counters::explain_source(&source, coverage, &observations, true).unwrap()
+    culprit_checks::performance_counters::explain_source_in(
+        &source,
+        coverage,
+        &observations,
+        true,
+        culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        ),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -263,7 +286,16 @@ fn common_report(
             (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
         })
         .collect::<Vec<_>>();
-    culprit_checks::performance_counters::explain_source(&source, coverage, &rows, true).unwrap()
+    culprit_checks::performance_counters::explain_source_in(
+        &source,
+        coverage,
+        &rows,
+        true,
+        culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        ),
+    )
+    .unwrap()
 }
 
 #[test]

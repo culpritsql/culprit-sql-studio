@@ -138,7 +138,7 @@ fn original_page_receipts_keep_exact_raw_task_resource_even_when_current_page_co
         TelemetryRecord::Operational(crate::Observation::sample(
             original.source.clone(),
             original.key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
                 Box::new(original.clone()),
             ))),
         )),

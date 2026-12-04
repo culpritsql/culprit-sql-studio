@@ -40,7 +40,12 @@ async fn analyze(
     Ok(result)
 }
 fn reader(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> OutboxCaptureReader {
-    OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), budget).unwrap()
+    OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        budget,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -264,7 +269,12 @@ async fn cold_snapshot_reads_preserve_original_proofs_and_reject_tampered_native
     .unwrap();
     let bytes = serde_json::to_vec(before.original().read()).unwrap();
     drop(fixture.outbox.take());
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let restored = analyze(
         &reader,
         &fixture.manifest.capture.observation_id,

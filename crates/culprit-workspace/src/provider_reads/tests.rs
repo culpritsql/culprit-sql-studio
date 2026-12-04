@@ -40,8 +40,8 @@ fn failure() -> Error {
 }
 #[async_trait]
 impl Provider for FixtureProvider {
-    fn engine(&self) -> EngineId {
-        self.engine.clone()
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
         let callback = self.state.after_live.lock().unwrap().take();

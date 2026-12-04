@@ -44,6 +44,7 @@ fn report_with(
         &NativeReadContext::from_snapshot(&source).unwrap(),
         row_available.then_some(&row),
         source_available.then_some(&outcome),
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
     )
     .unwrap()
 }

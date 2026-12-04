@@ -223,7 +223,7 @@ fn ordinary_snapshot_rows_have_no_invented_native_read_interval_and_sharing_with
     let original = serde_json::to_value(&snapshot).unwrap();
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };

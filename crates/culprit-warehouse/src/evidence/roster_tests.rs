@@ -427,7 +427,7 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
                 )
                 .await
                 .unwrap();
-            let saved = culprit_synthesis::collected_resources::blocking(&capture).unwrap();
+            let saved = culprit_synthesis::collected_resources::blocking_in(&capture, &service.roster).unwrap();
             assert_eq!(saved.report.relationships.len(), 1);
             Some(serde_json::to_vec(saved.report.as_ref()).unwrap())
         };
@@ -563,10 +563,11 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
 
     let report = service.window(&window, EvidenceReadBudget::default(), &cancellation).await.unwrap();
     let mut legacy = report.clone();
-    let old_analysis = culprit_synthesis::collected_evidence::analyze_window_with(
+    let old_analysis = culprit_synthesis::collected_evidence::analyze_window_with_in(
         &[&capture],
         &window.window,
         &service.pipeline,
+        &service.roster,
         &|| Ok(()),
     )
     .unwrap();

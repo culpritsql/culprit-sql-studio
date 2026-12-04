@@ -22,6 +22,7 @@ async fn local_wait_history_reuses_one_completed_owner_and_preserves_empty_unkno
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let result = waits(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
@@ -49,6 +50,7 @@ async fn local_wait_selection_checks_its_actual_manifest_row_cap_and_refuses_a_f
     let exact = OutboxCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         CompletedCaptureBudget { max_rows: 2, ..Default::default() },
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     assert_eq!(waits(&exact, "local-evidence", id).await.unwrap().read().rows.len(), 2);
@@ -56,6 +58,7 @@ async fn local_wait_selection_checks_its_actual_manifest_row_cap_and_refuses_a_f
     let tight = OutboxCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         CompletedCaptureBudget { max_rows: 1, ..Default::default() },
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     assert!(waits(&tight, "local-evidence", id).await.is_err());

@@ -4,13 +4,14 @@ use culprit_core::{DatabaseIdentity, EngineId, MeasurementScope};
 
 fn source(engine: EngineId, input: &str, physical: &str, second: u32, rows: u32) -> CollectionDescription {
     let member = SharedResourceIdentity {
-        engine,
+        engine: engine.clone(),
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("database-instance"),
         native: NativeIdentity::new("original-member"),
     };
     let partition = SourcePartition::InstanceLocal { member: Some(member), epoch: Some("native-start".into()) };
-    let target = CollectionTarget::Database(DatabaseIdentity::server(engine, "shop", "route.invalid", 1234, None));
+    let target =
+        CollectionTarget::Database(DatabaseIdentity::server(engine.clone(), "shop", "route.invalid", 1234, None));
     let snapshot = StateSnapshotDescription {
         dataset: SnapshotDataset::Replication,
         observed_from: format!("2020-01-01T12:00:{second:02}Z"),

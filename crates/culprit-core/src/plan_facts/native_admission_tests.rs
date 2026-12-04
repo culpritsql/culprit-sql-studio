@@ -16,12 +16,12 @@ macro_rules! isolated_fields {
 }
 
 fn roster(engine: EngineId) -> Roster {
-    culprit_portable_roster::builtin_subset(&[engine.clone()]).unwrap()
+    culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap()
 }
 
 fn assert_fixed(name: &str, value: &impl EngineOwners<EngineId>, owner: EngineId) {
     let excluding = culprit_portable_roster::builtin_subset(&[]).unwrap();
-    assert_eq!(roster(owner).admit_value(value), Ok(()), "{name}");
+    assert_eq!(roster(owner.clone()).admit_value(value), Ok(()), "{name}");
     assert_eq!(
         excluding.admit_value(value),
         Err(ValueAdmissionError::Refused(excluding.resolve(&owner).unwrap_err())),
@@ -69,7 +69,7 @@ fn saved_plan_fixtures_admit_under_their_own_owner_unchanged() {
     assert!(plans.len() > 16);
     for plan in plans {
         let bytes = serde_json::to_vec(&plan).unwrap();
-        assert!(crate::engines::PlanView::resolve(&plan, &roster(plan.engine)).is_ok(), "{:?}", plan.engine);
+        assert!(crate::engines::PlanView::resolve(&plan, &roster(plan.engine.clone())).is_ok(), "{:?}", plan.engine);
         assert_eq!(serde_json::to_vec(&plan).unwrap(), bytes);
     }
 }
@@ -80,7 +80,7 @@ fn postgres_trigger_sample_keeps_its_portable_grant_size_and_summary() {
         serde_json::from_str(include_str!("../../../../fixtures/plan-view.sample.json")).unwrap();
     let saved = &samples.iter().find(|sample| sample["name"] == "triggers").unwrap()["plan"];
     let plan: Plan = serde_json::from_value(saved.clone()).unwrap();
-    assert_eq!(plan.engine, crate::engine_ids::POSTGRES);
+    assert_eq!(plan.engine.clone(), crate::engine_ids::POSTGRES);
     assert_eq!(plan.facts.memory_granted_kb, Some(1024.0));
     for roster in [roster(crate::engine_ids::POSTGRES), culprit_portable_roster::builtin_roster()] {
         let view = crate::engines::PlanView::resolve(&plan, &roster).unwrap();
@@ -311,7 +311,7 @@ fn shared_postgres_format_requires_a_compatible_plan_even_for_zero_and_false() {
             "{field}"
         );
         for owner in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
-            plan.engine = owner;
+            plan.engine = owner.clone();
             let bytes = serde_json::to_vec(&plan).unwrap();
             assert_eq!(roster(owner).admit_value(&plan), Ok(()), "{field}");
             assert_eq!(serde_json::to_vec(&plan).unwrap(), bytes, "{field}");
@@ -341,7 +341,7 @@ fn shared_postgres_format_requires_a_compatible_plan_even_for_zero_and_false() {
             "{field}"
         );
         for owner in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
-            plan.engine = owner;
+            plan.engine = owner.clone();
             let bytes = serde_json::to_vec(&plan).unwrap();
             assert_eq!(roster(owner).admit_value(&plan), Ok(()), "{field}");
             assert_eq!(serde_json::to_vec(&plan).unwrap(), bytes, "{field}");

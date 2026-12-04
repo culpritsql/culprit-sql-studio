@@ -124,7 +124,7 @@ impl OutputGrantRetentionAnswer {
             }
             let TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..

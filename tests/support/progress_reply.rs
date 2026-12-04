@@ -1,7 +1,7 @@
 //! A local provider reply used by the desktop and MCP progress entry tests.
 use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, EngineId, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo, Snapshot,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo, Snapshot,
     SnapshotOptions,
     telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus},
 };
@@ -46,8 +46,8 @@ struct ProgressReply(QueryProgress);
 
 #[async_trait::async_trait]
 impl Provider for ProgressReply {
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("only progress is acquired")

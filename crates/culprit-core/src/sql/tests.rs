@@ -1159,23 +1159,23 @@ fn refusals_and_warnings_read_in_english() {
     let got = out.join("\n");
     assert_eq!(
         got,
-        r#"Postgres "SELECT 1; SELECT 2": This text holds more than one statement | Run or explain one statement at a time: select it in the editor first.
+        r#"EngineId("postgres") "SELECT 1; SELECT 2": This text holds more than one statement | Run or explain one statement at a time: select it in the editor first.
   check: Some("This text holds more than one statement") | None
-Postgres "   ;": There is no statement to run
+EngineId("postgres") "   ;": There is no statement to run
   check: Some("There is no statement to run") | None
-Mssql "SELECT 1 COMMIT": This text holds more than one statement | SQL Server reads `COMMIT` here as the start of another statement. Run or explain one statement at a time.
+EngineId("mssql") "SELECT 1 COMMIT": This text holds more than one statement | SQL Server reads `COMMIT` here as the start of another statement. Run or explain one statement at a time.
   check: Some("This text holds more than one statement") | None
-Postgres "SELECT 'never closed": A quoted string or name is never closed
+EngineId("postgres") "SELECT 'never closed": A quoted string or name is never closed
   check: Some("A quoted string or name is never closed") | None
-Postgres "SELECT 1 /* never closed": A /* comment */ is never closed
+EngineId("postgres") "SELECT 1 /* never closed": A /* comment */ is never closed
   check: Some("A /* comment */ is never closed") | None
-Postgres "SELECT $$never closed": A $$-quoted string is never closed
+EngineId("postgres") "SELECT $$never closed": A $$-quoted string is never closed
   check: Some("A $$-quoted string is never closed") | None
-Mysql "SELECT /*! 1 */ 2": Executable comments (/*! … */) aren't allowed here
+EngineId("mysql") "SELECT /*! 1 */ 2": Executable comments (/*! … */) aren't allowed here
   check: Some("Executable comments (/*! … */) aren't allowed here") | None
-Postgres "SELECT\u{200b}1": The text has a control character or unusual whitespace outside a string; retype it with plain spaces
+EngineId("postgres") "SELECT\u{200b}1": The text has a control character or unusual whitespace outside a string; retype it with plain spaces
   check: Some("The text has a control character or unusual whitespace outside a string; retype it with plain spaces") | None
-Postgres "SELECT 1 -- note\u{2028}": one statement
+EngineId("postgres") "SELECT 1 -- note\u{2028}": one statement
   check: None | None
 UPDATE t SET a = 1: Some("There is no WHERE clause, so this changes every row in the table.")
 DELETE FROM t: Some("There is no WHERE clause, so this changes every row in the table.")
@@ -1306,7 +1306,7 @@ fn grammar_facts_preserve_readings() {
         (crate::engine_ids::SQLITE, 2),
         (crate::engine_ids::YUGABYTE, 2),
     ] {
-        assert_eq!(spans(sql, engine), vec![vec!["SELECT 'é;';", "SELECT 2"]; modes], "{engine:?}");
+        assert_eq!(spans(sql, engine.clone()), vec![vec!["SELECT 'é;';", "SELECT 2"]; modes], "{engine:?}");
     }
 
     let sql = r#"SELECT "C:\"; SELECT 2; rest";"#;
@@ -1327,7 +1327,7 @@ fn grammar_facts_preserve_readings() {
         let sql = "SELECT $note$first; /* inside */ $note$; SELECT 2";
         let expected = vec!["SELECT $note$first; /* inside */ $note$;", "SELECT 2"];
         let modes = if engine == crate::engine_ids::CLICKHOUSE { 1 } else { 2 };
-        assert_eq!(spans(sql, engine), vec![expected; modes]);
+        assert_eq!(spans(sql, engine.clone()), vec![expected; modes]);
         assert_eq!(
             crate::redact::redact_sql_for_grammar(
                 "SELECT $note$first; /* inside */ $note$, $1",
@@ -1852,11 +1852,11 @@ fn escape_strings_do_not_continue_across_spaces_or_block_comments() {
 #[test]
 fn comment_boundaries_match_the_conformance_table() {
     let roster = culprit_portable_roster::builtin_roster();
-    fn spans(sql: &str, engine: EngineId, expected: &[&str]) {
+    fn spans(sql: &str, engine: &EngineId, expected: &[&str]) {
         let roster = culprit_portable_roster::builtin_roster();
         assert_eq!(
             f60_statement_texts(sql, engine.clone()),
-            vec![expected.to_vec(); fixture_engine(&roster, &engine).grammar().modes.len()],
+            vec![expected.to_vec(); fixture_engine(&roster, engine).grammar().modes.len()],
             "{engine:?}: {sql:?}",
         );
     }
@@ -1870,18 +1870,18 @@ fn comment_boundaries_match_the_conformance_table() {
         ("SELECT 1 //", "SELECT 1"),
         ("///x\nSELECT 1", "SELECT 1"),
     ] {
-        spans(sql, clickhouse, &[expected]);
+        spans(sql, &clickhouse, &[expected]);
     }
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         if engine != clickhouse {
-            spans("SELECT 1 // x", engine, &["SELECT 1 // x"]);
+            spans("SELECT 1 // x", &engine, &["SELECT 1 // x"]);
         }
         for sql in ["SELECT 'a//# /*b*/ -- c'", "SELECT \"a//# /*b*/ -- c\"", "SELECT 'a\rb' /* a\rb */"] {
-            spans(sql, engine, &[sql.strip_suffix(" /* a\rb */").unwrap_or(sql)]);
+            spans(sql, &engine, &[sql.strip_suffix(" /* a\rb */").unwrap_or(sql)]);
         }
-        spans("SELECT 1 -- /*x*/\n+2", engine, &["SELECT 1 -- /*x*/\n+2"]);
-        spans("SELECT 1 /* -- x\n # x // x */ +2", engine, &["SELECT 1 /* -- x\n # x // x */ +2"]);
+        spans("SELECT 1 -- /*x*/\n+2", &engine, &["SELECT 1 -- /*x*/\n+2"]);
+        spans("SELECT 1 /* -- x\n # x // x */ +2", &engine, &["SELECT 1 /* -- x\n # x // x */ +2"]);
         for sql in ["SELECT 1 /* x", "SELECT 1 /*", "SELECT 1 /*/"] {
             assert_eq!(
                 check_for_grammar(sql, fixture_owner).problem_kind,
@@ -1889,28 +1889,28 @@ fn comment_boundaries_match_the_conformance_table() {
             );
         }
         for sql in ["SELECT 1 /**/", "SELECT 1 /***/"] {
-            spans(sql, engine, &["SELECT 1"]);
+            spans(sql, &engine, &["SELECT 1"]);
         }
         let grammar = fixture_owner.grammar();
         if grammar.nested_block_comments {
-            spans("SELECT 1 /*//*/ +2", engine, &[]);
-            spans("SELECT 1 /* a /* b */ +2 */", engine, &["SELECT 1"]);
+            spans("SELECT 1 /*//*/ +2", &engine, &[]);
+            spans("SELECT 1 /* a /* b */ +2 */", &engine, &["SELECT 1"]);
         } else {
-            spans("SELECT 1 /*//*/ +2", engine, &["SELECT 1 /*//*/ +2"]);
-            spans("SELECT 1 /* a /* b */ +2 */", engine, &["SELECT 1 /* a /* b */ +2 */"]);
+            spans("SELECT 1 /*//*/ +2", &engine, &["SELECT 1 /*//*/ +2"]);
+            spans("SELECT 1 /* a /* b */ +2 */", &engine, &["SELECT 1 /* a /* b */ +2 */"]);
         }
         if grammar.accept_backtick_identifiers {
             let sql = "SELECT `a//# /*b*/ -- c`";
-            spans(sql, engine, &[sql]);
+            spans(sql, &engine, &[sql]);
         }
         if grammar.accept_bracket_identifiers {
             let sql = "SELECT [a//# /*b*/ -- c]";
-            spans(sql, engine, &[sql]);
+            spans(sql, &engine, &[sql]);
         }
         if matches!(&engine, owner if *owner == crate::engine_ids::POSTGRES || *owner == crate::engine_ids::YUGABYTE || *owner == crate::engine_ids::CLICKHOUSE)
         {
             let sql = "SELECT $tag$a//# /*b*/ -- c$tag$";
-            spans(sql, engine, &[sql]);
+            spans(sql, &engine, &[sql]);
         }
         let line_openers: &[&str] = match engine {
             ref owner if *owner == crate::engine_ids::CLICKHOUSE => &["--", "#", "//"],
@@ -1919,10 +1919,10 @@ fn comment_boundaries_match_the_conformance_table() {
         };
         for opener in line_openers {
             for c in ['\x0c', '\x0b', '\u{0085}', '\u{2028}'] {
-                spans(&format!("SELECT 1 {opener} x{c}; SELECT 2"), engine, &["SELECT 1"]);
+                spans(&format!("SELECT 1 {opener} x{c}; SELECT 2"), &engine, &["SELECT 1"]);
             }
             let crlf = format!("SELECT 1 {opener} x\r\n+2");
-            spans(&crlf, engine, &[&crlf]);
+            spans(&crlf, &engine, &[&crlf]);
             for end in ["\r", "\r+2", "\r\r\n+2"] {
                 let sql = format!("SELECT 1 {opener} x{end}");
                 if matches!(&engine, owner if *owner == crate::engine_ids::CLICKHOUSE || *owner == crate::engine_ids::MYSQL || *owner == crate::engine_ids::SQLITE)
@@ -1932,27 +1932,27 @@ fn comment_boundaries_match_the_conformance_table() {
                         Some(StatementProblem::Lexical(LexError::UnusualWhitespace)),
                         "{engine:?}: {sql:?}",
                     );
-                    spans(&sql, engine, &[]);
+                    spans(&sql, &engine, &[]);
                 } else if end == "\r" {
-                    spans(&sql, engine, &["SELECT 1"]);
+                    spans(&sql, &engine, &["SELECT 1"]);
                 } else {
-                    spans(&sql, engine, &[&sql]);
+                    spans(&sql, &engine, &[&sql]);
                 }
             }
         }
         if !matches!(&engine, owner if *owner == crate::engine_ids::CLICKHOUSE || *owner == crate::engine_ids::MYSQL) {
-            spans("SELECT 1 # 2", engine, &["SELECT 1 # 2"]);
+            spans("SELECT 1 # 2", &engine, &["SELECT 1 # 2"]);
         }
     }
 
     for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::MSSQL] {
-        spans("--x\rSELECT 1", engine, &["SELECT 1"]);
-        spans("SELECT 1--x\r+2", engine, &["SELECT 1--x\r+2"]);
-        spans("SELECT 1+--x\r\n2", engine, &["SELECT 1+--x\r\n2"]);
-        spans("SELECT 1 --", engine, &["SELECT 1"]);
+        spans("--x\rSELECT 1", &engine, &["SELECT 1"]);
+        spans("SELECT 1--x\r+2", &engine, &["SELECT 1--x\r+2"]);
+        spans("SELECT 1+--x\r\n2", &engine, &["SELECT 1+--x\r\n2"]);
+        spans("SELECT 1 --", &engine, &["SELECT 1"]);
     }
-    for engine in [clickhouse, crate::engine_ids::MYSQL] {
-        spans("# x\nSELECT 1", engine, &["SELECT 1"]);
+    for engine in [clickhouse.clone(), crate::engine_ids::MYSQL] {
+        spans("# x\nSELECT 1", &engine, &["SELECT 1"]);
     }
     for suffix in [" x", "\tx", "!x", "letter", "#x", "\n", ""] {
         for (prefix, code) in
@@ -1960,27 +1960,27 @@ fn comment_boundaries_match_the_conformance_table() {
         {
             let sql = format!("{prefix}#{suffix}");
             if code.is_empty() {
-                spans(&sql, crate::engine_ids::MYSQL, &[]);
+                spans(&sql, &crate::engine_ids::MYSQL, &[]);
             } else {
-                spans(&sql, crate::engine_ids::MYSQL, &[code]);
+                spans(&sql, &crate::engine_ids::MYSQL, &[code]);
             }
         }
         for prefix in ["SELECT 1 ", "SELECT 1 AS v"] {
             let sql = format!("{prefix}#{suffix}");
             let expected = if suffix.starts_with([' ', '!']) { prefix.trim_end() } else { sql.trim_end() };
-            spans(&sql, clickhouse, &[expected]);
+            spans(&sql, &clickhouse, &[expected]);
         }
     }
     for (engine, opener) in
         [(crate::engine_ids::CLICKHOUSE, "# "), (crate::engine_ids::CLICKHOUSE, "//"), (crate::engine_ids::MYSQL, "#")]
     {
         let sql = format!("SELECT 1+{opener}x '--\n2");
-        spans(&sql, engine, &[&sql]);
+        spans(&sql, &engine, &[&sql]);
         let sql = format!("SELECT 1 {opener} /*x*/\n+2");
-        spans(&sql, engine, &[&sql]);
+        spans(&sql, &engine, &[&sql]);
     }
     let sql = "SELECT 1 // \"left\\\"\n; SELECT 2 // \"--\"";
-    spans(sql, clickhouse, &["SELECT 1 // \"left\\\"\n;", "SELECT 2"]);
+    spans(sql, &clickhouse, &["SELECT 1 // \"left\\\"\n;", "SELECT 2"]);
     assert_eq!(
         check_for_grammar(sql, fixture_engine(&roster, &clickhouse)).problem_kind,
         Some(StatementProblem::Multiple)
@@ -2075,10 +2075,10 @@ fn grammar_facts_preserve_read_admission() {
             let engine = fixture_owner.id();
             let sql = "SELECT ';' /* ; hidden in comment */";
             assert_eq!(read_only_statement_for_grammar(sql, fixture_owner).unwrap(), sql, "{engine:?}");
-            not_read(engine, "SELECT id INTO archived_orders FROM orders");
-            multiple(engine, "SELECT ';'; /* commentary */ SELECT 2");
+            not_read(engine.clone(), "SELECT id INTO archived_orders FROM orders");
+            multiple(engine.clone(), "SELECT ';'; /* commentary */ SELECT 2");
             lex(
-                engine,
+                engine.clone(),
                 "SELECT 'unclosed; SELECT 2",
                 LexError::UnclosedQuote,
                 "A quoted string or name is never closed",
@@ -2112,13 +2112,13 @@ fn grammar_facts_preserve_read_admission() {
             ),
         );
         for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE] {
-            multiple(engine, r"SELECT 'a\'; SELECT 2; -- '");
+            multiple(engine.clone(), r"SELECT 'a\'; SELECT 2; -- '");
             multiple(engine, "SELECT 1 # 2; SELECT 3");
         }
         for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::YUGABYTE, crate::engine_ids::CLICKHOUSE] {
             let sql = "SELECT $$; SELECT 2$$";
             assert_eq!(read_only_statement_for_grammar(sql, fixture_engine(&roster, &engine)).unwrap(), sql);
-            multiple(engine, "SELECT $test$; SELECT 2$test$; SELECT 3");
+            multiple(engine.clone(), "SELECT $test$; SELECT 2$test$; SELECT 3");
             lex(
                 engine,
                 "SELECT $$unclosed; SELECT 2",

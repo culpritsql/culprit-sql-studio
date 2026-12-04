@@ -1,7 +1,7 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
 use crate::telemetry::MssqlQuestion;
-use crate::{DatabaseIdentity, EngineId, MeasurementScope};
+use crate::{DatabaseIdentity, MeasurementScope};
 mod log_rates;
 mod temporary;
 mod transaction_metadata;
@@ -94,7 +94,7 @@ fn original_in_epoch(epoch: Option<&str>) -> Original {
     let waiter = crate::Observation::sample(
         gateway.source.to_string(),
         waiter.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
             Box::new(waiter),
         ))),
     );

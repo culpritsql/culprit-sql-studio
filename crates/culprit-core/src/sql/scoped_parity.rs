@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EngineId, Result};
+use crate::Result;
 
 fn comparable<T>(result: Result<T>) -> std::result::Result<T, serde_json::Value> {
     result.map_err(|error| serde_json::to_value(error).unwrap())
@@ -349,7 +349,7 @@ fn scoped_write_target_resolution_matches_saved_entry() {
     for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
         let mut scoped = source.clone();
-        scoped.server.engine = engine;
+        scoped.server.engine = engine.clone();
         scoped.workload.as_mut().unwrap().queries[0].text =
             "WITH q AS (SELECT id FROM orders) UPDATE orders SET seq = seq + 1".into();
         resolve_write_targets_for_grammar(&mut scoped, owner.grammar());

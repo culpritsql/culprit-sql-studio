@@ -21,7 +21,7 @@ fn a_file_at_an_unknown_location_keeps_its_workload() {
     assert!(!snapshot.same_database(&snapshot.clone()), "an unknown location compares with nothing");
     let queries = demo().workload.expect("the log's statements").queries.len();
     let report = {
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -47,13 +47,14 @@ fn the_log_covers_its_own_period() {
 fn an_index_sqlite_builds_on_every_run_is_advice() {
     let report = {
         let snapshot = demo();
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let advice = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::index_advice_in(
             report,
@@ -119,7 +120,7 @@ fn without_a_foreign_key_the_engine_built_index_is_its_own_finding() {
     s.foreign_keys.retain(|fk| fk.table != "orders");
     let report = {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -130,7 +131,8 @@ fn without_a_foreign_key_the_engine_built_index_is_its_own_finding() {
     assert!(!f.metrics.iter().any(|m| m.label == "Share of the plan's work"), "{:?}", f.metrics);
     let advice = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::index_advice_in(
             report,
@@ -154,11 +156,13 @@ fn an_index_that_exists_is_never_advised() {
     let advice = {
         let report: &culprit_core::Report = &{
             let snapshot = s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::index_advice_in(
             report,
@@ -188,7 +192,7 @@ fn a_statement_that_only_names_the_key_adds_no_weight() {
     }
     let report = {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -204,7 +208,7 @@ fn a_statement_that_only_names_the_key_adds_no_weight() {
 fn the_statistics_finding_is_verified_by_sqlite_stat1() {
     let report = {
         let snapshot = demo();
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -228,11 +232,13 @@ fn definition_based_cleanup_does_not_claim_usage_counters() {
     let advice = {
         let report: &culprit_core::Report = &{
             let snapshot = s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::index_advice_in(
             report,
@@ -263,7 +269,8 @@ fn virtual_table_sizes_do_not_turn_a_small_files_statistics_into_a_warning() {
     assert!(
         !{
             let snapshot = s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -295,7 +302,8 @@ fn repeated_requests_say_what_the_log_shows_in_english() {
         crate::words(
             {
                 let snapshot = s;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }

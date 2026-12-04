@@ -332,7 +332,16 @@ fn field_context(family: &str, source: &CollectionDescription, records: &[Teleme
                 .collect::<Vec<_>>();
             let snapshot = source.observation.snapshot().unwrap();
             let [coverage] = snapshot.sources.as_slice() else { panic!("one original selected source") };
-            let report = culprit_checks::performance_counters::explain_source(source, coverage, &rows, true).unwrap();
+            let report = culprit_checks::performance_counters::explain_source_in(
+                source,
+                coverage,
+                &rows,
+                true,
+                culprit_core::EngineAccess::admitted(
+                    culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+                ),
+            )
+            .unwrap();
             let SourceObservation::Snapshot {
                 header: None,
                 scope:

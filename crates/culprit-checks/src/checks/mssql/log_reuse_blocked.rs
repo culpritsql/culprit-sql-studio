@@ -244,7 +244,8 @@ mod tests {
             let snap = log_snapshot(900.0, 1000.0, false, Some(reason));
             let findings = {
                 let snapshot: &culprit_core::Snapshot = &snap;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::Check::run_in(
                     &LogReuseBlockedCheck,

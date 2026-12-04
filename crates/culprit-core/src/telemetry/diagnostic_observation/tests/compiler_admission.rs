@@ -37,7 +37,7 @@ fn captured(
         rows.push(crate::Observation::sample(
             crate::source_id::COMPILATION_GATEWAYS,
             waiter.key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CompilerWaiter(
                 Box::new(waiter),
             ))),
         ));
@@ -159,7 +159,7 @@ fn missing_waiter_missing_gateway_duplicate_or_replaced_statement_never_settles_
             }
             "duplicate" => native.push(native[0].clone()),
             _ => {
-                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::CompilerWaiter(waiter),
                 )) = &mut native[0].1.body
                 else {

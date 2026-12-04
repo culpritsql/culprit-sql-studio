@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{DatabaseIdentity, EngineId, ResetMarker};
+use crate::{DatabaseIdentity, ResetMarker};
 
 fn row(generation: &str) -> StatementGrantStatistics {
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::MSSQL]).unwrap();

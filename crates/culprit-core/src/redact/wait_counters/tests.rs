@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{EngineId, Snapshot, SourceOutcome, SourceState};
+use crate::{Snapshot, SourceOutcome, SourceState};
 
 fn read() -> Box<WaitCounterSnapshot> {
     let row = WaitCounterObservation {

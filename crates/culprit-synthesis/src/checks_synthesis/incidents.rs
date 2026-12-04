@@ -31,14 +31,14 @@ pub(super) fn validate_contributing_originals(
         {
             return Err(locate_error!(invalid()));
         }
-        for (focus, answer) in explanations::source_answers::selected(episode) {
+        for (focus, answer) in explanations::source_answers::answered_stages(episode) {
             explanations::source_answers::has_original(originals, focus, answer)?;
         }
         let references = revision.inputs.iter().chain([&episode.first, &episode.latest]).chain(episode.peak.iter());
         for reference in references {
             let Some((original, position)) = resolve(originals, reference)? else { continue };
             let row = original.records()[position].row();
-            if !contributes_to_episode(episode, reference, original.source(), row)? {
+            if !contributes_to_episode(episode, reference, original.source(), row, originals)? {
                 return Err(locate_error!(invalid()));
             }
             let mut owners = culprit_evidence::original_projection::OriginalOwners::default();
@@ -56,10 +56,14 @@ fn contributes_to_episode(
     reference: &DiagnosticEvidenceRef,
     source: &CollectionDescription,
     row: &ExportedRecord,
+    originals: &[&dyn OriginalProjection],
 ) -> Result<bool> {
     let scope = &episode.scope;
     if source.target.engine() != scope.target.engine() {
         return Ok(false);
+    }
+    if let Some(matches) = explanations::mssql::contributes_original_page(episode, reference, source, row, originals)? {
+        return Ok(matches);
     }
     let expected = scope.key()?;
     if DiagnosticScope::from_source(source).and_then(|original| original.key()).is_ok_and(|key| key == expected) {
@@ -80,8 +84,8 @@ fn contributes_to_episode(
             && matches!(&row.record, TelemetryRecord::Activity(observation)
                 if &observation.key == key && observation.statement_identity.as_ref() == Some(statement_identity)));
     }
-    for (focus, answer) in explanations::source_answers::selected(episode) {
-        if answer.result() == &reference.capture_ref() {
+    for (focus, answer) in explanations::source_answers::answered_stages(episode) {
+        if answer.references().any(|evidence| evidence == reference) && answer.result() == &reference.capture_ref() {
             return explanations::source_answers::matches_result(focus, answer, source);
         }
         if focus.basis.as_ref() == reference {

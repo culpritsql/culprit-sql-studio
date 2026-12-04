@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DatabaseIdentity, EngineId, MeasurementScope};
+use crate::{DatabaseIdentity, MeasurementScope};
 
 fn execution(writable: bool) -> NativeReadContext {
     NativeReadContext {

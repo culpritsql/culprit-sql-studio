@@ -111,26 +111,6 @@ pub(crate) fn name_end(tokens: &[Token<'_>], at: usize) -> Option<usize> {
     Some(at)
 }
 
-pub(crate) fn group_end(tokens: &[Token<'_>], start: usize) -> Option<usize> {
-    if tokens.get(start) != Some(&Token::Punct('(')) {
-        return None;
-    }
-    let mut depth = 0usize;
-    for (at, token) in tokens.iter().enumerate().skip(start) {
-        match token {
-            Token::Punct('(') => depth += 1,
-            Token::Punct(')') => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(at + 1);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
 fn balanced(tokens: &[Token<'_>]) -> bool {
     let mut depth = 0usize;
     for token in tokens {

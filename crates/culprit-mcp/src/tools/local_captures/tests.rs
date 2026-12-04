@@ -273,6 +273,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
             OutboxCaptureReader::delivery(
                 fixture.outbox.as_ref().unwrap().delivery(),
                 CompletedCaptureBudget::default(),
+                std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
             )
             .unwrap(),
         ));
@@ -344,7 +345,12 @@ async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
         Some(ErrorDetail::Outbox(culprit_core::telemetry::OutboxProblem::Locked))
     );
     host.server = host.server.clone().with_local_captures(Arc::new(
-        OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap(),
+        OutboxCaptureReader::directory(
+            fixture.directory.clone(),
+            CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap(),
     ));
     let mut visible = Vec::new();
     let ids = [&fixture.manifest.capture.observation_id, &"f".repeat(32)];

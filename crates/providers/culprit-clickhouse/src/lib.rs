@@ -18,8 +18,8 @@ mod timeline;
 mod workload;
 use async_trait::async_trait;
 use culprit_core::{
-    ConnectionSpec, EngineId, Environment, ExplainMode, LiveState, Plan, Provider, ProviderReadContext, Result,
-    ResultSet, ServerInfo, Snapshot, SnapshotOptions, telemetry::*,
+    ConnectionSpec, Environment, ExplainMode, LiveState, Plan, Provider, ProviderReadContext, Result, ResultSet,
+    ServerInfo, Snapshot, SnapshotOptions, telemetry::*,
 };
 pub use telemetry::telemetry_recipes;
 
@@ -103,8 +103,8 @@ impl Provider for ClickHouseProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> EngineId {
-        culprit_clickhouse_portable::ID
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.client.engine()
     }
     fn collector_version(&self) -> culprit_core::ComponentVersion {
         component_version()

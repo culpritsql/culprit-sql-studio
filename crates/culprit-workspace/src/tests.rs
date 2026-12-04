@@ -202,8 +202,8 @@ struct Sessions(EngineId, Arc<std::sync::Mutex<Vec<(culprit_core::SessionActionT
 
 #[async_trait::async_trait]
 impl Provider for Sessions {
-    fn engine(&self) -> EngineId {
-        self.0.clone()
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(self.0)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
@@ -215,11 +215,11 @@ impl Provider for Sessions {
         Err(Error::new(ErrorCode::Unsupported, "test double"))
     }
     async fn live(&self) -> Result<LiveState> {
-        let native = match crate::fixture_admission::fixture_engine(self.0).spec().session_id_format() {
+        let native = match crate::fixture_admission::fixture_engine(self.0.clone()).spec().session_id_format() {
             culprit_core::engines::SessionIdFormat::NativeId => "42",
             culprit_core::engines::SessionIdFormat::NativeIdAndGeneration => "3d2d9e10-555b-4ae2-a683-a8402505e416/42",
         };
-        let mut live = session_action_support::live(self.0, native);
+        let mut live = session_action_support::live(self.0.clone(), native);
         live.session_actions = self.session_actions();
         Ok(live)
     }
@@ -238,7 +238,7 @@ impl Provider for Sessions {
         Ok(culprit_core::SessionActionOutcome::SignalSent)
     }
     async fn query_progress(&self, session: &str, _: bool) -> Result<culprit_core::QueryProgress> {
-        Ok(culprit_core::QueryProgress::unobserved(session, self.0, "2026-10-24T00:00:00Z".into()))
+        Ok(culprit_core::QueryProgress::unobserved(session, self.0.clone(), "2026-10-24T00:00:00Z".into()))
     }
 }
 

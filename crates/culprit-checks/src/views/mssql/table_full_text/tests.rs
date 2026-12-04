@@ -98,7 +98,8 @@ fn all_tracking_modes_and_partial_source_are_context_without_changing_findings()
             serde_json::to_value(
                 {
                     let snapshot = input;
-                    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                    let roster =
+                        culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
                 }
@@ -108,7 +109,8 @@ fn all_tracking_modes_and_partial_source_are_context_without_changing_findings()
             serde_json::to_value(
                 {
                     let snapshot = without;
-                    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                    let roster =
+                        culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
                 }

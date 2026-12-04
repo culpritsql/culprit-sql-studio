@@ -324,7 +324,7 @@ fn counted_finding(snapshot: &Snapshot, c: Counted<'_>) -> Finding {
 fn deadlocks(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &DeadlocksCheck,
@@ -472,7 +472,7 @@ mod tests {
         {
             for scope in [None, Some(MeasurementScope::Server), Some(MeasurementScope::Unknown)] {
                 for database_label in [None, Some("culprit_demo"), Some("billing")] {
-                    let mut snapshot = crate::waits::snapshot_with(engine);
+                    let mut snapshot = crate::waits::snapshot_with(engine.clone());
                     let mut graph = deadlock(&snapshot.taken_at);
                     for process in &mut graph.processes {
                         process.database = database_label.map(str::to_owned);
@@ -503,8 +503,10 @@ mod tests {
                     assert_eq!(assessment.status, culprit_core::CheckStatus::InsufficientEvidence);
                     let dashboard = {
                         let report: &culprit_core::Report = &report;
-                        let roster =
-                            culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(
+                            &report.snapshot.server.engine,
+                        ))
+                        .unwrap();
                         let owner = roster.require(&report.snapshot.server.engine).unwrap();
                         crate::dashboard_in(
                             report,
@@ -519,8 +521,10 @@ mod tests {
                     assert!(tile.items.is_empty());
                     let digest = {
                         let report: &culprit_core::Report = &report;
-                        let roster =
-                            culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(
+                            &report.snapshot.server.engine,
+                        ))
+                        .unwrap();
                         let owner = roster.require(&report.snapshot.server.engine).unwrap();
                         crate::digest_in(
                             report,
@@ -569,7 +573,8 @@ mod tests {
                 {
                     let report: &culprit_core::Report = &report;
                     let roster =
-                        culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                        culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                            .unwrap();
                     let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     crate::digest_in(
                         report,
@@ -588,7 +593,9 @@ mod tests {
             );
             let dashboard = {
                 let report: &culprit_core::Report = &report;
-                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                        .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::dashboard_in(
                     report,
@@ -618,7 +625,8 @@ mod tests {
                 let dashboard = {
                     let report: &culprit_core::Report = &report;
                     let roster =
-                        culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                        culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                            .unwrap();
                     let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     crate::dashboard_in(
                         report,
@@ -633,7 +641,8 @@ mod tests {
                 let digest = {
                     let report: &culprit_core::Report = &report;
                     let roster =
-                        culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                        culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                            .unwrap();
                     let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     crate::digest_in(
                         report,
@@ -662,7 +671,8 @@ mod tests {
         assert!(report.findings.iter().all(|finding| finding.check != "deadlocks"));
         let dashboard = {
             let report: &culprit_core::Report = &report;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::dashboard_in(
                 report,
@@ -677,7 +687,9 @@ mod tests {
         assert_eq!(
             {
                 let report: &culprit_core::Report = &report;
-                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                        .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::digest_in(
                     report,

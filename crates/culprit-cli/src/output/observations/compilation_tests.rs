@@ -52,6 +52,9 @@ fn report_for(name: &str, missing_definition: bool) -> CompilationReport {
     )
     .unwrap();
     culprit_checks::compilation::explain(CompilationEvidence {
+        engine: culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
+        ),
         context: Some(&context),
         observations: &observations,
         source: Some(&outcome),

@@ -4,8 +4,8 @@ struct NoEditorCatalog;
 
 #[async_trait]
 impl Provider for NoEditorCatalog {
-    fn engine(&self) -> EngineId {
-        culprit_core::engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::POSTGRES)).unwrap()
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_core::engines::EditorCatalogQueries> {

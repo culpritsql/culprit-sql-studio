@@ -36,7 +36,7 @@ fn snapshot(kind: NodeKind, op: &str) -> Snapshot {
 fn spill(snapshot: &Snapshot) -> Finding {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &PlanWarningsCheck,
@@ -56,7 +56,7 @@ fn the_finding_reuses_qualified_native_spill_guidance_size_and_verification() {
     let plan = snapshot.queries()[0].plan.as_ref().unwrap();
     let native = {
         let plan: &culprit_core::Plan = plan;
-        let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
         culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
     }

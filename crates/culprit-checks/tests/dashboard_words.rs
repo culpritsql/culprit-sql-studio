@@ -44,11 +44,13 @@ fn said(s: Snapshot, key: TileKey) -> String {
         &{
             let report: &culprit_core::Report = &{
                 let snapshot = s;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::dashboard_in(
                 report,
@@ -69,7 +71,8 @@ fn as_saved(name: &str, s: Snapshot, key: TileKey) -> String {
     tile(
         &{
             let report: &culprit_core::Report = &r;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::dashboard_in(
                 report,
@@ -342,7 +345,9 @@ fn findings_say_what_they_said() {
         tile(
             &{
                 let report: &culprit_core::Report = r;
-                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                        .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_checks::dashboard_in(
                     report,
@@ -652,13 +657,15 @@ fn indexes_and_plans_say_what_they_said() {
         // One candidate left: the others' findings stopped.
         let r = {
             let snapshot = base.clone();
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let advice = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::index_advice_in(
                 report,
@@ -679,7 +686,9 @@ fn indexes_and_plans_say_what_they_said() {
         out.push(tile(
             &{
                 let report: &culprit_core::Report = &r;
-                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                        .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_checks::dashboard_in(
                     report,
@@ -1009,7 +1018,8 @@ fn sessions_and_the_headline_say_what_they_said() {
     let mut out = Vec::new();
     let board = {
         let report: &culprit_core::Report = &report("pg-demo.report.json");
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -1251,7 +1261,9 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
         out.push(tile(
             &{
                 let report: &culprit_core::Report = &r;
-                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                        .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_checks::dashboard_in(
                     report,
@@ -1324,7 +1336,9 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
         out.push(tile(
             &{
                 let report: &culprit_core::Report = &report(name);
-                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                        .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_checks::dashboard_in(
                     report,

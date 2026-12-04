@@ -2222,8 +2222,10 @@ fn noted(engine: EngineId, actual: bool) -> Plan {
 fn said_words() -> String {
     use std::fmt::Write;
     let mut out = String::new();
+    let roster = culprit_portable_roster::builtin_roster();
     for (rule, engines, line) in RULES {
-        let _ = writeln!(out, "rule {rule} {engines:?}: {line}");
+        let owners = engines.iter().map(|id| roster.require(id).unwrap()).collect::<Vec<_>>();
+        let _ = writeln!(out, "rule {rule} {owners:?}: {line}");
     }
     let mut notes: Vec<(&str, Plan)> = Vec::new();
     let mut generic = noted(ids::POSTGRES, false);

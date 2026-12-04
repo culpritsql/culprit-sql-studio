@@ -5,7 +5,7 @@ fn point() -> CompilationCounterPoint {
     let row = crate::Observation::sample(
         "original-compiler-read",
         native.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
         )),
     );

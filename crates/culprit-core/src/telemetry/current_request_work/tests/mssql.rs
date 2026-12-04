@@ -2,7 +2,7 @@ use super::*;
 
 fn mssql_row(input: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWorkObservation {
     match &input.observations[0].body {
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::CurrentRequestWork(point),
         )) => point,
         _ => panic!(),
@@ -11,7 +11,7 @@ fn mssql_row(input: &CurrentRequestWorkSnapshot) -> &MssqlCurrentRequestWorkObse
 
 fn edit_mssql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut MssqlCurrentRequestWorkObservation)) {
     let row = &mut input.observations[0];
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
         point,
     ))) = &mut row.body
     else {

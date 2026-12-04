@@ -48,12 +48,27 @@ mod tests {
     #[test]
     fn plan_registration_ids_follow_builtin_presentation_order() {
         let roster = builtin_roster();
-        assert!(
-            roster
-                .engines()
-                .map(|engine| engine.id())
-                .eq(PLAN_REGISTRATIONS.iter().map(|registration| registration.id.clone()))
-        );
+        assert_eq!(roster.engines().len(), PLAN_REGISTRATIONS.len());
+        for (engine, registration) in roster.engines().zip(PLAN_REGISTRATIONS) {
+            let from_profile = engine.plan_policy();
+            let narrow = registration.policy;
+            assert_eq!(registration.id, from_profile.id);
+            assert_eq!(narrow.id, from_profile.id);
+            assert!(std::ptr::eq(narrow.plan, from_profile.plan));
+            assert!(std::ptr::eq(narrow.grammar, from_profile.grammar));
+            assert!(std::ptr::eq(narrow.products, from_profile.products));
+            assert_eq!(narrow.label, from_profile.label);
+            assert_eq!(narrow.native_plan_extension, from_profile.native_plan_extension);
+            assert_eq!(narrow.preserves_generated_index_name_case, from_profile.preserves_generated_index_name_case);
+            assert_eq!(
+                narrow.requires_docdb_sharding_for_index_catalog,
+                from_profile.requires_docdb_sharding_for_index_catalog
+            );
+            assert_eq!(narrow.read_unit, from_profile.read_unit);
+            assert_eq!(narrow.read_per_run_key, from_profile.read_per_run_key);
+            assert_eq!(narrow.monitoring_relations, from_profile.monitoring_relations);
+            assert_eq!(narrow.system_databases, from_profile.system_databases);
+        }
     }
 
     #[test]
@@ -69,6 +84,28 @@ mod tests {
             assert_eq!(left.compare(rank[0], rank[1]), Ordering::Less);
             assert_eq!(right.compare(rank[0], rank[1]), Ordering::Less);
         }
+    }
+
+    #[test]
+    fn test_owned_engine_admits_its_wire_claim_in_only_its_own_roster() {
+        static ID: EngineId = EngineId::from_static("test-engine");
+        let shipped = builtin_roster();
+        let base = shipped.engines().next().unwrap();
+        let profile = Box::leak(Box::new(culprit_model::Profile { id: &ID, debug_name: "TestEngine", ..*base.spec() }));
+        let other = Roster::new([&*profile], &[&ID]).unwrap();
+
+        let decoded: EngineId = serde_json::from_str(r#""test-engine""#).unwrap();
+        let owner = other.resolve(&decoded).unwrap();
+        assert!(std::ptr::eq(owner.spec(), profile));
+        assert_eq!(owner.id(), decoded);
+        assert!(shipped.resolve(&decoded).is_err());
+        assert!(other.resolve(&base.id()).is_err());
+        assert!(other.admit_value(std::slice::from_ref(&decoded)).is_ok());
+        assert!(shipped.admit_value(std::slice::from_ref(&decoded)).is_err());
+        assert!(matches!(
+            Roster::new([&*profile, &*profile], &[&ID]),
+            Err(RosterBuildError::DuplicateId(id)) if id == ID
+        ));
     }
 
     #[test]

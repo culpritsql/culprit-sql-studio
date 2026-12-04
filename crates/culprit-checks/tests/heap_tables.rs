@@ -20,7 +20,7 @@ fn severity(forwarded: Option<f64>, counter_hours: f64) -> Option<Severity> {
     let (s, id) = snapshot(forwarded, counter_hours);
     {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
@@ -52,7 +52,7 @@ fn a_heap_says_what_it_costs_in_english() {
     let (s, id) = snapshot(Some(5_000_000.0), 240.0);
     let f = {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
@@ -81,7 +81,7 @@ fn a_heap_says_what_it_costs_in_english() {
     let (s, id) = snapshot(None, 240.0);
     let f = {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }

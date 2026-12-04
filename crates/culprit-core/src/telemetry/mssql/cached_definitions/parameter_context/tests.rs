@@ -122,9 +122,9 @@ fn unsafe_original_metadata_cannot_gain_export_authority_by_being_masked_later()
     assert!(
         ObjectDefinitionRecord::new(
             "native-cache".into(),
-            ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition))
-            ))
+            ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlRetainedPlan(
+                Box::new(definition)
+            )))
         )
         .is_err()
     );

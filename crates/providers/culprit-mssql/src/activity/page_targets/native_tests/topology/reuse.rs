@@ -126,6 +126,7 @@ fn quiet_report(original: &super::super::durable_capture::Captured) -> Result<cu
         &[],
         Some(&SourceOutcome { source: source.source.clone(), state: source.state, reason: None }),
         None,
+        culprit_core::EngineAccess::admitted(crate::native_owner()),
     )
 }
 

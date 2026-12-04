@@ -172,7 +172,7 @@ impl CapturedReadBinding<'_> {
         if !unresolved_statement(&row.record) {
             return Err(crate::locate_error!(invalid()));
         }
-        let canonical = ExportedRecord::new_in(source, &parent.capture, row.record.clone(), source.record_owner()?)?;
+        let canonical = ExportedRecord::reconstruct(source, &parent.capture, row.record.clone())?;
         if row.payload_sha256()? != canonical.payload_sha256()? {
             return Err(crate::locate_error!(invalid()));
         }
@@ -200,8 +200,7 @@ impl CapturedReadBinding<'_> {
                 reference.validate_canonical_record(source, record)
             }
             CapturedRecordReference::Informational { position } => {
-                let canonical =
-                    ExportedRecord::new_in(source, &parent.capture, record.clone(), source.record_owner()?)?;
+                let canonical = ExportedRecord::reconstruct(source, &parent.capture, record.clone())?;
                 if digest_value(record)? != digest_value(&canonical.record)?
                     || self.reference(&canonical, position.row_ordinal)? != *reference
                 {

@@ -10,7 +10,7 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
     // The private original selected DB/member proof is indivisible; sharing cannot recreate it from labels.
     read.mssql_scope = None;
     read.observations.retain(|row| match &row.fact {
-        ReplicationFact::EngineId(fact) => !fact.is_withheld_replication_fact(),
+        ReplicationFact::Engine(fact) => !fact.is_withheld_replication_fact(),
         ReplicationFact::Native(_) => true,
     });
     for source in &mut read.sources {
@@ -23,7 +23,7 @@ pub(super) fn redact(mut read: Box<ReplicationSnapshot>) -> Result<Box<Replicati
     }
     for row in &mut read.observations {
         match &mut row.fact {
-            ReplicationFact::EngineId(fact) => fact.redact_replication_for_sharing()?,
+            ReplicationFact::Engine(fact) => fact.redact_replication_for_sharing()?,
             ReplicationFact::Native(sample) => native(sample)?,
         }
     }

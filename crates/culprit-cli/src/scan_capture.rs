@@ -65,7 +65,11 @@ async fn scan_body(
                 .await
         }
         (Some(directory), Some(original)) => {
-            let reader = OutboxLocalCaptureReader::directory(directory.clone(), CompletedCaptureBudget::default())?;
+            let reader = OutboxLocalCaptureReader::directory(
+                directory.clone(),
+                CompletedCaptureBudget::default(),
+                workspace.shared_roster(),
+            )?;
             let cancellation = CollectionCancellation::default();
             let action = captured_scan(workspace, args, &reader, original, &cancellation, observation);
             crate::collection_shutdown::run(&cancellation, action).await

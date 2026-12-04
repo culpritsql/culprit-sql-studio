@@ -105,17 +105,24 @@ pub enum Capability {
 impl Capability {
     /// Label a known capability using the admitted owner's native wording where required.
     pub fn label_for_in(self, engine: crate::ResolvedEngine) -> String {
-        let profile = engine.spec();
-        let key = if self == Self::Showplan {
-            Some(profile.estimated_plans_label())
-        } else {
-            profile
-                .capabilities
-                .capability_labels
-                .iter()
-                .find_map(|&(capability, label)| (capability == self).then_some(label))
-                .or_else(|| self.shared_label_key())
-        };
+        self.label_for_profile(Some(engine.spec()))
+    }
+
+    /// Label a saved capability from a native contribution, or from the shared vocabulary alone.
+    pub fn label_for_profile(self, profile: Option<&crate::Profile>) -> String {
+        let key = profile
+            .and_then(|profile| {
+                if self == Self::Showplan {
+                    Some(profile.estimated_plans_label())
+                } else {
+                    profile
+                        .capabilities
+                        .capability_labels
+                        .iter()
+                        .find_map(|&(capability, label)| (capability == self).then_some(label))
+                }
+            })
+            .or_else(|| self.shared_label_key());
         key.map_or_else(|| self.id(), |key| crate::i18n::t(key, &[]))
     }
 

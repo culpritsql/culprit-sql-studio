@@ -50,7 +50,13 @@ fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later
         ),
         unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
     };
-    let mut report = culprit_checks::page_waits::explain(&[], None, None).unwrap();
+    let mut report = culprit_checks::page_waits::explain(
+        &[],
+        None,
+        None,
+        culprit_core::EngineAccess::admitted(crate::native_owner()),
+    )
+    .unwrap();
     report.recorded_incident = Some(culprit_core::page_wait_report::PageWaitRecordedIncident {
         original: focus.participant.parent.clone(),
         observed_at: focus.participant.original_observed_at.clone(),

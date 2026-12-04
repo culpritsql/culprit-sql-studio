@@ -11,9 +11,12 @@ use culprit_workspace::{
 async fn original(case: PoolSettingsCase) -> Box<LocalPoolSettings> {
     let (source, rows) = pool_settings_evidence(case);
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {

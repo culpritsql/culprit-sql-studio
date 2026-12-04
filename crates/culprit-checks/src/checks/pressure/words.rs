@@ -40,7 +40,7 @@ pub(crate) fn words(f: &Finding) -> String {
 pub(crate) fn said(check: &dyn Check, s: &Snapshot) -> String {
     let findings = {
         let snapshot: &culprit_core::Snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         check.run_in(
             snapshot,
@@ -69,7 +69,7 @@ pub(crate) fn pin(scenarios: Vec<(&str, String)>, expected: &[(&str, &str)]) {
     }
 }
 
-fn with_signals(engine: EngineId, signals: Vec<Signal>) -> Snapshot {
+fn with_signals(engine: culprit_core::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
     s.pressure = Some(Pressure { uptime_hours: Some(72.0), signals, ..Pressure::default() });
     s
@@ -92,7 +92,7 @@ fn uptime(mut s: Snapshot, hours: f64) -> Snapshot {
 fn azure(mut s: Snapshot) -> Snapshot {
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
@@ -369,7 +369,7 @@ fn worker_pressure_words() {
     );
 }
 
-fn holding(engine: EngineId, t: OpenTransaction) -> Snapshot {
+fn holding(engine: culprit_core::EngineId, t: OpenTransaction) -> Snapshot {
     let mut s = with_signals(engine.clone(), vec![]);
     if engine == culprit_core::engine_ids::POSTGRES {
         crate::retention_fixture::install(&mut s, t);

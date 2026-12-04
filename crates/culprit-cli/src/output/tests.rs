@@ -131,7 +131,16 @@ fn compact_saved_scan_json_preserves_both_counter_populations_without_private_or
             (row.source == coverage.source).then_some(row)
         })
         .collect::<Vec<_>>();
-    let shared = culprit_checks::performance_counters::explain_source(&source, coverage, &observations, true).unwrap();
+    let shared = culprit_checks::performance_counters::explain_source_in(
+        &source,
+        coverage,
+        &observations,
+        true,
+        culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        ),
+    )
+    .unwrap();
     let selected = culprit_checks::performance_counters::unavailable(
         culprit_core::PerformanceCounterPopulation::SelectedDatabase,
         &culprit_core::message!("view.performance_counters.sharing_withheld"),

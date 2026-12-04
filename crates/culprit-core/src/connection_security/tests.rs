@@ -29,7 +29,7 @@ fn every_provider_describes_its_security_and_defaults() {
     let roster = culprit_portable_roster::builtin_roster();
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
-        let mut remote = spec(engine);
+        let mut remote = spec(engine.clone());
         let Some(facts) = fixture_owner.spec().connection_security() else {
             assert!(!fixture_owner.spec().abilities().sessions);
             assert!(crate::test_support::connection(&roster, &remote).connection_security().is_none());
@@ -102,10 +102,10 @@ fn compatible_structured_security_keeps_each_descriptor_option_spelling() {
             .filter(|engine| engine.spec().connection_security().is_some())
             .map(|owner| owner.id())
             .collect::<Vec<_>>(),
-        cases.map(|(engine, _, _, _)| engine),
+        cases.clone().map(|(engine, _, _, _)| engine),
     );
     for (engine, mode_key, mode, ca_key) in cases {
-        let mut connection = spec(engine);
+        let mut connection = spec(engine.clone());
         connection.options = BTreeMap::from([
             (mode_key.to_ascii_uppercase(), "previous".into()),
             ("sslrootcert".into(), "old.pem".into()),
@@ -157,7 +157,7 @@ fn present_empty_security_clears_explicit_options_for_each_descriptor() {
     for fixture_owner in roster.engines() {
         let engine = fixture_owner.id();
         let Some(facts) = fixture_owner.spec().connection_security() else { continue };
-        let mut connection = spec(engine);
+        let mut connection = spec(engine.clone());
         for alias in facts
             .mode_aliases
             .iter()
@@ -190,7 +190,7 @@ fn certificate_options_are_refused_in_every_mode_without_them() {
         let Some(facts) = fixture_owner.spec().connection_security() else { continue };
         for mode in facts.modes.iter().filter(|mode| !mode.certificate_options) {
             checked_modes += 1;
-            let mut connection = spec(engine);
+            let mut connection = spec(engine.clone());
             connection.options = BTreeMap::from([
                 (facts.mode_option.clone(), facts.default_mode.clone()),
                 (facts.ca_option.clone(), "old-ca.pem".into()),
@@ -271,7 +271,7 @@ fn explicit_settings_replace_all_aliases_and_preserve_unrelated_options() {
 fn token_authentication_refuses_a_downgrade_before_mutating_options() {
     let roster = culprit_portable_roster::builtin_roster();
     for engine in [crate::engine_ids::MSSQL, crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL] {
-        let mut connection = spec(engine);
+        let mut connection = spec(engine.clone());
         connection.auth = AuthKind::Entra;
         let original = connection.options.clone();
         let facts = crate::test_support::engine(&roster, &engine).spec().connection_security().unwrap();
@@ -410,7 +410,8 @@ fn structured_ca_settings_are_refused_only_in_modes_that_ignore_the_file() {
         let engine = fixture_owner.id();
         let Some(security) = fixture_owner.spec().connection_security() else { continue };
         for mode in &security.modes {
-            let mut spec = ConnectionSpec { engine: Some(engine), host: "db.example".into(), ..Default::default() };
+            let mut spec =
+                ConnectionSpec { engine: Some(engine.clone()), host: "db.example".into(), ..Default::default() };
             let settings = crate::ConnectionSecurity {
                 mode: Some(mode.value.clone()),
                 ca_certificate: Some("fixture-ca.pem".into()),
@@ -457,7 +458,7 @@ fn profile_declares_chain_verification_for_every_tls_mode() {
         (crate::engine_ids::CLICKHOUSE, &[("verify-full", false), ("disable", false)]),
     ];
     assert_eq!(
-        profiles.map(|(engine, _)| engine).to_vec(),
+        profiles.clone().map(|(engine, _)| engine).to_vec(),
         roster.engines().map(|owner| owner.id()).collect::<Vec<_>>()
     );
     for (engine, expected) in profiles {

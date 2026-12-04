@@ -98,7 +98,7 @@ impl Scenario {
         let row = TelemetryRecord::Operational(crate::Observation::sample(
             self.page.source.clone(),
             self.page.key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
                 Box::new(self.page.clone()),
             ))),
         ));
@@ -319,7 +319,7 @@ fn original_page_role_is_native_context_and_cannot_be_filled_by_an_activity_or_h
     let row = TelemetryRecord::Operational(crate::Observation::sample(
         scenario.page.source.clone(),
         scenario.page.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
             scenario.page.clone(),
         )))),
     ));

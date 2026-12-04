@@ -58,7 +58,13 @@ impl Engine {
         self.0.id.clone()
     }
 
+    pub(crate) fn has_tag(&self, tag: &str) -> bool {
+        self.0.id.as_str() == tag
+    }
+
     pub fn spec(&self) -> &'static Profile {
+        #[cfg(feature = "test-support")]
+        crate::lookup_observer::profile();
         self.0
     }
 

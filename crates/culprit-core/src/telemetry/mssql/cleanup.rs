@@ -25,9 +25,9 @@ impl CleanupSnapshot {
                     && row.is_valid()
                     && matches!(
                         &row.body,
-                        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                             crate::facts::MssqlFact::MssqlCleanupHorizon(_)
-                        )) | crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                        )) | crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                             crate::facts::MssqlFact::MssqlPersistentVersionStore(_)
                         ))
                     )

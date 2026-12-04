@@ -272,6 +272,9 @@ async fn a_real_source_read_reuses_compilation_view_and_preserves_originals_with
     let coverage = &source.observation.snapshot().unwrap().sources[0];
     let outcome = state::read_outcome(coverage, raw.len(), true).unwrap();
     let expected = culprit_checks::compilation::explain(CompilationEvidence {
+        engine: culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        ),
         context: Some(&context),
         observations: &raw,
         source: Some(&outcome),
@@ -279,7 +282,11 @@ async fn a_real_source_read_reuses_compilation_view_and_preserves_originals_with
     })
     .unwrap();
     let calls = fixture.source_calls.load(Ordering::SeqCst);
-    let analysis = completed_compilation(read).unwrap();
+    let analysis = completed_compilation(
+        read,
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+    )
+    .unwrap();
     assert_eq!(serde_json::to_value(analysis.report()).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(analysis.original().source(), &source);
     assert_eq!(analysis.original().records(), rows);
@@ -297,7 +304,11 @@ async fn complete_local_body_keeps_native_partial_and_unavailable_outcomes_witho
         let fixture = Fixture::ordinary(expected, SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)).await;
         let read = fixture.read(SnapshotDataset::Mssql(MssqlDataset::QueryCompilation)).await;
         let calls = fixture.source_calls.load(Ordering::SeqCst);
-        let analysis = completed_compilation(read).unwrap();
+        let analysis = completed_compilation(
+            read,
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        )
+        .unwrap();
         assert_eq!(analysis.report().source_state, Some(expected));
         assert!(analysis.original().is_read_complete());
         assert_eq!(analysis.report().entries.is_empty(), expected == SourceState::Unavailable);
@@ -311,7 +322,11 @@ async fn another_valid_completed_dataset_cannot_be_reinterpreted_as_compiler_his
     let fixture = Fixture::ordinary(SourceState::Collected, SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)).await;
     let read = fixture.read(SnapshotDataset::Mssql(MssqlDataset::CachedRuntime)).await;
     let calls = fixture.source_calls.load(Ordering::SeqCst);
-    let error = completed_compilation(read).unwrap_err();
+    let error = completed_compilation(
+        read,
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+    )
+    .unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::UnsupportedSchema)));
     assert_eq!(fixture.source_calls.load(Ordering::SeqCst), calls);
 }

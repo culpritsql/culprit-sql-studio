@@ -208,7 +208,7 @@ async fn capture_original(
     assert!(original.description.partition.is_qualified());
     assert_eq!(native.records as usize, captured_rows);
     let fact = culprit_core::facts::EngineFact::jobs_from_source(&original.description, original.observations, true)?;
-    let report = culprit_checks::jobs::explain(&fact)?;
+    let report = culprit_checks::jobs::explain(&fact, culprit_core::EngineAccess::admitted(crate::native_owner()))?;
     let culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs { snapshot: read, .. }) = fact
     else {
         return Err(invalid_data());

@@ -29,8 +29,8 @@ use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::limits::OBSERVE_TIMEOUT;
 use culprit_core::{
-    AuthKind, ConnectionSpec, EngineId, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    Snapshot, SnapshotOptions, t,
+    AuthKind, ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot,
+    SnapshotOptions, t,
 };
 use culprit_pgwire::{Connector, INTERACTIVE, SqlExecutor, query_one};
 
@@ -187,8 +187,8 @@ impl Provider for YugabyteProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> EngineId {
-        culprit_yugabyte_portable::ID
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.connector.owner()
     }
     fn collector_version(&self) -> culprit_core::ComponentVersion {
         component_version()

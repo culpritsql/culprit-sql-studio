@@ -7,8 +7,8 @@ use culprit_collector::outbox::{NativeQualificationSource, Outbox};
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
-    AuthKind, EngineId, ExplainMode, LiveState, Plan, Provider, RecipeQualificationState, ResultSet, ServerInfo,
-    Snapshot, SnapshotOptions,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, RecipeQualificationState, ResultSet, ServerInfo, Snapshot,
+    SnapshotOptions,
 };
 use std::sync::{
     Mutex,
@@ -55,8 +55,8 @@ impl Provider for NativeProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> EngineId {
-        engine_ids::MSSQL
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         panic!("no native probe")

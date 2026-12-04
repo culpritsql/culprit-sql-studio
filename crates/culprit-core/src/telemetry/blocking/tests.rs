@@ -1,6 +1,6 @@
 use super::super::activity_frame::tests as frames;
 use super::*;
-use crate::{EngineId, MeasurementScope};
+use crate::MeasurementScope;
 
 mod maintenance;
 

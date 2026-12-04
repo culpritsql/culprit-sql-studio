@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    DatabaseIdentity, EngineId, MeasurementScope,
+    DatabaseIdentity, MeasurementScope,
     events::{EventKind, EventSource},
 };
 

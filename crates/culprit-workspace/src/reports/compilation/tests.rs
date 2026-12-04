@@ -163,7 +163,6 @@ fn scan_locator_order_preserves_subsecond_precision_without_supplying_native_cou
 
 #[test]
 fn scoped_replay_admits_the_original_compilation_neighbor_before_using_it() {
-    use culprit_core::Roster;
     use culprit_evidence::analytical::test_support::{ReadableSecondaryCase, readable_secondary_evidence};
 
     let directory = tempfile::tempdir().unwrap();

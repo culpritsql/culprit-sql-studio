@@ -92,7 +92,7 @@ fn top_level_and_nested_valid_definitions_keep_their_own_original_ids_and_payloa
     for engine in [crate::engine_ids::POSTGRES, crate::engine_ids::MYSQL] {
         for nested in [false, true] {
             for complete in [false, true] {
-                let source = source(engine, nested, complete);
+                let source = source(engine.clone(), nested, complete);
                 assert!(source.partition_is_consistent());
                 for sql in [
                     crate::telemetry::DefinitionPayload::sql_with_grammar(

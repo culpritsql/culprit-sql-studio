@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EngineId, NativeRuntimePopulation, NativeRuntimePopulationCatalog};
+use crate::{NativeRuntimePopulation, NativeRuntimePopulationCatalog};
 
 fn history() -> QueryHistoryDescription {
     let populations = [

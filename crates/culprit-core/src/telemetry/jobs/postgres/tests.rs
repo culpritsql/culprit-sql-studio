@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EngineId, ErrorCode, SourceState};
+use crate::{ErrorCode, SourceState};
 mod continuous_aggregates;
 
 fn metadata() -> TimescaleJobsMetadata {
@@ -76,7 +76,7 @@ fn row(run: TimescaleJobRun) -> crate::Observation {
     crate::Observation::sample(
         TIMESCALE_JOB_RUNS_SOURCE,
         run.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
         )),
     )
@@ -286,7 +286,7 @@ fn sharing_withholds_the_read_endpoint_owner_and_paths_but_preserves_valid_exact
     let row = crate::Observation::sample(
         TIMESCALE_JOBS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::TimescaleJobState(Box::new(point)),
         )),
     );
@@ -402,7 +402,7 @@ fn stored_labels_require_the_verified_original_view_contract_and_never_current_d
     metadata.extension.as_mut().unwrap().qualifiers.insert("version".into(), "2.99.0".into());
     assert!(TimescaleJobsSnapshot::from_source(&source, vec![original.clone()]).is_err());
     let mut unknown = original;
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleJobRun(point),
     )) = &mut unknown.body
     else {

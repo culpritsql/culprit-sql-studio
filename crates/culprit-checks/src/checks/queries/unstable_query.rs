@@ -80,7 +80,7 @@ pub struct UnstableQuery<'s> {
 pub(crate) fn unstable_query(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &UnstableQueryCheck,
@@ -660,7 +660,8 @@ mod tests {
     fn unstable(s: Snapshot) -> Finding {
         {
             let snapshot = s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -795,7 +796,7 @@ mod tests {
             s.workload.as_mut().unwrap().window_hours = 30_000.0;
             {
                 let server = &mut s.server;
-                let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
                 let owner = roster.require(&server.engine).unwrap();
                 server.set_platform_in(platform, owner).unwrap()
             };

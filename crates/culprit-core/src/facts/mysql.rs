@@ -412,19 +412,19 @@ impl MysqlFact {
     ) -> Result<Option<bool>> {
         match self {
             Self::MysqlEventsScope { .. } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mysql(Self::MysqlScheduledEvent(event))) => {
+                ObservationBody::Engine(EngineFact::Mysql(Self::MysqlScheduledEvent(event))) => {
                     Ok(Some(event.fits_source(source)))
                 }
                 _ => Ok(Some(false)),
             },
             Self::GroupReplicationScope { .. } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mysql(Self::MysqlGroupReplication(point))) => {
+                ObservationBody::Engine(EngineFact::Mysql(Self::MysqlGroupReplication(point))) => {
                     Ok(Some(point.fits_source(source)))
                 }
                 _ => Ok(Some(false)),
             },
             Self::GaleraScope { .. } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mysql(Self::MariadbGalera(point))) => {
+                ObservationBody::Engine(EngineFact::Mysql(Self::MariadbGalera(point))) => {
                     Ok(Some(point.fits_source(source)))
                 }
                 _ => Ok(Some(false)),
@@ -579,7 +579,7 @@ pub(super) fn native_failures_from_observations(
     let mut rows = observations
         .iter()
         .map(|obs| match &obs.body {
-            ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::MysqlErrorLog(row))) => Ok(row.as_ref().clone()),
+            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::MysqlErrorLog(row))) => Ok(row.as_ref().clone()),
             _ => Err(invalid()),
         })
         .collect::<Result<Vec<_>>>()?;
@@ -597,22 +597,22 @@ fn set_singleton(
 ) {
     snapshot
         .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mysql(f)) if matches_variant(f)));
+        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mysql(f)) if matches_variant(f)));
     if let Some(fact) = fact {
-        snapshot.observations.push(Observation::new(source, scope, ObservationBody::EngineId(EngineFact::Mysql(fact))));
+        snapshot.observations.push(Observation::new(source, scope, ObservationBody::Engine(EngineFact::Mysql(fact))));
     }
 }
 
 pub fn cluster_health(snapshot: &Snapshot) -> Option<&ClusterHealth> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::ClusterHealth(c))) => Some(c),
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ClusterHealth(c))) => Some(c),
         _ => None,
     })
 }
 
 pub fn cluster_health_mut(snapshot: &mut Snapshot) -> Option<&mut ClusterHealth> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::ClusterHealth(c))) => Some(c),
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ClusterHealth(c))) => Some(c),
         _ => None,
     })
 }
@@ -632,20 +632,20 @@ pub fn group_replication(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
         .observations
         .iter()
         .filter_map(|obs| match &obs.body {
-            ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::GroupReplication(v))) => Some(v.clone()),
+            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::GroupReplication(v))) => Some(v.clone()),
             _ => None,
         })
         .collect()
 }
 
 pub fn set_group_replication(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
-    snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::GroupReplication(_))))
-    });
+    snapshot
+        .observations
+        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mysql(MysqlFact::GroupReplication(_)))));
     for read in list {
         snapshot.observations.push(Observation::server(
             MYSQL_GROUP_REPLICATION_SOURCE,
-            ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::GroupReplication(read))),
+            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::GroupReplication(read))),
         ));
     }
 }
@@ -662,7 +662,7 @@ pub fn galera(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
         .observations
         .iter()
         .filter_map(|obs| match &obs.body {
-            ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::Galera(v))) => Some(v.clone()),
+            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::Galera(v))) => Some(v.clone()),
             _ => None,
         })
         .collect()
@@ -671,11 +671,11 @@ pub fn galera(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
 pub fn set_galera(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
     snapshot
         .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::Galera(_)))));
+        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mysql(MysqlFact::Galera(_)))));
     for read in list {
         snapshot.observations.push(Observation::server(
             source_id::CLUSTER_HEALTH,
-            ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::Galera(read))),
+            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::Galera(read))),
         ));
     }
 }
@@ -689,7 +689,7 @@ pub fn append_galera(snapshot: &mut Snapshot, read: Box<CapturedOperationalRead>
 
 pub fn scheduled_events(snapshot: &Snapshot) -> Option<(&MysqlEventsSnapshot, bool)> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete })) => {
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete })) => {
             Some((snapshot.as_ref(), *read_complete))
         }
         _ => None,
@@ -708,10 +708,10 @@ pub fn set_scheduled_events(snapshot: &mut Snapshot, value: Option<(Box<MysqlEve
 
 pub fn take_scheduled_events(snapshot: &mut Snapshot) -> Option<(Box<MysqlEventsSnapshot>, bool)> {
     let idx = snapshot.observations.iter().position(|obs| {
-        matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::ScheduledEvents { .. })))
+        matches!(&obs.body, ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ScheduledEvents { .. })))
     })?;
     match snapshot.observations.remove(idx).body {
-        ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete })) => {
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ScheduledEvents { snapshot, read_complete })) => {
             Some((snapshot, read_complete))
         }
         _ => None,
@@ -720,14 +720,14 @@ pub fn take_scheduled_events(snapshot: &mut Snapshot) -> Option<(Box<MysqlEvents
 
 pub fn error_log(snapshot: &Snapshot) -> Option<&MysqlErrorLogSnapshot> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::ErrorLog(v))) => Some(v.as_ref()),
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ErrorLog(v))) => Some(v.as_ref()),
         _ => None,
     })
 }
 
 pub fn error_log_mut(snapshot: &mut Snapshot) -> Option<&mut MysqlErrorLogSnapshot> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::ErrorLog(v))) => Some(v.as_mut()),
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ErrorLog(v))) => Some(v.as_mut()),
         _ => None,
     })
 }
@@ -745,14 +745,14 @@ pub fn set_error_log(snapshot: &mut Snapshot, value: Option<MysqlErrorLogSnapsho
 
 pub fn session_memory(snapshot: &Snapshot) -> Option<&SessionMemorySnapshot> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(v))) => Some(v.as_ref()),
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(v))) => Some(v.as_ref()),
         _ => None,
     })
 }
 
 pub fn session_memory_mut(snapshot: &mut Snapshot) -> Option<&mut SessionMemorySnapshot> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(v))) => Some(v.as_mut()),
+        ObservationBody::Engine(EngineFact::Mysql(MysqlFact::SessionMemorySnapshot(v))) => Some(v.as_mut()),
         _ => None,
     })
 }

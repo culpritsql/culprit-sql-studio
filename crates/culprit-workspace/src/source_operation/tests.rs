@@ -77,8 +77,10 @@ impl Provider for FixtureProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> EngineId {
-        self.0.engine.clone().unwrap_or(engine_ids::POSTGRES)
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster()
+            .require(&(self.0.engine.clone().unwrap_or(engine_ids::POSTGRES)))
+            .unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
         if self.0.uncertain.load(Ordering::Acquire) { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }

@@ -28,7 +28,7 @@ verify: Let the workload run, re-scan, then open a complex or resource-intensive
     let mut s = fixture("mssql-demo.json");
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };

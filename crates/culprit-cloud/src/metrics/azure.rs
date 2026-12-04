@@ -48,7 +48,7 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineI
         iops: Option<f64>,
         size: Option<f64>,
     }
-    let kind = flexible_provider(engine).ok_or_else(crate::invalid)?;
+    let kind = flexible_provider(engine).ok_or_else(|| Error::invalid(t!("collection.invalid_source")))?;
     let query = format!(
         "resources | where type =~ 'microsoft.{kind}/flexibleservers' and name =~ '{server}' \
          | project id, name, sku = tostring(sku.name), tier = tostring(sku.tier), \
@@ -199,7 +199,7 @@ pub(crate) async fn azure_signals(
     let id = resource.azure_id.clone().ok_or_else(|| Error::internal(t!("engine.cloud.azure.no_id")))?;
     let period = period_for(end - start);
     if let Target::AzureFlexible { engine, .. } = target {
-        flexible_provider(engine).ok_or_else(crate::invalid)?;
+        flexible_provider(engine).ok_or_else(|| Error::invalid(t!("collection.invalid_source")))?;
     }
     let wanted = azure_metrics(target);
     let names: Vec<&str> = wanted.iter().map(|(m, _, _)| *m).collect();

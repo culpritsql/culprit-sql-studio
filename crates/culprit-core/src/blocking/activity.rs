@@ -145,7 +145,7 @@ fn session(row: &ActivityObservation) -> Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EngineAccess, EngineId, telemetry::activity_frame::tests as frames};
+    use crate::{EngineAccess, telemetry::activity_frame::tests as frames};
 
     #[test]
     fn scoped_activity_uses_admitted_wait_wording_for_a_qualified_instance() {

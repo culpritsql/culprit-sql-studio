@@ -94,7 +94,7 @@ impl Roster {
     }
 
     pub fn resolve_tag(&self, tag: &str) -> ResolveResult<Engine> {
-        self.engines().find(|engine| engine.spec().id.as_str() == tag).ok_or_else(|| EngineRefusal::unknown(tag))
+        self.engines().find(|engine| engine.has_tag(tag)).ok_or_else(|| EngineRefusal::unknown(tag))
     }
 
     /// Admit each typed owner before interpreting native content or projecting it for display.
@@ -107,6 +107,8 @@ impl Roster {
     }
 
     pub fn engines(&self) -> impl ExactSizeIterator<Item = Engine> + '_ {
+        #[cfg(feature = "test-support")]
+        crate::lookup_observer::roster();
         self.entries.iter().copied()
     }
 

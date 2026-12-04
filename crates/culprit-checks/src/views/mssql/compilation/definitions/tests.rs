@@ -148,6 +148,7 @@ fn explained(
         vec![CapturedStreamRows { stream: TelemetryStream::QueryDefinitions, rows: selected_rows }],
     )?;
     super::super::explain(CompilationEvidence {
+        engine: crate::test_access(&culprit_core::engine_ids::MSSQL),
         context,
         observations: &[row],
         source: Some(&outcome),

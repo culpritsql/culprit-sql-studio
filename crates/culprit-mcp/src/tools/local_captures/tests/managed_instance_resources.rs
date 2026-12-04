@@ -22,6 +22,7 @@ async fn selected_local_history_uses_canonical_values_and_preserves_all_three_cl
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         host.server = host.server.clone().with_local_captures(Arc::new(reader));

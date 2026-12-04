@@ -430,7 +430,7 @@ mod tests {
             let roster = query
                 .plan
                 .as_ref()
-                .map(|plan| culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap());
+                .map(|plan| culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap());
             let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
             crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
         });

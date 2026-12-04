@@ -804,31 +804,31 @@ impl MssqlFact {
             }
             Self::MssqlAgentJobsScope { metadata } => Ok(Some(metadata.accepts(snapshot, row))),
             Self::PageTaskHoldersScope { focus, .. } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mssql(Self::PageTaskHolders(point))) => {
+                ObservationBody::Engine(EngineFact::Mssql(Self::PageTaskHolders(point))) => {
                     Ok(Some(focus.accepts_observation(&NativeReadContext::from_snapshot(source)?, point)))
                 }
                 _ => Ok(Some(false)),
             },
             Self::PageWaitWritersScope { focus, .. } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mssql(Self::PageWaitWriters(point))) => {
+                ObservationBody::Engine(EngineFact::Mssql(Self::PageWaitWriters(point))) => {
                     Ok(Some(focus.accepts_observation(&NativeReadContext::from_snapshot(source)?, point)))
                 }
                 _ => Ok(Some(false)),
             },
             Self::TableMemoryScope { .. } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mssql(Self::MssqlTableMemory(point))) => {
+                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlTableMemory(point))) => {
                     Ok(Some(point.fits_source(source)))
                 }
                 _ => Ok(Some(false)),
             },
             Self::ColumnstoreRowgroupsScope { .. } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mssql(Self::MssqlColumnstoreRowgroup(point))) => {
+                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlColumnstoreRowgroup(point))) => {
                     Ok(Some(point.fits_source(source)))
                 }
                 _ => Ok(Some(false)),
             },
             Self::FullTextPopulationsScope { .. } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mssql(Self::MssqlFullTextPopulation(point))) => {
+                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlFullTextPopulation(point))) => {
                     Ok(Some(point.fits_source(source)))
                 }
                 _ => Ok(Some(false)),
@@ -840,19 +840,19 @@ impl MssqlFact {
                 _ => Ok(Some(false)),
             },
             Self::BackupHistoryScope { .. } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mssql(Self::MssqlBackupHistory(point))) => {
+                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlBackupHistory(point))) => {
                     Ok(Some(point.fits_source(source)))
                 }
                 _ => Ok(Some(false)),
             },
             Self::SuspectPagesScope { .. } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mssql(Self::SuspectPageHistory(point))) => {
+                ObservationBody::Engine(EngineFact::Mssql(Self::SuspectPageHistory(point))) => {
                     Ok(Some(point.fits_source(source)))
                 }
                 _ => Ok(Some(false)),
             },
             Self::FocusedPageWaitScope { result } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mssql(Self::PageWait(page))) => Ok(Some(
+                ObservationBody::Engine(EngineFact::Mssql(Self::PageWait(page))) => Ok(Some(
                     page.fits_source_scope(source)
                         && result.focus.matches_capture_scope(source)
                         && result.accepts_observation(page),
@@ -860,7 +860,7 @@ impl MssqlFact {
                 _ => Ok(None),
             },
             Self::CacheEntryMemoryScope { focus } => match &row.body {
-                ObservationBody::EngineId(EngineFact::Mssql(Self::MssqlCacheEntryMemory(entry))) => Ok(Some(
+                ObservationBody::Engine(EngineFact::Mssql(Self::MssqlCacheEntryMemory(entry))) => Ok(Some(
                     ObservationBounds::new(&snapshot.observed_from, &snapshot.observed_until)
                         .is_some_and(|bounds| bounds.contains(&entry.observed_at))
                         && focus.accepts_entry(entry),

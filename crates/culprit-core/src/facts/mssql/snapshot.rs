@@ -8,14 +8,14 @@ use crate::{MeasurementScope, Observation, ObservationBody, Result, Snapshot, so
 
 fn mssql_facts(snapshot: &Snapshot) -> impl Iterator<Item = &MssqlFact> {
     snapshot.observations.iter().filter_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Mssql(fact)) => Some(fact),
+        ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(fact),
         _ => None,
     })
 }
 
 fn mssql_facts_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut MssqlFact> {
     snapshot.observations.iter_mut().filter_map(|obs| match &mut obs.body {
-        ObservationBody::EngineId(EngineFact::Mssql(fact)) => Some(fact),
+        ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(fact),
         _ => None,
     })
 }
@@ -29,9 +29,9 @@ fn set_singleton(
 ) {
     snapshot
         .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mssql(f)) if matches_variant(f)));
+        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(f)) if matches_variant(f)));
     if let Some(fact) = fact {
-        snapshot.observations.push(Observation::new(source, scope, ObservationBody::EngineId(EngineFact::Mssql(fact))));
+        snapshot.observations.push(Observation::new(source, scope, ObservationBody::Engine(EngineFact::Mssql(fact))));
     }
 }
 
@@ -43,9 +43,9 @@ fn take_singleton<T>(
     let idx = snapshot
         .observations
         .iter()
-        .position(|obs| matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mssql(f)) if extract(f)))?;
+        .position(|obs| matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(f)) if extract(f)))?;
     match snapshot.observations.remove(idx).body {
-        ObservationBody::EngineId(EngineFact::Mssql(fact)) => Some(unwrap(fact)),
+        ObservationBody::Engine(EngineFact::Mssql(fact)) => Some(unwrap(fact)),
         _ => None,
     }
 }
@@ -86,7 +86,7 @@ pub fn indexed_view_originals(snapshot: &Snapshot) -> Vec<RecordedOperationalRea
 pub fn push_indexed_view_original(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
     snapshot.observations.push(Observation::database(
         source_id::INDEXES,
-        ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::IndexedViewOriginal(read))),
+        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexedViewOriginal(read))),
     ));
 }
 
@@ -99,7 +99,7 @@ pub fn append_indexed_view_original(snapshot: &mut Snapshot, read: Box<CapturedO
 
 pub fn set_indexed_view_originals(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
     snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::IndexedViewOriginal(_))))
+        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexedViewOriginal(_))))
     });
     for read in list {
         push_indexed_view_original(snapshot, read);
@@ -118,7 +118,7 @@ pub fn index_configurations(snapshot: &Snapshot) -> Vec<RecordedOperationalRead>
 pub fn push_index_configuration(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
     snapshot.observations.push(Observation::database(
         source_id::INDEXES,
-        ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::IndexConfiguration(read))),
+        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexConfiguration(read))),
     ));
 }
 
@@ -131,7 +131,7 @@ pub fn append_index_configuration(snapshot: &mut Snapshot, read: Box<CapturedOpe
 
 pub fn set_index_configurations(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
     snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::IndexConfiguration(_))))
+        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::IndexConfiguration(_))))
     });
     for read in list {
         push_index_configuration(snapshot, read);
@@ -278,11 +278,11 @@ pub fn table_memory(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
 pub fn set_table_memory(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
     snapshot
         .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::TableMemory(_)))));
+        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TableMemory(_)))));
     for read in list {
         snapshot.observations.push(Observation::database(
             MSSQL_TABLE_MEMORY_SOURCE,
-            ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::TableMemory(read))),
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TableMemory(read))),
         ));
     }
 }
@@ -305,12 +305,12 @@ pub fn full_text_populations(snapshot: &Snapshot) -> Vec<RecordedOperationalRead
 
 pub fn set_full_text_populations(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
     snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::FullTextPopulation(_))))
+        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FullTextPopulation(_))))
     });
     for read in list {
         snapshot.observations.push(Observation::database(
             MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
-            ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::FullTextPopulation(read))),
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::FullTextPopulation(read))),
         ));
     }
 }
@@ -368,14 +368,14 @@ pub fn numa_nodes(snapshot: &Snapshot) -> Vec<RecordedOperationalRead> {
 pub fn push_numa_node(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
     snapshot.observations.push(Observation::server(
         MSSQL_CPU_NODES_SOURCE,
-        ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::NumaNodes(read))),
+        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::NumaNodes(read))),
     ));
 }
 
 pub fn set_numa_nodes(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
     snapshot
         .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::NumaNodes(_)))));
+        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::NumaNodes(_)))));
     for read in list {
         push_numa_node(snapshot, read);
     }
@@ -400,13 +400,13 @@ pub fn process_cpu_originals(snapshot: &Snapshot) -> Vec<RecordedOperationalRead
 pub fn push_process_cpu_original(snapshot: &mut Snapshot, read: RecordedOperationalRead) {
     snapshot.observations.push(Observation::server(
         INSTANCE_RESOURCES_SOURCE,
-        ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::ProcessCpuOriginal(read))),
+        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ProcessCpuOriginal(read))),
     ));
 }
 
 pub fn set_process_cpu_originals(snapshot: &mut Snapshot, list: Vec<RecordedOperationalRead>) {
     snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::ProcessCpuOriginal(_))))
+        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ProcessCpuOriginal(_))))
     });
     for read in list {
         push_process_cpu_original(snapshot, read);
@@ -597,7 +597,7 @@ pub fn push_cleanup(snapshot: &mut Snapshot, value: CleanupSnapshot) {
     let source = value.source.clone();
     snapshot.observations.push(Observation::database(
         source,
-        ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::Cleanup(Box::new(value)))),
+        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::Cleanup(Box::new(value)))),
     ));
 }
 
@@ -611,7 +611,7 @@ pub fn set_cleanups(snapshot: &mut Snapshot, values: Vec<CleanupSnapshot>) {
 pub fn clear_cleanups(snapshot: &mut Snapshot) {
     snapshot
         .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::Cleanup(_)))));
+        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Mssql(MssqlFact::Cleanup(_)))));
 }
 
 pub fn storage_read(snapshot: &Snapshot) -> Option<&StorageRead> {

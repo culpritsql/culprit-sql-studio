@@ -67,11 +67,11 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
         Observation::database("posture", ObservationBody::Posture(Box::default())),
         Observation::database(
             "table-memory",
-            ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::TableMemory(unavailable()))),
+            ObservationBody::Engine(EngineFact::Mssql(MssqlFact::TableMemory(unavailable()))),
         ),
         Observation::database(
             "multixacts",
-            ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(FreezeAge {
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(FreezeAge {
                 subject: "app".into(),
                 age: 1000.0,
                 freeze_max_age: Some(400_000_000.0),
@@ -79,7 +79,7 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
         ),
         Observation::server(
             "cluster_health",
-            ObservationBody::EngineId(EngineFact::Mysql(MysqlFact::ClusterHealth(ClusterHealth {
+            ObservationBody::Engine(EngineFact::Mysql(MysqlFact::ClusterHealth(ClusterHealth {
                 ready: Some(true),
                 connected: Some(true),
                 primary_component: Some(true),
@@ -89,14 +89,14 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
         ),
         Observation::database(
             "wal_file",
-            ObservationBody::EngineId(EngineFact::Sqlite(SqliteFact::FileHealth(SqliteFileHealth {
+            ObservationBody::Engine(EngineFact::Sqlite(SqliteFact::FileHealth(Box::new(SqliteFileHealth {
                 wal_bytes: Some(4096.0),
                 before: None,
-            }))),
+            })))),
         ),
         Observation::server(
             "clickhouse",
-            ObservationBody::EngineId(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(
+            ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(
                 crate::telemetry::ClickHouseObservation::NodePressure(crate::telemetry::ClickHouseNodePressure {
                     node: "ch-1".into(),
                     database: "analytics".into(),
@@ -125,7 +125,7 @@ fn observation_envelope_and_engine_facts_round_trip_with_distinct_wire_tags() {
     let mut engine_tags = BTreeSet::new();
     for sample in &samples {
         let value = serde_json::to_value(sample).unwrap();
-        if let ObservationBody::EngineId(_) = &sample.body {
+        if let ObservationBody::Engine(_) = &sample.body {
             assert_eq!(value["body"]["kind"], "engine");
             let engine_tag = value["body"]["data"]["engine"].as_str().unwrap().to_owned();
             assert!(engine_tags.insert(engine_tag), "duplicate engine tag in test matrix");

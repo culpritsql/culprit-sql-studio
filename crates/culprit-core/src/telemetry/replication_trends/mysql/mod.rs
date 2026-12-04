@@ -32,7 +32,7 @@ pub(in crate::telemetry::replication_trends) fn member_reading_from_row(
     observation: &crate::Observation,
 ) -> Option<(String, String, ReplicationMemberIdentity, ReplicationMemberCounters)> {
     match &observation.body {
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
             point,
         ))) => {
             let (node, cluster) = membership::galera_member(source, observation, point)?;
@@ -47,7 +47,7 @@ pub(in crate::telemetry::replication_trends) fn member_reading_from_row(
                 },
             ))
         }
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
             crate::facts::MysqlFact::MysqlGroupReplication(point),
         )) => {
             let stats = membership::group_statistics(source, observation, point)?;

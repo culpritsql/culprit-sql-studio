@@ -118,6 +118,7 @@ impl DefinitionPayload {
     }
 
     // Raw retained text is owned by the source, before a parsed plan view exists.
+    #[cfg(feature = "telemetry")]
     pub(super) fn plan_for_profile(raw: &str, profile: &crate::Profile) -> Self {
         let text = crate::redact::redact_native_for_profile(raw, profile);
         Self::redacted_plan(raw, text, profile.native_plan_extension())

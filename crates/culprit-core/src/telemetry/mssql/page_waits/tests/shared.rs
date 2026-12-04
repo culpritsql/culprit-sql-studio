@@ -129,7 +129,7 @@ fn export_binds_a_valid_shared_page_to_its_own_authenticated_owner_and_native_ep
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         SOURCE,
         row.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
             row.clone(),
         )))),
     ));
@@ -320,7 +320,7 @@ fn a_tempdb_primary_epoch_maps_only_native_intrinsic_pages_without_a_file_guid_o
             let record = TelemetryRecord::Operational(crate::Observation::sample(
                 SOURCE,
                 row.key().unwrap(),
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
                     Box::new(row.clone()),
                 ))),
             ));

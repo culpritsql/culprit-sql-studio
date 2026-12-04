@@ -393,7 +393,7 @@ fn statement_definition_case(
     unavailable: Option<PayloadUnavailable>,
 ) -> (CollectionDescription, Vec<TelemetryRecord>) {
     let roster = culprit_portable_roster::builtin_roster();
-    let source = source(engine, SnapshotDataset::StatementDefinitions, 1, state);
+    let source = source(engine.clone(), SnapshotDataset::StatementDefinitions, 1, state);
     let identity = NativeQueryIdentity {
         query_id: "native-statement-42".into(),
         qualifiers: [("generation".into(), "native-entry-a".into())].into(),

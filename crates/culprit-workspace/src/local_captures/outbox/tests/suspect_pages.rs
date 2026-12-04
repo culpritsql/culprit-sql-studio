@@ -9,6 +9,7 @@ async fn original_suspect_history_analysis_preserves_nullable_and_unavailable_st
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let guard = OperationGuard::new(reader.timeout()).unwrap();

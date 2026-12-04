@@ -4,8 +4,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use culprit_core::changes::{ChangeRequest, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods};
 use culprit_core::{
-    EngineId, Error, ExplainMode, LiveState, Plan, PlanKind, Provider, QueryProgress, Result, ResultSet, Roster,
-    ServerInfo, Snapshot, SnapshotOptions, TimelineSource, signals::DocdbMetrics, telemetry::NativeIdentity,
+    Error, ExplainMode, LiveState, Plan, PlanKind, Provider, QueryProgress, Result, ResultSet, Roster, ServerInfo,
+    Snapshot, SnapshotOptions, TimelineSource, signals::DocdbMetrics, telemetry::NativeIdentity,
 };
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 
@@ -17,8 +17,8 @@ struct PlanSource {
 
 #[async_trait]
 impl Provider for PlanSource {
-    fn engine(&self) -> EngineId {
-        self.first.engine.clone()
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(self.first.engine)).unwrap()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -34,7 +34,7 @@ impl Provider for PlanSource {
     }
 
     async fn query_progress(&self, session: &str, _: bool) -> Result<QueryProgress> {
-        let mut reply = QueryProgress::unobserved(session, self.engine(), "2026-10-10T00:00:00Z".into());
+        let mut reply = QueryProgress::unobserved(session, self.engine().id(), "2026-10-10T00:00:00Z".into());
         reply.running = Some(true);
         reply.plan = Some(self.first.clone());
         Ok(reply)
@@ -89,7 +89,7 @@ impl Provider for PlanSource {
 }
 
 fn workspace(path: &std::path::Path, roster: Roster, provider: PlanSource, input: &str) -> Workspace {
-    let engine = provider.engine();
+    let engine = provider.engine().id();
     let workspace = Workspace::open_in(path, Arc::new(roster)).with_provider(
         engine,
         ProviderRegistration::new(

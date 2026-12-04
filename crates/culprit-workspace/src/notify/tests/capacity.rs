@@ -43,7 +43,7 @@ async fn run(
 ) -> Result<NotifyRunReport> {
     cfg.evaluate_with_credentials(
         batch,
-        dry,
+        NotifyRunOptions::new(dry, Arc::new(culprit_portable_roster::builtin_roster())),
         &builtin_notifier(),
         &WebhookCredentials,
         transport,

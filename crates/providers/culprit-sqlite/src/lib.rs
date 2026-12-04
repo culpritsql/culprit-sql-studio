@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use culprit_core::{
-    Ability, ConnectionSpec, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
-    ServerInfo, Snapshot, SnapshotOptions, t,
+    Ability, ConnectionSpec, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
+    Snapshot, SnapshotOptions, t,
 };
 #[cfg(test)]
 use rusqlite::Connection;
@@ -180,8 +180,8 @@ impl Provider for SqliteProvider {
         component_version()
     }
 
-    fn engine(&self) -> EngineId {
-        culprit_sqlite_portable::ID
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.engine
     }
 
     fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {

@@ -17,7 +17,7 @@ fn pipeline_explains_exact_entries_without_replacing_or_lending_the_aggregate_po
     let expected = crate::completed_spills::explain_snapshot(&original).unwrap().unwrap();
     let report = {
         let snapshot = original;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -39,7 +39,8 @@ fn ordinary_aggregate_snapshots_do_not_manufacture_entry_evidence() {
     assert!(
         {
             let snapshot = snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }

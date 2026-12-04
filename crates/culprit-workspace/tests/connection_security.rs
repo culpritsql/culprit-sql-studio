@@ -42,8 +42,8 @@ impl Drop for Probe {
 
 #[async_trait]
 impl Provider for Probe {
-    fn engine(&self) -> EngineId {
-        self.engine.clone()
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         if let Some(started) = &self.started {

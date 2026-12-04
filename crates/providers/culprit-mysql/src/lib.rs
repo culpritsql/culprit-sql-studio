@@ -270,8 +270,8 @@ impl Provider for MysqlProvider {
         component_version()
     }
 
-    fn engine(&self) -> EngineId {
-        culprit_mysql_portable::ID
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.connector.owner
     }
 
     fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {

@@ -191,8 +191,8 @@ mod tests {
 
     #[async_trait::async_trait]
     impl culprit_core::Provider for ComparisonProvider {
-        fn engine(&self) -> culprit_core::EngineId {
-            culprit_core::engine_ids::POSTGRES
+        fn engine(&self) -> culprit_core::ResolvedEngine {
+            culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::POSTGRES)).unwrap()
         }
 
         async fn probe(&self) -> Result<culprit_core::ServerInfo> {

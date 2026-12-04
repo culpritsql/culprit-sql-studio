@@ -789,7 +789,7 @@ fn unscoped_operational_row_fits(row: &crate::Observation, source: &CollectionDe
         ObservationBody::OperationalSpace(point) => point.fits_source(source),
         ObservationBody::StatementCounters(point) => point.fits_source_scope(source),
         ObservationBody::DiagnosticRevision(_) => false,
-        ObservationBody::EngineId(fact) => fact.fits_unscoped_operational_source(source),
+        ObservationBody::Engine(fact) => fact.fits_unscoped_operational_source(source),
         _ => true,
     })
 }

@@ -29,7 +29,13 @@ async fn original_definition_cases_have_the_same_typed_binding_in_compiler_and_p
             None
         };
         let pages = collected_resources::page_server_reads(&runtime, definitions.as_ref()).unwrap();
-        let compilation = collected_resources::compilation(&compiler, None, definitions.as_ref()).unwrap();
+        let compilation = collected_resources::compilation_in(
+            &compiler,
+            None,
+            definitions.as_ref(),
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         let expected =
             if case.name == "short_unicode_sql" { Some(QueryStoreStatementBinding::NotObserved) } else { case.binding };
         assert_eq!(

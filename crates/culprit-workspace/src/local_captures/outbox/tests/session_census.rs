@@ -26,6 +26,7 @@ async fn canonical_single_activity_owner_preserves_every_native_census_case_and_
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let result = census(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
@@ -49,14 +50,22 @@ async fn canonical_single_activity_owner_preserves_every_native_census_case_and_
 async fn cold_census_reads_same_capture_once_and_refuses_foreign_journal_connection_budget_cancel_and_changed_body() {
     let (source, rows) = session_census_evidence(SessionCensusCase::Mars);
     let mut fixture = LocalCaptureFixture::activity(source, rows).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let original = census(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
     let expected = serde_json::to_value(original.report()).unwrap();
     drop(reader);
     drop(fixture.outbox.take());
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     assert_eq!(
         serde_json::to_value(census(&reader, &fixture.manifest.capture.observation_id).await.unwrap().report())
             .unwrap(),
@@ -88,6 +97,7 @@ async fn cold_census_reads_same_capture_once_and_refuses_foreign_journal_connect
     let small = OutboxCaptureReader::directory(
         fixture.directory.clone(),
         CompletedCaptureBudget { max_rows: 1, ..Default::default() },
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     assert_eq!(

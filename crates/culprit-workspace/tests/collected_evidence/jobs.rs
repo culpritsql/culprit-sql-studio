@@ -10,6 +10,7 @@ use culprit_workspace::collected_resources;
 const FAMILY: &[EvidenceFamily] = &[EvidenceFamily::OperationalSamples];
 #[tokio::test]
 async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_pure_view_without_recovery() {
+    let roster = culprit_portable_roster::builtin_roster();
     for (source, records) in jobs_evidence_cases()
         .into_iter()
         .chain(culprit_evidence::analytical::test_support::mssql_agent_jobs_evidence_cases())
@@ -23,12 +24,16 @@ async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_p
             })
             .collect();
         let snapshot = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
-        let expected = culprit_checks::jobs::explain(&snapshot).unwrap();
+        let expected = culprit_checks::jobs::explain(
+            &snapshot,
+            culprit_core::EngineAccess::admitted(roster.require(&source.target.engine()).unwrap()),
+        )
+        .unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
         assert_jobs_capture(&capture, &source, &records);
-        let analysis = collected_resources::jobs(&capture).unwrap();
+        let analysis = collected_resources::jobs_in(&capture, &roster).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.context.records.len(), records.len());
@@ -48,7 +53,7 @@ async fn missing_archive_rows_do_not_become_healthy_empty_history_and_original_n
     let opened = fixture.recovery_object_reads();
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = collected_resources::jobs(&capture).unwrap();
+    let analysis = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(!analysis.report.read_complete);
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.report.native_rows as usize, records.len());
@@ -57,7 +62,7 @@ async fn missing_archive_rows_do_not_become_healthy_empty_history_and_original_n
     assert!(analysis.report.sources.iter().all(|source| source.state == SourceState::Partial));
     fixture.unpublish();
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = collected_resources::jobs(&capture).unwrap();
+    let analysis = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(!analysis.report.read_complete);
     assert_eq!(analysis.report.observed_rows, 0);
     assert_eq!(analysis.report.native_rows as usize, records.len());
@@ -77,7 +82,7 @@ async fn native_nulls_and_duplicate_job_ids_never_gain_worker_current_definition
         let (source, records) = jobs_evidence(case);
         let fixture = Fixture::new(source, records.clone()).await;
         let capture = fixture.read_families(FAMILY).await;
-        let analysis = collected_resources::jobs(&capture).unwrap();
+        let analysis = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         if matches!(case, JobsCase::Unfinished | JobsCase::ErrorsOnly) {
             assert!(
                 analysis
@@ -108,7 +113,7 @@ async fn native_nulls_and_duplicate_job_ids_never_gain_worker_current_definition
             );
         }
         let wrong = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        assert!(collected_resources::jobs(&wrong).is_err());
+        assert!(collected_resources::jobs_in(&wrong, &culprit_portable_roster::builtin_roster()).is_err());
     }
 }
 
@@ -122,7 +127,7 @@ async fn current_validation_function_survives_authenticated_readback_without_att
         let fixture = Fixture::new(source.clone(), records).await;
         let capture = fixture.read_families(FAMILY).await;
         assert_jobs_capture(&capture, &source, &original);
-        let analysis = collected_resources::jobs(&capture).unwrap();
+        let analysis = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.context.records.len(), original.len());
         let current =
@@ -164,7 +169,7 @@ async fn scheduled_events_preserve_original_unknown_results_body_gaps_and_withho
     let opened = fixture.recovery_object_reads();
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = collected_resources::jobs(&capture).unwrap();
+    let analysis = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.report.native_rows, 1);
     assert_eq!(analysis.report.observed_rows, 0);
     assert!(!analysis.report.read_complete);

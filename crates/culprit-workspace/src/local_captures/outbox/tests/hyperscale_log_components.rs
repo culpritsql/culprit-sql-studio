@@ -3,8 +3,11 @@ use culprit_core::SourceState;
 use culprit_evidence::analytical::test_support::hyperscale_log_component_evidence_cases;
 
 async fn analyze(fixture: &LocalCaptureFixture) -> Result<LocalHyperscaleLogComponents> {
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())?;
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )?;
     let guard = OperationGuard::new(reader.timeout())?;
     let result = reader
         .analyze(LocalCaptureRequest {
@@ -69,9 +72,12 @@ async fn corrupt_or_unconfirmed_components_refuse_instead_of_falling_back_to_an_
 async fn component_analysis_cannot_borrow_the_operational_dataset_or_a_foreign_connection() {
     let (source, rows) = hyperscale_log_component_evidence_cases().remove(0);
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     for (connection, analysis) in [
         (
             "local-evidence",

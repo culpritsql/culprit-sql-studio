@@ -2,7 +2,11 @@ use super::*;
 use crate::MssqlCapturedAnalysis;
 
 use culprit_core::local_capture_analysis::MssqlCaptureAnalysis as Analysis;
-pub(super) fn snapshot(capture: CompletedSnapshot, kind: Analysis) -> Result<LocalCapturedAnalysis> {
+pub(super) fn snapshot(
+    capture: CompletedSnapshot,
+    kind: Analysis,
+    owner: culprit_core::ResolvedEngine,
+) -> Result<LocalCapturedAnalysis> {
     match kind {
         Analysis::PoolSettings => explain_pool_settings(capture)
             .map(|read| LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::PoolSettings(Box::new(read)))),
@@ -23,7 +27,7 @@ pub(super) fn snapshot(capture: CompletedSnapshot, kind: Analysis) -> Result<Loc
                 LocalHyperscaleLogComponents { original, report },
             )))
         }
-        _ => snapshot_report(LocalCaptureAnalysisKind::Mssql(kind), operational_original(capture)?),
+        _ => snapshot_report(LocalCaptureAnalysisKind::Mssql(kind), operational_original(capture)?, owner),
     }
 }
 

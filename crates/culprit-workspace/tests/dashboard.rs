@@ -23,8 +23,8 @@ struct Reader {
 
 #[async_trait]
 impl Provider for Reader {
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("a live refresh needs no extra probe"))

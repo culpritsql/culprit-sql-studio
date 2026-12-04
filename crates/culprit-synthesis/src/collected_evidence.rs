@@ -82,15 +82,6 @@ pub fn analyze_with_limit_in(
     pipeline: &culprit_checks::Pipeline,
     roster: &Roster,
 ) -> Result<CollectedQueryAnalysis> {
-    analyze_with_limit_impl(capture, population, limit, Some((pipeline, roster)))
-}
-
-fn analyze_with_limit_impl(
-    capture: &EvidenceCapture,
-    population: Option<&culprit_core::telemetry::NativeIdentity>,
-    limit: usize,
-    scoped: Option<(&culprit_checks::Pipeline, &Roster)>,
-) -> Result<CollectedQueryAnalysis> {
     validation::warehouse_capture(capture)?;
     let original = capture.verified_original()?;
     let mut analysis = CollectedQueryAnalysis {
@@ -99,14 +90,6 @@ fn analyze_with_limit_impl(
         analyses: Vec::new(),
     };
     let retained = json_size(&analysis, limit).map_err(output_size_error)?;
-    let legacy_pipeline;
-    let (pipeline, roster) = match scoped {
-        Some((pipeline, roster)) => (pipeline, Some(roster)),
-        None => {
-            legacy_pipeline = culprit_checks::Pipeline::builtin();
-            (&legacy_pipeline, None)
-        }
-    };
     analysis.analyses = analyze_original_with_limit(
         &original,
         population,
@@ -135,7 +118,7 @@ pub fn analyze_original_with_catalogs(
         analysis_key,
         pipeline,
         catalogs,
-        Some(&culprit_portable_roster::builtin_roster()),
+        &culprit_portable_roster::builtin_roster(),
         &mut |_| Ok(()),
     )
 }
@@ -147,7 +130,7 @@ pub fn analyze_original_with_catalogs_in(
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, Some(roster), &mut |_| Ok(()))
+    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, roster, &mut |_| Ok(()))
 }
 
 /// Inspect each admitted report before its snapshot is projected away.
@@ -159,7 +142,7 @@ pub fn analyze_original_for_findings(
     roster: &Roster,
     inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
-    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, Some(roster), inspect)
+    analyze_original_with_catalogs_impl(capture, analysis_key, pipeline, catalogs, roster, inspect)
 }
 
 fn analyze_original_with_catalogs_impl(
@@ -167,7 +150,7 @@ fn analyze_original_with_catalogs_impl(
     analysis_key: &str,
     pipeline: &culprit_checks::Pipeline,
     catalogs: &catalogs::CatalogContext,
-    roster: Option<&Roster>,
+    roster: &Roster,
     inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     analyze_original_with_limit(
@@ -187,7 +170,7 @@ pub fn settings_snapshot(
     taken_at: &str,
     pipeline: &culprit_checks::Pipeline,
 ) -> Result<Snapshot> {
-    settings_snapshot_with(original, settings, taken_at, pipeline, Some(&culprit_portable_roster::builtin_roster()))
+    settings_snapshot_with(original, settings, taken_at, pipeline, &culprit_portable_roster::builtin_roster())
 }
 
 pub(crate) fn settings_snapshot_with(
@@ -195,7 +178,7 @@ pub(crate) fn settings_snapshot_with(
     settings: Vec<culprit_core::Setting>,
     taken_at: &str,
     pipeline: &culprit_checks::Pipeline,
-    roster: Option<&Roster>,
+    roster: &Roster,
 ) -> Result<Snapshot> {
     let database = original.source().target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
     let analysis_key = original.original().key()?;
@@ -206,7 +189,7 @@ pub(crate) fn settings_snapshot_with(
         origin: culprit_core::AnalysisOrigin::RetainedInput,
         catalogs: &catalogs,
     };
-    let engine = RetainedAccess::resolve(roster, database.engine.clone())?;
+    let engine = RetainedAccess::resolve(Some(roster), database.engine.clone())?;
     let mut snapshot = snapshot(original, database, None, false, &policy, engine)?;
     snapshot.taken_at = taken_at.into();
     snapshot.settings = settings;
@@ -217,16 +200,14 @@ fn analyze_original_with_limit(
     population: Option<&culprit_core::telemetry::NativeIdentity>,
     limit: usize,
     policy: &AnalysisPolicy<'_>,
-    roster: Option<&Roster>,
+    roster: &Roster,
     inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     let database = validation::capture(capture)?;
     let selected = populations::PopulationIndex::new(capture, population)?;
     let definitions = validation::Definitions::new(capture)?;
-    if roster.is_some() {
-        policy.catalogs.require_primary(capture)?;
-    }
-    let engine = RetainedAccess::resolve(roster, capture.source().target.engine())?;
+    policy.catalogs.require_primary(capture)?;
+    let engine = RetainedAccess::resolve(Some(roster), capture.source().target.engine())?;
     let mut results = Vec::new();
     let mut retained = 0usize;
     for population in selected.selected() {

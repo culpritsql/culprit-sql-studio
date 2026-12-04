@@ -146,7 +146,13 @@ async fn window_without_workload_refuses_a_typed_excluded_blocking_context() {
             ActivityFrameRow { observation, reference: None }
         })
         .collect::<Vec<_>>();
-    let blocking = culprit_checks::focused_blocking::explain(&fixture.source, &rows, true).unwrap();
+    let blocking = culprit_checks::focused_blocking::explain_in_roster(
+        &fixture.source,
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     let original = DiagnosticCaptureRef {
         capture: blocking.original.capture.clone(),
         manifest_sha256: blocking.original.manifest_sha256.clone(),

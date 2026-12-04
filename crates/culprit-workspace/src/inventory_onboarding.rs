@@ -1171,8 +1171,12 @@ mod tests {
         for cloud in [Cloud::Aws, Cloud::Azure] {
             for unsupported in [engine_ids::CLICKHOUSE, engine_ids::YUGABYTE, engine_ids::SQLITE] {
                 assert!(
-                    candidate_from_discovered(&DiscoveredDatabase { cloud, engine: unsupported, ..base.clone() })
-                        .is_err(),
+                    candidate_from_discovered(&DiscoveredDatabase {
+                        cloud,
+                        engine: unsupported.clone(),
+                        ..base.clone()
+                    })
+                    .is_err(),
                     "{cloud:?} {unsupported:?} must not fall through to PostgreSQL 5432"
                 );
             }

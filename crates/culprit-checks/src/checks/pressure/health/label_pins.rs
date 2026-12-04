@@ -21,7 +21,7 @@ fn scoped_pressure_labels_keep_sampled_native_labels_and_qualified_source_labels
             let mut snapshot = crate::waits::snapshot_with(engine.clone());
             {
                 let server = &mut snapshot.server;
-                let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
                 let owner = roster.require(&server.engine).unwrap();
                 server.set_platform_in(None, owner).unwrap()
             };

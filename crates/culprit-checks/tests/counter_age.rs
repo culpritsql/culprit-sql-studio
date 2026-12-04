@@ -52,7 +52,8 @@ fn performance_schema_counters_that_may_be_reset_wait_a_week_of_their_own() {
     let flags = |s: Snapshot| {
         let report = {
             let snapshot = s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -67,11 +68,13 @@ fn performance_schema_counters_that_may_be_reset_wait_a_week_of_their_own() {
     let advice = {
         let report: &culprit_core::Report = &{
             let snapshot = s.clone();
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::index_advice_in(
             report,
@@ -120,7 +123,7 @@ fn snapshot() -> Snapshot {
 fn flags_idle_index(s: Snapshot) -> bool {
     {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
@@ -157,7 +160,8 @@ fn a_duplicates_reads_are_shown_over_a_week_of_counters() {
         s.pressure.get_or_insert_with(Default::default).uptime_hours = Some(hours);
         {
             let snapshot = s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }

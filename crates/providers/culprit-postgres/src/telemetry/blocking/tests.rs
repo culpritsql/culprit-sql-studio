@@ -298,7 +298,13 @@ async fn final_statistics_visibility_loss_is_explicit_in_the_retained_focused_re
             ActivityFrameRow { observation, reference: None }
         })
         .collect::<Vec<_>>();
-    let report = culprit_checks::focused_blocking::explain(&captured.description, &rows, true).unwrap();
+    let report = culprit_checks::focused_blocking::explain_in_roster(
+        &captured.description,
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     let snapshot = captured.description.observation.activity().unwrap();
     assert_eq!(snapshot.coverage.error_code, Some(ErrorCode::PermissionDenied));
     assert_eq!(report.binding, FocusedRequestBinding::Matched, "the independently observed original key stays exact");

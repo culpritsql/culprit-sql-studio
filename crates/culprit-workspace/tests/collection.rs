@@ -5,7 +5,7 @@ use culprit_core::telemetry::{
     SourceWorkState, StatementReferences,
 };
 use culprit_core::{
-    AuthKind, DatabaseIdentity, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
+    AuthKind, DatabaseIdentity, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
     ServerInfo, Snapshot, SnapshotOptions,
     telemetry::{
         CollectionBudget, CollectionDescription, CollectionRead, CollectionRequest, CollectionStatus, CollectionStop,
@@ -587,8 +587,8 @@ impl Provider for TestProvider {
             culprit_core::telemetry::SourceShutdown::Quiescent
         }
     }
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!("telemetry must not trigger a report probe")

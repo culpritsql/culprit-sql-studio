@@ -67,7 +67,7 @@ impl TransactionMetadataAnswer {
             reference.validate_canonical_record(source, &row.record)?;
             let TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                         crate::facts::PostgresFact::PostgresTransactionMetadata(point),
                     )),
                 ..

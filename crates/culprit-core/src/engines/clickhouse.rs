@@ -1,8 +1,6 @@
 //! ClickHouse describes logged executions and MergeTree parts. Conventional B-tree index advice does not apply.
 use super::*;
 
-pub use culprit_clickhouse_portable::ID;
-
 pub(super) struct ClickHouse;
 
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
@@ -19,6 +17,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for ClickHouse {
+    fn record_profile(&self) -> Option<&'static super::Profile> {
+        Some(&culprit_clickhouse_portable::PROFILE)
+    }
+
     #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS

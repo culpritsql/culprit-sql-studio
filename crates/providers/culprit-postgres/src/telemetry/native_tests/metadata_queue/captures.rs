@@ -35,7 +35,13 @@ pub(super) fn report(capture: &owned_fixture::Captured) -> culprit_core::Blockin
             _ => unreachable!(),
         })
         .collect::<Vec<_>>();
-    culprit_checks::focused_blocking::explain(capture.source(), &rows, true).unwrap()
+    culprit_checks::focused_blocking::explain_in_roster(
+        capture.source(),
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap()
 }
 pub(super) fn receipt(capture: &owned_fixture::Captured, elapsed: std::time::Duration) -> serde_json::Value {
     let metrics = capture.manifest.read_metrics.as_ref().unwrap();

@@ -46,7 +46,7 @@ fn row(point: MssqlChangeFeedObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(crate::Observation::sample(
         point.source(),
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlChangeFeed(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlChangeFeed(
             Box::new(point),
         ))),
     ))
@@ -126,9 +126,9 @@ fn original_change_feed_cannot_borrow_cdc_dataset_other_vendor_member_reset_or_n
         let bad = TelemetryRecord::Operational(crate::Observation::sample(
             p.source(),
             format!("change-feed:{}:{}", p.source(), p.position),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::MssqlChangeFeed(Box::new(p)),
-            )),
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlChangeFeed(
+                Box::new(p),
+            ))),
         ));
         let owner_id = if mutation == "vendor" { crate::engine_ids::POSTGRES } else { crate::engine_ids::MSSQL };
         if mutation == "vendor" {

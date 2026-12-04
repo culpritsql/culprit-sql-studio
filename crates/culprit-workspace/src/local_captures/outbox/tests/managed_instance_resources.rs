@@ -31,6 +31,7 @@ async fn original_local_history_uses_the_existing_canonical_worker_and_native_wi
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let result = analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
@@ -47,13 +48,19 @@ async fn local_history_rejects_foreign_connection_small_budget_and_changed_origi
     let (source, rows) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
     let mut fixture = LocalCaptureFixture::with_shutdown(source, rows, SourceShutdown::Quiescent).await;
     drop(fixture.outbox.take());
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let id = &fixture.manifest.capture.observation_id;
     assert!(analyze(&reader, "foreign", id).await.is_err());
     assert!(analyze(&reader, "local-evidence", id).await.is_ok());
     let small = OutboxCaptureReader::directory(
         fixture.directory.clone(),
         CompletedCaptureBudget { max_bytes: 1, ..Default::default() },
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     assert!(analyze(&small, "local-evidence", id).await.is_err());
@@ -70,9 +77,12 @@ async fn saved_history_is_independent_idempotent_conflict_checked_and_wholly_wit
     let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let (source, rows) = managed_instance_resource_case(ManagedInstanceResourceCase::Complete);
     let fixture = LocalCaptureFixture::with_shutdown(source.clone(), rows, SourceShutdown::Quiescent).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let result = analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
     let read = result.into_read();
     let mut snapshot: culprit_core::Snapshot =

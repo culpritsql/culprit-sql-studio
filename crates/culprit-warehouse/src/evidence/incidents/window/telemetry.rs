@@ -208,7 +208,7 @@ pub(super) fn project(
                     super::mysql::append_operational(dataset, capture, &native_clock, &mut telemetry)?
                 }
                 SnapshotDataset::Jobs => {
-                    if let Ok(analysis) = culprit_synthesis::collected_resources::jobs(capture) {
+                    if let Ok(analysis) = culprit_synthesis::collected_resources::jobs_in(capture, roster) {
                         telemetry.jobs.push(WindowJobsPoint {
                             original: super::reference(capture)?,
                             native_clock: native_clock.clone(),

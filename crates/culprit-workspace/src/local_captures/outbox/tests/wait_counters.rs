@@ -25,6 +25,7 @@ async fn pool_waits_use_completed_original_snapshot_receipts_and_never_an_operat
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let result = analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
@@ -47,12 +48,22 @@ async fn pool_wait_originals_refuse_foreign_connection_cancellation_limits_and_e
     let (source, rows) = pool_wait_counter_evidence(PoolWaitCounterCase::GeneralPurpose);
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
     drop(fixture.outbox.take());
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let id = &fixture.manifest.capture.observation_id;
     assert!(analyze(&reader, "foreign", id).await.is_err());
     assert!(analyze(&reader, "local-evidence", id).await.is_ok());
     let budget = CompletedCaptureBudget { max_bytes: 1, ..Default::default() };
-    let small = OutboxCaptureReader::directory(fixture.directory.clone(), budget).unwrap();
+    let small = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        budget,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     assert!(analyze(&small, "local-evidence", id).await.is_err());
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let operation = guard.handle();

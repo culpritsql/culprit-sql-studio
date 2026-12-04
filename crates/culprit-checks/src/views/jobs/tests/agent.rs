@@ -76,10 +76,13 @@ fn native(status: i32) -> MssqlAgentJobsSnapshot {
 const FROM: &str = "2020-01-01T12:00:00.000000001Z";
 const UNTIL: &str = "2020-01-01T12:00:01.000000009Z";
 fn explain_agent(read: MssqlAgentJobsSnapshot, read_complete: bool) -> Result<JobsReport> {
-    explain(&culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs {
-        snapshot: Box::new(read),
-        read_complete,
-    }))
+    explain(
+        &culprit_core::facts::EngineFact::Mssql(culprit_core::facts::MssqlFact::AgentJobs {
+            snapshot: Box::new(read),
+            read_complete,
+        }),
+        crate::test_access(&culprit_core::engine_ids::MSSQL),
+    )
 }
 #[test]
 fn each_native_history_status_has_its_own_explanation_without_current_failure_or_owner_invention() {
@@ -152,7 +155,7 @@ fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_origina
         snapshot: Box::new(read.clone()),
         read_complete: true,
     });
-    let report = explain_bounded(&wrapped, 5).unwrap();
+    let report = explain_bounded(&wrapped, 5, crate::test_access(&culprit_core::engine_ids::MSSQL)).unwrap();
     assert_eq!(report.entries.len(), 5);
     assert_eq!(report.observed_rows, MAX_JOB_EXECUTION_ENTRIES as u32 + 1);
     assert!(report.entries_limited);
@@ -164,7 +167,8 @@ fn bounded_presentation_validates_the_unpresented_tail_and_never_changes_origina
                 snapshot: Box::new(read),
                 read_complete: true
             }),
-            5
+            5,
+            crate::test_access(&culprit_core::engine_ids::MSSQL)
         )
         .is_err()
     );

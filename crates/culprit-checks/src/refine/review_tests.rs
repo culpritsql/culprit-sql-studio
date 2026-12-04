@@ -323,7 +323,8 @@ fn built_in_refinement_treats_finding_ids_as_opaque() {
             })
             .flat_map(|check| {
                 let snapshot: &culprit_core::Snapshot = &s;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 check.run_in(
                     snapshot,

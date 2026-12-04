@@ -8,8 +8,12 @@ async fn table_catalog_action_keeps_the_exact_original_owner_counts_and_local_re
         let (source, records) = table_full_text_evidence(case);
         let mut fixture = LocalCaptureFixture::snapshot(source.clone(), records.clone()).await;
         drop(fixture.outbox.take());
-        let reader =
-            OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+        let reader = OutboxCaptureReader::directory(
+            fixture.directory.clone(),
+            CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap();
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let result = reader
             .analyze(LocalCaptureRequest {
@@ -51,6 +55,7 @@ async fn table_action_cannot_read_past_its_original_byte_budget_or_borrow_an_ope
     let reader = OutboxCaptureReader::directory(
         fixture.directory.clone(),
         CompletedCaptureBudget { max_bytes: fixture.original_bytes() - 1, ..Default::default() },
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -68,7 +73,12 @@ async fn table_action_cannot_read_past_its_original_byte_budget_or_borrow_an_ope
             .await
             .is_err()
     );
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     assert!(
         reader
@@ -93,8 +103,12 @@ async fn temporal_configuration_action_uses_original_table_body_and_never_anothe
         let (source, records) = table_temporal_evidence(case);
         let mut fixture = LocalCaptureFixture::snapshot(source.clone(), records.clone()).await;
         drop(fixture.outbox.take());
-        let reader =
-            OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+        let reader = OutboxCaptureReader::directory(
+            fixture.directory.clone(),
+            CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap();
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let result = reader
             .analyze(LocalCaptureRequest {

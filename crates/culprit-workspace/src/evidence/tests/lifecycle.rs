@@ -15,7 +15,9 @@ async fn committed_request_memory_investigation_keeps_participants_and_native_so
         let before = fixture.objects.snapshot();
         let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-        let analysis = crate::collected_resources::request_memory(&capture).unwrap();
+        let analysis =
+            crate::collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster())
+                .unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.context.records.len(), records.len());
         assert_eq!(analysis.report.entries.len(), records.len());
@@ -49,7 +51,9 @@ async fn committed_page_wait_investigation_reads_only_authenticated_original_wai
         let fixture = Fixture::capture(source.clone(), records.clone()).await;
         let before = fixture.objects.snapshot();
         let capture = fixture.service.read(&fixture.request, &CollectionCancellation::default()).await.unwrap();
-        let analysis = crate::collected_resources::page_waits(&capture, None).unwrap();
+        let analysis =
+            crate::collected_resources::page_waits_in(&capture, None, &culprit_portable_roster::builtin_roster())
+                .unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.report.source_state, Some(expected_state));
         assert_eq!(analysis.report.entries.len(), records.len());

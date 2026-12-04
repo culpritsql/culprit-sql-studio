@@ -336,7 +336,7 @@ mod tests {
         let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
         {
             let server = &mut s.server;
-            let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
             let owner = roster.require(&server.engine).unwrap();
             server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
         };
@@ -370,7 +370,8 @@ mod tests {
         ];
         let r = {
             let snapshot = s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -395,7 +396,8 @@ mod tests {
         });
         let r = {
             let snapshot = s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -412,7 +414,8 @@ mod tests {
         let s = azure(|i| if i < 180 { 100.0 } else { 3.0 });
         let whole = {
             let snapshot = s.clone();
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -421,13 +424,14 @@ mod tests {
         let mut unlabeled = s.clone();
         {
             let server = &mut unlabeled.server;
-            let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
             let owner = roster.require(&server.engine).unwrap();
             server.set_platform_in(None, owner).unwrap()
         };
         let unlabeled = {
             let snapshot = unlabeled;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -440,7 +444,8 @@ mod tests {
         recent.options = Some(SnapshotOptions::default().with_window_minutes(15));
         let recent = {
             let snapshot = recent;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -486,7 +491,7 @@ mod tests {
         for engine in
             [culprit_core::engine_ids::MSSQL, culprit_core::engine_ids::POSTGRES, culprit_core::engine_ids::MYSQL]
         {
-            let mut s = crate::waits::snapshot_with(engine);
+            let mut s = crate::waits::snapshot_with(engine.clone());
             let keys = [
                 "signal-wait",
                 "cache-hit",
@@ -573,7 +578,8 @@ mod tests {
             culprit_core::engine_ids::MYSQL,
             culprit_core::engine_ids::YUGABYTE,
         ] {
-            let mut s = crate::waits::snapshot_with(engine);
+            let mut s = crate::waits::snapshot_with(engine.clone());
+            let label = crate::test_access(&engine).profile().label();
             s.options = None;
             s.resources.clear();
             s.pressure = Some(Pressure {
@@ -602,7 +608,7 @@ mod tests {
                 ..Pressure::default()
             });
             grade_on_evidence(&mut s);
-            out.push(format!("{engine}:\n{}", told(&s)));
+            out.push(format!("{label}:\n{}", told(&s)));
             // A queue empty when the scan ran, and a cleanup holder no finding is about.
             for sig in &mut s.pressure.as_mut().unwrap().signals {
                 if sig.key == "memory-grants-pending" {
@@ -610,7 +616,7 @@ mod tests {
                 }
             }
             grade_findings(&mut s, &[]);
-            out.push(format!("{engine}, graded on no findings:\n{}", told(&s)));
+            out.push(format!("{label}, graded on no findings:\n{}", told(&s)));
         }
         // Azure SQL Database's resource samples: sustained, measured, sparse, and without a selected window.
         let mut s = azure(|i| if i < 60 { 100.0 } else { 3.0 });

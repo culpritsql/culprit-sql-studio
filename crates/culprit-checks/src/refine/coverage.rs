@@ -151,18 +151,10 @@ fn selected_spilling_sort(s: &Snapshot, reference: &QueryRef, plans: Option<culp
 
 #[cfg(test)]
 fn decide(policy: Policy, s: &Snapshot, findings: &[Finding]) -> Vec<Decision> {
-    decide_in(
-        policy,
-        s,
-        findings,
-        {
-            let engine_id = s.server.engine.clone();
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
-            owner.grammar()
-        },
-        None,
-    )
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&s.server.engine).unwrap();
+    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+    decide_in(policy, s, findings, owner.grammar(), Some(plans))
 }
 
 fn decide_in(
@@ -455,7 +447,8 @@ mod tests {
         let id = &s.queries()[0].id;
         let native = {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &crate::queries::PlanWarningsCheck,

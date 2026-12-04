@@ -5,9 +5,12 @@ async fn local_runtime_and_wait_views_select_the_same_original_history_without_l
  {
     let (source, records) = query_runtime_fragment_evidence(true);
     let fixture = LocalCaptureFixture::query_history(source.clone(), records).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let result = reader
         .analyze(LocalCaptureRequest {

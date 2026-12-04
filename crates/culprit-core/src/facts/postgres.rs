@@ -630,7 +630,7 @@ pub(super) fn native_failures_from_observations(
     let mut rows = observations
         .iter()
         .map(|obs| match &obs.body {
-            ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::PostgresLog(row))) => Ok(row.as_ref().clone()),
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::PostgresLog(row))) => Ok(row.as_ref().clone()),
             _ => Err(invalid()),
         })
         .collect::<crate::Result<Vec<_>>>()?;
@@ -648,26 +648,26 @@ fn set_singleton(
 ) {
     snapshot
         .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Postgres(f)) if matches_variant(f)));
+        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Postgres(f)) if matches_variant(f)));
     if let Some(fact) = fact {
         snapshot.observations.push(Observation::new(
             source,
             scope,
-            ObservationBody::EngineId(EngineFact::Postgres(fact)),
+            ObservationBody::Engine(EngineFact::Postgres(fact)),
         ));
     }
 }
 
 pub fn settings_read(snapshot: &Snapshot) -> Option<&PostgresSettingsRead> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::SettingsRead(v))) => Some(v.as_ref()),
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::SettingsRead(v))) => Some(v.as_ref()),
         _ => None,
     })
 }
 
 pub fn settings_read_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresSettingsRead> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::SettingsRead(v))) => Some(v.as_mut()),
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::SettingsRead(v))) => Some(v.as_mut()),
         _ => None,
     })
 }
@@ -684,7 +684,7 @@ pub fn set_settings_read(snapshot: &mut Snapshot, value: Option<Box<PostgresSett
 
 pub fn multixacts(snapshot: &Snapshot) -> impl Iterator<Item = &FreezeAge> {
     snapshot.observations.iter().filter_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(age))) => Some(age),
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(age))) => Some(age),
         _ => None,
     })
 }
@@ -692,13 +692,13 @@ pub fn multixacts(snapshot: &Snapshot) -> impl Iterator<Item = &FreezeAge> {
 pub fn push_multixact(snapshot: &mut Snapshot, age: FreezeAge) {
     snapshot.observations.push(Observation::database(
         source_id::MULTIXACTS,
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(age))),
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(age))),
     ));
 }
 
 pub fn set_multixacts(snapshot: &mut Snapshot, ages: Vec<FreezeAge>) {
     snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(_))))
+        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(_))))
     });
     for age in ages {
         push_multixact(snapshot, age);
@@ -707,7 +707,7 @@ pub fn set_multixacts(snapshot: &mut Snapshot, ages: Vec<FreezeAge>) {
 
 pub fn timescale_jobs(snapshot: &Snapshot) -> Option<(&TimescaleJobsSnapshot, bool)> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete })) => {
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete })) => {
             Some((snapshot.as_ref(), *read_complete))
         }
         _ => None,
@@ -726,10 +726,10 @@ pub fn set_timescale_jobs(snapshot: &mut Snapshot, value: Option<(Box<TimescaleJ
 
 pub fn take_timescale_jobs(snapshot: &mut Snapshot) -> Option<(Box<TimescaleJobsSnapshot>, bool)> {
     let idx = snapshot.observations.iter().position(|obs| {
-        matches!(&obs.body, ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::TimescaleJobs { .. })))
+        matches!(&obs.body, ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobs { .. })))
     })?;
     match snapshot.observations.remove(idx).body {
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete })) => {
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete })) => {
             Some((snapshot, read_complete))
         }
         _ => None,
@@ -738,14 +738,14 @@ pub fn take_timescale_jobs(snapshot: &mut Snapshot) -> Option<(Box<TimescaleJobs
 
 pub fn log_failures(snapshot: &Snapshot) -> Option<&PostgresLogFailuresSnapshot> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::LogFailures(v))) => Some(v.as_ref()),
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::LogFailures(v))) => Some(v.as_ref()),
         _ => None,
     })
 }
 
 pub fn log_failures_mut(snapshot: &mut Snapshot) -> Option<&mut PostgresLogFailuresSnapshot> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::LogFailures(v))) => Some(v.as_mut()),
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::LogFailures(v))) => Some(v.as_mut()),
         _ => None,
     })
 }
@@ -763,14 +763,14 @@ pub fn set_log_failures(snapshot: &mut Snapshot, value: Option<PostgresLogFailur
 
 pub fn maintenance_progress_read(snapshot: &Snapshot) -> Option<&MaintenanceProgressSnapshot> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::MaintenanceProgressRead(v))) => Some(v.as_ref()),
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgressRead(v))) => Some(v.as_ref()),
         _ => None,
     })
 }
 
 pub fn maintenance_progress_read_mut(snapshot: &mut Snapshot) -> Option<&mut MaintenanceProgressSnapshot> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::MaintenanceProgressRead(v))) => Some(v.as_mut()),
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MaintenanceProgressRead(v))) => Some(v.as_mut()),
         _ => None,
     })
 }

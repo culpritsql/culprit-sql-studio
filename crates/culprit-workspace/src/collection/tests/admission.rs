@@ -6,8 +6,8 @@ use culprit_core::Secret;
 use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
-    AuthKind, ConnectionSpec, Environment, Error, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo,
-    Snapshot, SnapshotOptions, SshConfig,
+    AuthKind, ConnectionSpec, EngineId, Environment, Error, ExplainMode, LiveState, Plan, Provider, ResultSet,
+    ServerInfo, Snapshot, SnapshotOptions, SshConfig,
 };
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 use tokio::{sync::Notify, time::Instant};
@@ -121,8 +121,8 @@ impl Provider for ProviderProbe {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(unused())

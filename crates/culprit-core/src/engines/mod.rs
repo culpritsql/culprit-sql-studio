@@ -2,6 +2,7 @@
 
 #[cfg(feature = "telemetry")]
 use crate::{key, t};
+pub use culprit_model::{ReplicaLagKind, SequenceAllocationAdvice};
 
 pub(crate) mod clickhouse;
 #[cfg(feature = "telemetry")]
@@ -28,8 +29,9 @@ mod value_admission_tests;
 pub(crate) mod yugabyte;
 
 #[cfg(feature = "telemetry")]
+pub(crate) use culprit_model::IndexVisibility;
+#[cfg(feature = "telemetry")]
 pub use culprit_model::WaitPolicyPeriod;
-pub(crate) use culprit_model::profile;
 pub use culprit_model::{Ability, Dialect, EngineAbilities, GrammarProfile, ServerInfo, SessionAction, wire_name};
 pub use culprit_model::{
     CheckSupport, CleanupEvidence, Connect, ConnectionChurnDetail, ConnectionChurnFix, ConnectionChurnSpec,
@@ -42,7 +44,6 @@ pub use culprit_model::{
     SettingChange, SqlSyntax, StatementMetrics, StatisticsFreshness, StorageFileGrouping, StorageWaitComparison,
     UnstableQueryGuidance, UuidStorage, ValueAdmissionError, WaitSampling, WriteLog, WriteRows,
 };
-pub(crate) use culprit_model::{IndexVisibility, TextSpec};
 #[cfg(all(test, feature = "telemetry"))]
 pub(crate) use culprit_mssql_portable::mssql_statement_keywords;
 pub use culprit_postgres_portable::TIMESCALE_FRESHNESS_OPTION;
@@ -56,10 +57,13 @@ pub use mssql::integrity_check_age_days as mssql_integrity_check_age_days;
 pub use mysql::{
     activity_statement_identity as mysql_activity_statement_identity, wait_category as mysql_wait_category,
 };
-pub(crate) use native::native_spec_for_id;
-pub use native::{NativeEngineSpec, native_spec};
 #[cfg(feature = "telemetry")]
-pub(crate) use native::{recorded_capability_label, retained_settings_product_id};
+pub(crate) use native::native_spec_for_id;
+#[cfg(feature = "telemetry")]
+pub use native::recorded_capability_label;
+#[cfg(feature = "telemetry")]
+pub(crate) use native::retained_settings_product_id;
+pub use native::{NativeEngineSpec, native_spec};
 #[cfg(feature = "telemetry")]
 pub use postgres::activity_statement_identity as postgres_activity_statement_identity;
 pub use yugabyte::node_member as ysql_node_member;
@@ -75,7 +79,9 @@ pub mod ids {
 }
 
 pub(crate) mod admission_ids {
-    pub(crate) use super::ids::{CLICKHOUSE, MSSQL, MYSQL, POSTGRES, SQLITE, YUGABYTE};
+    #[cfg(feature = "telemetry")]
+    pub(crate) use super::ids::CLICKHOUSE;
+    pub(crate) use super::ids::{MSSQL, MYSQL, POSTGRES, YUGABYTE};
 
     pub(crate) fn pg_format_owner(owner: &crate::EngineId) -> bool {
         *owner == POSTGRES || *owner == YUGABYTE
@@ -106,7 +112,8 @@ pub(crate) mod native_policy {
 pub(crate) use culprit_mssql_portable::filter_grammar as native_filter_grammar;
 
 pub fn mssql_statistics_target(sql: &str) -> Option<String> {
-    let readings = crate::sql::readings_for_grammar(sql, native_filter_grammar()).ok()?;
+    let readings =
+        crate::sql::readings_for_grammar(crate::sql::without_parameter_list(sql), native_filter_grammar()).ok()?;
     culprit_mssql_portable::mssql_statistics_target_for_readings(&readings)
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 use crate::views::request_memory::{
-    RequestMemoryEvidence, explain,
+    RequestMemoryEvidence, explain_in,
     tests::{associated, context, observation},
 };
 use culprit_core::{MemoryParticipantsReport, telemetry::*};

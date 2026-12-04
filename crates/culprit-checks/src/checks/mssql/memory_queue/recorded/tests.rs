@@ -169,7 +169,8 @@ fn partial_native_reads_never_establish_a_healthy_queue_from_missing_or_unowned_
         assert!(matches!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::Check::evidence_in(
                     &super::super::MemoryQueueCheck,
@@ -180,7 +181,8 @@ fn partial_native_reads_never_establish_a_healthy_queue_from_missing_or_unowned_
             culprit_core::CheckEvidence::Insufficient(_)
         ));
         let report = {
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -278,7 +280,8 @@ fn the_pipeline_keeps_native_positive_evidence_without_an_unrelated_aggregate_si
         assert!(matches!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 culprit_core::Check::evidence_in(
                     &super::super::MemoryQueueCheck,

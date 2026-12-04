@@ -1,6 +1,6 @@
 //! Positive request-level evidence from YugabyteDB's local active-session-history samples.
 use super::*;
-use crate::{EngineId, MeasurementScope};
+use crate::MeasurementScope;
 use std::collections::BTreeMap;
 
 pub const YSQL_ASH_SOURCE: &str = "yb_active_session_history";

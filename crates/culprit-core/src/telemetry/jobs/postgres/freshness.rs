@@ -30,7 +30,7 @@ impl TimescaleContinuousAggregate {
         else {
             return None;
         };
-        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
         )) = &row.body
         else {

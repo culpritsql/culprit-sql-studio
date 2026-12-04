@@ -129,7 +129,7 @@ impl TemporaryResourceAnswer {
         }
         let TelemetryRecord::Operational(crate::Observation {
             body:
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlCleanupHorizon(boundary),
                 )),
             ..
@@ -296,7 +296,7 @@ fn validated_tasks<'a>(
             reference.validate_canonical_record(source, &row.record)?;
             let TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
                         task,
                     ))),
                 ..

@@ -1,6 +1,6 @@
 //! One read cohort owns native values and their acquisition; display strings cannot restore that ownership.
 use super::*;
-use crate::{DatabaseIdentity, EngineId, Snapshot};
+use crate::{DatabaseIdentity, Snapshot};
 use std::collections::BTreeSet;
 
 const MAX_POSTGRES_SETTINGS_READ: usize = 1_000;

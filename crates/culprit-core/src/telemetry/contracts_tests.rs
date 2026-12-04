@@ -497,10 +497,7 @@ fn export_checks_history_instants_before_native_history_membership() {
 
 #[test]
 fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
-    use crate::{
-        EngineId,
-        facts::{EngineFact, MssqlFact},
-    };
+    use crate::facts::{EngineFact, MssqlFact};
 
     let ms_identity = |object_id| MssqlObjectIdentity {
         database_id: 7,
@@ -527,8 +524,8 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     };
     let catalog_record =
         |fact| TelemetryRecord::ObjectDefinition(ObjectDefinitionRecord::new(source_name.into(), fact).unwrap());
-    let native_row = catalog_record(ObjectDefinitionFact::EngineId(EngineFact::Mssql(
-        MssqlFact::MssqlCheckConstraint(Box::new(MssqlCheckConstraint {
+    let native_row = catalog_record(ObjectDefinitionFact::Engine(EngineFact::Mssql(MssqlFact::MssqlCheckConstraint(
+        Box::new(MssqlCheckConstraint {
             identity: ms_identity(11),
             schema: "sample".into(),
             name: "positive_total".into(),
@@ -543,8 +540,8 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
             not_for_replication: false,
             system_named: false,
             uses_database_collation: false,
-        })),
-    )));
+        }),
+    ))));
     let portable_row = catalog_record(ObjectDefinitionFact::NativeCatalog(Box::new(NativeCatalogDefinition {
         identity: NativeIdentity::new("sample-table"),
         object_type: "table".into(),
@@ -583,10 +580,7 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
 
 #[test]
 fn export_checks_conflicting_observation_carriers_before_admitting_owners() {
-    use crate::{
-        EngineId,
-        facts::{EngineFact, MssqlFact},
-    };
+    use crate::facts::{EngineFact, MssqlFact};
 
     let postgres = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES])
         .unwrap()

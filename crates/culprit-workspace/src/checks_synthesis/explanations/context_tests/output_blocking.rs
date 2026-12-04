@@ -82,7 +82,13 @@ async fn canonical_output_blocking_keeps_native_session_culprits_and_contextual_
                 ActivityFrameRow { observation, reference: None }
             })
             .collect::<Vec<_>>();
-        let report = culprit_checks::focused_blocking::explain(result.source(), &rows, true).unwrap();
+        let report = culprit_checks::focused_blocking::explain_in_roster(
+            result.source(),
+            &rows,
+            true,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         assert_eq!(report.output_retention.evidence.status, OutputBlockingStatus::Observed);
         let [proof] = report.output_retention.evidence.cases.as_slice() else { panic!() };
         assert_eq!(
@@ -146,7 +152,12 @@ fn mars_unknown_rosters_unrelated_output_ended_partial_parallel_and_missing_proo
                 ActivityFrameRow { observation, reference: None }
             })
             .collect::<Vec<_>>();
-        if let Ok(report) = culprit_checks::focused_blocking::explain(&fixture.source, &rows, true) {
+        if let Ok(report) = culprit_checks::focused_blocking::explain_in_roster(
+            &fixture.source,
+            &rows,
+            true,
+            &culprit_portable_roster::builtin_roster(),
+        ) {
             assert_ne!(report.output_retention.evidence.status, OutputBlockingStatus::Observed, "{case:?}");
             assert!(report.output_retention.evidence.cases.is_empty(), "{case:?}");
             assert!(report.output_retention.limitations.contains(&t!("view.output_blocking.limit.absence")));
@@ -161,7 +172,13 @@ fn mars_unknown_rosters_unrelated_output_ended_partial_parallel_and_missing_proo
             ActivityFrameRow { observation, reference: None }
         })
         .collect::<Vec<_>>();
-    let report = culprit_checks::focused_blocking::explain(&fixture.source, &rows, false).unwrap();
+    let report = culprit_checks::focused_blocking::explain_in_roster(
+        &fixture.source,
+        &rows,
+        false,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     assert_ne!(report.output_retention.evidence.status, OutputBlockingStatus::Observed);
 }
 #[tokio::test]

@@ -28,7 +28,7 @@ fn continuous_aggregate_sharing_withholds_paths_and_owner_but_preserves_logical_
     native.observations.push(crate::Observation::sample(
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
         )),
     ));
@@ -37,7 +37,7 @@ fn continuous_aggregate_sharing_withholds_paths_and_owner_but_preserves_logical_
     let shared = redact_jobs(native).unwrap();
     assert!(shared.is_valid());
     assert!(!serde_json::to_string(&shared).unwrap().contains(PRIVATE));
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
     )) = &shared.observations[2].body
     else {
@@ -129,14 +129,14 @@ fn read() -> Box<TimescaleJobsSnapshot> {
         crate::Observation::sample(
             TIMESCALE_JOBS_SOURCE,
             state.key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleJobState(Box::new(state)),
             )),
         ),
         crate::Observation::sample(
             TIMESCALE_JOB_RUNS_SOURCE,
             run.key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleJobRun(Box::new(run)),
             )),
         ),
@@ -240,7 +240,7 @@ fn valid_state_and_run_facts_stay_valid_exact_and_redaction_stable() {
     assert_eq!(shared.metadata, original.metadata);
     assert_eq!(shared.context.observed_from, FROM);
     assert_eq!(shared.context.observed_until, UNTIL);
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleJobState(state),
     )) = &shared.observations[0].body
     else {
@@ -256,7 +256,7 @@ fn valid_state_and_run_facts_stay_valid_exact_and_redaction_stable() {
     assert_ne!(
         state.configuration_check,
         match &original.observations[0].body {
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleJobState(point),
             )) => point.configuration_check.clone(),
             _ => panic!(),
@@ -267,7 +267,7 @@ fn valid_state_and_run_facts_stay_valid_exact_and_redaction_stable() {
         "masked procedure labels require the matching new native row key"
     );
     assert_eq!(shared.observations[0].key, state.key().unwrap());
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleJobRun(run),
     )) = &shared.observations[1].body
     else {
@@ -284,7 +284,7 @@ fn valid_state_and_run_facts_stay_valid_exact_and_redaction_stable() {
 #[test]
 fn malformed_original_owner_or_contradictory_native_key_cannot_be_repaired_by_masking() {
     let mut missing_owner = read();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleJobState(state),
     )) = &mut missing_owner.observations[0].body
     else {
@@ -347,7 +347,7 @@ fn unknown_status_text_is_masked_without_changing_classification_counts_or_sourc
     let credential = "postgres://reader:JOBS-REDACTION-PRIVATE@private-host.invalid/jobs";
     let path = "/srv/tenants/JOBS-REDACTION-PRIVATE/job-status";
     let mut original = read();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleJobState(point),
     )) = &mut original.observations[0].body
     else {
@@ -360,7 +360,7 @@ fn unknown_status_text_is_masked_without_changing_classification_counts_or_sourc
     assert!(original.is_valid(), "unknown native status values are valid retained context");
     let before = serde_json::to_value(&original).unwrap();
     let shared = redact_jobs(original.clone()).unwrap();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleJobState(point),
     )) = &shared.observations[0].body
     else {
@@ -412,7 +412,7 @@ fn invalid_unknown_status_text_is_rejected_before_masking_could_make_it_valid() 
     for reported_state in [true, false] {
         for native in [String::new(), "x".repeat(129)] {
             let mut original = read();
-            let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+            let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleJobState(point),
             )) = &mut original.observations[0].body
             else {

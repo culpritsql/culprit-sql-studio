@@ -994,263 +994,263 @@ SIREAD,REC_NOT_GAP TABLE: a SIREAD,REC_NOT_GAP lock
 SIREAD,REC_NOT_GAP transactionid: a row lock
 object only: a lock on shop.orders
 
-Mssql sleeping Some(48000.0) 1 LCK_M_S
+EngineId("mssql") sleeping Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-Mssql sleeping None 2 LCK_M_X
+EngineId("mssql") sleeping None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-Mssql sleeping None 1 PAGELATCH
+EngineId("mssql") sleeping None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-Mssql idle in transaction Some(48000.0) 1 LCK_M_S
+EngineId("mssql") idle in transaction Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-Mssql idle in transaction None 2 LCK_M_X
+EngineId("mssql") idle in transaction None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-Mssql idle in transaction None 1 PAGELATCH
+EngineId("mssql") idle in transaction None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. SET XACT_ABORT ON in the application makes an error roll the transaction back instead of leaving it open.
 
-Mssql running Some(48000.0) 1 LCK_M_S
+EngineId("mssql") running Some(48000.0) 1 LCK_M_S
 Session 57 has been running a statement for 48.0 s while holding locks; 1 session waits behind it (a shared lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts. The waiters only want to read: with READ_COMMITTED_SNAPSHOT on, readers use row versions and stop waiting on writers.
 
-Mssql running None 2 LCK_M_X
+EngineId("mssql") running None 2 LCK_M_X
 Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an exclusive lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Mssql running None 1 PAGELATCH
+EngineId("mssql") running None 1 PAGELATCH
 Session 57 is running a statement while holding locks; 1 session waits behind it (PAGELATCH).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Mssql dormant Some(48000.0) 1 LCK_M_S
+EngineId("mssql") dormant Some(48000.0) 1 LCK_M_S
 Session 57 holds locks without running anything; 1 session waits behind it (a shared lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Mssql dormant None 2 LCK_M_X
+EngineId("mssql") dormant None 2 LCK_M_X
 Session 57 holds locks without running anything; 2 sessions wait behind it (an exclusive lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Mssql dormant None 1 PAGELATCH
+EngineId("mssql") dormant None 1 PAGELATCH
 Session 57 holds locks without running anything; 1 session waits behind it (PAGELATCH).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Mssql unseen
+EngineId("mssql") unseen
 Session 99 is reported as a blocker; 1 session waits behind it (an update lock).
 Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action.
 
-Postgres sleeping Some(48000.0) 1 LCK_M_S
+EngineId("postgres") sleeping Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Postgres sleeping None 2 LCK_M_X
+EngineId("postgres") sleeping None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Postgres sleeping None 1 PAGELATCH
+EngineId("postgres") sleeping None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Postgres idle in transaction Some(48000.0) 1 LCK_M_S
+EngineId("postgres") idle in transaction Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Postgres idle in transaction None 2 LCK_M_X
+EngineId("postgres") idle in transaction None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Postgres idle in transaction None 1 PAGELATCH
+EngineId("postgres") idle in transaction None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Postgres running Some(48000.0) 1 LCK_M_S
+EngineId("postgres") running Some(48000.0) 1 LCK_M_S
 Session 57 has been running a statement for 48.0 s while holding locks; 1 session waits behind it (a shared lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Postgres running None 2 LCK_M_X
+EngineId("postgres") running None 2 LCK_M_X
 Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an exclusive lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Postgres running None 1 PAGELATCH
+EngineId("postgres") running None 1 PAGELATCH
 Session 57 is running a statement while holding locks; 1 session waits behind it (PAGELATCH).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Postgres dormant Some(48000.0) 1 LCK_M_S
+EngineId("postgres") dormant Some(48000.0) 1 LCK_M_S
 Session 57 holds locks without running anything; 1 session waits behind it (a shared lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Postgres dormant None 2 LCK_M_X
+EngineId("postgres") dormant None 2 LCK_M_X
 Session 57 holds locks without running anything; 2 sessions wait behind it (an exclusive lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Postgres dormant None 1 PAGELATCH
+EngineId("postgres") dormant None 1 PAGELATCH
 Session 57 holds locks without running anything; 1 session waits behind it (PAGELATCH).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Postgres unseen
+EngineId("postgres") unseen
 Session 99 is reported as a blocker; 1 session waits behind it (an update lock).
 Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action.
 
-Yugabyte sleeping Some(48000.0) 1 LCK_M_S
+EngineId("yugabyte") sleeping Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Yugabyte sleeping None 2 LCK_M_X
+EngineId("yugabyte") sleeping None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Yugabyte sleeping None 1 PAGELATCH
+EngineId("yugabyte") sleeping None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Yugabyte idle in transaction Some(48000.0) 1 LCK_M_S
+EngineId("yugabyte") idle in transaction Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Yugabyte idle in transaction None 2 LCK_M_X
+EngineId("yugabyte") idle in transaction None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Yugabyte idle in transaction None 1 PAGELATCH
+EngineId("yugabyte") idle in transaction None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Set idle_in_transaction_session_timeout so the server ends sessions that sit in a transaction.
 
-Yugabyte running Some(48000.0) 1 LCK_M_S
+EngineId("yugabyte") running Some(48000.0) 1 LCK_M_S
 Session 57 has been running a statement for 48.0 s while holding locks; 1 session waits behind it (a shared lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Yugabyte running None 2 LCK_M_X
+EngineId("yugabyte") running None 2 LCK_M_X
 Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an exclusive lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Yugabyte running None 1 PAGELATCH
+EngineId("yugabyte") running None 1 PAGELATCH
 Session 57 is running a statement while holding locks; 1 session waits behind it (PAGELATCH).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Yugabyte dormant Some(48000.0) 1 LCK_M_S
+EngineId("yugabyte") dormant Some(48000.0) 1 LCK_M_S
 Session 57 holds locks without running anything; 1 session waits behind it (a shared lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Yugabyte dormant None 2 LCK_M_X
+EngineId("yugabyte") dormant None 2 LCK_M_X
 Session 57 holds locks without running anything; 2 sessions wait behind it (an exclusive lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Yugabyte dormant None 1 PAGELATCH
+EngineId("yugabyte") dormant None 1 PAGELATCH
 Session 57 holds locks without running anything; 1 session waits behind it (PAGELATCH).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Yugabyte unseen
+EngineId("yugabyte") unseen
 Session 99 is reported as a blocker; 1 session waits behind it (an update lock).
 Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action.
 
-Mysql sleeping Some(48000.0) 1 LCK_M_S
+EngineId("mysql") sleeping Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
 
-Mysql sleeping None 2 LCK_M_X
+EngineId("mysql") sleeping None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an update lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
 
-Mysql sleeping None 1 PAGELATCH
+EngineId("mysql") sleeping None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it.
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
 
-Mysql idle in transaction Some(48000.0) 1 LCK_M_S
+EngineId("mysql") idle in transaction Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (an update lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
 
-Mysql idle in transaction None 2 LCK_M_X
+EngineId("mysql") idle in transaction None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an update lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
 
-Mysql idle in transaction None 1 PAGELATCH
+EngineId("mysql") idle in transaction None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it.
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep transactions short; waiters give up after innodb_lock_wait_timeout (50 s by default).
 
-Mysql running Some(48000.0) 1 LCK_M_S
+EngineId("mysql") running Some(48000.0) 1 LCK_M_S
 Session 57 has been running a statement for 48.0 s while holding locks; 1 session waits behind it (an update lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Mysql running None 2 LCK_M_X
+EngineId("mysql") running None 2 LCK_M_X
 Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an update lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Mysql running None 1 PAGELATCH
+EngineId("mysql") running None 1 PAGELATCH
 Session 57 is running a statement while holding locks; 1 session waits behind it.
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Mysql dormant Some(48000.0) 1 LCK_M_S
+EngineId("mysql") dormant Some(48000.0) 1 LCK_M_S
 Session 57 holds locks without running anything; 1 session waits behind it (an update lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Mysql dormant None 2 LCK_M_X
+EngineId("mysql") dormant None 2 LCK_M_X
 Session 57 holds locks without running anything; 2 sessions wait behind it (an update lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Mysql dormant None 1 PAGELATCH
+EngineId("mysql") dormant None 1 PAGELATCH
 Session 57 holds locks without running anything; 1 session waits behind it.
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Mysql unseen
+EngineId("mysql") unseen
 Session 99 is reported as a blocker; 1 session waits behind it.
 Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action.
 
-Sqlite sleeping Some(48000.0) 1 LCK_M_S
+EngineId("sqlite") sleeping Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
 
-Sqlite sleeping None 2 LCK_M_X
+EngineId("sqlite") sleeping None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
 
-Sqlite sleeping None 1 PAGELATCH
+EngineId("sqlite") sleeping None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
 
-Sqlite idle in transaction Some(48000.0) 1 LCK_M_S
+EngineId("sqlite") idle in transaction Some(48000.0) 1 LCK_M_S
 Session 57 has been idle in an open transaction for 48.0 s; 1 session waits behind it (a shared lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
 
-Sqlite idle in transaction None 2 LCK_M_X
+EngineId("sqlite") idle in transaction None 2 LCK_M_X
 Session 57 is idle in an open transaction; 2 sessions wait behind it (an exclusive lock on shop.orders).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
 
-Sqlite idle in transaction None 1 PAGELATCH
+EngineId("sqlite") idle in transaction None 1 PAGELATCH
 Session 57 is idle in an open transaction; 1 session waits behind it (PAGELATCH).
 The application opened a transaction and stopped sending statements: usually a missing COMMIT, an error path that skips the ROLLBACK, or slow work (an HTTP call, a user prompt) done while the transaction is open. Ending session 57 rolls its transaction back and frees everyone behind it. Keep write transactions short: SQLite allows one writer at a time, and the others wait busy_timeout, then fail with SQLITE_BUSY.
 
-Sqlite running Some(48000.0) 1 LCK_M_S
+EngineId("sqlite") running Some(48000.0) 1 LCK_M_S
 Session 57 has been running a statement for 48.0 s while holding locks; 1 session waits behind it (a shared lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Sqlite running None 2 LCK_M_X
+EngineId("sqlite") running None 2 LCK_M_X
 Session 57 is running an INSERT statement while holding locks; 2 sessions wait behind it (an exclusive lock on shop.orders).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Sqlite running None 1 PAGELATCH
+EngineId("sqlite") running None 1 PAGELATCH
 Session 57 is running a statement while holding locks; 1 session waits behind it (PAGELATCH).
 A long statement is holding locks the others need. Look at its plan in Queries, and keep the transaction around it short: do reads and outside calls before it starts.
 
-Sqlite dormant Some(48000.0) 1 LCK_M_S
+EngineId("sqlite") dormant Some(48000.0) 1 LCK_M_S
 Session 57 holds locks without running anything; 1 session waits behind it (a shared lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Sqlite dormant None 2 LCK_M_X
+EngineId("sqlite") dormant None 2 LCK_M_X
 Session 57 holds locks without running anything; 2 sessions wait behind it (an exclusive lock on shop.orders).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Sqlite dormant None 1 PAGELATCH
+EngineId("sqlite") dormant None 1 PAGELATCH
 Session 57 holds locks without running anything; 1 session waits behind it (PAGELATCH).
 Session 57 isn't running anything but still holds locks, typically from a transaction the client never finished. Ending it releases them.
 
-Sqlite unseen
+EngineId("sqlite") unseen
 Session 99 is reported as a blocker; 1 session waits behind it (an update lock).
 Culprit could not safely match this blocker to its session details. Refresh the observation and verify its identity and visibility before attributing SQL or taking action."#
         );

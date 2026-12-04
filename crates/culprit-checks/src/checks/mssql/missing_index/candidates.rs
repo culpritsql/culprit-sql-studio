@@ -85,7 +85,7 @@ pub(crate) fn merge_candidates_in(snapshot: &Snapshot, engine: EngineId) -> Vec<
     let mut all: Vec<Candidate> = snapshot
         .missing_indexes
         .iter()
-        .filter(|m| permits_table_index_advice_in(snapshot, engine, &m.schema, &m.table))
+        .filter(|m| permits_table_index_advice_in(snapshot, engine.clone(), &m.schema, &m.table))
         .filter(|m| m.seeks + m.scans >= 10.0 && m.avg_impact_pct >= 10.0)
         .map(Candidate::from)
         .collect();

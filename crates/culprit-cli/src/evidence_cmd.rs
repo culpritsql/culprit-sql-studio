@@ -469,7 +469,7 @@ fn present_captures(
             output.emit(&analysis, || observations::page_waits(&analysis.report))?;
         }
         Some(Analysis::PageWaitWriters) => {
-            let analysis = culprit_workspace::collected_resources::page_wait_writers(&capture)?;
+            let analysis = culprit_workspace::collected_resources::page_wait_writers(&capture, service.roster())?;
             output.emit(&analysis, || observations::page_wait_writers(&analysis.report))?;
         }
         Some(Analysis::PageTaskHolders) => {
@@ -530,7 +530,7 @@ fn present_captures(
             output.emit(&analysis, || observations::compiler_admission(&analysis.report))?;
         }
         Some(Analysis::Maintenance) => {
-            let analysis = culprit_workspace::collected_resources::maintenance(&capture)?;
+            let analysis = culprit_workspace::collected_resources::maintenance(&capture, service.roster())?;
             output.emit(&analysis, || observations::maintenance(&analysis.report))?;
         }
         Some(Analysis::MaintenanceProgress) => {

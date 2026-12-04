@@ -1,7 +1,5 @@
 use super::*;
-use crate::{
-    ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, DatabaseIdentity, EngineId, ResetMarker, telemetry::*,
-};
+use crate::{ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, DatabaseIdentity, ResetMarker, telemetry::*};
 use std::time::{Duration, SystemTime};
 
 fn row(name: &str, value: u64, nature: CounterNature) -> NativeCounterSet {

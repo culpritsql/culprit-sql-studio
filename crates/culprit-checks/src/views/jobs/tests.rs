@@ -1,9 +1,12 @@
 use super::*;
 fn explain_native(snapshot: &TimescaleJobsSnapshot, read_complete: bool) -> Result<JobsReport> {
-    explain(&culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobs {
-        snapshot: Box::new(snapshot.clone()),
-        read_complete,
-    }))
+    explain(
+        &culprit_core::facts::EngineFact::Postgres(culprit_core::facts::PostgresFact::TimescaleJobs {
+            snapshot: Box::new(snapshot.clone()),
+            read_complete,
+        }),
+        crate::test_access(&culprit_core::engine_ids::POSTGRES),
+    )
 }
 fn input() -> TimescaleJobsSnapshot {
     let context = NativeReadContext {

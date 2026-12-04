@@ -16,7 +16,7 @@ pub(super) fn from_operational_record(
         }
         (
             ProviderIncidentSource::GaleraComponent,
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
                 point,
             ))),
         ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
@@ -31,7 +31,7 @@ pub(super) fn from_operational_record(
         }
         (
             ProviderIncidentSource::GroupMembership,
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
                 crate::facts::MysqlFact::MysqlGroupReplication(point),
             )),
         ) if row.source == point.source() && row.key == point.key().ok()? && point.fits_source(header) => {
@@ -101,7 +101,7 @@ pub(super) fn observes_healthy_operational(
     match (family, &row.body) {
         (
             ProviderIncidentSource::GaleraComponent,
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
                 point,
             ))),
         ) => {
@@ -113,7 +113,7 @@ pub(super) fn observes_healthy_operational(
         }
         (
             ProviderIncidentSource::GroupMembership,
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
                 crate::facts::MysqlFact::MysqlGroupReplication(point),
             )),
         ) => {

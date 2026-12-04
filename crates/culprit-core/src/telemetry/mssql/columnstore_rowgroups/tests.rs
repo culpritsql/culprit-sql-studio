@@ -76,7 +76,7 @@ fn exact_quantities_nulls_zero_and_original_source_roundtrip_without_rowgroup_co
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         MSSQL_COLUMNSTORE_ROWGROUPS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlColumnstoreRowgroup(Box::new(point.clone())),
         )),
     ));

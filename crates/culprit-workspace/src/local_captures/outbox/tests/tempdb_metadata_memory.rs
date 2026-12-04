@@ -4,7 +4,11 @@ use culprit_evidence::analytical::test_support::TempdbMetadataMemoryCase;
 use culprit_evidence::analytical::test_support::tempdb_metadata_memory_evidence;
 
 async fn analyze(fixture: &LocalCaptureFixture, budget: CompletedCaptureBudget) -> Result<LocalSnapshotAnalysis> {
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), budget)?;
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        budget,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )?;
     let guard = OperationGuard::new(reader.timeout())?;
     let result = reader
         .analyze(LocalCaptureRequest {

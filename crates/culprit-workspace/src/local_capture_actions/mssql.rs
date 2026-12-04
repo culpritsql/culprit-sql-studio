@@ -154,7 +154,8 @@ impl Workspace {
         {
             return Err(DeliveryProblem::InvalidContract.error());
         }
-        let evidence = crate::scan::CapturedScanEvidence::database_performance_counters(captured.into_read())?;
+        let owner = self.roster().require(&captured.original().read().description.target.engine())?;
+        let evidence = crate::scan::CapturedScanEvidence::database_performance_counters(captured.into_read(), owner)?;
         Box::pin(self.scan_observation(name, options, query_log, Some(evidence), observation))
             .await
             .map(crate::provider_reads::requested_call)

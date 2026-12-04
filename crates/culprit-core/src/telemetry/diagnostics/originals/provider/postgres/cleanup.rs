@@ -79,9 +79,9 @@ impl PostgresCleanupPin {
 
     pub(in crate::telemetry) fn matches_record(&self, source: &CollectionDescription, row: &TelemetryRecord) -> bool {
         let TelemetryRecord::Operational(row) = row else { return false };
-        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::Retention(holder),
-        )) = &row.body
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::Retention(
+            holder,
+        ))) = &row.body
         else {
             return false;
         };
@@ -178,7 +178,7 @@ impl PostgresCleanupRoster {
             let TelemetryRecord::Operational(record) = row.record else { return None };
             *counts.get_mut(record.source.as_str())? += 1;
             match &record.body {
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                     crate::facts::PostgresFact::RetentionCoverage(c),
                 )) if coverage.is_none()
                     && record.source == RetentionCoverage::SOURCE
@@ -186,7 +186,7 @@ impl PostgresCleanupRoster {
                 {
                     coverage = Some(c);
                 }
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                     crate::facts::PostgresFact::Retention(h),
                 )) if record.source == h.source
                     && h.identity.id == h.source
@@ -228,9 +228,9 @@ impl PostgresCleanupRoster {
     ) -> Option<DiagnosticOriginalCondition> {
         let TelemetryRecord::Operational(row) = row else { return None };
         let horizons = self.0.get(&row.key)?;
-        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
-            crate::facts::PostgresFact::Retention(holder),
-        )) = &row.body
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::Retention(
+            holder,
+        ))) = &row.body
         else {
             return None;
         };

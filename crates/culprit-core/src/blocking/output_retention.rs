@@ -114,7 +114,7 @@ fn output_blocking_for_owner(frame: &ActivityFrameEvidence<'_>, id: crate::Engin
                 continue;
             }
             let Some(point) = dependency(row.observation, &edge.owner, &mut issues) else { continue };
-            if let Some(case) = qualify(frame, id, waiter, point, &mut issues)? {
+            if let Some(case) = qualify(frame, id.clone(), waiter, point, &mut issues)? {
                 cases.push(case);
             }
         }

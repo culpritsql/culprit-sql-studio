@@ -11,7 +11,7 @@ pub(super) fn condition_from_record(
             DiagnosticSourceKind::NativeFailures,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                         crate::facts::PostgresFact::PostgresLog(_),
                     )),
                 ..

@@ -12,7 +12,7 @@ use ts_rs::TS;
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub enum SqliteFact {
-    FileHealth(SqliteFileHealth),
+    FileHealth(Box<SqliteFileHealth>),
 }
 
 impl SqliteFact {
@@ -415,14 +415,14 @@ pub(super) fn native_failures_from_observations(
 
 pub fn file_health(snapshot: &Snapshot) -> Option<&SqliteFileHealth> {
     snapshot.observations.iter().find_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Sqlite(SqliteFact::FileHealth(h))) => Some(h),
+        ObservationBody::Engine(EngineFact::Sqlite(SqliteFact::FileHealth(h))) => Some(h.as_ref()),
         _ => None,
     })
 }
 
 pub fn file_health_mut(snapshot: &mut Snapshot) -> Option<&mut SqliteFileHealth> {
     snapshot.observations.iter_mut().find_map(|obs| match &mut obs.body {
-        ObservationBody::EngineId(EngineFact::Sqlite(SqliteFact::FileHealth(h))) => Some(h),
+        ObservationBody::Engine(EngineFact::Sqlite(SqliteFact::FileHealth(h))) => Some(h.as_mut()),
         _ => None,
     })
 }
@@ -430,11 +430,11 @@ pub fn file_health_mut(snapshot: &mut Snapshot) -> Option<&mut SqliteFileHealth>
 pub fn set_file_health(snapshot: &mut Snapshot, value: Option<SqliteFileHealth>) {
     snapshot
         .observations
-        .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Sqlite(SqliteFact::FileHealth(_)))));
+        .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(EngineFact::Sqlite(SqliteFact::FileHealth(_)))));
     if let Some(value) = value {
         snapshot.observations.push(Observation::database(
             source_id::WAL_FILE,
-            ObservationBody::EngineId(EngineFact::Sqlite(SqliteFact::FileHealth(value))),
+            ObservationBody::Engine(EngineFact::Sqlite(SqliteFact::FileHealth(Box::new(value)))),
         ));
     }
 }

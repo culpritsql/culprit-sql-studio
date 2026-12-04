@@ -392,7 +392,8 @@ mod tests {
         let mut snapshot = sampled_activity();
         let report = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -417,7 +418,8 @@ mod tests {
             activity,
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -441,7 +443,8 @@ mod tests {
         history.events[0].weighted_observations = 1e12;
         let activity = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -450,13 +453,15 @@ mod tests {
         .unwrap();
         assert!(activity.period.partial && activity.period.weighted_observations.is_finite());
         let report = {
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let dashboard = {
             let report: &culprit_core::Report = &report;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::dashboard_in(
                 report,
@@ -477,7 +482,8 @@ mod tests {
         snapshot.workload.as_mut().unwrap().queries[0].waits = vec![wait("Lock", "Lock", 0.0)];
         let report = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -502,7 +508,8 @@ mod tests {
             });
             let report = {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -534,7 +541,8 @@ mod tests {
             query.waits_coverage = coverage;
             let report = {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -558,7 +566,8 @@ mod tests {
         query.waits = snapshot.waits.clone();
         let report = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -579,7 +588,8 @@ mod tests {
         query.waits = snapshot.waits.clone();
         let report = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -601,7 +611,8 @@ mod tests {
         query.waits = vec![wait("Parallelism", "native-workers", 120_000.0)];
         let report = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -628,7 +639,8 @@ mod tests {
         w.queries[1].waits = vec![wait("Lock", "Lock", 300.0), wait("Network", "Network IO", 100.0)];
         let report = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -663,7 +675,8 @@ mod tests {
         mysql.workload.as_mut().unwrap().queries[0].waits = vec![wait("Lock", "Lock", 80.0)];
         let report = {
             let snapshot: &culprit_core::Snapshot = &mysql;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -679,7 +692,8 @@ mod tests {
         pg.settings.retain(|s| s.name != "track_io_timing");
         let report = {
             let snapshot: &culprit_core::Snapshot = &pg;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -697,7 +711,8 @@ mod tests {
         assert!(
             !{
                 let snapshot: &culprit_core::Snapshot = &pg;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -712,13 +727,14 @@ mod tests {
         }
         {
             let server = &mut pg.server;
-            let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
             let owner = roster.require(&server.engine).unwrap();
             server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
         };
         let notes = {
             let snapshot: &culprit_core::Snapshot = &pg;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -742,7 +758,8 @@ mod tests {
         let note = |s: &Snapshot| {
             {
                 let snapshot: &culprit_core::Snapshot = s;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -804,7 +821,8 @@ mod tests {
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -816,7 +834,7 @@ mod tests {
 #[cfg(test)]
 mod log_governance_tests {
     use super::*;
-    use culprit_core::{EngineId, WaitStat};
+    use culprit_core::WaitStat;
 
     #[test]
     fn historical_reasons_remain_independent_from_current_components_and_generic_log_storage() {
@@ -853,7 +871,8 @@ mod log_governance_tests {
         });
         let report = {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }

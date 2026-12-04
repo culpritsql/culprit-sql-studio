@@ -486,7 +486,7 @@ fn query_store_read_only_finding(db: &str, reason: u64, fix: ReadOnlyFix, max: O
 
 /// Whether READ_COMMITTED_SNAPSHOT is known to be off for this database (SQL Server): reads under read committed then
 /// wait for the locks writes hold on their rows.
-pub(crate) fn read_committed_snapshot_off(snapshot: &Snapshot, engine: EngineId) -> bool {
+pub(crate) fn read_committed_snapshot_off(snapshot: &Snapshot, engine: culprit_core::EngineId) -> bool {
     engine == culprit_core::engine_ids::MSSQL
         && value(snapshot, &["is_read_committed_snapshot_on"]).is_some_and(|v| !is_on(v))
 }
@@ -735,7 +735,7 @@ fn latest_compat(server: &ServerInfo) -> u32 {
 /// The findings this file makes of `snapshot`.
 #[cfg(test)]
 pub(crate) fn check(snapshot: &Snapshot) -> Vec<Finding> {
-    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
     decide(snapshot, access, culprit_core::CheckEngines::Admitted(&roster).plans())
         .into_iter()

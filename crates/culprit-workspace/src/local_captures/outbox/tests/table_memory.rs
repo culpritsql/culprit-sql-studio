@@ -45,6 +45,7 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let analysis = analyze(
@@ -75,9 +76,12 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
 async fn wrong_dataset_or_saved_connection_never_relabels_an_original_or_dispatches_a_source() {
     let (source, records) = table_memory_evidence(TableMemoryCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source, records).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let id = &fixture.manifest.capture.observation_id;
     assert!(
         analyze(
@@ -117,9 +121,12 @@ async fn wrong_dataset_or_saved_connection_never_relabels_an_original_or_dispatc
 async fn missing_sealed_table_memory_body_fails_fresh_verification_without_a_cached_report_fallback() {
     let (source, records) = table_memory_evidence(TableMemoryCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source, records).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let id = &fixture.manifest.capture.observation_id;
     let original = analyze(
         &reader,

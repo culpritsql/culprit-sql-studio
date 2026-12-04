@@ -23,7 +23,12 @@ async fn successful_failed_and_unconfirmed_original_metadata_reuses_one_interpre
         let fixture = LocalCaptureFixture::source_acquisition(case).await;
         let delivery = fixture.outbox.as_ref().unwrap().delivery();
         let before = fixture.outbox.as_ref().unwrap().status(10, None).await.unwrap();
-        let reader = OutboxCaptureReader::delivery(delivery, Default::default()).unwrap();
+        let reader = OutboxCaptureReader::delivery(
+            delivery,
+            Default::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap();
         let analysis = analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
         assert_eq!(analysis.connection(), "local-evidence");
         let original = analysis.original().unwrap();
@@ -58,6 +63,7 @@ async fn read_only_directory_inspection_preserves_active_owner_foreign_route_ref
     let reader = OutboxCaptureReader::directory(
         fixture.directory.clone(),
         CompletedCaptureBudget { max_bytes: bytes, ..Default::default() },
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let id = &fixture.manifest.capture.observation_id;
@@ -70,6 +76,7 @@ async fn read_only_directory_inspection_preserves_active_owner_foreign_route_ref
     let tight = OutboxCaptureReader::directory(
         fixture.directory.clone(),
         CompletedCaptureBudget { max_bytes: bytes - 1, ..Default::default() },
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     assert!(analyze(&tight, "local-evidence", id).await.is_err());
@@ -94,9 +101,19 @@ async fn allocation_without_manifest_is_typed_unavailable_not_a_borrowed_clock_o
         .await
         .unwrap();
     let id = lease.identity().observation_id.clone();
-    let reader = OutboxCaptureReader::directory(path.clone(), Default::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        path.clone(),
+        Default::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     assert!(capture_scope_denied(&analyze(&reader, "local-evidence", &id).await.unwrap_err()));
-    let local = OutboxLocalCaptureReader::directory(path, Default::default()).unwrap();
+    let local = OutboxLocalCaptureReader::directory(
+        path,
+        Default::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(local.timeout()).unwrap();
     let result = local
         .analyze(LocalCaptureByIdRequest {
@@ -119,7 +136,12 @@ async fn allocation_without_manifest_is_typed_unavailable_not_a_borrowed_clock_o
 #[tokio::test]
 async fn cancellation_at_projection_withdraws_publication_and_keeps_the_same_gate_until_worker_settlement() {
     let fixture = LocalCaptureFixture::source_acquisition(SourceAcquisitionCase::Failed).await;
-    let mut reader = OutboxCaptureReader::directory(fixture.directory.clone(), Default::default()).unwrap();
+    let mut reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        Default::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let operation = guard.handle();
     let retained = std::sync::Mutex::new(Some(guard));

@@ -1,6 +1,6 @@
 use super::*;
 use crate::events::{EventKind, EventSource};
-use crate::{Actionability, Category, Confidence, EngineId, Finding, Severity, Subject, SubjectKind};
+use crate::{Actionability, Category, Confidence, Finding, Severity, Subject, SubjectKind};
 
 #[test]
 fn normalization_defenses_require_the_source_for_activity_checkpoint_and_derived_rows() {

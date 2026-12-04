@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{DatabaseIdentity, EngineId, MeasurementScope, ResetMarker};
+use crate::{DatabaseIdentity, MeasurementScope, ResetMarker};
 
 fn native() -> NativeIdentity {
     NativeIdentity::new("7")

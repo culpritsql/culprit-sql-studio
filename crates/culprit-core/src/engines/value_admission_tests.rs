@@ -202,7 +202,7 @@ mod fixtures {
 
         let observation = Observation::database(
             "multixacts",
-            ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(FreezeAge {
+            ObservationBody::Engine(EngineFact::Postgres(PostgresFact::MultixactFreezeAge(FreezeAge {
                 subject: "app".into(),
                 age: 1000.0,
                 freeze_max_age: Some(400_000_000.0),
@@ -247,7 +247,7 @@ mod fixtures {
         }
         impl Record {
             fn record_owner(&self) -> Option<EngineId> {
-                Some(self.owner)
+                Some(self.owner.clone())
             }
         }
 

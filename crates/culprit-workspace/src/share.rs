@@ -557,7 +557,7 @@ mod context_tests {
         assert_ne!(before.engine, after.engine);
         let before_view = workspace.plan_view(&before).unwrap();
         let after_view = workspace.plan_view(&after).unwrap();
-        assert_eq!((before_view.id(), after_view.id()), (before.engine, after.engine));
+        assert_eq!((before_view.id(), after_view.id()), (before.engine.clone(), after.engine.clone()));
         let expected = crate::fixture_admission::fixture_plan_diff(&before, "Before", &after, "After");
         let scoped = workspace.diff_plans_in(before_view, "Before", after_view, "After", [None; 2]).unwrap();
         assert_eq!(serde_json::to_vec(&expected).unwrap(), serde_json::to_vec(&scoped).unwrap());

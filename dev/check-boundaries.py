@@ -1565,6 +1565,19 @@ def verify_native_spec_selector(root, rust, native_module):
     if not selector or len(declarations) != 1 or not declarations[0].startswith(f"{native_path.relative_to(root)}:"):
         raise RuntimeError(f"expected a single native_spec selector in Core's engines/native.rs, found {declarations}")
     end = after_balanced(native_module.syntax, selector.end(), BRACES, "{")
+    # Typed wire validators may use the same dispatch without first constructing a portable handle.
+    # Require the admitted entry to be an exact forwarder and the ID entry to be its adjacent,
+    # crate-private implementation. The rest of the module is still checked for a second selector.
+    helper = re.match(
+        r"\s*pub\(crate\)\s+fn\s+native_spec_for_id\(\s*id\s*:\s*&\s*crate::EngineId\s*\)\s*->"
+        r"\s*&\s*'static\s+dyn\s+NativeEngineSpec\s*\{",
+        native_module.surface[end:],
+    )
+    if helper:
+        forwarding = native_module.syntax[selector.end():end - 1]
+        if not re.fullmatch(r"\s*let id = engine\.id\(\);\s*native_spec_for_id\(&id\)\s*", forwarding):
+            raise RuntimeError("native_spec must forward the admitted ID to native_spec_for_id")
+        end = after_balanced(native_module.syntax, end + helper.end(), BRACES, "{")
     return native_path, selector.start(), end
 
 
@@ -2005,7 +2018,7 @@ def verify_owner_profile(root, rust, owner, model_modules, model_names):
     for name, expected in {"id": "&ID", "plan": "&PLAN", "grammar": "&GRAMMAR", "products": "PRODUCTS"}.items():
         if not matches_static_reference(fields.get(name, ""), expected):
             raise RuntimeError(f"{owner.path}: PLAN_POLICY.{name} must reference {expected}")
-    if re.search(r"PROFILE", mask_tokens(narrow, literals=True)):
+    if re.search(r"\bPROFILE\b", mask_tokens(narrow, literals=True)):
         raise RuntimeError(f"{owner.path}: PLAN_POLICY must be independent of PROFILE")
     verify_profile_literals(root, rust, modules, names, resolve_external=model_record)
 
@@ -2295,6 +2308,7 @@ PATH_SEPARATOR = re.compile(r"\s*::")
 RUST_INCLUDE = re.compile(r"\binclude\s*!\s*([({\[])")
 INCLUDE_ALIAS = re.compile(r"\binclude\s+as\b")
 RUST_SOURCE_INCLUDES = {
+    ("crates/culprit-model/src/error/classification.rs", '"../../../culprit-collector/schema/storage-code.rs"'),
     # Model's build script generates the embedded language catalogs.
     ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalogs.rs")'),
     ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalog_policy.rs")'),

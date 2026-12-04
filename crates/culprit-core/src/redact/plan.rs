@@ -215,7 +215,6 @@ pub fn redact_parameter_context_in(context: &mut crate::plan_facts::PlanParamete
     redact_parameter_context_for(context, policy.into());
 }
 
-#[cfg(feature = "telemetry")]
 pub(crate) fn redact_mssql_parameter_context(context: &mut crate::plan_facts::PlanParameterContext) {
     let profile = crate::engines::native_policy::mssql();
     let policy = PlanRedaction {
@@ -265,6 +264,7 @@ pub fn redact_native_in(raw: &str, policy: PlanPolicy) -> String {
     redact_native_for(raw, policy.grammar(), policy.redact_xml_plan())
 }
 
+#[cfg(feature = "telemetry")]
 pub(crate) fn redact_native_for_profile(raw: &str, profile: &crate::Profile) -> String {
     redact_native_for(raw, profile.grammar(), profile.redact_xml_plan())
 }

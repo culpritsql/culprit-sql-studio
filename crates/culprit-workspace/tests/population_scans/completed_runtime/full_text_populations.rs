@@ -5,7 +5,12 @@ use culprit_workspace::{
     LocalCaptureAnalysisKind, LocalCaptureRequest, LocalCapturedAnalysis, LocalSnapshotAnalysis, OutboxCaptureReader,
 };
 async fn analyze_original(workspace: &Workspace, captured: &Captured) -> LocalSnapshotAnalysis {
-    let reader = OutboxCaptureReader::delivery(captured.outbox.delivery(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        captured.outbox.delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     let result = workspace
         .analyze_local_capture(

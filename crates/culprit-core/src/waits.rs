@@ -764,90 +764,90 @@ mod tests {
         let got = out.join("\n");
         assert_eq!(
             got,
-            r#"Mssql rpc: Distributed RPCs | Waiting for remote DocDB operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.
-Mssql storage: Storage I/O | Waiting for native storage reads or writes, including RocksDB operations. These are session observations, not PostgreSQL heap-page or buffer measurements.
-Mssql cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
-Mssql workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
-Mssql io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
-Mssql rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
-Mssql lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
-Mssql latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
-Mssql log: Log writes | Commits waiting for the transaction log to reach disk (WRITELOG), or a tier's log-rate limit. Many tiny transactions, or slow log storage.
-Mssql network: Sending results | SQL Server has results ready but the application reads them slowly. Usually large result sets, or an application that processes each row before asking for the next.
-Mssql parallelism: Parallel queries | Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.
-Mssql memory: Memory | Waiting for memory: a grant to sort or hash before a query can start (RESOURCE_SEMAPHORE), or an allocation inside the server (CMEMTHREAD, MEMORY_ALLOCATION_EXT). Grant waits usually mean a few queries reserve far more than they use; allocation waits mean many sessions contend for one of the server's memory objects.
-Mssql compilation: Compiling plans | Building query plans. A lot of it means the application sends one-off statements instead of parameterized ones.
-Mssql other: Everything else | Everything SQL Server doesn't break down further.
-Postgres rpc: Distributed RPCs | Waiting for remote DocDB operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.
-Postgres storage: Storage I/O | Waiting for native storage reads or writes, including RocksDB operations. These are session observations, not PostgreSQL heap-page or buffer measurements.
-Postgres cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
-Postgres workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
-Postgres io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
-Postgres rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
-Postgres lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
-Postgres latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
-Postgres log: Log writes | Commits waiting for the write-ahead log (WAL) to reach disk. Many tiny transactions, or slow log storage.
-Postgres network: Sending results | PostgreSQL has results ready but the application reads them slowly. Usually large result sets, or an application that processes each row before asking for the next.
-Postgres parallelism: Parallel queries | Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.
-Postgres memory: Memory | Waiting for memory: a grant to sort or hash before a query can start (RESOURCE_SEMAPHORE), or an allocation inside the server (CMEMTHREAD, MEMORY_ALLOCATION_EXT). Grant waits usually mean a few queries reserve far more than they use; allocation waits mean many sessions contend for one of the server's memory objects.
-Postgres compilation: Compiling plans | Building query plans. A lot of it means the application sends one-off statements instead of parameterized ones.
-Postgres other: Everything else | Everything PostgreSQL doesn't break down further.
-Yugabyte rpc: Distributed RPCs | Waiting for remote DocDB operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.
-Yugabyte storage: Storage I/O | Waiting for native storage reads or writes, including RocksDB operations. These are session observations, not PostgreSQL heap-page or buffer measurements.
-Yugabyte cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
-Yugabyte workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
-Yugabyte io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
-Yugabyte rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
-Yugabyte lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
-Yugabyte latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
-Yugabyte log: Log writes | Commits waiting on DocDB replication and Raft log durability. Correlate transaction latency with the affected tablets and replicas.
-Yugabyte network: Sending results | YugabyteDB has results ready but the application reads them slowly. Usually large result sets, or an application that processes each row before asking for the next.
-Yugabyte parallelism: Parallel queries | Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.
-Yugabyte memory: Memory | Waiting for memory: a grant to sort or hash before a query can start (RESOURCE_SEMAPHORE), or an allocation inside the server (CMEMTHREAD, MEMORY_ALLOCATION_EXT). Grant waits usually mean a few queries reserve far more than they use; allocation waits mean many sessions contend for one of the server's memory objects.
-Yugabyte compilation: Compiling plans | Building query plans. A lot of it means the application sends one-off statements instead of parameterized ones.
-Yugabyte other: Everything else | Everything YugabyteDB doesn't break down further.
-Mysql rpc: Distributed RPCs | Waiting for remote DocDB operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.
-Mysql storage: Storage I/O | Waiting for native storage reads or writes, including RocksDB operations. These are session observations, not PostgreSQL heap-page or buffer measurements.
-Mysql cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
-Mysql workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
-Mysql io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
-Mysql rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
-Mysql lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
-Mysql latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
-Mysql log: Log writes | Commits waiting for InnoDB's redo log to reach disk. Many tiny transactions, or slow log storage.
-Mysql network: Sending results | MySQL has results ready but the application reads them slowly. Usually large result sets, or an application that processes each row before asking for the next.
-Mysql parallelism: Parallel queries | Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.
-Mysql memory: Memory | Waiting for memory: a grant to sort or hash before a query can start (RESOURCE_SEMAPHORE), or an allocation inside the server (CMEMTHREAD, MEMORY_ALLOCATION_EXT). Grant waits usually mean a few queries reserve far more than they use; allocation waits mean many sessions contend for one of the server's memory objects.
-Mysql compilation: Compiling plans | Building query plans. A lot of it means the application sends one-off statements instead of parameterized ones.
-Mysql other: Everything else | Everything MySQL doesn't break down further.
-Sqlite rpc: Distributed RPCs | Waiting for remote DocDB operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.
-Sqlite storage: Storage I/O | Waiting for native storage reads or writes, including RocksDB operations. These are session observations, not PostgreSQL heap-page or buffer measurements.
-Sqlite cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
-Sqlite workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
-Sqlite io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
-Sqlite rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
-Sqlite lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
-Sqlite latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
-Sqlite log: Log writes | Commits waiting for the journal or write-ahead log file to reach disk. Many tiny transactions, or slow storage.
-Sqlite network: Sending results | SQLite has results ready but the application reads them slowly. Usually large result sets, or an application that processes each row before asking for the next.
-Sqlite parallelism: Parallel queries | Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.
-Sqlite memory: Memory | Waiting for memory: a grant to sort or hash before a query can start (RESOURCE_SEMAPHORE), or an allocation inside the server (CMEMTHREAD, MEMORY_ALLOCATION_EXT). Grant waits usually mean a few queries reserve far more than they use; allocation waits mean many sessions contend for one of the server's memory objects.
-Sqlite compilation: Compiling plans | Building query plans. A lot of it means the application sends one-off statements instead of parameterized ones.
-Sqlite other: Everything else | Everything SQLite doesn't break down further.
-Clickhouse rpc: Distributed RPCs | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse storage: Storage I/O | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse cpu: CPU | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse workers: Execution workers | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse io: Disk reads | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse rows: Row access | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse lock: Locks | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse latch: In-memory contention | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse log: Log writes | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse network: Sending results | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse parallelism: Parallel queries | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse memory: Memory | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse compilation: Compiling plans | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
-Clickhouse other: Everything else | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown."#
+            r#"EngineId("mssql") rpc: Distributed RPCs | Waiting for remote DocDB operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.
+EngineId("mssql") storage: Storage I/O | Waiting for native storage reads or writes, including RocksDB operations. These are session observations, not PostgreSQL heap-page or buffer measurements.
+EngineId("mssql") cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
+EngineId("mssql") workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
+EngineId("mssql") io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
+EngineId("mssql") rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
+EngineId("mssql") lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
+EngineId("mssql") latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
+EngineId("mssql") log: Log writes | Commits waiting for the transaction log to reach disk (WRITELOG), or a tier's log-rate limit. Many tiny transactions, or slow log storage.
+EngineId("mssql") network: Sending results | SQL Server has results ready but the application reads them slowly. Usually large result sets, or an application that processes each row before asking for the next.
+EngineId("mssql") parallelism: Parallel queries | Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.
+EngineId("mssql") memory: Memory | Waiting for memory: a grant to sort or hash before a query can start (RESOURCE_SEMAPHORE), or an allocation inside the server (CMEMTHREAD, MEMORY_ALLOCATION_EXT). Grant waits usually mean a few queries reserve far more than they use; allocation waits mean many sessions contend for one of the server's memory objects.
+EngineId("mssql") compilation: Compiling plans | Building query plans. A lot of it means the application sends one-off statements instead of parameterized ones.
+EngineId("mssql") other: Everything else | Everything SQL Server doesn't break down further.
+EngineId("postgres") rpc: Distributed RPCs | Waiting for remote DocDB operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.
+EngineId("postgres") storage: Storage I/O | Waiting for native storage reads or writes, including RocksDB operations. These are session observations, not PostgreSQL heap-page or buffer measurements.
+EngineId("postgres") cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
+EngineId("postgres") workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
+EngineId("postgres") io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
+EngineId("postgres") rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
+EngineId("postgres") lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
+EngineId("postgres") latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
+EngineId("postgres") log: Log writes | Commits waiting for the write-ahead log (WAL) to reach disk. Many tiny transactions, or slow log storage.
+EngineId("postgres") network: Sending results | PostgreSQL has results ready but the application reads them slowly. Usually large result sets, or an application that processes each row before asking for the next.
+EngineId("postgres") parallelism: Parallel queries | Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.
+EngineId("postgres") memory: Memory | Waiting for memory: a grant to sort or hash before a query can start (RESOURCE_SEMAPHORE), or an allocation inside the server (CMEMTHREAD, MEMORY_ALLOCATION_EXT). Grant waits usually mean a few queries reserve far more than they use; allocation waits mean many sessions contend for one of the server's memory objects.
+EngineId("postgres") compilation: Compiling plans | Building query plans. A lot of it means the application sends one-off statements instead of parameterized ones.
+EngineId("postgres") other: Everything else | Everything PostgreSQL doesn't break down further.
+EngineId("yugabyte") rpc: Distributed RPCs | Waiting for remote DocDB operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.
+EngineId("yugabyte") storage: Storage I/O | Waiting for native storage reads or writes, including RocksDB operations. These are session observations, not PostgreSQL heap-page or buffer measurements.
+EngineId("yugabyte") cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
+EngineId("yugabyte") workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
+EngineId("yugabyte") io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
+EngineId("yugabyte") rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
+EngineId("yugabyte") lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
+EngineId("yugabyte") latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
+EngineId("yugabyte") log: Log writes | Commits waiting on DocDB replication and Raft log durability. Correlate transaction latency with the affected tablets and replicas.
+EngineId("yugabyte") network: Sending results | YugabyteDB has results ready but the application reads them slowly. Usually large result sets, or an application that processes each row before asking for the next.
+EngineId("yugabyte") parallelism: Parallel queries | Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.
+EngineId("yugabyte") memory: Memory | Waiting for memory: a grant to sort or hash before a query can start (RESOURCE_SEMAPHORE), or an allocation inside the server (CMEMTHREAD, MEMORY_ALLOCATION_EXT). Grant waits usually mean a few queries reserve far more than they use; allocation waits mean many sessions contend for one of the server's memory objects.
+EngineId("yugabyte") compilation: Compiling plans | Building query plans. A lot of it means the application sends one-off statements instead of parameterized ones.
+EngineId("yugabyte") other: Everything else | Everything YugabyteDB doesn't break down further.
+EngineId("mysql") rpc: Distributed RPCs | Waiting for remote DocDB operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.
+EngineId("mysql") storage: Storage I/O | Waiting for native storage reads or writes, including RocksDB operations. These are session observations, not PostgreSQL heap-page or buffer measurements.
+EngineId("mysql") cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
+EngineId("mysql") workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
+EngineId("mysql") io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
+EngineId("mysql") rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
+EngineId("mysql") lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
+EngineId("mysql") latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
+EngineId("mysql") log: Log writes | Commits waiting for InnoDB's redo log to reach disk. Many tiny transactions, or slow log storage.
+EngineId("mysql") network: Sending results | MySQL has results ready but the application reads them slowly. Usually large result sets, or an application that processes each row before asking for the next.
+EngineId("mysql") parallelism: Parallel queries | Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.
+EngineId("mysql") memory: Memory | Waiting for memory: a grant to sort or hash before a query can start (RESOURCE_SEMAPHORE), or an allocation inside the server (CMEMTHREAD, MEMORY_ALLOCATION_EXT). Grant waits usually mean a few queries reserve far more than they use; allocation waits mean many sessions contend for one of the server's memory objects.
+EngineId("mysql") compilation: Compiling plans | Building query plans. A lot of it means the application sends one-off statements instead of parameterized ones.
+EngineId("mysql") other: Everything else | Everything MySQL doesn't break down further.
+EngineId("sqlite") rpc: Distributed RPCs | Waiting for remote DocDB operations or catalog requests. Native session events identify these waits; statement RPC timings can overlap and are not exclusive wait shares.
+EngineId("sqlite") storage: Storage I/O | Waiting for native storage reads or writes, including RocksDB operations. These are session observations, not PostgreSQL heap-page or buffer measurements.
+EngineId("sqlite") cpu: CPU | Running on a processor, or queued for one. When CPU dominates, queries usually do more work than they need to: scans, conversions, functions evaluated on every row.
+EngineId("sqlite") workers: Execution workers | Requests queued for an execution worker. Blocking chains, concurrent requests or parallel work can keep workers occupied; these waits do not measure CPU consumption.
+EngineId("sqlite") io: Disk reads | Waiting for data to come from disk because it wasn't in memory. Usually scans of large tables, or memory too small for the data the workload keeps touching.
+EngineId("sqlite") rows: Row access | Time inside InnoDB fetching and changing rows. MySQL's table I/O instrument counts rows served from memory too, so this is storage-engine work, not only disk.
+EngineId("sqlite") lock: Locks | Waiting for another transaction to release a row or table lock. Long transactions, and missing indexes on the columns updates filter by, make it worse.
+EngineId("sqlite") latch: In-memory contention | Short waits on the server's own memory structures (page latches, mutexes). Hot spots such as an ever-increasing key or busy temporary space cause most of it.
+EngineId("sqlite") log: Log writes | Commits waiting for the journal or write-ahead log file to reach disk. Many tiny transactions, or slow storage.
+EngineId("sqlite") network: Sending results | SQLite has results ready but the application reads them slowly. Usually large result sets, or an application that processes each row before asking for the next.
+EngineId("sqlite") parallelism: Parallel queries | Threads of a parallel query waiting for each other. Often a big scan that an index would avoid, or work split unevenly across threads.
+EngineId("sqlite") memory: Memory | Waiting for memory: a grant to sort or hash before a query can start (RESOURCE_SEMAPHORE), or an allocation inside the server (CMEMTHREAD, MEMORY_ALLOCATION_EXT). Grant waits usually mean a few queries reserve far more than they use; allocation waits mean many sessions contend for one of the server's memory objects.
+EngineId("sqlite") compilation: Compiling plans | Building query plans. A lot of it means the application sends one-off statements instead of parameterized ones.
+EngineId("sqlite") other: Everything else | Everything SQLite doesn't break down further.
+EngineId("clickhouse") rpc: Distributed RPCs | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") storage: Storage I/O | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") cpu: CPU | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") workers: Execution workers | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") io: Disk reads | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") rows: Row access | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") lock: Locks | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") latch: In-memory contention | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") log: Log writes | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") network: Sending results | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") parallelism: Parallel queries | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") memory: Memory | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") compilation: Compiling plans | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown.
+EngineId("clickhouse") other: Everything else | ClickHouse reports query duration and work counters without an exclusive wait-time breakdown."#
         );
     }
 

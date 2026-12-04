@@ -27,8 +27,12 @@ async fn clerks(reader: &OutboxCaptureReader, id: &str) -> Result<LocalMemoryCle
 }
 
 fn reader(fixture: &LocalCaptureFixture) -> OutboxCaptureReader {
-    OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-        .unwrap()
+    OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -143,8 +147,12 @@ async fn analysis_kind_and_declared_shared_source_cannot_be_inferred_from_a_coun
 async fn both_analysis_kinds_share_the_original_filesystem_lock_and_saved_connection_admission() {
     let (source, rows) = memory_clerk_evidence(MemoryClerkCase::SharedInstance);
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
-    let directory_reader =
-        OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let directory_reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let error = clerks(&directory_reader, &fixture.manifest.capture.observation_id).await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Outbox(OutboxProblem::Locked)));
     drop(fixture.outbox.take());
@@ -217,7 +225,12 @@ async fn changed_original_bytes_and_insufficient_budgets_cannot_publish_partial_
         CompletedCaptureBudget { max_rows: 2, ..Default::default() },
         CompletedCaptureBudget { max_bytes: fixture.original_bytes() - 1, ..Default::default() },
     ] {
-        let reader = OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), budget).unwrap();
+        let reader = OutboxCaptureReader::delivery(
+            fixture.outbox.as_ref().unwrap().delivery(),
+            budget,
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap();
         let error = clerks(&reader, &fixture.manifest.capture.observation_id).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Capacity)));
     }

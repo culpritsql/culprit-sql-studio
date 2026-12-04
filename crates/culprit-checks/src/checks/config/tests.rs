@@ -176,7 +176,7 @@ fn cost_threshold_only_where_plans_can_go_parallel() {
     set(&mut s, "max degree of parallelism", "0");
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
     };
@@ -190,7 +190,7 @@ fn azure_compatibility_level_is_not_read_from_the_version() {
     let mut s = fixture("mssql-demo.json");
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
@@ -260,7 +260,7 @@ fn settings_on_managed_services_name_the_platform_control() {
     assert!(fix.sql.unwrap().starts_with("ALTER SYSTEM SET track_io_timing"));
     {
         let server = &mut pg.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
     };
@@ -274,7 +274,7 @@ fn settings_on_managed_services_name_the_platform_control() {
     assert!(fix.sql.as_deref().unwrap().contains("slow_query_log = 'ON'"), "{:?}", fix.sql);
     {
         let server = &mut my.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::GoogleCloudSql), owner).unwrap()
     };
@@ -289,7 +289,7 @@ fn settings_on_managed_services_name_the_platform_control() {
     assert_eq!(fix.cost, None);
     {
         let server = &mut my.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(None, owner).unwrap()
     };
@@ -418,7 +418,7 @@ fn postgres_settings_are_worded_where_they_run() {
     assert!(max.sql.unwrap().contains("pg_stat_statements.max = 100000"));
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureDatabase), owner).unwrap()
     };
@@ -436,7 +436,7 @@ fn mysql_restart_settings_on_a_managed_server() {
     assert!(fix.sql.as_deref().unwrap().contains("[mysqld]\nperformance_schema = ON"));
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
     };
@@ -553,7 +553,8 @@ fn flat_unknown_foreign_and_changed_settings_cannot_manufacture_primary_maintena
     assert!(matches!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::evidence::assess_in(
                 &[crate::evidence::Requirement::Settings, crate::evidence::Requirement::ConfigurationApplicability],

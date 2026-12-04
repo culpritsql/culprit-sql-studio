@@ -16,7 +16,8 @@ async fn original_governor_counters_keep_native_group_pool_ids_without_database_
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         test_support::assert_operational_capture(&capture, &source, &rows);
-        let analysis = collected_resources::performance_counters(&capture).unwrap();
+        let analysis =
+            collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         let report = analysis.report;
         assert_eq!(analysis.context.source, source);
         assert_eq!(report.population, culprit_core::PerformanceCounterPopulation::SharedServer);
@@ -61,7 +62,9 @@ async fn missing_governor_body_keeps_original_native_counts_and_never_falls_back
     fixture.remove_row(TelemetryStream::OperationalSamples, 2);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
-    let report = collected_resources::performance_counters(&capture).unwrap().report;
+    let report = collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster())
+        .unwrap()
+        .report;
     assert_eq!(report.native_observations, Some(3));
     assert_eq!(report.observed_observations, 2);
     assert_eq!(report.native_counter_rows, None);
@@ -84,7 +87,8 @@ async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         test_support::assert_operational_capture(&capture, &source, &records);
-        let analysis = collected_resources::performance_counters(&capture).unwrap();
+        let analysis =
+            collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         let context = NativeReadContext::from_snapshot(&source).unwrap();
         let coverage = &source.observation.snapshot().unwrap().sources[0];
         let rows = records
@@ -94,12 +98,17 @@ async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native
                 (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::performance_counters::explain(PerformanceCounterEvidence::Captured {
-            context: &context,
-            coverage,
-            observations: &rows,
-            read_complete: true,
-        })
+        let expected = culprit_checks::performance_counters::explain_in(
+            PerformanceCounterEvidence::Captured {
+                context: &context,
+                coverage,
+                observations: &rows,
+                read_complete: true,
+            },
+            culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            ),
+        )
         .unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(analysis.context.source, source);
@@ -177,7 +186,8 @@ async fn a_missing_aggregate_body_retains_original_source_counts_and_unrelated_r
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
-    let analysis = collected_resources::performance_counters(&capture).unwrap();
+    let analysis =
+        collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.context.records.len(), 1);
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.report.native_observations, Some(1));
@@ -219,7 +229,10 @@ async fn authenticated_counter_sets_with_contradictory_native_semantics_are_refu
         let fixture = Fixture::new(source, records).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        assert!(collected_resources::performance_counters(&capture).is_err(), "{cause}");
+        assert!(
+            collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).is_err(),
+            "{cause}"
+        );
         assert_eq!(fixture.recovery_object_reads(), opened);
     }
 }
@@ -240,7 +253,11 @@ async fn public_report_display_keeps_a_counter_collection_and_present_exact_text
     let (source, records) = test_support::performance_counter_evidence(PerformanceCounterCase::Exact);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    report.performance_counters = vec![*collected_resources::performance_counters(&capture).unwrap().report];
+    report.performance_counters = vec![
+        *collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster())
+            .unwrap()
+            .report,
+    ];
     let display = serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap();
     assert_eq!(display["performance_counters"][0]["entries"][0]["raw_value"], "9007199254740993");
 }
@@ -255,7 +272,8 @@ async fn selected_database_counter_captures_preserve_original_identity_partial_s
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         test_support::assert_operational_capture(&capture, &source, &records);
-        let analysis = collected_resources::performance_counters(&capture).unwrap();
+        let analysis =
+            collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.report.database.as_deref(), Some("shop"));
         assert_eq!(analysis.report.native_database_id.as_deref(), Some("7"));
@@ -301,7 +319,8 @@ async fn a_missing_selected_database_counter_body_keeps_authenticated_database_w
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(!capture.is_read_complete());
-    let analysis = collected_resources::performance_counters(&capture).unwrap();
+    let analysis =
+        collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.report.database.as_deref(), Some("shop"));
     assert_eq!(analysis.report.native_observations, Some(1));
@@ -319,7 +338,8 @@ async fn original_common_counter_inputs_share_canonical_semantics_without_rates_
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         test_support::assert_common_performance_counter_capture(&capture, &source, &rows, case);
-        let analysis = collected_resources::performance_counters(&capture).unwrap();
+        let analysis =
+            collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         let report = &analysis.report;
         assert_eq!(analysis.context.source, source);
         assert_eq!(report.population, culprit_core::PerformanceCounterPopulation::SharedServer);
@@ -444,7 +464,9 @@ async fn a_missing_common_original_body_withholds_its_fraction_but_keeps_origina
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let opened = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let report = collected_resources::performance_counters(&capture).unwrap().report;
+    let report = collected_resources::performance_counters_in(&capture, &culprit_portable_roster::builtin_roster())
+        .unwrap()
+        .report;
     assert_eq!(report.native_observations, Some(1));
     assert_eq!(report.observed_observations, 0);
     assert_eq!(report.native_counter_rows, None);

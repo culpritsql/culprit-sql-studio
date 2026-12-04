@@ -21,6 +21,15 @@ pub(in crate::checks_synthesis) fn selected(
     })
 }
 
+pub(in crate::checks_synthesis) fn answered_stages(
+    episode: &DiagnosticEpisode,
+) -> impl Iterator<Item = (&SourceReadFocus, &SourceReadAnswer)> {
+    episode.source_reads.iter().filter_map(|stage| match &stage.state {
+        SourceReadStageState::Answered { answer } => Some((&stage.focus, answer.as_ref())),
+        _ => None,
+    })
+}
+
 pub fn append(
     originals: &[&dyn OriginalProjection],
     episode: &DiagnosticEpisode,

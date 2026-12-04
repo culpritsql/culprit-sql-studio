@@ -154,7 +154,7 @@ fn empty_sources_preserve_database_qualification_without_claiming_shared_catalog
     );
     assert!(metadata.is_valid());
     let restored: crate::Observation = serde_json::from_str(&serde_json::to_string(&metadata).unwrap()).unwrap();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::RetentionCoverage(coverage),
     )) = restored.body
     else {
@@ -179,12 +179,12 @@ fn collection_keeps_native_client_context_while_shared_snapshots_remove_it_and_w
         user: Some("reader".into()),
         host: Some("127.0.0.1".into()),
     });
-    let mut fact = crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let mut fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::Retention(Box::new(row.clone())),
     ));
     let roster = culprit_portable_roster::builtin_subset(&[crate::engine_ids::POSTGRES]).unwrap();
     fact.redact_sample(roster.require(&crate::engine_ids::POSTGRES).unwrap().spec());
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::Retention(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::Retention(
         retained,
     ))) = &fact
     else {

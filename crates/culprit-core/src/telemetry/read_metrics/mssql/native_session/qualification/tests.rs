@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EngineId, telemetry::ReadMetricsRecorder};
+use crate::telemetry::ReadMetricsRecorder;
 use std::time::Duration;
 
 fn metrics(queries: u32) -> ReadWorkMetrics {
@@ -17,14 +17,14 @@ fn native() -> NativeSessionReadWork {
 }
 fn proof() -> (ReadWorkMetrics, MssqlQualificationReadWork) {
     let mut source = metrics(9);
-    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(mut original),
     )) = native()
     else {
         unreachable!()
     };
     original.interval.as_mut().unwrap().initial.query_ordinal = 0;
-    source.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::EngineId(
+    source.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::Engine(
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(original.clone())),
     )));
     let mut preparation = metrics(2);
@@ -35,7 +35,7 @@ fn proof() -> (ReadWorkMetrics, MssqlQualificationReadWork) {
     interval.latest = None;
     interval.context.observed_from = "2020-01-01T11:59:59Z".into();
     interval.context.observed_until = interval.context.observed_from.clone();
-    preparation.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::EngineId(
+    preparation.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::Engine(
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(prepared)),
     )));
     let mut observer = metrics(6);
@@ -43,7 +43,7 @@ fn proof() -> (ReadWorkMetrics, MssqlQualificationReadWork) {
     interval.initial.query_ordinal = 2;
     interval.latest.as_mut().unwrap().query_ordinal = 6;
     interval.session.id = "72".into();
-    observer.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::EngineId(
+    observer.native_session_work = Some(Box::new(crate::telemetry::NativeSessionReadWork::Engine(
         crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlSessionReadWork(original)),
     )));
     (
@@ -122,7 +122,7 @@ fn missing_foreign_reused_or_unsettled_phase_proof_never_covers_the_original_win
                 metric.unconfirmed_cancellations = 1;
             }
             _ => {
-                let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
+                let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlSessionReadWork(work),
                 )) = changed.preparation.metrics.native_session_work.as_deref_mut().unwrap()
                 else {
@@ -152,7 +152,7 @@ fn missing_foreign_reused_or_unsettled_phase_proof_never_covers_the_original_win
 fn nested_qualification_is_rejected_before_recursive_validation() {
     let (_, mut paid) = proof();
     let nested = paid.clone();
-    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(work),
     )) = paid.preparation.metrics.native_session_work.as_deref_mut().unwrap()
     else {
@@ -164,7 +164,7 @@ fn nested_qualification_is_rejected_before_recursive_validation() {
 #[test]
 fn public_summary_keeps_only_opaque_receipt_and_existing_numerical_allowlist() {
     let (mut source, paid) = proof();
-    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(work),
     )) = source.native_session_work.as_deref_mut().unwrap()
     else {
@@ -199,7 +199,7 @@ fn malformed_and_oversized_auxiliary_metrics_do_not_expand_native_evidence_limit
         text,
         redaction_version: crate::telemetry::REDACTION_VERSION,
     };
-    let crate::telemetry::NativeSessionReadWork::EngineId(crate::facts::EngineFact::Mssql(
+    let crate::telemetry::NativeSessionReadWork::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlSessionReadWork(work),
     )) = source.native_session_work.as_deref_mut().unwrap()
     else {

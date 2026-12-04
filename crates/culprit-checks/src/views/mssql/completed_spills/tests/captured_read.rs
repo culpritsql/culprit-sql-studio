@@ -104,7 +104,7 @@ fn a_valid_independent_captured_read_cannot_borrow_an_enclosing_scans_known_name
     assert!(explain_snapshot(&snapshot).is_err(), "a captured population cannot borrow an unknown scan identity");
     let unavailable = {
         let snapshot = snapshot.clone();
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

@@ -566,7 +566,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        engine,
+        engine.clone(),
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _context| culprit_workspace::registry::provider(&spec)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,

@@ -110,8 +110,7 @@ impl ReadableSecondaryRecoveryAnswer {
             [(reference, row)] => {
                 reference.validate_canonical_record(source, &row.record)?;
                 let TelemetryRecord::Operational(crate::Observation {
-                    body: crate::ObservationBody::EngineId(fact),
-                    ..
+                    body: crate::ObservationBody::Engine(fact), ..
                 }) = &row.record
                 else {
                     return Err(crate::locate_error!(invalid()));

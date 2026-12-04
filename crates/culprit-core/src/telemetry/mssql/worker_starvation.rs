@@ -308,7 +308,7 @@ pub(in crate::telemetry) fn positive_worker_queue(row: &crate::Observation) -> b
         return false;
     }
     match &row.body {
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) => {
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::Queue(queue))) => {
             row.source == crate::source_id::WORKER_QUEUE
                 && queue.kind == QueueKind::WorkerTasks
                 && queue.count.parse::<u64>().is_ok_and(|count| count > 0)

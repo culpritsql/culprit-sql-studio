@@ -163,7 +163,7 @@ impl Workspace {
         }
         .and_then(|resources| {
             request.validate_result(&resources)?;
-            if resources.iter().any(|resource| resource.identity.engine != observed.provider().engine()) {
+            if resources.iter().any(|resource| resource.identity.engine != observed.provider().engine().id()) {
                 return Err(culprit_core::telemetry::CollectionStop::InvalidPage.error());
             }
             Ok(resources)

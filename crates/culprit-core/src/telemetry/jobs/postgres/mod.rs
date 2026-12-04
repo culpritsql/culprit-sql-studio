@@ -161,7 +161,7 @@ impl TimescaleJobsMetadata {
     fn accepts_between(&self, from: &str, until: &str, row: &crate::Observation) -> bool {
         let bounds = ObservationBounds::new(from, until);
         match &row.body {
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleJobState(point),
             )) => {
                 row.source == TIMESCALE_JOBS_SOURCE
@@ -169,7 +169,7 @@ impl TimescaleJobsMetadata {
                     && bounds.is_some_and(|bounds| bounds.contains(&point.observed_at))
                     && (point.statistics.is_none() || self.available(TimescaleJobViewKind::Statistics))
             }
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleJobRun(point),
             )) => {
                 row.source == TIMESCALE_JOB_RUNS_SOURCE
@@ -192,7 +192,7 @@ impl TimescaleJobsMetadata {
                         _ => false,
                     }
             }
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
             )) => {
                 row.source == TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE

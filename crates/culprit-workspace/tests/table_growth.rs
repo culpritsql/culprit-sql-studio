@@ -7,8 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, EngineId, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot,
-    SnapshotOptions,
+    AuthKind, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{NewConnection, Workspace};
 
@@ -31,8 +30,8 @@ struct Replay(Arc<AtomicU64>);
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> EngineId {
-        culprit_core::engine_ids::MSSQL
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {

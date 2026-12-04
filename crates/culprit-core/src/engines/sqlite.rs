@@ -3,6 +3,7 @@
 
 use super::*;
 
+#[cfg(feature = "telemetry")]
 use culprit_sqlite_portable as portable;
 pub use culprit_sqlite_portable::ID;
 
@@ -40,6 +41,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Sqlite {
+    fn record_profile(&self) -> Option<&'static super::Profile> {
+        Some(&culprit_sqlite_portable::PROFILE)
+    }
+
     #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS

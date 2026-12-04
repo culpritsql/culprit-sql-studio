@@ -197,7 +197,7 @@ fn populate_wait_counters(
     for coverage in &read.sources {
         set_source_state(snapshot, &coverage.source, coverage.state, original.is_read_complete());
     }
-    let native = culprit_core::native_spec(engine);
+    let native = culprit_core::native_spec(engine.admitted_owner()?);
     let mut waits = Vec::new();
     for obs in &read.observations {
         if obs.scope != MeasurementScope::Database || obs.wait_type.starts_with("SLEEP_") {

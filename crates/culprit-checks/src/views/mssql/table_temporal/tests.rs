@@ -36,7 +36,8 @@ fn configuration_renders_six_native_fields_and_retains_limits_without_changing_f
         serde_json::to_value(
             {
                 let snapshot = input;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
@@ -46,7 +47,8 @@ fn configuration_renders_six_native_fields_and_retains_limits_without_changing_f
         serde_json::to_value(
             {
                 let snapshot = without;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }

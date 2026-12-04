@@ -10,6 +10,7 @@ async fn local_shared_instance_points_keep_the_same_original_owner_all_rows_and_
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -56,7 +57,12 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
     let (source, rows) = instance_resource_evidence(InstanceResourceCase::Exact);
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
     drop(fixture.outbox.take());
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     for cancelled in [false, true] {
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let operation = guard.handle();
@@ -85,6 +91,7 @@ async fn cold_instance_point_refuses_foreign_journal_cancel_byte_budget_and_modi
     let tiny = OutboxCaptureReader::directory(
         fixture.directory.clone(),
         CompletedCaptureBudget { max_bytes: 1, ..Default::default() },
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let guard = OperationGuard::new(tiny.timeout()).unwrap();
@@ -130,8 +137,12 @@ async fn cold_scheduler_originals_keep_the_native_row_counts_and_typed_detail_on
         let (source, rows) = instance_resource_scheduler_evidence(case);
         let mut fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
         drop(fixture.outbox.take());
-        let reader =
-            OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+        let reader = OutboxCaptureReader::directory(
+            fixture.directory.clone(),
+            CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap();
         let guard = OperationGuard::new(reader.timeout()).unwrap();
         let analysis = reader
             .analyze(LocalCaptureRequest {
@@ -182,7 +193,12 @@ async fn cold_scheduler_analysis_refuses_changed_original_state_without_any_live
     let (source, rows) = instance_resource_scheduler_evidence(SchedulerCase::Exact);
     let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
     drop(fixture.outbox.take());
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let body = fixture.capture_directory.join(&fixture.manifest.files[0].file);
     let original = std::fs::read_to_string(&body).unwrap();
     let changed = original.replace("HIDDEN ONLINE", "HIDDEN OFFLINE");
@@ -214,6 +230,7 @@ async fn cold_cpu_profile_uses_the_existing_local_instance_resource_interpreter_
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let guard = OperationGuard::new(reader.timeout()).unwrap();

@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{EngineId as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use culprit_core::{Error, ErrorCode, Result, t};
 use ring::{
     hmac,

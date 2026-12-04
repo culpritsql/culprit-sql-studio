@@ -5,8 +5,12 @@ use culprit_workspace::{
     LocalCaptureAnalysisKind, LocalCaptureReader, LocalCaptureRequest, LocalCapturedAnalysis, OutboxCaptureReader,
 };
 async fn read(connection: &str, fixture: &LocalCaptureFixture) -> Box<culprit_workspace::LocalSourceOverhead> {
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), Default::default()).unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        Default::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     // This fixture deliberately binds its own journal label, independently from the current scan database.
     let result = reader

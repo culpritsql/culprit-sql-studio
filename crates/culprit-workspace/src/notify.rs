@@ -199,13 +199,14 @@ pub struct NotifyRunReport {
 
 pub struct NotifyRunOptions<'a> {
     pub dry_run: bool,
+    pub roster: Arc<culprit_core::Roster>,
     /// Write the pre-replacement notice and return whether to include a copy in the report or error.
     pub announce_discard: &'a (dyn Fn(&str) -> io::Result<bool> + Sync),
 }
 
-impl From<bool> for NotifyRunOptions<'_> {
-    fn from(dry_run: bool) -> Self {
-        Self { dry_run, announce_discard: &|notice| writeln!(io::stderr().lock(), "{notice}").map(|()| true) }
+impl NotifyRunOptions<'_> {
+    pub fn new(dry_run: bool, roster: Arc<culprit_core::Roster>) -> Self {
+        Self { dry_run, roster, announce_discard: &|notice| writeln!(io::stderr().lock(), "{notice}").map(|()| true) }
     }
 }
 
@@ -243,7 +244,7 @@ impl NotifierConfig {
     pub async fn evaluate_and_deliver<'a>(
         &self,
         batch: &AlertBatchInput,
-        options: impl Into<NotifyRunOptions<'a>>,
+        options: NotifyRunOptions<'a>,
         cancellation: &CollectionCancellation,
     ) -> Result<NotifyRunReport> {
         self.evaluate_with(batch, options, &builtin_notifier(), &EngineNotificationTransport, cancellation).await
@@ -252,7 +253,7 @@ impl NotifierConfig {
     pub async fn evaluate_with<'a>(
         &self,
         batch: &AlertBatchInput,
-        options: impl Into<NotifyRunOptions<'a>>,
+        options: NotifyRunOptions<'a>,
         notifier: &Notifier,
         transport: &dyn NotificationTransport,
         cancellation: &CollectionCancellation,
@@ -265,16 +266,15 @@ impl NotifierConfig {
     pub async fn evaluate_with_credentials<'a>(
         &self,
         batch: &AlertBatchInput,
-        options: impl Into<NotifyRunOptions<'a>>,
+        options: NotifyRunOptions<'a>,
         notifier: &Notifier,
         credentials: &dyn CredentialResolver,
         transport: &dyn NotificationTransport,
         cancellation: &CollectionCancellation,
     ) -> Result<NotifyRunReport> {
         notifier.validate_routes(&self.routes, credentials)?;
-        let evaluator = AlertEvaluator::new(self.policy.clone())?;
+        let evaluator = AlertEvaluator::new_in(self.policy.clone(), options.roster.clone())?;
         let validated = batch.validate_history_keys()?;
-        let options = options.into();
         let store = (!options.dry_run).then(|| DurableFileDeduplicationStore::open(&self.state)).transpose()?;
         let loaded = match &store {
             Some(store) => store.load()?,

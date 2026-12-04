@@ -16,7 +16,9 @@ async fn canonical_pending_gate_and_granted_holder_have_distinct_roles_sql_calle
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         test_support::assert_blocking_capture(&capture, &source, &records);
         let original = capture.verified_original().unwrap();
-        let report = crate::collected_resources::blocking(&capture).unwrap().report;
+        let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
+            .unwrap()
+            .report;
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed);
         let proof = &report.metadata_queue.evidence.cascades[0];
         assert_eq!(proof.gatekeeper.session.id, "43");
@@ -86,7 +88,9 @@ async fn labels_modes_parallel_groups_native_prefixes_and_reused_actors_cannot_m
         let (source, records) = test_support::metadata_queue_evidence(case);
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        let report = crate::collected_resources::blocking(&capture).unwrap().report;
+        let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
+            .unwrap()
+            .report;
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Unavailable, "{case:?}");
         assert!(report.metadata_queue.evidence.cascades.is_empty(), "{case:?}");
         assert!(!report.metadata_queue.evidence.issues.is_empty(), "{case:?}");
@@ -110,7 +114,8 @@ async fn missing_canonical_rows_keep_partial_queue_evidence_and_causal_sql_canno
     fixture.remove_first_row(TelemetryStream::ActivityObservations);
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
     assert!(!capture.is_read_complete());
-    let report = crate::collected_resources::blocking(&capture).unwrap().report;
+    let report =
+        crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
     assert!(report.metadata_queue.evidence.cascades.is_empty());
     assert!(report.metadata_queue.evidence.issues.contains(&MetadataQueueIssue::IncompleteRead));
 
@@ -192,7 +197,10 @@ async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalat
     }
     let standby_fixture = Fixture::new(standby_source, standby_records).await;
     let standby_capture = standby_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-    let standby_report = crate::collected_resources::blocking(&standby_capture).unwrap().report;
+    let standby_report =
+        crate::collected_resources::blocking_in(&standby_capture, &culprit_portable_roster::builtin_roster())
+            .unwrap()
+            .report;
     assert_eq!(standby_report.metadata_queue.evidence.status, MetadataQueueStatus::Observed);
     let standby_original = standby_capture.verified_original().unwrap();
     let standby_explanation = explanations::blocking(&standby_original).unwrap();
@@ -204,7 +212,10 @@ async fn pg_cloud_standby_permission_and_single_object_lock_never_invent_escalat
     let (direct_source, direct_records) = test_support::blocking_evidence(test_support::BlockingCase::Matched);
     let direct_fixture = Fixture::new(direct_source, direct_records).await;
     let direct_capture = direct_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-    let direct_report = crate::collected_resources::blocking(&direct_capture).unwrap().report;
+    let direct_report =
+        crate::collected_resources::blocking_in(&direct_capture, &culprit_portable_roster::builtin_roster())
+            .unwrap()
+            .report;
     assert_eq!(direct_report.metadata_queue.evidence.status, MetadataQueueStatus::Unavailable);
     assert!(direct_report.metadata_queue.evidence.cascades.is_empty());
     let direct_original = direct_capture.verified_original().unwrap();

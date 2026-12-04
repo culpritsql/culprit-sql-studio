@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EngineId, MeasurementScope, SourceState};
+use crate::{MeasurementScope, SourceState};
 
 fn source() -> CollectionDescription {
     CollectionDescription {

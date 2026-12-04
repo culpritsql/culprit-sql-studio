@@ -151,15 +151,6 @@ impl ScopedRecord<'_> {
     }
 }
 
-impl CollectionDescription {
-    /// Resolve the owner after the caller has bound this description to its capture.
-    pub(crate) fn record_owner(&self) -> Result<crate::ResolvedEngine> {
-        let id = self.target.engine();
-        let roster = crate::Roster::new([id]).expect("one capture owner");
-        roster.require(&id)
-    }
-}
-
 impl ExportedRecord {
     /// Digest of the canonical exported record, excluding its NDJSON line terminator.
     pub fn payload_sha256(&self) -> Result<String> {
@@ -170,7 +161,26 @@ impl ExportedRecord {
 
     pub fn new(source: &CollectionDescription, capture: &CaptureIdentity, record: TelemetryRecord) -> Result<Self> {
         Self::check_source_shape(source, &record)?;
-        Self::new_for_profile(source, capture, record, source.record_owner()?.spec())
+        Self::new_for_profile(source, capture, record, Self::original_profile(source)?)
+    }
+
+    // Canonical record reconstruction is a native operation and never issues an admitted handle.
+    fn original_profile(source: &CollectionDescription) -> Result<&'static crate::Profile> {
+        let id = source.target.engine();
+        crate::engines::native_spec_for_id(&id)
+            .record_profile()
+            .ok_or_else(|| crate::EngineRefusal::unknown(id.as_str()).into())
+    }
+
+    pub(super) fn reconstruct(
+        source: &CollectionDescription,
+        capture: &CaptureIdentity,
+        record: TelemetryRecord,
+    ) -> Result<Self> {
+        Self::check_source_shape(source, &record)?;
+        let profile = Self::original_profile(source)?;
+        Self::check_record_owner(source, &record, profile.id)?;
+        Self::new_for_profile(source, capture, record, profile)
     }
 
     /// Export under the admitted owner of the source.
@@ -184,11 +194,19 @@ impl ExportedRecord {
         if source.target.engine() != engine.id() {
             return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
         }
-        let scoped = ScopedRecord { source, record: &record };
-        crate::OwnerVisitor::walk(&scoped, &mut |id| *id == engine.id()).map_err(|_| {
-            crate::locate_error!(super::CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
-        })?;
+        Self::check_record_owner(source, &record, &engine.id())?;
         Self::new_for_profile(source, capture, record, engine.spec())
+    }
+
+    fn check_record_owner(
+        source: &CollectionDescription,
+        record: &TelemetryRecord,
+        owner: &crate::EngineId,
+    ) -> Result<()> {
+        let scoped = ScopedRecord { source, record };
+        crate::OwnerVisitor::walk(&scoped, &mut |id| id == owner).map_err(|_| {
+            crate::locate_error!(super::CollectionStop::InvalidPage.error(), "telemetry.export.owner_matches_capture")
+        })
     }
 
     fn invalid_source_partition() -> crate::Error {

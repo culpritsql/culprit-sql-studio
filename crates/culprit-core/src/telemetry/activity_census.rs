@@ -54,7 +54,7 @@ impl ActivityCensusRead {
 #[cfg(test)]
 mod reply_admission_tests {
     use super::*;
-    use crate::engines::{Roster, ValueAdmissionError};
+    use crate::engines::ValueAdmissionError;
 
     fn census(name: &str) -> ActivityCensusRead {
         let fixtures: serde_json::Value =

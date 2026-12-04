@@ -28,7 +28,7 @@ check!(
 pub(crate) fn duplicate_index(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &DuplicateIndexCheck,
@@ -178,7 +178,8 @@ mod tests {
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -190,7 +191,8 @@ mod tests {
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -203,7 +205,8 @@ mod tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
@@ -215,7 +218,8 @@ mod tests {
         assert!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }

@@ -13,7 +13,7 @@ fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
     let c = culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check");
     {
         let snapshot: &culprit_core::Snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         c.run_in(
             snapshot,
@@ -549,7 +549,7 @@ fn jit_that_stopped_on_a_managed_server() {
     set(&mut s, "jit_above_cost", "500000");
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AmazonRds), owner).unwrap()
     };
@@ -811,7 +811,7 @@ fn constraint(table: &str, name: &str, kind: culprit_core::ConstraintKind) -> cu
 
 #[test]
 fn sharing_keeps_a_builtin_findings_quoted_catalog_identifier() {
-    use culprit_core::{CatalogObjectRef, ConstraintKind::Check, EngineId, ResolvedSnapshot, Roster};
+    use culprit_core::{CatalogObjectRef, ConstraintKind::Check, ResolvedSnapshot};
     let mut snapshot = fixture("mssql-demo");
     let name = r#"orders "quoted-identifier""#;
     let table = snapshot.tables.iter_mut().find(|table| table.schema == "shop" && table.name == "orders").unwrap();
@@ -1455,7 +1455,7 @@ fn failing_runs_on_sql_server() {
     let mut s = failing("mssql-demo", read, 200.0, QueryCosts { failed: Some(50.0), ..Default::default() });
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
@@ -2027,14 +2027,14 @@ fn slow_storage_on_sql_server() {
     );
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
     findings.extend(run("slow-storage", &s));
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlManagedInstance), owner).unwrap()
     };
@@ -3144,9 +3144,7 @@ verify: Re-scan after building `ix_customers_created_at_brin`: verify time-range
 
 #[test]
 fn sharing_keeps_a_builtin_findings_recorded_sequence_name() {
-    use culprit_core::{
-        CatalogObjectRef, EngineId, ResolvedSnapshot, Roster, SubjectKind, operations::SequenceCapacity,
-    };
+    use culprit_core::{CatalogObjectRef, ResolvedSnapshot, SubjectKind, operations::SequenceCapacity};
 
     let mut snapshot = fixture("postgres-demo");
     let name = r#"public.order_numbers "quoted-identifier""#;

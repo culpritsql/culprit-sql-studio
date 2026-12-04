@@ -166,7 +166,7 @@ fn assert_refused_plan_is_absent(
     query: usize,
 ) -> Vec<culprit_core::Finding> {
     let owner = snapshot.server.engine.clone();
-    let roster = culprit_portable_roster::builtin_subset(&[owner]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&owner).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
     assert!(plans.plan_view(snapshot.queries()[query].plan.as_ref().unwrap()).is_err());
@@ -180,7 +180,7 @@ fn assert_refused_plan_is_absent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{CheckEngines, EngineAccess, EngineId, EngineRefusal, ResolvedReport, ResolvedSnapshot, Roster};
+    use culprit_core::{CheckEngines, EngineAccess, EngineRefusal, ResolvedReport, ResolvedSnapshot};
 
     #[test]
     fn pipeline_and_views_execute_across_all_engines() {

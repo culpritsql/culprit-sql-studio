@@ -23,6 +23,7 @@ async fn original_replication_family_and_all_hyperscale_roles_replay_locally_wit
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let result = analyze(&reader, "local-evidence", &fixture.manifest.capture.observation_id).await.unwrap();
@@ -55,14 +56,22 @@ async fn original_replication_family_and_all_hyperscale_roles_replay_locally_wit
 async fn local_replication_refuses_wrong_saved_connection_exhausted_budget_and_cancelled_lookup() {
     let (source, rows) = replication_evidence(ReplicationCase::MssqlHyperscale);
     let fixture = LocalCaptureFixture::snapshot(source, rows).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let id = &fixture.manifest.capture.observation_id;
     assert!(analyze(&reader, "another-connection", id).await.is_err());
     assert!(analyze(&reader, "local-evidence", id).await.is_ok());
     let budget = CompletedCaptureBudget { max_bytes: 1, ..Default::default() };
-    let bounded = OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), budget).unwrap();
+    let bounded = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        budget,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     assert!(analyze(&bounded, "local-evidence", id).await.is_err());
     let operation = OperationGuard::new(reader.timeout()).unwrap();
     let handle = operation.handle();
@@ -86,7 +95,12 @@ async fn cold_original_topology_replay_refuses_an_edited_native_replica_even_whe
     let (source, records) = replication_evidence(ReplicationCase::MssqlHyperscale);
     let mut fixture = LocalCaptureFixture::snapshot(source, records).await;
     drop(fixture.outbox.take());
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let id = &fixture.manifest.capture.observation_id;
     assert!(analyze(&reader, "local-evidence", id).await.is_ok());
     let path = fixture.capture_directory.join(&fixture.manifest.files[0].file);

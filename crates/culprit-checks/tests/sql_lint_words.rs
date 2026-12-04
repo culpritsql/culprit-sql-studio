@@ -78,7 +78,8 @@ fn postgres_migrations_say_what_they_block_in_english() {
     same(
         &words(&{
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::lint_sql_in(
                 snapshot,
@@ -272,7 +273,8 @@ fn postgres_concurrent_statements_in_a_transaction_say_so_in_english() {
     same(
         &words(&{
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::lint_sql_in(
                 snapshot,
@@ -352,7 +354,8 @@ fn table_sizes_are_said_with_what_the_snapshot_knows() {
     same(
         &words(&{
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::lint_sql_in(
                 snapshot,
@@ -393,7 +396,8 @@ fn mysql_migrations_say_what_they_block_in_english() {
     same(
         &words(&{
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::lint_sql_in(
                 snapshot,
@@ -467,7 +471,8 @@ fn sql_server_migrations_say_what_they_block_in_english() {
     same(
         &words(&{
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::lint_sql_in(
                 snapshot,

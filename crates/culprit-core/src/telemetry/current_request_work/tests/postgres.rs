@@ -2,7 +2,7 @@ use super::*;
 
 fn pg_row(input: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObservation {
     match &input.observations[0].body {
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::CurrentRequestWork(point),
         )) => point,
         _ => panic!(),
@@ -11,7 +11,7 @@ fn pg_row(input: &CurrentRequestWorkSnapshot) -> &PostgresCopyWorkObservation {
 
 fn edit_pg_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut PostgresCopyWorkObservation)) {
     let row = &mut input.observations[0];
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::CurrentRequestWork(point),
     )) = &mut row.body
     else {

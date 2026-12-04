@@ -991,7 +991,8 @@ mod telemetry_signals {
         let mut owner = None;
         for index in indexes {
             let counters = index.contention.as_ref()?;
-            if !counters.has_counter_owner(engine, observed_at) || !valid_counter_delta(0.0, counters.lock_escalations)
+            if !counters.has_counter_owner(engine.clone(), observed_at)
+                || !valid_counter_delta(0.0, counters.lock_escalations)
             {
                 return None;
             }

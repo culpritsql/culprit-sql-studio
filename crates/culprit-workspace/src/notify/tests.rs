@@ -61,7 +61,15 @@ async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run
     let notifier = builtin_notifier();
     let cancellation = CollectionCancellation::default();
     let evaluate = async |batch: &AlertBatchInput, transport: &RecordedTransport| {
-        cfg.evaluate_with_credentials(batch, false, &notifier, &WebhookCredentials, transport, &cancellation).await
+        cfg.evaluate_with_credentials(
+            batch,
+            NotifyRunOptions::new(false, std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
+            &notifier,
+            &WebhookCredentials,
+            transport,
+            &cancellation,
+        )
+        .await
     };
 
     let unavailable = RecordedTransport::ok_json(500, &json!({}));
@@ -83,7 +91,10 @@ async fn invalid_history_input_leaves_the_webhook_retry_queued_until_a_valid_run
     oversized.availability[0].connection_alias = "x".repeat(8 * 1024 * 1024);
     let error = evaluate(&oversized, &healthy_sink).await.unwrap_err();
     let mut candidate = DurableFileDeduplicationStore::preview(dir.path());
-    AlertEvaluator::new(cfg.policy.clone()).unwrap().evaluate(&oversized, &mut candidate).unwrap();
+    AlertEvaluator::new_in(cfg.policy.clone(), Arc::new(culprit_portable_roster::builtin_roster()))
+        .unwrap()
+        .evaluate(&oversized, &mut candidate)
+        .unwrap();
     let size =
         serde_json::to_vec_pretty(&json!({"format": "culprit.notify.v4", "state": candidate})).unwrap().len() + 1;
     assert_eq!(error.message, t!("notify.store.byte_limit", size = size.to_string(), limit = "8388608"));

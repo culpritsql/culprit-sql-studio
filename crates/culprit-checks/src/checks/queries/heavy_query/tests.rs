@@ -88,36 +88,22 @@ fn scan_fix_on(snapshot: &Snapshot, rows: f64) -> Fix {
     q.text = APPS_QUERY.into();
     q.rows = Some(rows * q.executions);
     q.plan = Some(plan.clone());
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&snapshot.server.engine).unwrap();
+    let access = culprit_core::EngineAccess::admitted(owner);
+    let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+    let view = plans.plan_view(&plan).unwrap().unwrap();
     let scan = plan.nodes().into_iter().find(|n| n.id == 7).expect("the scan of apps");
     let (remedy, _) = heavy_remedy(
         snapshot,
-        (None, None),
-        Some((
-            {
-                let plan: &culprit_core::Plan = &plan;
-                let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
-                let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-                culprit_plans::insights::PlanInput::Resolved(view)
-            },
-            scan,
-        )),
+        (access, Some(plans)),
+        Some((culprit_plans::insights::PlanInput::Resolved(view), scan)),
         None,
         &q,
         statement_kind(&q.text),
         false,
     );
-    remedy.fix(
-        snapshot,
-        &q,
-        {
-            let engine_id = snapshot.server.engine.clone();
-            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-            let owner = roster.require(&engine_id).unwrap();
-            owner.spec()
-        },
-        None,
-        q.plan.as_ref(),
-    )
+    remedy.fix(snapshot, &q, owner.spec(), Some(access), q.plan.as_ref())
 }
 
 fn scan_fix(rows: f64) -> String {
@@ -156,7 +142,7 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
         let snapshot: &culprit_core::Snapshot = &s;
         let plan: &culprit_core::Plan = p;
         let roster = if snapshot.server.engine == plan.engine.clone() {
-            culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap()
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap()
         } else {
             culprit_portable_roster::builtin_roster()
         };
@@ -193,13 +179,14 @@ fn rewrite_observation_is_shared_without_premature_index_sql() {
     with_query.workload.as_mut().unwrap().queries = vec![q.clone()];
     let report = {
         let snapshot = with_query;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let advisor = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         crate::index_advice_in(
             report,
@@ -427,7 +414,7 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     (plan.total_cost, plan.root.subtree_cost) = (100.0, 100.0);
     let mut q = snapshot.workload.as_ref().expect("workload").queries[0].clone();
     (q.mean_time_ms, q.logical_reads, q.rows) = (1.0, Some(20.0 * q.executions), Some(2.0 * q.executions));
-    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let unit = roster.require(&snapshot.server.engine).unwrap().plan_policy().read_unit();
     let runs_cheaply = |plan: &culprit_core::Plan| {
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
@@ -544,7 +531,7 @@ fn write_row_labels_use_the_declared_counter_meaning() {
         assert_eq!(label(StatementKind::Read).as_deref(), Some("Rows returned per run"));
     }
     // All runs' rows are the engine's own words in every language, not a run's with English's "per run" cut off.
-    let totals = |engine: EngineId| {
+    let totals = |engine: culprit_core::EngineId| {
         rows_labels(
             {
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
@@ -762,7 +749,7 @@ fn insert_plan_into(object: &str) -> Plan {
 
 /// A plan that sorts 400K rows of orders: the sort, the scan and a grouping between them cost `costs` (in that
 /// order). MySQL puts no cost on a grouping it gives none.
-fn sort_plan(engine: EngineId, [sort, scan, group]: [f64; 3]) -> Plan {
+fn sort_plan(engine: culprit_core::EngineId, [sort, scan, group]: [f64; 3]) -> Plan {
     let node_facts = serde_json::to_value(culprit_core::PlanNodeFacts::default()).unwrap();
     let step = |id: u32,
                 op: &str,
@@ -1539,7 +1526,7 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     let plan = query_mut(&mut s, "5308963031944094559").plan.as_mut().expect("plan");
     let hot = {
         let plan: &culprit_core::Plan = plan;
-        let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
         culprit_plans::insights::working_step_in(culprit_plans::insights::PlanInput::Resolved(view))
     }
@@ -1914,13 +1901,16 @@ fn other_scenarios() -> Vec<(&'static str, String)> {
         q.rows = Some(2.0 * q.executions);
         q.plan = Some(plan.clone());
         let scan = plan.nodes().into_iter().find(|n| n.id == 7).expect("the scan of apps");
+        let roster = culprit_portable_roster::builtin_roster();
+        let access = culprit_core::EngineAccess::admitted(roster.require(&s.server.engine).unwrap());
+        let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
         let (remedy, _) = heavy_remedy(
             &s,
-            (None, None),
+            (access, Some(plans)),
             Some((
                 {
                     let plan: &culprit_core::Plan = &plan;
-                    let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                     let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                     culprit_plans::insights::PlanInput::Resolved(view)
                 },

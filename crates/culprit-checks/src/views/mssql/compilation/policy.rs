@@ -11,10 +11,10 @@ pub(crate) struct RepeatedRecompile<'a> {
     pub statement: &'a str,
 }
 
-pub(crate) fn repeated_recompile(
-    native: &MssqlQueryCompilation,
+pub(crate) fn repeated_recompile<'a>(
+    native: &'a MssqlQueryCompilation,
     grammar: &culprit_core::dialect::GrammarProfile,
-) -> Option<RepeatedRecompile<'_>> {
+) -> Option<RepeatedRecompile<'a>> {
     with_statement(native, &native.statement, native.origin, grammar)
 }
 

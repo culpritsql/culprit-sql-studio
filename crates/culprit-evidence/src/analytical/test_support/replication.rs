@@ -160,7 +160,7 @@ pub fn replication_evidence(case: ReplicationCase) -> (CollectionDescription, Ve
         .collect();
     let mut source = CollectionDescription {
         target: DatabaseIdentity::server(
-            engine,
+            engine.clone(),
             "app",
             "replication.fixture.invalid",
             if engine == culprit_core::engine_ids::POSTGRES {

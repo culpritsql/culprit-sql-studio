@@ -114,7 +114,7 @@ pub(in crate::telemetry) fn database_file_observation<'a>(
     target: &CollectionTarget,
 ) -> Option<(&'a str, Option<&'a str>)> {
     match body {
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlDatabaseFile(file),
         )) if file.fits_target(target) => Some((&file.observed_at, Some(file.database.as_str()))),
         _ => None,

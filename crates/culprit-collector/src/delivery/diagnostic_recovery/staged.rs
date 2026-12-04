@@ -362,6 +362,8 @@ async fn validate_original_history(
     manifest: &RangeManifest,
     rows: &[ExportedRecord],
 ) -> Result<Vec<OriginalHistoryPointer>> {
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&manifest.source.target.engine())?;
     let mut original_heads = Vec::new();
     let mut current_originals = BTreeMap::new();
     let mut ordinal = 0;
@@ -369,7 +371,7 @@ async fn validate_original_history(
         if row.record.stream() != TelemetryStream::OperationalSamples {
             continue;
         }
-        if let Some(pointer) = OriginalHistoryPointer::from_record(manifest, row, ordinal)? {
+        if let Some(pointer) = OriginalHistoryPointer::from_record(manifest, row, ordinal, owner)? {
             let current = current_original_revision(&row.record)?;
             if current_originals.insert(pointer.group_key.clone(), current).is_some() {
                 return Err(locate_error!(invalid(), "delivery.staged_diagnostics.current_original_group_unique"));

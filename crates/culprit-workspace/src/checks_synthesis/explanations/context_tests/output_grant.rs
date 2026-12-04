@@ -119,7 +119,15 @@ async fn canonical_output_wait_plus_same_request_positive_reservation_reuses_the
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
         let [incident] = output.incidents.as_slice() else { panic!() };
         let read = result.verified_original().unwrap().operational_read().unwrap();
-        let report = culprit_checks::output_grant_retention::explain(&answer, &read, None).unwrap();
+        let report = culprit_checks::output_grant_retention::explain(
+            &answer,
+            &read,
+            None,
+            culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            ),
+        )
+        .unwrap();
         assert_eq!(report.status, OutputGrantRetentionStatus::Observed);
         assert!(report.memory.entries.iter().any(|entry| entry.mechanism
             == Some(culprit_core::MemoryParticipantMechanism::ReservationDuringClientOutputWait)));
@@ -151,7 +159,15 @@ async fn changed_wait_zero_null_or_missing_reservation_retains_the_original_symp
     for (index, case) in [Case::OtherWait, Case::Zero, Case::Null, Case::Missing].into_iter().enumerate() {
         let (basis, result, episode, answer) = scenario(case, 921_000 + index as u64 * 10).await;
         let read = result.verified_original().unwrap().operational_read().unwrap();
-        let report = culprit_checks::output_grant_retention::explain(&answer, &read, None).unwrap();
+        let report = culprit_checks::output_grant_retention::explain(
+            &answer,
+            &read,
+            None,
+            culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            ),
+        )
+        .unwrap();
         assert_ne!(report.status, OutputGrantRetentionStatus::Observed);
         let revisions = history(episode, 921_002 + index as u64 * 10).await;
         let output = project(&[&revisions, &basis, &result], vec![]).unwrap();
@@ -210,10 +226,30 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
     assert!(!changed_original_role.matches_prerequisite(&matched_focus.prerequisite));
     let mut edited_duration = answer.clone();
     edited_duration.observed_output_wait_ms = Some("32".into());
-    assert!(culprit_checks::output_grant_retention::explain(&edited_duration, &read, None).is_err());
+    assert!(
+        culprit_checks::output_grant_retention::explain(
+            &edited_duration,
+            &read,
+            None,
+            culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap()
+            )
+        )
+        .is_err()
+    );
     let mut edited = answer.clone();
     edited.result_context.partition = SourcePartition::Target;
-    assert!(culprit_checks::output_grant_retention::explain(&edited, &read, None).is_err());
+    assert!(
+        culprit_checks::output_grant_retention::explain(
+            &edited,
+            &read,
+            None,
+            culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap()
+            )
+        )
+        .is_err()
+    );
     read.description.target = CollectionTarget::Database(culprit_core::DatabaseIdentity::server(
         culprit_core::engine_ids::MSSQL,
         "foreign",
@@ -221,7 +257,17 @@ async fn scalar_long_running_changed_generation_foreign_scope_or_tampered_native
         1,
         None,
     ));
-    assert!(culprit_checks::output_grant_retention::explain(&answer, &read, None).is_err());
+    assert!(
+        culprit_checks::output_grant_retention::explain(
+            &answer,
+            &read,
+            None,
+            culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap()
+            )
+        )
+        .is_err()
+    );
     let mut bad = input.focus.clone();
     let SourceReadPrerequisite::Mssql(MssqlPrerequisite::ObservedClientOutputWait { request }) = &mut bad.prerequisite
     else {
@@ -322,7 +368,15 @@ async fn a_complete_large_native_reservation_roster_publishes_a_bounded_incident
     assert_eq!(result.records().len(), peers + 1);
     assert_eq!(answer.peers.len(), peers);
     let native_read = result.verified_original().unwrap().operational_read().unwrap();
-    let full_report = culprit_checks::output_grant_retention::explain(&answer, &native_read, None).unwrap();
+    let full_report = culprit_checks::output_grant_retention::explain(
+        &answer,
+        &native_read,
+        None,
+        culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        ),
+    )
+    .unwrap();
     assert_eq!(full_report.memory.entries.len(), peers + 1);
     let original_body = serde_json::to_vec(&result.source()).unwrap();
     let revisions = history(episode, 924_002).await;

@@ -265,7 +265,7 @@ fn unknown_retention_qualification_preserves_native_holders_without_claiming_a_c
     let raw = snapshot.pressure.as_ref().unwrap().retention.clone();
     let report = {
         let snapshot = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -335,7 +335,8 @@ fn server_scoped_slot_or_walsender_context_can_name_another_database_without_bec
         install_retention(&mut snapshot, vec![global.clone()]);
         let report = {
             let snapshot = snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
@@ -404,7 +405,8 @@ fn explicit_zero_row_custom_source_keeps_its_failure_but_unrelated_sources_do_no
     assert!(
         {
             let snapshot = snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -426,7 +428,8 @@ fn source_outcomes_and_legacy_display_values_alone_never_become_a_typed_empty_cl
         assert!(
             {
                 let snapshot = snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }

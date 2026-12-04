@@ -257,12 +257,3 @@ use mssql::index_configuration;
 
 pub use indexed_views::indexed_views;
 use mssql::indexed_views;
-
-fn capture_access(
-    capture: &EvidenceCapture,
-    roster: Option<&culprit_core::Roster>,
-) -> Result<Option<culprit_core::EngineAccess>> {
-    roster
-        .map(|roster| roster.require(&capture.source().target.engine()).map(culprit_core::EngineAccess::admitted))
-        .transpose()
-}

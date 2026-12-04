@@ -34,7 +34,7 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
         .collect();
     let shared = {
         let snapshot: &culprit_core::Snapshot = &s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -52,14 +52,16 @@ fn hiding_filter_literals_preserves_equality_and_statement_coverage() {
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .len(),
         {
             let snapshot: &culprit_core::Snapshot = &shared;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::checks::indexes::redundant_indexes_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
@@ -341,7 +343,8 @@ fn widening_bringing_back_and_write_costs_say_what_they_said() {
                 s.server.product = "MariaDB".into();
                 s.server.version = "10.11.6-MariaDB".into();
             }
-            let tag = format!("{engine:?} {}", s.server.version);
+            let owner = crate::test_access(&engine).resolved().unwrap();
+            let tag = format!("{owner:?} {}", s.server.version);
             out.push(format!("{tag} held: {}", words(widen_index(&s, &plain, &cols(&["total"])))));
             out.push(format!("{tag} add: {}", words(widen_index(&s, &plain, &cols(&["created_at", "total"])))));
             let mut unique = plain.clone();

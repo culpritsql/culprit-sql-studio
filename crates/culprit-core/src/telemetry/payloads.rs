@@ -110,14 +110,14 @@ impl ObjectDefinitionFact {
             Self::RetainedPlan(value) => {
                 vec![plan_reference("/record/data/fact/data/definition/plan", &value.definition.plan)]
             }
-            Self::EngineId(fact) => fact.definition_fields("/record/data/fact/data/fact/data"),
+            Self::Engine(fact) => fact.definition_fields("/record/data/fact/data/fact/data"),
         }
     }
 }
 impl TuningFact {
     fn definition_fields(&self) -> Vec<DefinitionReference<'_>> {
         match self {
-            Self::EngineId(fact) => fact.definition_fields("/record/data/fact/data/fact/data"),
+            Self::Engine(fact) => fact.definition_fields("/record/data/fact/data/fact/data"),
         }
     }
 }
@@ -133,7 +133,7 @@ mod tests {
         let record = TelemetryRecord::ObjectDefinition(
             ObjectDefinitionRecord::new(
                 "columns".into(),
-                ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlColumn(
+                ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlColumn(
                     Box::new(column),
                 ))),
             )

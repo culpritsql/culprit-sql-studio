@@ -8,7 +8,7 @@ fn snapshot(platform: Option<Platform>) -> Snapshot {
     let mut s: Snapshot = serde_json::from_str(&text).expect("snapshot");
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(platform, owner).unwrap()
     };
@@ -26,7 +26,7 @@ fn snapshot(platform: Option<Platform>) -> Snapshot {
 fn fix(platform: Option<Platform>) -> (String, Option<String>) {
     let report = {
         let snapshot = snapshot(platform);
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -80,7 +80,7 @@ fn a_plan_cached_for_a_month_claims_what_it_costs_an_hour() {
     w.hourly_time_ms = Some(900_000.0 / 720.0 + 100_000.0 / 1.0);
     let report = {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -119,7 +119,7 @@ fn a_family_fix_points_at_the_statement_it_quotes() {
     }];
     let report = {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

@@ -9,7 +9,7 @@ pub(super) fn condition_from_record(
     let (DiagnosticSourceKind::ClickHouseOperational, TelemetryRecord::Operational(row)) = (source_kind, record) else {
         return None;
     };
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Clickhouse(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
         crate::facts::ClickhouseFact::Observation(point),
     )) = &row.body
     else {

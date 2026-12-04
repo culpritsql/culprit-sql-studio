@@ -160,7 +160,7 @@ pub(crate) fn redact_for_sharing(
                 redact_read_context(context);
             }
             for row in &mut evidence.observations {
-                if let ObservationBody::EngineId(EngineFact::Mssql(MssqlFact::CompilerWaiter(waiter))) = &mut row.body {
+                if let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::CompilerWaiter(waiter))) = &mut row.body {
                     waiter.request.redact_for_grammar(grammar);
                     redact_activity_context_for_sharing(&mut waiter.request);
                 }

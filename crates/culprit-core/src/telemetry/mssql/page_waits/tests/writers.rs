@@ -424,7 +424,7 @@ fn a_shared_page_keeps_its_independent_capture_scope_after_database_lookup_is_re
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         page.source.clone(),
         page.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
             page,
         )))),
     ));

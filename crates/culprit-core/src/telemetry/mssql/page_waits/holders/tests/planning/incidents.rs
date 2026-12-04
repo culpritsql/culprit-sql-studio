@@ -338,7 +338,7 @@ fn own_holder_result_finishes_only_the_task_question_and_keeps_all_original_rece
             TelemetryRecord::Operational(crate::Observation::sample(
                 source.source.clone(),
                 point.key().unwrap(),
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::PageTaskHolders(Box::new(point)),
                 )),
             )),

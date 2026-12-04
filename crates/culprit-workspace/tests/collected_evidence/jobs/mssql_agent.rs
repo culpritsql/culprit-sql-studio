@@ -9,7 +9,7 @@ async fn agent_history_missing_bodies_and_instance_scope_remain_independent_from
     let opened = fixture.recovery_object_reads();
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = collected_resources::jobs(&capture).unwrap();
+    let analysis = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.report.context.target, source.target);
     assert!(!analysis.report.read_complete);
@@ -33,7 +33,7 @@ async fn agent_history_missing_bodies_and_instance_scope_remain_independent_from
     );
     fixture.unpublish();
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = collected_resources::jobs(&capture).unwrap();
+    let analysis = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.report.native_rows, records.len() as u32);
     assert_eq!(analysis.report.observed_rows, 0);
     assert!(!analysis.report.read_complete);
@@ -46,7 +46,7 @@ async fn denied_agent_and_azure_not_applicable_remain_distinct_even_when_warehou
         let (source, rows) = mssql_agent_jobs_evidence(case);
         let fixture = Fixture::new(source.clone(), rows).await;
         let capture = fixture.read_families(FAMILY).await;
-        let report = collected_resources::jobs(&capture).unwrap().report;
+        let report = collected_resources::jobs_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
         assert!(report.entries.is_empty());
         let expected = if matches!(case, MssqlAgentJobsCase::Denied) {
             SourceState::Unavailable

@@ -14,7 +14,7 @@ pub fn maintenance_progress_evidence_cases() -> Vec<(CollectionDescription, Vec<
                 (FocusedRequestBinding::Matched, FocusedRequestMembership::Unavailable),
             ]
             .into_iter()
-            .map(move |(binding, membership)| evidence(engine, binding, membership))
+            .map(move |(binding, membership)| evidence(engine.clone(), binding, membership))
         })
         .collect::<Vec<_>>();
     cases.extend(non_index::evidence_cases());

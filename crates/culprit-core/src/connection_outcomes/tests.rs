@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DatabaseIdentity, EngineId, SourceState};
+use crate::{DatabaseIdentity, SourceState};
 
 fn snapshot() -> ConnectionOutcomeSnapshot {
     let counters = NativeCounterSet {

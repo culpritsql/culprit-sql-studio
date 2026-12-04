@@ -933,7 +933,7 @@ mod tests {
         let roster = culprit_portable_roster::builtin_roster();
         for engine in roster.engines().map(|owner| owner.id()) {
             let mut coverage = Coverage::with(vec![Capability::TableStats], vec![]);
-            coverage.shared_resource_details_unavailable_in(&engine.to_string());
+            coverage.shared_resource_details_unavailable_in(engine.as_ref());
             let outcomes = coverage.outcomes();
             assert_eq!(outcomes.len(), 1);
             assert_eq!(outcomes[0].source, source_id::SHARED_RESOURCE_DETAILS);
@@ -955,7 +955,7 @@ mod tests {
     #[test]
     fn unavailable_request_memory_does_not_withdraw_other_capabilities_or_claim_empty_measurements() {
         let mut coverage = Coverage::with(vec![Capability::TableStats], vec![]);
-        coverage.request_memory_unavailable_in(&crate::engine_ids::POSTGRES.to_string());
+        coverage.request_memory_unavailable_in(crate::engine_ids::POSTGRES.as_ref());
         let outcomes = coverage.outcomes();
         assert_eq!(outcomes.len(), 1);
         assert_eq!(outcomes[0].source, source_id::CURRENT_REQUEST_MEMORY);

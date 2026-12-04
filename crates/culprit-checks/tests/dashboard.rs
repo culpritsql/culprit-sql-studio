@@ -55,7 +55,8 @@ fn storage_status_uses_file_identity_instead_of_ids_or_display_text() {
     r.findings.push(finding);
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -123,7 +124,8 @@ fn every_engine_gets_every_tile_with_a_takeaway() {
     for name in ["mssql-demo", "mssql-demo-staging", "pg-demo", "mysql-demo", "mariadb-demo"] {
         let d = {
             let report: &culprit_core::Report = &report(name);
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::dashboard_in(
                 report,
@@ -150,7 +152,8 @@ fn every_engine_gets_every_tile_with_a_takeaway() {
 fn without_query_statistics_the_headline_says_how_to_turn_them_on() {
     let d = {
         let report: &culprit_core::Report = &report("mssql-demo-staging");
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -167,7 +170,8 @@ fn without_query_statistics_the_headline_says_how_to_turn_them_on() {
 fn without_query_statistics_the_statistics_tile_leads_with_the_fix() {
     let d = {
         let report: &culprit_core::Report = &report("mssql-demo-staging");
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -196,7 +200,8 @@ fn postgres_says_why_there_are_no_waits() {
     r.snapshot.waits.clear();
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -219,7 +224,8 @@ fn top_queries_and_plans_link_to_queries() {
     w.queries.iter_mut().find(|q| q.id == "8").unwrap().total_time_ms = total * 0.12;
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -250,7 +256,8 @@ fn plans_tile_keeps_individual_assessment_notes_in_the_plan() {
     let r = report("pg-demo");
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -266,7 +273,7 @@ fn plans_tile_keeps_individual_assessment_notes_in_the_plan() {
         let snapshot: &culprit_core::Snapshot = &r.snapshot;
         let plan: &culprit_core::Plan = query.plan.as_ref().unwrap();
         let roster = if snapshot.server.engine == plan.engine.clone() {
-            culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap()
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap()
         } else {
             culprit_portable_roster::builtin_roster()
         };
@@ -287,7 +294,8 @@ fn findings_count_by_severity_and_show_the_top_three() {
     let r = report("pg-demo");
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -325,7 +333,8 @@ fn a_trend_compares_the_last_stretch_with_what_came_before() {
     });
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -349,13 +358,14 @@ fn deadlocks_are_grouped_and_postgres_only_counts_them() {
     r.snapshot.taken_at = "2026-10-11T14:00:00Z".into();
     r = {
         let snapshot = r.snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -382,13 +392,14 @@ fn deadlocks_are_grouped_and_postgres_only_counts_them() {
     r.snapshot.taken_at = "2026-10-11T12:00:00Z".into();
     r = {
         let snapshot = r.snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let t = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -408,7 +419,7 @@ fn deadlocks_are_grouped_and_postgres_only_counts_them() {
     r.snapshot.deadlocks.as_mut().unwrap().counted = Some(72.0);
     r = {
         let snapshot = r.snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -416,7 +427,9 @@ fn deadlocks_are_grouped_and_postgres_only_counts_them() {
         tile(
             &{
                 let report: &culprit_core::Report = &r;
-                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                        .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 culprit_checks::dashboard_in(
                     report,
@@ -437,7 +450,8 @@ fn deadlocks_are_grouped_and_postgres_only_counts_them() {
 fn a_live_read_puts_blocking_first() {
     let mut d = {
         let report: &culprit_core::Report = &report("pg-demo");
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -478,7 +492,8 @@ fn a_live_read_puts_blocking_first() {
 fn brief_locks_and_recent_idle_transactions_do_not_raise_live_alarms() {
     let mut d = {
         let report: &culprit_core::Report = &report("pg-demo");
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -510,7 +525,7 @@ fn mariadb_is_called_mariadb() {
     assert_eq!(
         {
             let server: &culprit_core::ServerInfo = &r.snapshot.server;
-            let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
             let owner = roster.require(&server.engine).unwrap();
             culprit_checks::dashboard::family_in(server, owner.spec())
         },
@@ -528,7 +543,8 @@ fn mariadb_is_called_mariadb() {
     });
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -552,7 +568,7 @@ fn unrelated_product_text_does_not_change_the_engine_family() {
     assert_eq!(
         {
             let server: &culprit_core::ServerInfo = &r.snapshot.server;
-            let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
             let owner = roster.require(&server.engine).unwrap();
             culprit_checks::dashboard::family_in(server, owner.spec())
         },
@@ -579,7 +595,8 @@ fn slow_log_lock_time_is_not_called_where_time_goes() {
     }];
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -606,7 +623,8 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
     }
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -626,7 +644,8 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
     });
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -694,13 +713,14 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
     }];
     r = {
         let snapshot = r.snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -733,13 +753,14 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
     q.costs = Some(QueryCosts { failed: Some(30.0), ..Default::default() });
     m = {
         let snapshot = m.snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let d = {
         let report: &culprit_core::Report = &m;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -756,7 +777,7 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
         Some("1205 lock wait timeout".into());
     m = {
         let snapshot = m.snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -766,7 +787,8 @@ fn storage_connections_replication_and_failures_say_what_they_saw() {
                 &{
                     let report: &culprit_core::Report = &m;
                     let roster =
-                        culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                        culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                            .unwrap();
                     let owner = roster.require(&report.snapshot.server.engine).unwrap();
                     culprit_checks::dashboard_in(
                         report,
@@ -794,7 +816,8 @@ fn the_top_share_is_the_same_number_as_the_findings_summary() {
         let r = report(name);
         let d = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             culprit_checks::dashboard_in(
                 report,
@@ -807,7 +830,8 @@ fn the_top_share_is_the_same_number_as_the_findings_summary() {
         // Recompute the summary from the same findings: both must name the same share.
         let summary = {
             let snapshot: &culprit_core::Snapshot = &r.snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_checks::summarize_in(snapshot, &r.findings, culprit_core::EngineAccess::admitted(owner))
         };
@@ -847,7 +871,8 @@ fn healthy_signals_are_shown_before_ungraded_ones() {
     }
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -881,7 +906,7 @@ fn the_headline_counts_statements_that_stopped_not_findings() {
     }
     let headline = {
         let snapshot: &culprit_core::Snapshot = &report.snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::summarize_in(snapshot, &findings, culprit_core::EngineAccess::admitted(owner))
     }
@@ -894,7 +919,7 @@ fn the_headline_counts_statements_that_stopped_not_findings() {
     findings.push(unnamed);
     let headline = {
         let snapshot: &culprit_core::Snapshot = &report.snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::summarize_in(snapshot, &findings, culprit_core::EngineAccess::admitted(owner))
     }
@@ -939,7 +964,7 @@ fn postgres_storage_waits_and_plan_counts_keep_their_own_meaning() {
     ];
     let r = {
         let snapshot = r.snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -949,7 +974,8 @@ fn postgres_storage_waits_and_plan_counts_keep_their_own_meaning() {
     assert_eq!(files[1].write_operation, Some(FileWriteOperation::Flush));
     let d = {
         let report: &culprit_core::Report = &r;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
         culprit_checks::dashboard_in(
             report,
@@ -995,7 +1021,7 @@ fn saved_postgres_io_that_exceeds_execution_time_is_not_an_exclusive_share() {
     }
     let r = {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

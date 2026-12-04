@@ -82,8 +82,8 @@ impl Drop for PendingSnapshot {
 struct ScanProvider(Arc<AtomicUsize>, Option<Arc<PendingScan>>, Option<&'static str>);
 #[async_trait::async_trait]
 impl Provider for ScanProvider {
-    fn engine(&self) -> culprit_core::EngineId {
-        culprit_core::engine_ids::MSSQL
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
         SourceShutdown::Quiescent
@@ -306,6 +306,7 @@ async fn original(workspace: &Workspace, fixture: &LocalCaptureFixture) -> Local
     let reader = OutboxLocalCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let route = workspace.capture_local_scan("local-evidence").unwrap();
@@ -403,6 +404,7 @@ async fn one_signal_owner_retires_the_same_pending_scan_and_keeps_durable_native
     let reader = OutboxLocalCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let cancellation = CollectionCancellation::default();
@@ -527,6 +529,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
         reader: OutboxLocalCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap(),
     };
@@ -555,6 +558,7 @@ async fn a_renamed_saved_id_can_still_attach_its_original() {
     let reader = OutboxLocalCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let report = observed_captured_scan(

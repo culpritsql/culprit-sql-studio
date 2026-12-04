@@ -74,7 +74,12 @@ async fn prove(fixture: &mut Fixture, cancellation: &CollectionCancellation) -> 
             return Err(invalid());
         }
         let rows = frame.rows().collect::<Vec<_>>();
-        culprit_checks::focused_blocking::explain(current.source()?, &rows, true)
+        culprit_checks::focused_blocking::explain_in_roster(
+            current.source()?,
+            &rows,
+            true,
+            &culprit_portable_roster::builtin_roster(),
+        )
     })?;
     if report.relationships.is_empty() || report.relationships.iter().any(|edge| !edge.owner_observed) {
         return Err(invalid());

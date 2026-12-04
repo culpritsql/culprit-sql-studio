@@ -502,26 +502,26 @@ pub(super) fn native_failures_from_observations(
 
 pub fn observations(snapshot: &Snapshot) -> impl Iterator<Item = &ClickHouseObservation> {
     snapshot.observations.iter().filter_map(|obs| match &obs.body {
-        ObservationBody::EngineId(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_ref()),
+        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_ref()),
         _ => None,
     })
 }
 
 pub fn observations_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut ClickHouseObservation> {
     snapshot.observations.iter_mut().filter_map(|obs| match &mut obs.body {
-        ObservationBody::EngineId(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_mut()),
+        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_mut()),
         _ => None,
     })
 }
 
 pub fn set_observations(snapshot: &mut Snapshot, points: Vec<ClickHouseObservation>) {
     snapshot.observations.retain(|obs| {
-        !matches!(&obs.body, ObservationBody::EngineId(EngineFact::Clickhouse(ClickhouseFact::Observation(_))))
+        !matches!(&obs.body, ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(_))))
     });
     for point in points {
         snapshot.observations.push(Observation::server(
             "clickhouse",
-            ObservationBody::EngineId(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(point)))),
+            ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(Box::new(point)))),
         ));
     }
 }

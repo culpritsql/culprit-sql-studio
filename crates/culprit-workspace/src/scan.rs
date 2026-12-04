@@ -473,7 +473,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_later_population_preparation_error_keeps_the_committed_report_prefix() {
-        use culprit_core::{AuthKind, ComponentVersion, DatabaseIdentity, EngineId};
+        use culprit_core::{AuthKind, ComponentVersion, DatabaseIdentity};
         let home = tempfile::tempdir().unwrap();
         let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
         let workspace = crate::Workspace::open_in(home.path(), roster.clone());
@@ -694,7 +694,7 @@ mod tests {
     #[test]
     fn a_single_native_outcome_accounts_for_the_opt_in_without_its_sibling_sources() {
         use culprit_core::{
-            EngineId, SnapshotOptIn, SourceOutcome, SourceState,
+            SnapshotOptIn, SourceOutcome, SourceState,
             source_id::{MEMORY_CLERKS, SCHEDULERS, SHARED_MEMORY_ALLOCATIONS},
             telemetry::{
                 INSTANCE_RESOURCES_SOURCE, MYSQL_SCHEDULED_EVENTS_SOURCE, TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,

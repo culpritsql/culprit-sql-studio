@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    EngineId, ResetMarker,
+    ResetMarker,
     telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind},
 };
 

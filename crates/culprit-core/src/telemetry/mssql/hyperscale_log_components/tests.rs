@@ -24,7 +24,7 @@ fn row(point: HyperscaleLogComponent) -> crate::Observation {
     crate::Observation::sample(
         HYPERSCALE_LOG_COMPONENTS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::HyperscaleLogComponent(Box::new(point)),
         )),
     )
@@ -73,7 +73,7 @@ fn source_namespace_and_original_receipt_cannot_be_repaired_or_reassigned() {
     reference.validate_canonical_record(&source, &exported.record).unwrap();
     let mut changed = exported.record.clone();
     let TelemetryRecord::Operational(row) = &mut changed else { panic!() };
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::HyperscaleLogComponent(changed_point),
     )) = &mut row.body
     else {

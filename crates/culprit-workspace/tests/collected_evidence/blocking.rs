@@ -18,7 +18,7 @@ async fn exact_original_focus_and_native_owner_closures_use_the_same_offline_exp
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
         assert_blocking_capture(&capture, &source, &records);
-        let actual = collected_resources::blocking(&capture).unwrap();
+        let actual = collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         let references = actual
             .context
             .records
@@ -45,7 +45,13 @@ async fn exact_original_focus_and_native_owner_closures_use_the_same_offline_exp
                 ActivityFrameRow { observation, reference: Some(reference) }
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::focused_blocking::explain(&source, &rows, true).unwrap();
+        let expected = culprit_checks::focused_blocking::explain_in_roster(
+            &source,
+            &rows,
+            true,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         assert_eq!(serde_json::to_value(&actual.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(actual.context.source, source);
         assert_eq!(actual.report.native_rows as usize, records.len());
@@ -63,7 +69,7 @@ async fn idle_prepared_and_maintenance_owners_remain_distinct_with_no_statement_
     let (source, records) = blocking_evidence(BlockingCase::IdleOwner);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(FAMILY).await;
-    let report = collected_resources::blocking(&capture).unwrap().report;
+    let report = collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
     let head = &report.blocking.unwrap().chains[0];
     assert_eq!(head.head_kind, HeadKind::IdleInTransaction);
     assert_eq!(head.tree.session, "43");
@@ -72,7 +78,12 @@ async fn idle_prepared_and_maintenance_owners_remain_distinct_with_no_statement_
 
     let (source, records) = blocking_evidence(BlockingCase::PreparedOwner);
     let fixture = Fixture::new(source, records).await;
-    let report = collected_resources::blocking(&fixture.read_families(FAMILY).await).unwrap().report;
+    let report = collected_resources::blocking_in(
+        &fixture.read_families(FAMILY).await,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap()
+    .report;
     let head = &report.blocking.unwrap().chains[0];
     assert!(
         matches!(&head.tree.owner, Some(ActivityWaitOwner::Transaction { native_id, owner: TransactionWaitOwner::Prepared }) if native_id == "0")
@@ -82,7 +93,12 @@ async fn idle_prepared_and_maintenance_owners_remain_distinct_with_no_statement_
 
     let (source, records) = blocking_evidence(BlockingCase::Matched);
     let fixture = Fixture::new(source, records).await;
-    let report = collected_resources::blocking(&fixture.read_families(FAMILY).await).unwrap().report;
+    let report = collected_resources::blocking_in(
+        &fixture.read_families(FAMILY).await,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap()
+    .report;
     let maintenance = report.maintenance.unwrap();
     assert_eq!(maintenance.entries[0].direction, MaintenanceDirection::BlockingSession);
     assert_eq!(maintenance.entries[0].affected_count, 1);
@@ -96,7 +112,7 @@ async fn missing_waiter_or_entire_warehouse_body_is_a_gap_not_healthy_absence_or
     let opened = fixture.recovery_object_reads();
     fixture.remove_first_row(TelemetryStream::ActivityObservations);
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = collected_resources::blocking(&capture).unwrap();
+    let analysis = collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.context.source, source);
     assert_eq!(analysis.report.native_rows, 2);
     assert_eq!(analysis.report.observed_rows, 1);
@@ -107,7 +123,7 @@ async fn missing_waiter_or_entire_warehouse_body_is_a_gap_not_healthy_absence_or
     assert!(capture.gaps().iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
     fixture.remove_family(TelemetryStream::ActivityObservations);
     let capture = fixture.read_families(FAMILY).await;
-    let analysis = collected_resources::blocking(&capture).unwrap();
+    let analysis = collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.report.native_rows, 2);
     assert_eq!(analysis.report.observed_rows, 0);
     assert_eq!(analysis.report.source_state, SourceState::Partial);
@@ -122,7 +138,8 @@ async fn current_owner_authority_does_not_upgrade_target_originals_or_hide_final
         let (source, records) = blocking_evidence(case);
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read_families(FAMILY).await;
-        let report = collected_resources::blocking(&capture).unwrap().report;
+        let report =
+            collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
         assert_eq!(report.relationships.len(), 1);
         assert!(report.blocking.is_some(), "the current native frame explains its own relationships");
         if case == BlockingCase::UnverifiedOriginal {
@@ -139,8 +156,14 @@ async fn an_unselected_activity_family_and_an_ordinary_unfocused_frame_cannot_be
     let (source, records) = blocking_evidence(BlockingCase::Matched);
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    assert!(collected_resources::blocking(&capture).is_err());
+    assert!(collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster()).is_err());
     let (source, records) = culprit_evidence::analytical::test_support::activity_evidence_cases().remove(0);
     let fixture = Fixture::new(source, records).await;
-    assert!(collected_resources::blocking(&fixture.read_families(FAMILY).await).is_err());
+    assert!(
+        collected_resources::blocking_in(
+            &fixture.read_families(FAMILY).await,
+            &culprit_portable_roster::builtin_roster()
+        )
+        .is_err()
+    );
 }

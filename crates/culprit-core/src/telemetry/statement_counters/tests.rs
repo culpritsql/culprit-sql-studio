@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DatabaseIdentity, EngineId, MeasurementScope, ResetMarker, SourceState};
+use crate::{DatabaseIdentity, MeasurementScope, ResetMarker, SourceState};
 
 fn sample(errors: Option<&str>, warnings: Option<&str>) -> StatementCounterSample {
     let mut totals = vec![StatementCounter {

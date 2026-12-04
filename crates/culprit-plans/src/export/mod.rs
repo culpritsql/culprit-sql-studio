@@ -312,7 +312,7 @@ pub fn export_diff_in(
     let difference = if options.redact {
         crate::compare::compare_redacted_in(before, &before_name, after, &after_name)
     } else {
-        crate::compare::compare_in(before, &before_name, after, &after_name, catalogs)
+        crate::compare::compare_unredacted_export(before, &before_name, after, &after_name, catalogs)
     };
     let comparison = DiffExport {
         before: before.wire(),

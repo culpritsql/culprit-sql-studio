@@ -1,7 +1,9 @@
 //! Compact JSON for the `waits` tool: categories with their meaning and top queries, and the pressure signals.
 
 use crate::tools::response::reference;
-use culprit_core::{FileIo, Report, Signal, WaitSample, format};
+#[cfg(test)]
+use culprit_core::Report;
+use culprit_core::{FileIo, Signal, WaitSample, format};
 use serde_json::{Value, json};
 
 const COMPILATION_ENTRIES: usize = 5;
@@ -88,7 +90,7 @@ fn attach_fragments<T>(
 }
 
 pub fn report_in(report: &culprit_core::ResolvedReport<'_>) -> culprit_core::Result<Value> {
-    report_with(report.wire(), culprit_workspace::explain_waits_in(report.snapshot()))
+    report_with(report, culprit_workspace::explain_waits_in(report.snapshot()))
 }
 
 #[cfg(test)]
@@ -97,7 +99,11 @@ fn render_fixture_report(report: &Report) -> culprit_core::Result<Value> {
     report_in(&culprit_workspace::resolve_report(report, &roster)?)
 }
 
-fn report_with(report: &Report, waits: Option<culprit_core::WaitsReport>) -> culprit_core::Result<Value> {
+fn report_with(
+    admitted: &culprit_core::ResolvedReport<'_>,
+    waits: Option<culprit_core::WaitsReport>,
+) -> culprit_core::Result<Value> {
+    let report = admitted.wire();
     let snapshot = &report.snapshot;
     let activity = waits.as_ref().and_then(|w| w.activity.as_ref()).map(|a| {
         json!({
@@ -154,7 +160,7 @@ fn report_with(report: &Report, waits: Option<culprit_core::WaitsReport>) -> cul
         })),
     });
     statement_work::attach(&mut response, report)?;
-    jobs::attach(&mut response, report);
+    jobs::attach(&mut response, admitted.snapshot());
     completed_spills::attach(&mut response, report);
     page_server_reads::attach(&mut response, report)?;
     connection_outcomes::attach(&mut response, report)?;

@@ -2,12 +2,12 @@
 
 use super::*;
 #[cfg(feature = "telemetry")]
-#[cfg(feature = "telemetry")]
 use crate::Fix;
 #[cfg(feature = "telemetry")]
 mod execution_profile;
 #[cfg(feature = "telemetry")]
 mod performance_counters;
+#[cfg(feature = "telemetry")]
 use culprit_mssql_portable as portable;
 pub use culprit_mssql_portable::ID;
 #[cfg(feature = "telemetry")]
@@ -123,6 +123,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Mssql {
+    fn record_profile(&self) -> Option<&'static super::Profile> {
+        Some(&culprit_mssql_portable::PROFILE)
+    }
+
     #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS

@@ -41,8 +41,8 @@ struct PausedScan {
 
 #[async_trait::async_trait]
 impl Provider for PausedScan {
-    fn engine(&self) -> culprit_core::EngineId {
-        culprit_core::engine_ids::SQLITE
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::SQLITE)).unwrap()
     }
 
     async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {

@@ -40,7 +40,7 @@ impl Originals {
                     TelemetryRecord::Operational(crate::Observation::sample(
                         crate::source_id::QUERY_COMPILATION,
                         point.key().unwrap(),
-                        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(point)),
                         )),
                     )),
@@ -358,7 +358,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     let candidate = TelemetryRecord::Operational(crate::Observation::sample(
         crate::source_id::QUERY_COMPILATION,
         changed.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(changed)),
         )),
     ));
@@ -368,7 +368,7 @@ fn sealed_question_selects_changed_incarnation_candidates_but_cannot_change_the_
     let unrelated = TelemetryRecord::Operational(crate::Observation::sample(
         crate::source_id::QUERY_COMPILATION,
         other.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(other)),
         )),
     ));

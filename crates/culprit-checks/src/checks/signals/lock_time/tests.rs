@@ -33,7 +33,7 @@ fn parallel_lock_totals_do_not_establish_elapsed_shares_or_a_longest_run() {
     let snapshot = capture(40_000.0);
     let findings = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &LockTimeCheck,
@@ -191,7 +191,7 @@ fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_r
     assert_eq!(cases[0].severity, Severity::Low, "ten native minutes over ten days are one minute a day");
     let finding = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &LockTimeCheck,

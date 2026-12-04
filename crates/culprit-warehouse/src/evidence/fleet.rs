@@ -497,8 +497,8 @@ fn matches_filter(row: &WarehouseFleetRow, filter: &WarehouseFleetFilter) -> boo
     if filter.attention_only && !row.needs_attention() {
         return false;
     }
-    if let Some(engine) = filter.engine
-        && row.engine != engine
+    if let Some(engine) = &filter.engine
+        && row.engine != *engine
     {
         return false;
     }

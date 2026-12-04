@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ConnectionOutcomeMetricKind, ConnectionOutcomeObservation, DatabaseIdentity, EngineId, MeasurementScope};
+use crate::{ConnectionOutcomeMetricKind, ConnectionOutcomeObservation, DatabaseIdentity, MeasurementScope};
 use std::collections::BTreeMap;
 
 fn sample() -> Box<ConnectionOutcomeSnapshot> {

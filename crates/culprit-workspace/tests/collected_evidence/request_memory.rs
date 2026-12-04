@@ -45,7 +45,7 @@ async fn authenticated_workload_group_tempdb_replays_shared_history_without_a_qu
     .unwrap();
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::request_memory(&capture).unwrap();
+    let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(result.context.source, source);
     assert_eq!(result.report, expected);
     assert_eq!(result.report.entries.len(), 2);
@@ -115,7 +115,8 @@ async fn authenticated_request_memory_reuses_scan_explanations_and_keeps_native_
         let recovery_before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());
-        let result = collected_resources::request_memory(&capture).unwrap();
+        let result =
+            collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.report, expected);
         assert_eq!(result.context.source, source);
         assert_eq!(result.context.records.len(), rows.len());
@@ -177,7 +178,7 @@ async fn authenticated_admission_condition_keeps_original_shared_counters_and_ac
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
     assert!(capture.is_read_complete());
-    let result = collected_resources::request_memory(&capture).unwrap();
+    let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     let entry =
         result.report.entries.iter().find(|entry| entry.observation_identity == original_waiter.identity).unwrap();
     assert!(entry.explanation.contains(&culprit_core::t!(
@@ -232,7 +233,8 @@ async fn a_missing_focused_subject_or_peer_remains_partial_without_completing_th
         fixture.remove_first_row(TelemetryStream::OperationalSamples);
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(!capture.is_read_complete());
-        let result = collected_resources::request_memory(&capture).unwrap();
+        let result =
+            collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.context.source, source);
         assert_eq!(result.report.source_state, Some(SourceState::Partial));
         assert_eq!(
@@ -293,7 +295,7 @@ async fn missing_rows_and_publication_preserve_partial_readback_separately_from_
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::request_memory(&capture).unwrap();
+    let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
     assert!(result.report.source_reason.is_some());
     assert_eq!(result.report.entries.len(), 1);
@@ -306,7 +308,7 @@ async fn missing_rows_and_publication_preserve_partial_readback_separately_from_
     assert!(result.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
     fixture.unpublish();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::request_memory(&capture).unwrap();
+    let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
     assert_eq!(result.context.read_gaps[0].reason, EvidenceGapReason::NotPublished);
@@ -345,7 +347,8 @@ async fn restricted_and_recovery_only_statements_do_not_invent_an_allocator_or_b
             assert!(grant.is_valid());
             let fixture = Fixture::new(source, rows).await;
             let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-            let result = collected_resources::request_memory(&capture).unwrap();
+            let result =
+                collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
             assert_eq!(result.context.source.observation.snapshot().unwrap().records, 1);
             if recovery_only {
                 assert!(result.report.entries.is_empty());
@@ -423,7 +426,8 @@ async fn wrong_scope_database_dataset_and_observation_bounds_cannot_acquire_requ
         let family =
             if shape == "wrong-family" { EvidenceFamily::ResourceSamples } else { EvidenceFamily::OperationalSamples };
         let capture = fixture.read_families(&[family]).await;
-        let error = collected_resources::request_memory(&capture).unwrap_err();
+        let error =
+            collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap_err();
         let problem = if matches!(shape, "shared-target" | "dataset" | "wrong-family") {
             DeliveryProblem::UnsupportedSchema
         } else {
@@ -450,7 +454,7 @@ async fn native_local_request_times_remain_independent_from_authenticated_utc_ob
     row.key = grant.key().unwrap();
     let fixture = Fixture::new(source, rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::request_memory(&capture).unwrap();
+    let result = collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(result.report.entries.len(), 1);
     assert!(result.report.limitations.contains(&culprit_core::t!("view.request_memory.limit.clock")));
     assert_eq!(
@@ -477,7 +481,8 @@ async fn authenticated_reservation_sizes_replay_the_original_waiter_without_glob
         let recovery_before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete());
-        let result = collected_resources::request_memory(&capture).unwrap();
+        let result =
+            collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.report, expected);
         assert_eq!(result.context.source, source);
         assert_eq!(result.context.records.len(), rows.len());
@@ -527,7 +532,8 @@ async fn authenticated_memory_rebuild_roles_keep_the_original_request_and_reserv
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let recovery_before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let result = collected_resources::request_memory(&capture).unwrap();
+        let result =
+            collected_resources::request_memory_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.report, expected);
         assert_eq!(result.context.source, source);
         let native = observations(&rows);

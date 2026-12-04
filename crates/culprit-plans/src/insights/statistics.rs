@@ -157,7 +157,7 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                     t!("insight.misestimate.fix.refresh", table = table_leaf(t)),
                     cx.input.dialect().refresh_statistics(&cx.input.qualified(t)),
                 ),
-                (None, _, None) => (t!("insight.misestimate.fix.below"), None),
+                (None, _, _) => (t!("insight.misestimate.fix.below"), None),
             };
             d.fix = fix;
             if let Some(access) = &access {

@@ -2,7 +2,7 @@
 use crate::telemetry::MssqlDataset;
 mod hyperscale_log_components;
 use super::*;
-use crate::{EngineId, MeasurementScope, SourceState};
+use crate::{MeasurementScope, SourceState};
 
 fn read() -> CapturedOperationalRead {
     let member = SharedResourceIdentity {

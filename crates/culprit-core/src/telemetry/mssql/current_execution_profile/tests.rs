@@ -4,7 +4,7 @@ use crate::telemetry::current_request_work::tests as work;
 pub(in crate::telemetry) fn point() -> MssqlCurrentExecutionProfilePoint {
     let input = work::mssql::input();
     let focus = work::focus(&input, input.context.partition.clone());
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
         row,
     ))) = &input.observations[0].body
     else {

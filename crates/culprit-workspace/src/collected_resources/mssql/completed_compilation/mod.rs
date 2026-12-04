@@ -23,7 +23,10 @@ impl CompletedCompilationAnalysis {
 
 /// Explain only original, fully verified local bytes. Definition/body hydration and native collection are
 /// separate explicit actions; the physical execution header never replaces Query Store's Target data context.
-pub fn completed_compilation(original: CompletedSnapshot) -> Result<CompletedCompilationAnalysis> {
+pub fn completed_compilation(
+    original: CompletedSnapshot,
+    owner: culprit_core::ResolvedEngine,
+) -> Result<CompletedCompilationAnalysis> {
     let source = original.source();
     let native = source.observation.snapshot().ok_or_else(|| DeliveryProblem::UnsupportedSchema.error())?;
     if native.dataset != SnapshotDataset::Mssql(MssqlDataset::QueryCompilation) {
@@ -44,6 +47,7 @@ pub fn completed_compilation(original: CompletedSnapshot) -> Result<CompletedCom
     let outcome = state::read_outcome(coverage, rows.len(), original.is_read_complete())?;
     let context = NativeReadContext::from_snapshot(source)?;
     let report = culprit_checks::compilation::explain(CompilationEvidence {
+        engine: culprit_core::EngineAccess::admitted(owner),
         context: Some(&context),
         observations: &rows,
         source: Some(&outcome),

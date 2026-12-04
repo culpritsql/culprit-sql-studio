@@ -46,7 +46,7 @@ fn row(point: MssqlCdcObservation) -> TelemetryRecord {
     TelemetryRecord::Operational(crate::Observation::sample(
         point.source(),
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(Box::new(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(Box::new(
             point,
         )))),
     ))

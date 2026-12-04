@@ -77,6 +77,7 @@ fn report(
             read_complete: progress_complete,
         },
         &frame,
+        &culprit_portable_roster::builtin_roster(),
     )
     .unwrap()
 }

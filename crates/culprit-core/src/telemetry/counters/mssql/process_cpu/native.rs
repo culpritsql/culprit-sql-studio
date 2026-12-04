@@ -1,7 +1,7 @@
 //! Closed native CPU populations keep reset witnesses, capacity and retained-sample clocks distinct.
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{EngineId, MeasurementScope, ResetMarker, source_id};
+use crate::{MeasurementScope, ResetMarker, source_id};
 
 pub const MSSQL_CPU_PROFILE_SOURCE: &str = "mssql-process-cpu";
 pub const MSSQL_CPU_POOLS_SOURCE: &str = "mssql-engine-cpu-pools";

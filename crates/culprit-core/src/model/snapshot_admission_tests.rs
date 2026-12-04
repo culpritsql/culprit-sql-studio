@@ -1,6 +1,6 @@
 use crate::{
-    EngineId, Error, Report, ReportEvidence, ResolvedSnapshot, Snapshot,
-    engines::{EngineRefusal, ResolvedReport, Roster, ValueAdmissionError, lookup_observer::observe},
+    Error, Report, ReportEvidence, ResolvedSnapshot, Snapshot,
+    engines::{EngineRefusal, ResolvedReport, ValueAdmissionError, lookup_observer::observe},
 };
 
 fn sqlite() -> Snapshot {

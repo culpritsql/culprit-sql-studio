@@ -1139,7 +1139,7 @@ impl Snapshot {
     pub fn has_operational_health(&self) -> bool {
         self.observations.iter().any(|obs| match &obs.body {
             ObservationBody::Space(_) | ObservationBody::Counter(_) | ObservationBody::Sequence(_) => true,
-            ObservationBody::EngineId(fact) => fact.is_operational_health(),
+            ObservationBody::Engine(fact) => fact.is_operational_health(),
             _ => false,
         })
     }
@@ -1165,13 +1165,13 @@ impl Snapshot {
     }
 
     pub fn set_jobs_fact(&mut self, value: Option<EngineFact>) {
-        self.observations.retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(fact) if fact.is_jobs_fact()));
+        self.observations.retain(|obs| !matches!(&obs.body, ObservationBody::Engine(fact) if fact.is_jobs_fact()));
         if let Some(fact) = value
             && fact.is_jobs_fact()
             && let Some((source, scope)) = fact.singleton_envelope()
         {
             let source = source.to_owned();
-            self.observations.push(Observation::new(source, scope, ObservationBody::EngineId(fact)));
+            self.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact)));
         }
     }
 
@@ -1182,13 +1182,13 @@ impl Snapshot {
 
     pub fn set_native_failures_fact(&mut self, value: Option<EngineFact>) {
         self.observations
-            .retain(|obs| !matches!(&obs.body, ObservationBody::EngineId(fact) if fact.is_native_failures_fact()));
+            .retain(|obs| !matches!(&obs.body, ObservationBody::Engine(fact) if fact.is_native_failures_fact()));
         if let Some(fact) = value
             && fact.is_native_failures_fact()
             && let Some((source, scope)) = fact.singleton_envelope()
         {
             let source = source.to_owned();
-            self.observations.push(Observation::new(source, scope, ObservationBody::EngineId(fact)));
+            self.observations.push(Observation::new(source, scope, ObservationBody::Engine(fact)));
         }
     }
 
@@ -1198,7 +1198,7 @@ impl Snapshot {
 
     pub fn render_observation_messages(&mut self) {
         for obs in &mut self.observations {
-            if let ObservationBody::EngineId(fact) = &mut obs.body {
+            if let ObservationBody::Engine(fact) = &mut obs.body {
                 fact.render_messages();
             }
         }
@@ -1206,7 +1206,7 @@ impl Snapshot {
 
     pub fn clear_observation_recorded_text(&mut self) {
         for obs in &mut self.observations {
-            if let ObservationBody::EngineId(fact) = &mut obs.body {
+            if let ObservationBody::Engine(fact) = &mut obs.body {
                 fact.clear_recorded_text();
             }
         }

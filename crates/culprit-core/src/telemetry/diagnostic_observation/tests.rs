@@ -66,7 +66,7 @@ fn frame_for(
     engine: EngineId,
     port: u16,
 ) -> (CollectionDescription, DiagnosticCaptureRef, Vec<(DiagnosticEvidenceRef, ActivityObservation)>) {
-    let roster = culprit_portable_roster::builtin_subset(&[engine.clone()]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
     let owner = crate::test_support::engine(&roster, &engine);
     let at = format!("2020-01-01T00:{:02}:00Z", sequence);
     let source = CollectionDescription {
@@ -137,7 +137,7 @@ fn client_output_episode_uses_the_producer_source_owner() {
         (crate::engine_ids::MSSQL, 1433, "ASYNC_NETWORK_IO"),
     ] {
         let episode = client_output_episode(engine.clone(), port, native_wait);
-        let roster = culprit_portable_roster::builtin_subset(&[engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         assert!(episode.is_valid());
         assert_eq!(observe_lookups(|| roster.admit_value(&episode)), (Ok(()), 1, 1, 0));
         assert_eq!(roster.admit_value(&episode.signal), Err(ValueAdmissionError::InvalidValue));
@@ -498,7 +498,7 @@ fn focus_frame(
             let record = TelemetryRecord::Operational(crate::Observation::sample(
                 page.source.clone(),
                 page.key().unwrap(),
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
                     Box::new(page.clone()),
                 ))),
             ));

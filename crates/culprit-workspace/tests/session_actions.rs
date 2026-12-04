@@ -10,9 +10,9 @@ use std::sync::{
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, ConnectionSpec, EngineId, Environment, Error, ErrorCode, ErrorDetail, ExplainMode, LiveState, Plan,
-    Provider, Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionRequest,
-    SessionActionTarget, Snapshot, SnapshotOptions,
+    AuthKind, ConnectionSpec, Environment, Error, ErrorCode, ErrorDetail, ExplainMode, LiveState, Plan, Provider,
+    Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionRequest, SessionActionTarget,
+    Snapshot, SnapshotOptions,
     telemetry::{CollectionStop, SourceShutdown},
 };
 use culprit_read::admission::SourceAdmission;
@@ -56,8 +56,8 @@ impl Default for State {
 struct NativeAction(Arc<State>);
 #[async_trait]
 impl Provider for NativeAction {
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
         if self.0.uncertain.load(Ordering::Acquire) { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }

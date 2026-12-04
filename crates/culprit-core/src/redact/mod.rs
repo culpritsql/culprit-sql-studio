@@ -43,8 +43,8 @@ mod wait_counters;
 pub(crate) mod yugabyte;
 
 pub use plan::is_showplan_xml_document;
-#[cfg(feature = "telemetry")]
 pub(crate) use plan::redact_mssql_parameter_context;
+#[cfg(feature = "telemetry")]
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
 pub(crate) use sql::redact_sql_with_grammar;
@@ -406,7 +406,7 @@ fn redact_snapshot_with<E>(
             };
             true
         }
-        crate::ObservationBody::EngineId(fact) => match fact.withdraw_for_sharing() {
+        crate::ObservationBody::Engine(fact) => match fact.withdraw_for_sharing() {
             FactShareDisposition::Keep => true,
             FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {
                 withheld_before_scrub.push((order, source, message));
@@ -494,7 +494,7 @@ fn redact_snapshot_with<E>(
     let mut withheld_after_scrub = Vec::new();
     let mut observations = std::mem::take(&mut s.observations);
     observations.retain_mut(|obs| match &mut obs.body {
-        crate::ObservationBody::EngineId(fact) => {
+        crate::ObservationBody::Engine(fact) => {
             match fact.redact_for_sharing(grammar, &mut obs.source, &mut s.sources) {
                 FactShareDisposition::Keep => true,
                 FactShareDisposition::DropAndRecordUnavailable { order, source, message } => {

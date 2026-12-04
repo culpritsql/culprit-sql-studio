@@ -105,7 +105,9 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
         }
     }
 
-    assert_eq!(observe(|| focus.matches_original(&source, &original)), (true, 1, 1, 1));
+    // Exact row reconstruction and native wait classification each reach the native owner.
+    // The retained original does not resolve a new roster handle or inspect a portable profile.
+    assert_eq!(observe(|| focus.matches_original(&source, &original)), (true, 0, 2, 0));
     let mut wrong_row = original;
     let TelemetryRecord::Activity(row) = &mut wrong_row.record else { panic!("expected an Activity original") };
     row.wait.as_mut().unwrap().native_type = Some("SOS_SCHEDULER_YIELD".into());
@@ -136,7 +138,7 @@ fn saved_output_grant_stages_check_structure_before_reading_native_wait_policy()
     request.original = row.as_ref().clone();
     *unsupported.basis = receipt;
     assert!(unsupported.is_valid());
-    assert_eq!(observe(|| unsupported.matches_original(&source, &original_with_other_wait)), (false, 1, 1, 1));
+    assert_eq!(observe(|| unsupported.matches_original(&source, &original_with_other_wait)), (false, 0, 2, 0));
 }
 
 #[test]

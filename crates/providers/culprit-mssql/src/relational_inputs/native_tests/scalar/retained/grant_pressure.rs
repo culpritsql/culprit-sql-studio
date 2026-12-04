@@ -450,9 +450,10 @@ fn grant_report(captured: &Captured) -> culprit_core::Result<culprit_core::Memor
     let context = NativeReadContext::from_snapshot(source)?;
     let coverage = &source.observation.snapshot().ok_or_else(crate::read::invalid_data)?.sources[0];
     let outcome = SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None };
-    culprit_checks::request_memory::explain(
+    culprit_checks::request_memory::explain_in(
         culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &grants(captured) },
         Some(&outcome),
+        culprit_core::EngineAccess::admitted(crate::native_owner()),
     )
 }
 

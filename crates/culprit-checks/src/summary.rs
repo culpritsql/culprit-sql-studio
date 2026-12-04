@@ -164,7 +164,8 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
             }
@@ -185,7 +186,8 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
             }
@@ -197,7 +199,8 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
             }
@@ -209,7 +212,8 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &snapshot;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
             }
@@ -236,7 +240,7 @@ mod window_tests {
             f.inactive = inactive;
             f
         };
-        let said = |findings: &[culprit_core::Finding]| { let snapshot: &culprit_core::Snapshot = &snapshot; let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); crate::summarize_in(snapshot, findings, culprit_core::EngineAccess::admitted(owner)) }.headline;
+        let said = |findings: &[culprit_core::Finding]| { let snapshot: &culprit_core::Snapshot = &snapshot; let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap(); let owner = roster.require(&snapshot.server.engine).unwrap(); crate::summarize_in(snapshot, findings, culprit_core::EngineAccess::admitted(owner)) }.headline;
         let active = on("a", &[q(0)], false);
         let other = on("b", &[q(1)], false);
         let stopped = on("c", &[q(2)], true);
@@ -294,7 +298,8 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &cached;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(
                     snapshot,
@@ -310,7 +315,8 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &none;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
             }
@@ -320,7 +326,8 @@ mod window_tests {
         assert_eq!(
             {
                 let snapshot: &culprit_core::Snapshot = &none;
-                let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 crate::summarize_in(
                     snapshot,
@@ -350,7 +357,8 @@ mod window_tests {
 
         let summary = {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::summarize_in(snapshot, &[], culprit_core::EngineAccess::admitted(owner))
         };

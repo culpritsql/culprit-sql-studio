@@ -117,7 +117,7 @@ impl RelationalInputAnswer {
                 let TelemetryRecord::ObjectDefinition(definition) = &row.record else {
                     return Err(crate::locate_error!(invalid()));
                 };
-                let ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(
+                let ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlRetainedPlan(retained),
                 )) = &definition.fact
                 else {
@@ -313,7 +313,7 @@ pub(in crate::telemetry::source_read) fn current_plan_point<'a>(
     };
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::CurrentRequestWork(
                 point,
             ))),
         ..

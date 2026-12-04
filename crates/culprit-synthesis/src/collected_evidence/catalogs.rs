@@ -65,12 +65,7 @@ impl CatalogContext {
         primary: &dyn OriginalProjection,
         originals: &[&dyn OriginalProjection],
     ) -> Result<Self> {
-        let fixture_roster = culprit_portable_roster::builtin_roster();
-        Self::from_catalog_primary_with(
-            primary,
-            originals,
-            RetainedAccess::resolve(Some(&fixture_roster), primary.source().target.engine())?,
-        )
+        Self::from_catalog_primary_in(primary, originals, &culprit_portable_roster::builtin_roster())
     }
 
     pub fn from_catalog_primary_in(
@@ -82,15 +77,6 @@ impl CatalogContext {
             RetainedAccess::resolve(Some(roster), primary.source().target.engine())
         })
         .map(|(context, _)| context)
-    }
-
-    pub(super) fn from_catalog_primary_with(
-        primary: &dyn OriginalProjection,
-        originals: &[&dyn OriginalProjection],
-        engine: RetainedAccess<'_>,
-    ) -> Result<Self> {
-        Self::select_catalog_primary(primary, originals, engine.roster().is_some(), || Ok(engine))
-            .map(|(context, _)| context)
     }
 
     pub(super) fn select_catalog_primary<'r>(

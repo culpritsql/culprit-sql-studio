@@ -114,7 +114,9 @@ impl ProviderIncidentSource {
             }
             _ => None,
         };
-        let database_on_instance = |engine| database(engine) && instance.is_some_and(|member| member.engine == engine);
+        let database_on_instance = |engine: crate::EngineId| {
+            database(engine.clone()) && instance.is_some_and(|member| member.engine == engine)
+        };
         let shared_instance = |engine| matches!(target, CollectionTarget::Shared(resource) if Some(resource) == instance && resource.engine == engine);
         let database_target = |engine| database(engine) && *partition == SourcePartition::Target;
         match self {

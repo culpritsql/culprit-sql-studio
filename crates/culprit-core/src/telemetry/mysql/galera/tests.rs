@@ -57,7 +57,7 @@ fn record(point: MariadbGaleraPoint) -> TelemetryRecord {
     TelemetryRecord::Operational(crate::Observation::sample(
         MARIADB_GALERA_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
             Box::new(point),
         ))),
     ))

@@ -65,13 +65,13 @@ impl<'a> MssqlChangeCapturePoint<'a> {
         }
         match (&row.body, family) {
             (
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCdc(
                     point,
                 ))),
                 MssqlChangeCaptureFamily::Cdc,
             ) => Some(Self::Cdc(point)),
             (
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlChangeFeed(point),
                 )),
                 MssqlChangeCaptureFamily::ChangeFeed,

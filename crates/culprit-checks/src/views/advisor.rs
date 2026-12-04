@@ -1091,7 +1091,6 @@ fn has_word(text: &str, word: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use culprit_core::EngineId;
 
     #[test]
     fn refused_plan_advisor_matches_missing_plan() {
@@ -1161,7 +1160,9 @@ mod tests {
             let r = report(name);
             let advice = {
                 let report: &culprit_core::Report = &r;
-                let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+                let roster =
+                    culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
+                        .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
                 crate::index_advice_in(
                     report,
@@ -1195,7 +1196,8 @@ mod tests {
         let mut r = report("mssql-demo.report.json");
         let before = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1211,7 +1213,8 @@ mod tests {
             .retain(|t| !(t.schema.eq_ignore_ascii_case(&first.schema) && t.name.eq_ignore_ascii_case(&first.table)));
         let after = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1227,7 +1230,8 @@ mod tests {
         let mut r = report("mssql-demo.report.json");
         let advice = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1244,7 +1248,8 @@ mod tests {
         }
         let after = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1260,7 +1265,8 @@ mod tests {
     fn sql_server_candidates_carry_their_queries_and_requests() {
         let advice = {
             let report: &culprit_core::Report = &report("mssql-demo.report.json");
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1304,7 +1310,8 @@ mod tests {
         }
         let advice = {
             let report: &culprit_core::Report = &r;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -1323,43 +1330,25 @@ mod tests {
         let mut duplicate = ambiguous.tables.iter().find(|t| t.name == "orders").unwrap().clone();
         duplicate.schema = "archive".into();
         ambiguous.tables.push(duplicate);
-        let q = &mut ambiguous.workload.as_mut().unwrap().queries[0];
-        let mut plan = q.plan.clone().unwrap();
-        plan.engine = culprit_core::engine_ids::SQLITE;
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&ambiguous.server.engine).unwrap();
+        let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
+        let mut plan =
+            culprit_plans::admission::PlanRoster::new(&roster, culprit_plans::admission::BUILTIN_PLAN_FORMATS)
+                .parse("QUERY PLAN\n`--SCAN orders", None, |_, _| {})
+                .unwrap();
         plan.root.facts.automatic_index =
             Some(culprit_core::PlanAutomaticIndex { table: "orders".into(), columns: vec!["customer_id".into()] });
-        q.plan = Some(plan.clone());
+        assert!(plans.plan_view(&plan).unwrap().is_some());
+        ambiguous.workload.as_mut().unwrap().queries[0].plan = Some(plan.clone());
         assert!(
-            engine_built(
-                &ambiguous,
-                {
-                    let engine_id = ambiguous.server.engine.clone();
-                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                    let owner = roster.require(&engine_id).unwrap();
-                    owner.spec()
-                },
-                None
-            )
-            .is_empty(),
+            engine_built(&ambiguous, owner.spec(), Some(plans)).is_empty(),
             "ambiguous unqualified table names across schemas must not guess the first schema"
         );
         // Qualifying the object selects the exact schema.
-        let q = &mut ambiguous.workload.as_mut().unwrap().queries[0];
-        plan.root.facts.automatic_index = Some(culprit_core::PlanAutomaticIndex {
-            table: "archive.orders".into(),
-            columns: vec!["customer_id".into()],
-        });
-        q.plan = Some(plan);
-        let resolved = engine_built(
-            &ambiguous,
-            {
-                let engine_id = ambiguous.server.engine.clone();
-                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine_id)).unwrap();
-                let owner = roster.require(&engine_id).unwrap();
-                owner.spec()
-            },
-            None,
-        );
+        plan.root.facts.automatic_index.as_mut().unwrap().table = "archive.orders".into();
+        ambiguous.workload.as_mut().unwrap().queries[0].plan = Some(plan);
+        let resolved = engine_built(&ambiguous, owner.spec(), Some(plans));
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].schema, "archive");
     }

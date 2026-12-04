@@ -32,7 +32,7 @@ async fn ordinary_user_allocation_without_current_context_cannot_borrow_a_peer_s
     assert!(original.statement_identity.is_none());
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let analysis = collected_resources::task_space(&capture).unwrap();
+    let analysis = collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     let ordinary = analysis.report.entries.iter().find(|entry| entry.task == original.task).unwrap();
     assert_eq!(ordinary.activity, culprit_core::TaskAllocationActivity::UserObjects);
     assert!(
@@ -69,6 +69,9 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         let expected = culprit_checks::task_space::explain(
             &observations(&rows),
             Some(&SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None }),
+            culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            ),
         )
         .unwrap();
         let mut scan: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
@@ -102,7 +105,7 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
         );
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let result = collected_resources::task_space(&capture).unwrap();
+        let result = collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.report, expected);
         assert_eq!(result.context.source, source);
         assert_eq!(result.context.records.len(), rows.len());
@@ -126,7 +129,7 @@ async fn task_counter_exactness_and_unqualified_context_survive_readback_without
     let (source, rows) = task_space_evidence_cases().remove(1);
     let fixture = Fixture::new(source, rows).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::task_space(&capture).unwrap();
+    let result = collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
     let recorded = result
         .context
@@ -161,13 +164,13 @@ async fn task_read_gaps_preserve_native_coverage_and_never_produce_a_complete_em
     let fixture = Fixture::new(source, rows).await;
     fixture.remove_first_row(TelemetryStream::OperationalSamples);
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::task_space(&capture).unwrap();
+    let result = collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
     assert_eq!(result.context.source.observation.snapshot().unwrap().sources[0].state, SourceState::Collected);
     assert!(result.context.read_gaps.iter().any(|gap| gap.reason == EvidenceGapReason::MissingRows));
     fixture.unpublish();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    let result = collected_resources::task_space(&capture).unwrap();
+    let result = collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(result.report.entries.is_empty());
     assert_eq!(result.report.source_state, Some(SourceState::Partial));
 }
@@ -190,7 +193,7 @@ async fn retrieving_every_stored_task_row_cannot_upgrade_partial_native_scope_ev
         let fixture = Fixture::new(source, rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete(), "all stored rows and their publication proof were retrieved");
-        let result = collected_resources::task_space(&capture).unwrap();
+        let result = collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.report.source_state, Some(SourceState::Partial));
         assert_eq!(result.report.entries.len(), rows.len());
         assert_eq!(result.context.records.len(), rows.len());
@@ -240,7 +243,10 @@ async fn task_analysis_rejects_wrong_dataset_subject_scope_and_independent_check
         let family =
             if shape == "family" { EvidenceFamily::ResourceSamples } else { EvidenceFamily::OperationalSamples };
         let capture = fixture.read_families(&[family]).await;
-        assert!(collected_resources::task_space(&capture).is_err(), "{shape}");
+        assert!(
+            collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).is_err(),
+            "{shape}"
+        );
     }
 }
 
@@ -250,7 +256,7 @@ async fn authenticated_current_request_context_keeps_original_receipts_check_clo
         let original = rows.clone();
         let fixture = Fixture::new(source.clone(), rows).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let result = collected_resources::task_space(&capture).unwrap();
+        let result = collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.context.source, source);
         assert_eq!(result.context.records.len(), original.len());
         for row in observations(&original) {
@@ -324,7 +330,7 @@ async fn authenticated_missing_native_statement_or_negative_generation_never_bor
         assert!(row.is_valid());
         let fixture = Fixture::new(source, rows).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-        let result = collected_resources::task_space(&capture).unwrap();
+        let result = collected_resources::task_space_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.report.entries.len(), 2);
         assert!(result.report.entries[0].current_request.is_none());
         assert_eq!(result.report.entries[1].current_request.is_none(), shape == "negative-generation");

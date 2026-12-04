@@ -1,4 +1,3 @@
-use super::*;
 use crate::{Dialect, Fix, IndexStat, ServerInfo, format, t};
 
 pub enum ExistingIndexAdvice {

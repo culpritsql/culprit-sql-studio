@@ -51,7 +51,7 @@ impl CompilationSnapshot {
             && self.observations.iter().all(|row| {
                 matches!(
                     &row.body,
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlQueryCompilation(_)
                     ))
                 ) && row.is_valid()
@@ -251,7 +251,7 @@ mod tests {
             crate::test_support::engine(&roster, &crate::engine_ids::MSSQL).grammar(),
         );
         let key = native.key().unwrap();
-        let mut fact = crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        let mut fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
         ));
         fact.redact_sample(roster.require(&crate::engine_ids::MSSQL).unwrap().spec());
@@ -264,7 +264,7 @@ mod tests {
         assert!(text.contains("OPTION (RECOMPILE)"));
         let TelemetryRecord::Operational(crate::Observation {
             body:
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlQueryCompilation(native),
                 )),
             ..
@@ -290,7 +290,7 @@ mod tests {
             observations: vec![crate::Observation::sample(
                 source,
                 native.key().unwrap(),
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
                 )),
             )],
@@ -304,7 +304,7 @@ mod tests {
         let restored: CompilationSnapshot = serde_json::from_value(serde_json::to_value(&value).unwrap()).unwrap();
         assert_eq!(restored, value);
         let mut skewed = value.clone();
-        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(native),
         )) = &mut skewed.observations[0].body
         else {
@@ -333,7 +333,7 @@ mod tests {
         assert!(!changed.is_valid());
         changed = value.clone();
         let mut later = changed.observations[0].clone();
-        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(native),
         )) = &mut later.body
         else {

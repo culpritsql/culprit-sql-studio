@@ -7,8 +7,8 @@ use std::{
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, EngineId, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
-    ServerInfo, Snapshot, SnapshotOptions,
+    AuthKind, Environment, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
+    Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{
     EventsRequest, NewConnection, Workspace,
@@ -117,8 +117,8 @@ struct ParserProvider {
 
 #[async_trait]
 impl Provider for ParserProvider {
-    fn engine(&self) -> EngineId {
-        engine_ids::MSSQL
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Err(Error::invalid("not used by these operations"))

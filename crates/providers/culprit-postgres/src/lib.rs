@@ -38,7 +38,7 @@ mod workload;
 use async_trait::async_trait;
 use culprit_core::engine_ids;
 use culprit_core::{
-    ConnectionSpec, EngineId, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Session,
+    ConnectionSpec, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Session,
     SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot, SnapshotOptions, WaitStat,
     limits::OBSERVE_TIMEOUT, t,
 };
@@ -185,8 +185,8 @@ impl Provider for PostgresProvider {
         component_version()
     }
 
-    fn engine(&self) -> EngineId {
-        culprit_postgres_portable::ID
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.connector.owner()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {

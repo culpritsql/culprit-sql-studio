@@ -12,7 +12,7 @@ fn report(case: BlockingCase) -> BlockingReport {
             ActivityFrameRow { observation, reference: None }
         })
         .collect::<Vec<_>>();
-    culprit_workspace::explain_blocking(&source, &rows, true).unwrap()
+    culprit_workspace::explain_blocking(&source, &rows, true, &culprit_portable_roster::builtin_roster()).unwrap()
 }
 
 #[test]
@@ -100,7 +100,8 @@ fn text_bounds_rendering_without_changing_native_counts_or_losing_read_and_origi
 #[test]
 fn actual_archive_row_loss_and_native_unavailability_remain_unknown_with_independent_coverage() {
     let (source, _) = blocking_evidence(BlockingCase::Matched);
-    let missing = culprit_workspace::explain_blocking(&source, &[], false).unwrap();
+    let missing =
+        culprit_workspace::explain_blocking(&source, &[], false, &culprit_portable_roster::builtin_roster()).unwrap();
     let text = blocking(&missing);
     assert!(!missing.read_complete);
     assert_eq!(missing.source_state, SourceState::Partial);
@@ -131,7 +132,8 @@ fn typed_native_queue_words_reach_the_existing_blocking_output_without_acquiring
             _ => unreachable!(),
         })
         .collect::<Vec<_>>();
-    let report = culprit_workspace::explain_blocking(&source, &rows, true).unwrap();
+    let report =
+        culprit_workspace::explain_blocking(&source, &rows, true, &culprit_portable_roster::builtin_roster()).unwrap();
     let text = blocking(&report);
     assert!(text.contains(&report.metadata_queue.summary));
     for case in &report.metadata_queue.explanations {
@@ -158,7 +160,13 @@ fn output_blocking_words_keep_native_owner_and_acquiring_statement_limits_for_sa
                 ActivityFrameRow { observation, reference: None }
             })
             .collect::<Vec<_>>();
-        let report = culprit_workspace::explain_blocking(&fixture.source, &rows, true).unwrap();
+        let report = culprit_workspace::explain_blocking(
+            &fixture.source,
+            &rows,
+            true,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         let original = serde_json::to_value(&report).unwrap();
         let text = blocking(&report);
         assert!(text.contains(&report.output_retention.summary));
@@ -181,7 +189,9 @@ fn same_object_ticket_candidates_reach_existing_output_with_the_native_pending_e
                 _ => panic!(),
             })
             .collect::<Vec<_>>();
-        let report = culprit_workspace::explain_blocking(&source, &rows, true).unwrap();
+        let report =
+            culprit_workspace::explain_blocking(&source, &rows, true, &culprit_portable_roster::builtin_roster())
+                .unwrap();
         let original = serde_json::to_value(&report).unwrap();
         let text = blocking(&report);
         assert!(text.contains(&report.metadata_queue.summary));

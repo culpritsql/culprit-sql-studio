@@ -34,7 +34,7 @@ struct LiveReplay {
 
 #[async_trait]
 impl Provider for LiveReplay {
-    fn engine(&self) -> culprit_core::EngineId {
+    fn engine(&self) -> culprit_core::ResolvedEngine {
         self.inner.engine()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -71,12 +71,7 @@ impl Provider for LiveReplay {
         ]
         .map(|row| serde_json::from_value(row).unwrap())
         .into();
-        live.blocking = culprit_core::blocking::analyze_in(
-            culprit_portable_roster::builtin_roster().require(&self.engine()).unwrap().spec(),
-            &live.sessions,
-            &[],
-            &[],
-        );
+        live.blocking = culprit_core::blocking::analyze_in(self.engine().spec(), &live.sessions, &[], &[]);
         // The native tree can have its own session context, independent of the current session rows.
         let chain = &mut live.blocking.as_mut().unwrap().chains[0];
         chain.tree.children[0].context.as_mut().unwrap().sql = Some("SELECT N'private-tree'".into());

@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::{EngineId, ServerInfo};
+use culprit_model::TextSpec;
 
 #[test]
 fn every_provider_declares_one_default_and_distinct_products() {
@@ -58,7 +59,7 @@ fn product_identity_does_not_change_execution_family() {
         let server_view = crate::ResolvedServer::open(&server, roster.require(&engine).unwrap()).unwrap();
         assert_eq!(
             server_view.product_descriptor().map(|product| ProductFacts::from(product).id),
-            Some(expected),
+            Some(expected.clone()),
             "{product}"
         );
         assert_eq!(server_view.name(), label, "{product}");
@@ -261,7 +262,6 @@ fn product_descriptors_pin_all_builtin_rows() {
                 has_userstat_index_counters: false,
             }],
             _ => unreachable!("fixture owner outside the built-in roster"),
-            _ => unreachable!("fixture owner outside the built-in roster"),
         };
         let actual = fixture_owner.spec().products();
         assert_eq!(actual.len(), expected.len(), "{engine}: product count");
@@ -319,7 +319,7 @@ fn exported_facts_retain_the_core_product_rules() {
     for engine in roster.engines() {
         let facts = engine.facts();
         let json = serde_json::to_string(&facts).unwrap();
-        let decoded: super::super::EngineFacts = serde_json::from_str(&json).unwrap();
+        let decoded: culprit_model::EngineFacts = serde_json::from_str(&json).unwrap();
         let products = engine.spec().products();
         assert_eq!(decoded.products.len(), products.len(), "{engine}");
         for (spec, fact) in products.iter().zip(decoded.products) {

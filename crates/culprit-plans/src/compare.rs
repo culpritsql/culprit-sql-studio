@@ -17,6 +17,20 @@ pub(super) fn compare_in(
     crate::plan_diff::diff_for_admitted_pair(a, name_a, b, name_b, catalogs)
 }
 
+pub(crate) fn compare_unredacted_export(
+    a: PlanView<'_>,
+    name_a: &str,
+    b: PlanView<'_>,
+    name_b: &str,
+    catalogs: plan_compare::ScenarioCatalogs<'_>,
+) -> PlanDiff {
+    let mut diff = crate::plan_diff::diff_for_admitted_pair(a, name_a, b, name_b, catalogs);
+    if let Some(pair) = native_inputs(a.wire(), b.wire(), [a.id(), b.id()]) {
+        plan_compare::append_native_scenario(&mut diff, &pair, [a, b], name_a, name_b);
+    }
+    diff
+}
+
 pub(crate) fn compare_redacted_in(a: PlanView<'_>, name_a: &str, b: PlanView<'_>, name_b: &str) -> PlanDiff {
     let catalogs = plan_compare::ScenarioCatalogs::default();
     if let Some(pair) = native_inputs(a.wire(), b.wire(), [a.id(), b.id()]) {

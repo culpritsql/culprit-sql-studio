@@ -54,8 +54,14 @@ async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_
     assert_eq!(scan_report.entries.len(), clerks.entries.len());
     let coverage = original.source_coverage(culprit_core::source_id::PERFORMANCE_COUNTERS).unwrap();
     let rows = original.observations.iter().filter(|row| row.source == coverage.source).collect::<Vec<_>>();
-    let counters =
-        culprit_checks::performance_counters::explain_source(&original.description, coverage, &rows, true).unwrap();
+    let counters = culprit_checks::performance_counters::explain_source_in(
+        &original.description,
+        coverage,
+        &rows,
+        true,
+        culprit_core::EngineAccess::admitted(crate::native_owner()),
+    )
+    .unwrap();
     assert_eq!(counters.population, culprit_core::PerformanceCounterPopulation::SharedPool);
     assert!(!counters.entries.is_empty());
     let schedulers = culprit_checks::instance_resources::explain_captured(&original).unwrap();

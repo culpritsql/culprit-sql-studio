@@ -202,7 +202,7 @@ fn plan_cache(platform: Option<Platform>, ad_hoc: Option<&str>, single_use_gb: f
     let mut s = fixture("mssql-demo.json");
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(platform, owner).unwrap()
     };

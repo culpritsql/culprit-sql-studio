@@ -162,7 +162,16 @@ fn compact_common_counters_include_the_canonical_fraction_without_raw_native_lab
                 (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
             })
             .collect::<Vec<_>>();
-        let report = culprit_checks::performance_counters::explain_source(&source, coverage, &rows, true).unwrap();
+        let report = culprit_checks::performance_counters::explain_source_in(
+            &source,
+            coverage,
+            &rows,
+            true,
+            culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+            ),
+        )
+        .unwrap();
         let original = serde_json::to_value(&report).unwrap();
         let result = value(&report);
         assert_eq!(result["source_state"], serde_json::to_value(coverage.state).unwrap());

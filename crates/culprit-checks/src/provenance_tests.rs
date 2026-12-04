@@ -79,7 +79,7 @@ fn original_input_survives_preparation_and_serialization() {
     let expected = serde_json::to_value(&original).unwrap();
     let report = {
         let snapshot = original;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         Pipeline::builtin().with_prepare(Arc::new(CatalogRemoved)).run_admitted(snapshot, &roster, owner).unwrap()
     };
@@ -99,7 +99,7 @@ fn original_input_survives_preparation_and_serialization() {
 #[test]
 fn only_registered_extensions_keep_their_own_versions_and_order() {
     let snapshot = snapshot();
-    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let owner = roster.require(&snapshot.server.engine).unwrap();
     let engines = culprit_core::CheckEngines::Admitted(&roster);
     let builtin = crate::all()[0].info_in(engines).id;
@@ -144,13 +144,13 @@ fn pure_analysis_is_deterministic_and_shared_evidence_is_redacted() {
     let original = snapshot();
     let first = {
         let snapshot = original.clone();
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let second = {
         let snapshot = original.clone();
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -160,13 +160,14 @@ fn pure_analysis_is_deterministic_and_shared_evidence_is_redacted() {
     let shared = {
         let snapshot = {
             let snapshot: &culprit_core::Snapshot = &planted;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             culprit_core::redact::redact_snapshot_in(
                 &culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap(),
             )
             .unwrap()
         };
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -179,7 +180,7 @@ fn report_evidence_deduplicates_collected_snapshot_when_identical_to_input() {
     let original = snapshot();
     let mut report = {
         let snapshot = original.clone();
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -229,7 +230,7 @@ fn wrong_snapshot_owner_is_refused_before_any_plugin_callback() {
 
 #[test]
 fn plans_inserted_by_preparation_are_admitted_before_check_callbacks() {
-    use culprit_core::{CheckEngines, CheckEvidence, CheckPlans, EngineAccess, Plan, Roster};
+    use culprit_core::{CheckEngines, CheckEvidence, CheckPlans, EngineAccess, Plan};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
     struct InsertPlan {

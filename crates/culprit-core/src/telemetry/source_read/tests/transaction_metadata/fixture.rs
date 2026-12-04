@@ -151,7 +151,7 @@ pub(super) fn point(
     let row = TelemetryRecord::Operational(crate::Observation::sample(
         POSTGRES_TRANSACTION_METADATA_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::PostgresTransactionMetadata(Box::new(point)),
         )),
     ));
@@ -188,7 +188,7 @@ pub(super) fn trial_with_end(end: BlockingRequestState) -> Trial {
         point(&focus, &source, &actor, "2020-01-01T12:00:02Z", "2020-01-01T12:00:03Z", "2020-01-01T12:00:04Z", 2);
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
                 crate::facts::PostgresFact::PostgresTransactionMetadata(native),
             )),
         ..

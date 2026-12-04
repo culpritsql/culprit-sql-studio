@@ -1,7 +1,7 @@
 //! Canonical YugabyteDB telemetry source identifiers and typed YSQL termination observations.
 
 use super::*;
-use crate::{EngineId, MeasurementScope, TerminationReason};
+use crate::{MeasurementScope, TerminationReason};
 
 pub const YSQL_OPERATIONAL_SOURCE_PREFIX: &str = "ysql-operational-";
 pub const YB_TERMINATED_QUERIES_SOURCE: &str = "yb_terminated_queries";

@@ -78,7 +78,12 @@ fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culp
         .update("local-evidence", |row| row.id = "local-evidence".into())
         .unwrap();
     restore_fixture_generation(&workspace);
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     culprit_mcp::CulpritMcp::new(Arc::new(workspace), culprit_mcp::Options::default())
         .with_local_captures(Arc::new(reader))
 }

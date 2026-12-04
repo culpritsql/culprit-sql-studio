@@ -51,7 +51,7 @@ fn fixture(snapshot_protector: bool) -> Fixture {
         TelemetryRecord::Operational(crate::Observation::sample(
             "native-cleanup-horizon",
             "native-oldest-boundary",
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCleanupHorizon(MssqlCleanupHorizon {
                     oldest_confirmed: Some(Box::new(transaction)),
                     oldest_unattributed_versioning: None,
@@ -180,7 +180,7 @@ fn result(
             let record = TelemetryRecord::Operational(crate::Observation::sample(
                 task.source.clone(),
                 task.key().unwrap(),
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
                     Box::new(task),
                 ))),
             ));
@@ -456,7 +456,7 @@ fn observed_boundary(
     let mut record = seed.original.record.clone();
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCleanupHorizon(
                 horizon,
             ))),
         ..

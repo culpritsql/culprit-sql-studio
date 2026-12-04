@@ -34,7 +34,7 @@ fn read() -> DatabasePropertiesRead {
     let row = crate::Observation::sample(
         DATABASE_PROPERTIES_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabaseProperties(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::DatabaseProperties(
             Box::new(point),
         ))),
     );
@@ -146,7 +146,7 @@ fn an_integrity_history_fact_cannot_be_borrowed_by_another_engine_or_a_missing_n
             observed_until: "2020-01-01T12:00:01Z".into(),
         };
         let CollectionTarget::Database(database) = &mut read.target else { panic!() };
-        database.engine = engine;
+        database.engine = engine.clone();
         assert_eq!(read.is_valid(), engine == crate::engine_ids::MSSQL, "{engine:?}");
     }
     let mut missing = read();

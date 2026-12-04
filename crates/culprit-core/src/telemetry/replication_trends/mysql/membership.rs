@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn samples(source: &CollectionDescription, row: &crate::Observation) -> Vec<ReplicationGaugeSample> {
     match &row.body {
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
             crate::facts::MysqlFact::MysqlGroupReplication(point),
         )) => {
             let Some(stats) = group_statistics(source, row, point) else { return vec![] };
@@ -20,7 +20,7 @@ pub(super) fn samples(source: &CollectionDescription, row: &crate::Observation) 
                 ],
             )
         }
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MariadbGalera(
             point,
         ))) => {
             let Some((node, cluster)) = galera_member(source, row, point) else { return vec![] };

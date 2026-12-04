@@ -480,7 +480,7 @@ mod tests {
             (culprit_core::engine_ids::YUGABYTE, retained),
             (culprit_core::engine_ids::MSSQL, shrinks),
         ] {
-            let snapshot = crate::waits::snapshot_with(engine);
+            let snapshot = crate::waits::snapshot_with(engine.clone());
             let case = Copies {
                 access: crate::test_engine_access(&snapshot),
                 family: &family,

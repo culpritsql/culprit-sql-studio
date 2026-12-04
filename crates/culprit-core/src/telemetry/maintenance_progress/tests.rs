@@ -4,7 +4,7 @@ mod waits;
 
 fn pg_point(snapshot: &MaintenanceProgressSnapshot) -> &PostgresMaintenanceProgressObservation {
     match &snapshot.observations[0].body {
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::MaintenanceProgress(point),
         )) => point,
         _ => panic!(),
@@ -16,7 +16,7 @@ fn edit_pg_point(
     f: impl FnOnce(&mut PostgresMaintenanceProgressObservation),
 ) {
     let row = &mut snapshot.observations[0];
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::MaintenanceProgress(point),
     )) = &mut row.body
     else {

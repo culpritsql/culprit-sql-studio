@@ -235,7 +235,7 @@ fn capture(
         .collect();
     let source = CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(
-            engine,
+            engine.clone(),
             "application",
             "fixture.invalid",
             if engine == culprit_core::engine_ids::POSTGRES { 5432 } else { 3306 },

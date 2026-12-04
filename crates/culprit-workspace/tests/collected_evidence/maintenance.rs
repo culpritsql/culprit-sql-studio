@@ -48,7 +48,7 @@ async fn archived_maintenance_uses_exact_original_activity_receipts_without_payl
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-    let analysis = collected_resources::maintenance(&capture).unwrap();
+    let analysis = collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.report.entries.len(), 1);
     assert_eq!(analysis.report.entries[0].direction, MaintenanceDirection::BlockingSession);
     let evidence = analysis.report.entries[0].reference.evidence.as_ref().unwrap();
@@ -74,7 +74,7 @@ async fn missing_warehouse_participants_preserve_native_coverage_and_withhold_un
     let fixture = Fixture::new(source.clone(), records).await;
     fixture.remove_first_row(TelemetryStream::ActivityObservations);
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-    let analysis = collected_resources::maintenance(&capture).unwrap();
+    let analysis = collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert!(analysis.report.entries.is_empty());
     assert_eq!(analysis.report.source_state, SourceState::Partial);
     assert!(!analysis.report.read_complete);
@@ -91,7 +91,7 @@ async fn unavailable_current_sql_is_unclassified_and_empty_or_unavailable_source
     row.statement = DefinitionPayload::Unavailable { reason: PayloadUnavailable::Restricted };
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-    let analysis = collected_resources::maintenance(&capture).unwrap();
+    let analysis = collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
     assert_eq!(analysis.report.unclassified_requests, 1);
     assert!(analysis.report.entries.is_empty());
     assert!(analysis.report.read_complete, "a natively unavailable payload differs from warehouse loss");
@@ -100,7 +100,8 @@ async fn unavailable_current_sql_is_unclassified_and_empty_or_unavailable_source
         let native_state = source.observation.activity().unwrap().coverage.state;
         let fixture = Fixture::new(source, rows).await;
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        let report = collected_resources::maintenance(&capture).unwrap().report;
+        let report =
+            collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
         assert_eq!(report.source_state, native_state);
         assert!(report.entries.is_empty());
     }
@@ -111,7 +112,7 @@ async fn a_missing_or_wrong_selected_family_cannot_become_an_empty_maintenance_r
     let (source, records) = recorded();
     let fixture = Fixture::new(source, records).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
-    assert!(collected_resources::maintenance(&capture).is_err());
+    assert!(collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).is_err());
 }
 
 #[tokio::test]
@@ -121,7 +122,7 @@ async fn an_omitted_waiter_preserves_positive_maintenance_without_inventing_an_o
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_row(TelemetryStream::ActivityObservations);
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-    let report = collected_resources::maintenance(&capture).unwrap().report;
+    let report = collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
     assert_eq!(report.entries.len(), 1);
     assert_eq!(report.entries[0].direction, MaintenanceDirection::Unlinked);
     assert_eq!(report.entries[0].affected_count, 0);
@@ -145,7 +146,7 @@ async fn a_truncated_sql_projection_stays_a_gap_until_explicit_authenticated_pay
     let fixture = Fixture::new(source, records).await;
     let before = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-    let report = collected_resources::maintenance(&capture).unwrap().report;
+    let report = collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
     assert!(!report.read_complete);
     assert!(report.entries.is_empty());
     assert_eq!(report.source_state, SourceState::Partial);
@@ -155,7 +156,8 @@ async fn a_truncated_sql_projection_stays_a_gap_until_explicit_authenticated_pay
     let hydrated = fixture
         .read_families_with_recovery(&[EvidenceFamily::ActivityObservations], RecoveryPayloadBudget::default())
         .await;
-    let report = collected_resources::maintenance(&hydrated).unwrap().report;
+    let report =
+        collected_resources::maintenance(&hydrated, &culprit_portable_roster::builtin_roster()).unwrap().report;
     assert!(report.read_complete);
     assert_eq!(report.entries[0].direction, MaintenanceDirection::BlockingSession);
     assert_eq!(report.entries[0].reference.evidence.as_ref().unwrap().row_ordinal, 0);
@@ -174,7 +176,8 @@ async fn original_maintenance_roles_keep_upstream_and_downstream_references_and_
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let recovery_before = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        let report = collected_resources::maintenance(&capture).unwrap().report;
+        let report =
+            collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
         let entry = &report.entries[0];
         assert_eq!(entry.direction, direction);
         assert_eq!(entry.reference.evidence.as_ref().unwrap().row_ordinal, 0);
@@ -217,7 +220,8 @@ async fn original_maintenance_roles_keep_upstream_and_downstream_references_and_
         }
         assert_eq!(fixture.recovery_object_reads(), recovery_before);
         assert!(!serde_json::to_string(&report).unwrap().contains("ALTER INDEX"));
-        let replay = collected_resources::maintenance(&capture).unwrap().report;
+        let replay =
+            collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
         assert_eq!(serde_json::to_value(replay).unwrap(), serde_json::to_value(report).unwrap());
     }
 }

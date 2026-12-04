@@ -72,7 +72,6 @@ impl<'a> RetainedAccess<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::EngineId;
 
     #[test]
     fn retained_reads_use_the_admitted_owner_format() {

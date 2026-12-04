@@ -24,7 +24,7 @@ impl<'a> FindingRows<'a> {
 
     pub fn admit_from_snapshot(
         &mut self,
-        _original: &'a Finding,
+        original: &'a Finding,
         mut projected: DerivedFinding,
         snapshot: &Snapshot,
         engine: RetainedAccess<'_>,

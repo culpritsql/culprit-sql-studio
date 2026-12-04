@@ -23,7 +23,7 @@ fn counted_for_ten_days(mut s: Snapshot) -> Snapshot {
 fn unused_index_fix(s: Snapshot) -> (String, String) {
     let report = {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

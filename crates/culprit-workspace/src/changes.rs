@@ -6,7 +6,6 @@
 use culprit_core::engine_ids;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(test)]
 pub use culprit_core::changes::{ChangeRequest, iso, resolve};
 use culprit_core::changes::{CompareOptions, Period, PeriodData, PeriodStats, PlanPeriods, QueryPeriods, epoch};
 use culprit_core::{Changes, ResolvedEngine, Result, Roster, TimelineSource, engines::PlanView, t};

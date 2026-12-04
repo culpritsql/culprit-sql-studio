@@ -1,5 +1,8 @@
 use super::*;
-use std::{collections::HashSet, hash::DefaultHasher};
+use std::{
+    collections::HashSet,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 // Two applicable impls make this inference ambiguous if the handle ever gains the prohibited trait.
 macro_rules! assert_not_implemented {

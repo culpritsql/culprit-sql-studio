@@ -29,7 +29,8 @@ async fn readable_member_workload_replays_exact_local_populations_through_existi
         assert_operational_capture(&capture, &source, &records);
         assert_eq!(records.len(), if index < 4 { 1 } else { 2 });
         let context = if source.observation.activity().is_some() {
-            let analysis = collected_resources::maintenance(&capture).unwrap();
+            let analysis =
+                collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
             assert_eq!(analysis.report.native_rows as usize, records.len());
             assert!(analysis.report.entries.is_empty(), "a held read-only transaction is not maintenance");
             assert_eq!(source.observation.activity().unwrap().database_writable, Some(index < 4));
@@ -95,7 +96,7 @@ async fn role_reset_and_unknown_member_qualifications_survive_while_shared_histo
     for (index, (source, rows)) in cases.iter().enumerate() {
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        let analysis = collected_resources::maintenance(&capture).unwrap();
+        let analysis = collected_resources::maintenance(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analysis.context.source, *source);
         if index == 1 {
             assert_ne!(source.logical_source_id().unwrap(), cases[0].0.logical_source_id().unwrap());

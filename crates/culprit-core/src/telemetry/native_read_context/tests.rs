@@ -1,6 +1,6 @@
 use super::*;
+use crate::SourceState;
 use crate::telemetry::MssqlDataset;
-use crate::{EngineId, SourceState};
 
 pub(in crate::telemetry) fn read_context() -> NativeReadContext {
     NativeReadContext {

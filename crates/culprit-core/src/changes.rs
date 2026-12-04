@@ -878,12 +878,12 @@ mod telemetry_changes {
         fn scoped_comparison_and_headline_match_saved_for_each_engine() {
             let answers = [
                 r#""Got 40× slower (2.0 ms → 80 ms per run).""#,
-                r#"Changes { connection: "shop", engine: Mssql, source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
-                r#"Changes { connection: "shop", engine: Postgres, source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
-                r#"Changes { connection: "shop", engine: Yugabyte, source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
-                r#"Changes { connection: "shop", engine: Mysql, source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
-                r#"Changes { connection: "shop", engine: Sqlite, source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
-                r#"Changes { connection: "shop", engine: Clickhouse, source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+                r#"Changes { connection: "shop", engine: EngineId("mssql"), source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+                r#"Changes { connection: "shop", engine: EngineId("postgres"), source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+                r#"Changes { connection: "shop", engine: EngineId("yugabyte"), source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+                r#"Changes { connection: "shop", engine: EngineId("mysql"), source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+                r#"Changes { connection: "shop", engine: EngineId("sqlite"), source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
+                r#"Changes { connection: "shop", engine: EngineId("clickhouse"), source: QueryStore, population: None, baseline: Period { start: "2026-10-11T06:00:00Z", end: "2026-10-11T10:00:00Z" }, recent: Period { start: "2026-10-11T10:00:00Z", end: "2026-10-11T14:00:00Z" }, baseline_total: PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }, recent_total: PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }, baseline_coverage: 1.0, min_executions: 10.0, threshold: 1.5, summary: "Database time per hour rose 40×: 50 ms → 2.0 s. 1 query got slower.", queries: [QueryChange { query_id: "orders", text: "SELECT 1", object_name: None, status: Regressed, baseline: Some(PeriodStats { executions: 100.0, total_ms: 200.0, mean_ms: 2.0, min_ms: None, max_ms: None }), recent: Some(PeriodStats { executions: 100.0, total_ms: 8000.0, mean_ms: 80.0, min_ms: None, max_ms: None }), ratio: Some(40.0), impact_ms: 7800.0, recent_share: 1.0, plan_switch: None, same_plan: false, headline: "Got 40× slower (2.0 ms → 80 ms per run).", reason: None, context: [] }], unchanged: 0, notes: [], periods_from_scans: None, events: [] }"#,
             ];
             let mut expected = [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6].into_iter().map(|index| answers[index]);
             let periods = data(vec![query("orders", Some(stats(100.0, 2.0)), Some(stats(100.0, 80.0)))], 1.0);
@@ -1137,69 +1137,69 @@ Stopped: Stopped running
 LowSample: Too few runs
 NotComparable: Not comparable
 Unchanged: About the same
-Mssql QueryStore Regressed: Got 4.1× slower (2.0 ms → 0.40 ms per run).
-Mssql QueryStore Regressed: Got 41× slower (2.0 ms → 0.40 ms per run).
-Mssql QueryStore Regressed: Got much slower (2.0 ms → 0.40 ms per run).
-Mssql QueryStore Regressed: Got 2.0× slower (2.0 ms → 0.40 ms per run) with the same plan: more data, blocking or a busier server.
-Mssql QueryStore Improved: Got 5.0× faster (2.0 ms → 0.40 ms per run).
-Mssql QueryStore Improved: Got  faster (2.0 ms → 0.40 ms per run).
-Mssql QueryStore New: Started running: 1.5K runs averaging 0.40 ms, 12% of recent database time.
-Mssql QueryStore Stopped: Stopped running: it ran once before, averaging 2.0 ms.
-Mssql QueryStore Stopped: Stopped running: it ran twice before, averaging 2.0 ms.
-Mssql QueryStore Stopped: Stopped running: it ran 1.2K times before, averaging 4 µs.
-Mssql QueryStore LowSample: Too few runs to compare: 3 before and 1.5K after (Culprit needs 10 in each).
-Mssql QueryStore LowSample: Too few runs to compare: 0 before and 0 after (Culprit needs 10 in each).
-Mssql QueryStore NotComparable: Ran 30 times before; can't tell whether it still runs: there is no data for the other period.
-Mssql QueryStore NotComparable: Ran 1.5K times recently, but can't be compared: there is no data for the other period.
-Mssql QueryStore NotComparable: Ran once recently, but can't be compared: Query Store has no data for the baseline period.
-Mssql QueryStore Unchanged: About the same (2.0 ms → 2.5 s per run).
-Mssql QueryStore Unchanged: About the same
-Mssql QueryStore Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when SQL Server switched from plan 815 to plan 685 (Index Seek → Index Scan).
-Mssql QueryStore Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when SQL Server switched from plan 815 to plan 685 (Index Seek → Index Scan).
-Mssql QueryStore Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run), when SQL Server switched from plan 815 to plan 685.
-Mssql QueryStore Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run), when SQL Server switched from plan 815 to plan 685.
-Postgres Scans Regressed: Got 4.1× slower (2.0 ms → 0.40 ms per run).
-Postgres Scans Regressed: Got 41× slower (2.0 ms → 0.40 ms per run).
-Postgres Scans Regressed: Got much slower (2.0 ms → 0.40 ms per run).
-Postgres Scans Regressed: Got 2.0× slower (2.0 ms → 0.40 ms per run) with the same estimated plan: more data, blocking or a busier server.
-Postgres Scans Improved: Got 5.0× faster (2.0 ms → 0.40 ms per run).
-Postgres Scans Improved: Got  faster (2.0 ms → 0.40 ms per run).
-Postgres Scans New: Started running: 1.5K runs averaging 0.40 ms, 12% of recent database time.
-Postgres Scans Stopped: Stopped running: it ran once before, averaging 2.0 ms.
-Postgres Scans Stopped: Stopped running: it ran twice before, averaging 2.0 ms.
-Postgres Scans Stopped: Stopped running: it ran 1.2K times before, averaging 4 µs.
-Postgres Scans LowSample: Too few runs to compare: 3 before and 1.5K after (Culprit needs 10 in each).
-Postgres Scans LowSample: Too few runs to compare: 0 before and 0 after (Culprit needs 10 in each).
-Postgres Scans NotComparable: Ran 30 times before; can't tell whether it still runs: there is no data for the other period.
-Postgres Scans NotComparable: Ran 1.5K times recently, but can't be compared: there is no data for the other period.
-Postgres Scans NotComparable: Ran once recently, but can't be compared: Query Store has no data for the baseline period.
-Postgres Scans Unchanged: About the same (2.0 ms → 2.5 s per run).
-Postgres Scans Unchanged: About the same
-Postgres Scans Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when the plan Culprit captured for it changed (Index Seek → Index Scan).
-Postgres Scans Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when the plan Culprit captured for it changed (Index Seek → Index Scan).
-Postgres Scans Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run), when the plan Culprit captured for it changed.
-Postgres Scans Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run), when the plan Culprit captured for it changed.
-Mysql SlowLog Regressed: Got 4.1× slower (2.0 ms → 0.40 ms per run).
-Mysql SlowLog Regressed: Got 41× slower (2.0 ms → 0.40 ms per run).
-Mysql SlowLog Regressed: Got much slower (2.0 ms → 0.40 ms per run).
-Mysql SlowLog Regressed: Got 2.0× slower (2.0 ms → 0.40 ms per run) with the same plan: more data, blocking or a busier server.
-Mysql SlowLog Improved: Got 5.0× faster (2.0 ms → 0.40 ms per run).
-Mysql SlowLog Improved: Got  faster (2.0 ms → 0.40 ms per run).
-Mysql SlowLog New: Started running: 1.5K runs averaging 0.40 ms, 12% of recent database time.
-Mysql SlowLog Stopped: Stopped running: it ran once before, averaging 2.0 ms.
-Mysql SlowLog Stopped: Stopped running: it ran twice before, averaging 2.0 ms.
-Mysql SlowLog Stopped: Stopped running: it ran 1.2K times before, averaging 4 µs.
-Mysql SlowLog LowSample: Too few runs to compare: 3 before and 1.5K after (Culprit needs 10 in each).
-Mysql SlowLog LowSample: Too few runs to compare: 0 before and 0 after (Culprit needs 10 in each).
-Mysql SlowLog NotComparable: Ran 30 times before; can't tell whether it still runs: there is no data for the other period.
-Mysql SlowLog NotComparable: Ran 1.5K times recently, but can't be compared: there is no data for the other period.
-Mysql SlowLog NotComparable: Ran once recently, but can't be compared: Query Store has no data for the baseline period.
-Mysql SlowLog Unchanged: About the same (2.0 ms → 2.5 s per run).
-Mysql SlowLog Unchanged: About the same
-Mysql SlowLog Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when the plan Culprit captured for it changed (Index Seek → Index Scan).
-Mysql SlowLog Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when the plan Culprit captured for it changed (Index Seek → Index Scan).
-Mysql SlowLog Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run), when the plan Culprit captured for it changed.
-Mysql SlowLog Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run), when the plan Culprit captured for it changed.
+EngineId("mssql") QueryStore Regressed: Got 4.1× slower (2.0 ms → 0.40 ms per run).
+EngineId("mssql") QueryStore Regressed: Got 41× slower (2.0 ms → 0.40 ms per run).
+EngineId("mssql") QueryStore Regressed: Got much slower (2.0 ms → 0.40 ms per run).
+EngineId("mssql") QueryStore Regressed: Got 2.0× slower (2.0 ms → 0.40 ms per run) with the same plan: more data, blocking or a busier server.
+EngineId("mssql") QueryStore Improved: Got 5.0× faster (2.0 ms → 0.40 ms per run).
+EngineId("mssql") QueryStore Improved: Got  faster (2.0 ms → 0.40 ms per run).
+EngineId("mssql") QueryStore New: Started running: 1.5K runs averaging 0.40 ms, 12% of recent database time.
+EngineId("mssql") QueryStore Stopped: Stopped running: it ran once before, averaging 2.0 ms.
+EngineId("mssql") QueryStore Stopped: Stopped running: it ran twice before, averaging 2.0 ms.
+EngineId("mssql") QueryStore Stopped: Stopped running: it ran 1.2K times before, averaging 4 µs.
+EngineId("mssql") QueryStore LowSample: Too few runs to compare: 3 before and 1.5K after (Culprit needs 10 in each).
+EngineId("mssql") QueryStore LowSample: Too few runs to compare: 0 before and 0 after (Culprit needs 10 in each).
+EngineId("mssql") QueryStore NotComparable: Ran 30 times before; can't tell whether it still runs: there is no data for the other period.
+EngineId("mssql") QueryStore NotComparable: Ran 1.5K times recently, but can't be compared: there is no data for the other period.
+EngineId("mssql") QueryStore NotComparable: Ran once recently, but can't be compared: Query Store has no data for the baseline period.
+EngineId("mssql") QueryStore Unchanged: About the same (2.0 ms → 2.5 s per run).
+EngineId("mssql") QueryStore Unchanged: About the same
+EngineId("mssql") QueryStore Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when SQL Server switched from plan 815 to plan 685 (Index Seek → Index Scan).
+EngineId("mssql") QueryStore Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when SQL Server switched from plan 815 to plan 685 (Index Seek → Index Scan).
+EngineId("mssql") QueryStore Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run), when SQL Server switched from plan 815 to plan 685.
+EngineId("mssql") QueryStore Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run), when SQL Server switched from plan 815 to plan 685.
+EngineId("postgres") Scans Regressed: Got 4.1× slower (2.0 ms → 0.40 ms per run).
+EngineId("postgres") Scans Regressed: Got 41× slower (2.0 ms → 0.40 ms per run).
+EngineId("postgres") Scans Regressed: Got much slower (2.0 ms → 0.40 ms per run).
+EngineId("postgres") Scans Regressed: Got 2.0× slower (2.0 ms → 0.40 ms per run) with the same estimated plan: more data, blocking or a busier server.
+EngineId("postgres") Scans Improved: Got 5.0× faster (2.0 ms → 0.40 ms per run).
+EngineId("postgres") Scans Improved: Got  faster (2.0 ms → 0.40 ms per run).
+EngineId("postgres") Scans New: Started running: 1.5K runs averaging 0.40 ms, 12% of recent database time.
+EngineId("postgres") Scans Stopped: Stopped running: it ran once before, averaging 2.0 ms.
+EngineId("postgres") Scans Stopped: Stopped running: it ran twice before, averaging 2.0 ms.
+EngineId("postgres") Scans Stopped: Stopped running: it ran 1.2K times before, averaging 4 µs.
+EngineId("postgres") Scans LowSample: Too few runs to compare: 3 before and 1.5K after (Culprit needs 10 in each).
+EngineId("postgres") Scans LowSample: Too few runs to compare: 0 before and 0 after (Culprit needs 10 in each).
+EngineId("postgres") Scans NotComparable: Ran 30 times before; can't tell whether it still runs: there is no data for the other period.
+EngineId("postgres") Scans NotComparable: Ran 1.5K times recently, but can't be compared: there is no data for the other period.
+EngineId("postgres") Scans NotComparable: Ran once recently, but can't be compared: Query Store has no data for the baseline period.
+EngineId("postgres") Scans Unchanged: About the same (2.0 ms → 2.5 s per run).
+EngineId("postgres") Scans Unchanged: About the same
+EngineId("postgres") Scans Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when the plan Culprit captured for it changed (Index Seek → Index Scan).
+EngineId("postgres") Scans Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when the plan Culprit captured for it changed (Index Seek → Index Scan).
+EngineId("postgres") Scans Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run), when the plan Culprit captured for it changed.
+EngineId("postgres") Scans Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run), when the plan Culprit captured for it changed.
+EngineId("mysql") SlowLog Regressed: Got 4.1× slower (2.0 ms → 0.40 ms per run).
+EngineId("mysql") SlowLog Regressed: Got 41× slower (2.0 ms → 0.40 ms per run).
+EngineId("mysql") SlowLog Regressed: Got much slower (2.0 ms → 0.40 ms per run).
+EngineId("mysql") SlowLog Regressed: Got 2.0× slower (2.0 ms → 0.40 ms per run) with the same plan: more data, blocking or a busier server.
+EngineId("mysql") SlowLog Improved: Got 5.0× faster (2.0 ms → 0.40 ms per run).
+EngineId("mysql") SlowLog Improved: Got  faster (2.0 ms → 0.40 ms per run).
+EngineId("mysql") SlowLog New: Started running: 1.5K runs averaging 0.40 ms, 12% of recent database time.
+EngineId("mysql") SlowLog Stopped: Stopped running: it ran once before, averaging 2.0 ms.
+EngineId("mysql") SlowLog Stopped: Stopped running: it ran twice before, averaging 2.0 ms.
+EngineId("mysql") SlowLog Stopped: Stopped running: it ran 1.2K times before, averaging 4 µs.
+EngineId("mysql") SlowLog LowSample: Too few runs to compare: 3 before and 1.5K after (Culprit needs 10 in each).
+EngineId("mysql") SlowLog LowSample: Too few runs to compare: 0 before and 0 after (Culprit needs 10 in each).
+EngineId("mysql") SlowLog NotComparable: Ran 30 times before; can't tell whether it still runs: there is no data for the other period.
+EngineId("mysql") SlowLog NotComparable: Ran 1.5K times recently, but can't be compared: there is no data for the other period.
+EngineId("mysql") SlowLog NotComparable: Ran once recently, but can't be compared: Query Store has no data for the baseline period.
+EngineId("mysql") SlowLog Unchanged: About the same (2.0 ms → 2.5 s per run).
+EngineId("mysql") SlowLog Unchanged: About the same
+EngineId("mysql") SlowLog Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when the plan Culprit captured for it changed (Index Seek → Index Scan).
+EngineId("mysql") SlowLog Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run) on Tue 14:05 UTC, when the plan Culprit captured for it changed (Index Seek → Index Scan).
+EngineId("mysql") SlowLog Regressed: Got 3.0× slower (2.0 ms → 0.40 ms per run), when the plan Culprit captured for it changed.
+EngineId("mysql") SlowLog Improved: Got 2.0× faster (2.0 ms → 0.40 ms per run), when the plan Culprit captured for it changed.
 QueryStore: Database time per hour rose 3.0×: 25 ms → 75 ms. 1 query got slower. | Query Store has data for 40% of the baseline period; queries missing from it may not have been recorded.
 Scans: Database time per hour rose 3.0×: 25 ms → 75 ms. 1 query got slower. | Culprit's scans cover 40% of the baseline period; it follows the scans it has.
 SlowLog: Database time per hour rose 3.0×: 25 ms → 75 ms. 1 query got slower. | The slow query log covers 40% of the baseline period; statements missing from it may not have been logged.

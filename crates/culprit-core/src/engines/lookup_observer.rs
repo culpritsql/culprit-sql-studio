@@ -1,9 +1,7 @@
 use std::cell::Cell;
 
 thread_local! {
-    static ROSTER_LOOKUPS: Cell<usize> = const { Cell::new(0) };
     static NATIVE_LOOKUPS: Cell<usize> = const { Cell::new(0) };
-    static PROFILE_LOOKUPS: Cell<usize> = const { Cell::new(0) };
 }
 
 pub(super) fn native() {
@@ -16,9 +14,11 @@ pub fn observe<T>(operation: impl FnOnce() -> T) -> (T, usize, usize) {
 }
 
 pub fn observe_policy<T>(operation: impl FnOnce() -> T) -> (T, usize, usize, usize) {
-    let before = (ROSTER_LOOKUPS.get(), NATIVE_LOOKUPS.get(), PROFILE_LOOKUPS.get());
+    let (roster_before, profile_before) = culprit_model::lookup_observer::counts();
+    let native_before = NATIVE_LOOKUPS.get();
     let result = operation();
-    (result, ROSTER_LOOKUPS.get() - before.0, NATIVE_LOOKUPS.get() - before.1, PROFILE_LOOKUPS.get() - before.2)
+    let (roster_after, profile_after) = culprit_model::lookup_observer::counts();
+    (result, roster_after - roster_before, NATIVE_LOOKUPS.get() - native_before, profile_after - profile_before)
 }
 
 #[cfg(test)]
@@ -37,7 +37,7 @@ mod tests {
                 let _ = owner.spec();
                 let _ = crate::engines::native_spec_for_id(&id);
             }),
-            ((), 0, 1, 0)
+            ((), 2, 1, 1)
         );
     }
 }

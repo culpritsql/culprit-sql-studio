@@ -64,7 +64,7 @@ impl MssqlRecoveryEndpoint {
         canonical_time(&self.observed_at).is_ok()
             && ObservationBounds::new(&self.replica_observed_at, &self.observed_at).is_some()
             && self.database_id > 0
-            && ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
+            && ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
                 self.replica.clone(),
             )))
             .is_valid()

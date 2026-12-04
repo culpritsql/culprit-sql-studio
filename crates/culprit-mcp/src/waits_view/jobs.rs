@@ -1,14 +1,14 @@
 //! MCP projects the shared job explanation; it does not reacquire or reclassify native scheduler records.
 use culprit_core::{
-    JobEntry, Metric, Report,
+    JobEntry, Metric, ResolvedSnapshot,
     telemetry::{MSSQL_AGENT_SOURCES, MYSQL_SCHEDULED_EVENTS_SOURCE, TIMESCALE_JOB_RUNS_SOURCE, TIMESCALE_JOBS_SOURCE},
 };
 use serde_json::{Value, json};
 const ENTRY_LIMIT: usize = 5;
-pub(super) fn attach(response: &mut Value, report: &Report) {
-    let Ok(Some(view)) = culprit_workspace::explain_jobs(&report.snapshot) else {
-        let sources = report
-            .snapshot
+pub(super) fn attach(response: &mut Value, snapshot: &ResolvedSnapshot<'_>) {
+    let Ok(Some(view)) = culprit_workspace::explain_jobs(snapshot) else {
+        let sources = snapshot
+            .wire()
             .sources
             .iter()
             .filter(|source| {
@@ -18,8 +18,8 @@ pub(super) fn attach(response: &mut Value, report: &Report) {
                 ) || MSSQL_AGENT_SOURCES.contains(&source.source.as_str())
             })
             .collect::<Vec<_>>();
-        if report.snapshot.jobs_fact().is_some() || !sources.is_empty() {
-            let reason = if report.snapshot.jobs_fact().is_some() {
+        if snapshot.wire().jobs_fact().is_some() || !sources.is_empty() {
+            let reason = if snapshot.wire().jobs_fact().is_some() {
                 culprit_core::t!("view.jobs.invalid")
             } else {
                 culprit_core::t!("view.jobs.source.unavailable")

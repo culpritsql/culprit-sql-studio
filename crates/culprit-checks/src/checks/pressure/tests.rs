@@ -2,7 +2,7 @@ use super::*;
 use crate::waits::snapshot_with;
 use culprit_core::{Actionability, OpenTransaction, ResourceSample, Signal, SignalScope, SignalUnit, WaitStat};
 
-fn with_signals(engine: EngineId, signals: Vec<Signal>) -> Snapshot {
+fn with_signals(engine: culprit_core::EngineId, signals: Vec<Signal>) -> Snapshot {
     let mut s = snapshot_with(engine);
     s.pressure = Some(Pressure {
         uptime_hours: Some(72.0),
@@ -193,7 +193,7 @@ fn shared_compile_counters_raise_nothing() {
     let mut s = with_signals(culprit_core::engine_ids::MSSQL, vec![shared, sig("batch-requests", 300.0)]);
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
@@ -355,7 +355,7 @@ fn threadpool_waits_since_startup_are_totals_not_rates() {
     assert!(worker_pressure(&s).is_empty(), "another database may account for the instance totals");
     {
         let server = &mut s.server;
-        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
         let owner = roster.require(&server.engine).unwrap();
         server.set_platform_in(Some(culprit_core::Platform::AzureSqlDatabase), owner).unwrap()
     };
@@ -475,7 +475,8 @@ fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::support::app_queries_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }

@@ -1008,8 +1008,8 @@ async fn by_name_waits_never_publish_after_the_native_call_replaces_the_alias() 
 
     #[async_trait::async_trait]
     impl Provider for WaitReader {
-        fn engine(&self) -> culprit_core::EngineId {
-            culprit_core::engine_ids::MSSQL
+        fn engine(&self) -> culprit_core::ResolvedEngine {
+            culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
         }
         async fn probe(&self) -> Result<ServerInfo> {
             unreachable!()
@@ -1151,8 +1151,8 @@ async fn scan_and_progress_publish_the_same_plain_refusal_for_late_store_damage(
 
     #[async_trait::async_trait]
     impl Provider for StoreDamage {
-        fn engine(&self) -> culprit_core::EngineId {
-            culprit_core::engine_ids::MSSQL
+        fn engine(&self) -> culprit_core::ResolvedEngine {
+            culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
         }
         fn source_shutdown(&self) -> SourceShutdown {
             self.shutdown
@@ -1526,16 +1526,16 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
         } else {
             culprit_portable_roster::builtin_roster()
         };
-        let ws = Arc::new(Workspace::open_in(original.ws.paths().config.clone(), Arc::new(roster)));
-        let mut server = CulpritMcp::new(ws.clone(), crate::Options::default());
-        add_shop(&server);
-        ws.add_connection(NewConnection {
-            name: "spare".into(),
-            input: "postgres://reader@fixture.invalid/orders".into(),
-            auth: Some(AuthKind::None),
-            ..Default::default()
-        })
-        .unwrap();
+        add_shop(&original);
+        original
+            .ws
+            .add_connection(NewConnection {
+                name: "spare".into(),
+                input: "postgres://reader@fixture.invalid/orders".into(),
+                auth: Some(AuthKind::None),
+                ..Default::default()
+            })
+            .unwrap();
         for (alias, fixture, title) in [
             ("shop", include_str!("../../../../fixtures/mssql-demo.report.json"), "First summary canary"),
             ("spare", include_str!("../../../../fixtures/pg-demo.report.json"), "Second summary canary"),
@@ -1543,9 +1543,12 @@ async fn list_connections_publishes_all_rows_from_one_final_grant_snapshot() {
             let mut report: Report = serde_json::from_str(fixture).unwrap();
             report.summary.headline = title.into();
             report.summary.headline_message = None;
-            reports::save(&ws.connection_reports_dir(alias), &report).unwrap();
+            reports::save(&original.ws.connection_reports_dir(alias), &report).unwrap();
         }
-        ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+        original.ws.set_agent_access("shop", AgentAccess::Off).unwrap();
+        let ws = Arc::new(Workspace::open_in(original.ws.paths().config.clone(), Arc::new(roster)));
+        let mut server = CulpritMcp::new(ws.clone(), crate::Options::default());
+        let ws = original.ws.clone();
         let hidden = server.handle("contract", "list_connections", Default::default()).await;
         assert_eq!(body(&hidden)["connections"][0]["latest_scan"]["headline"], "Second summary canary");
         assert_eq!(body(&hidden)["connections"].as_array().unwrap().len(), 1);

@@ -2018,6 +2018,18 @@ class NativeSpecBoundaryTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "expected a single native_spec selector"):
             BOUNDARIES.verify_native_spec_boundary(self.root)
 
+    def test_native_selector_allows_only_the_adjacent_id_dispatch(self):
+        self.replace_in(
+            self.native,
+            "match engine {",
+            "let id = engine.id(); native_spec_for_id(&id) } "
+            "pub(crate) fn native_spec_for_id(id: &crate::EngineId) -> &'static dyn NativeEngineSpec { "
+            "match id {",
+        )
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        self.replace_in(self.native, "let id = engine.id();", "let id = db();")
+        self.reject("native_spec must forward the admitted ID")
+
     def test_native_selector_rejects_second_selector_under_another_name(self):
         self.portable.write_text(self.portable.read_text() + """
             use native::NativeEngineSpec as Native;

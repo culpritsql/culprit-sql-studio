@@ -276,7 +276,7 @@ impl TelemetryRecord {
 }
 
 fn validate_catalog_dataset(fact: &ObjectDefinitionFact, source: &CollectionDescription) -> Result<()> {
-    let ObjectDefinitionFact::EngineId(fact) = fact else { return Ok(()) };
+    let ObjectDefinitionFact::Engine(fact) = fact else { return Ok(()) };
     let Some(expected) = fact.retained_catalog_dataset() else { return Ok(()) };
     if source.observation.snapshot().is_none_or(|snapshot| snapshot.dataset != expected) {
         return Err(locate_error!(invalid_page(), "telemetry.replay.catalog_dataset_matches"));
@@ -309,7 +309,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
                 scope: None,
                 ..
             },
-            ObservationBody::EngineId(fact),
+            ObservationBody::Engine(fact),
         ) => {
             require_rule(fact.is_current_request_work(), || {
                 locate_error!(invalid_page(), "telemetry.export.current_request_work_fact_kind")
@@ -333,7 +333,7 @@ fn validate_operational(row: &Observation, source: &CollectionDescription) -> Re
                 scope: None,
                 ..
             },
-            ObservationBody::EngineId(fact),
+            ObservationBody::Engine(fact),
         ) => {
             require_rule(fact.is_maintenance_progress_sample(), || {
                 locate_error!(invalid_page(), "telemetry.export.maintenance_progress_fact_kind")

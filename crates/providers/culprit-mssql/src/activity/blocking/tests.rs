@@ -136,7 +136,13 @@ async fn the_exact_original_and_owner_use_one_frame_guarded_current_sql_and_fina
         .collect::<Vec<_>>();
     let rows =
         observations.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
-    let report = culprit_checks::focused_blocking::explain(&observation.description, &rows, true).unwrap();
+    let report = culprit_checks::focused_blocking::explain_in_roster(
+        &observation.description,
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     assert_eq!(report.relationships.len(), 1);
     assert!(report.relationships[0].owner_observed);
     assert!(observations.iter().find(|row| row.key.session.id == "42").unwrap().statement.is_available());
@@ -302,7 +308,13 @@ async fn missing_owner_generation_does_not_join_a_visible_reused_session_number(
         observations.iter().map(|row| ActivityFrameRow { observation: row, reference: None }).collect::<Vec<_>>();
     let frame = ActivityFrameEvidence::new(&observation.description, &rows, true).unwrap();
     assert!(!result.has_complete_owner_context(&frame));
-    let report = culprit_checks::focused_blocking::explain(&observation.description, &rows, true).unwrap();
+    let report = culprit_checks::focused_blocking::explain_in_roster(
+        &observation.description,
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     assert_eq!(report.relationships.len(), 1);
     assert!(!report.relationships[0].owner_observed);
     assert_eq!(current.close().await, SourceShutdown::Quiescent);

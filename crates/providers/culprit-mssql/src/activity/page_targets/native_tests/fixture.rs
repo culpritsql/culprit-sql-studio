@@ -12,7 +12,6 @@ use crate::{
     conn::{MsClient, Pool, SessionKind, map_error},
     test_support::config,
 };
-use culprit_core::engine_ids;
 #[cfg(test)]
 use culprit_core::telemetry::*;
 use culprit_core::{Error, ErrorCode, Result};
@@ -489,8 +488,8 @@ impl Drop for Fixture {
 
 #[cfg(test)]
 fn other_target_gate_statement(database: &str) -> String {
-    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
-    let database = roster.require(&engine_ids::MSSQL).unwrap().spec().dialect().quote(database);
+    let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
+    let database = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().spec().dialect().quote(database);
     format!(
         "SET LOCK_TIMEOUT 1000; BEGIN TRANSACTION; SELECT id FROM {database}.dbo.page_fixture_split WITH(UPDLOCK,HOLDLOCK,ROWLOCK) WHERE id=1;"
     )

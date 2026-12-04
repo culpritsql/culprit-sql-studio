@@ -2,6 +2,7 @@
 //! query execution do not belong to this service.
 
 use culprit_auth::AuthenticationService;
+use culprit_core::ConnectionSecuritySpecExt;
 use culprit_core::cloud::aws;
 use culprit_core::engine_ids;
 use culprit_core::{
@@ -2210,8 +2211,8 @@ mod tests {
         }
         #[async_trait::async_trait]
         impl Provider for CountingProvider {
-            fn engine(&self) -> EngineId {
-                engine_ids::MSSQL
+            fn engine(&self) -> culprit_core::ResolvedEngine {
+                culprit_portable_roster::builtin_roster().require(&(engine_ids::MSSQL)).unwrap()
             }
             async fn probe(&self) -> Result<ServerInfo> {
                 unreachable!()

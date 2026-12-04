@@ -10,7 +10,16 @@ fn compare(
     source: Option<&SourceOutcome>,
     previous: &CompilationBaseline,
 ) -> Result<CompilationComparisonReport> {
-    super::compare(CompilationEvidence { context, observations, source, definitions: None }, previous)
+    super::compare(
+        CompilationEvidence {
+            engine: crate::test_access(&culprit_core::engine_ids::MSSQL),
+            context,
+            observations,
+            source,
+            definitions: None,
+        },
+        previous,
+    )
 }
 
 fn context(start: &str, end: &str) -> NativeReadContext {
@@ -287,7 +296,7 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
     snapshot.compilations_before = Some(previous);
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -305,7 +314,8 @@ fn sharing_preserves_exact_counts_and_native_equality_without_exposing_read_name
         serde_json::to_value(&shared).unwrap(),
         serde_json::to_value({
             let snapshot: &culprit_core::Snapshot = &shared;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             culprit_core::redact::redact_snapshot_in(
                 &culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap(),
             )

@@ -78,6 +78,13 @@ pub(super) enum CertificateRefusal {
 /// Route checks that combine portable TLS metadata with the connection being opened.
 pub trait ConnectionSecuritySpecExt {
     #[cfg(not(target_family = "wasm"))]
+    fn resolve_raw_mode<'a>(&'a self, spec: &ConnectionSpec) -> Result<&'a ConnectionSecurityMode>;
+
+    /// Explain an exclusive trust set supplied to a native certificate verifier.
+    #[cfg(not(target_family = "wasm"))]
+    fn exclusive_ca_hint(&self, spec: &ConnectionSpec, verifier_ca_key: Option<&str>) -> Option<crate::i18n::Message>;
+
+    #[cfg(not(target_family = "wasm"))]
     fn validate_route(&self, spec: &ConnectionSpec) -> Result<()>;
 
     fn validate_certificate_options(
@@ -90,6 +97,16 @@ pub trait ConnectionSecuritySpecExt {
 }
 
 impl ConnectionSecuritySpecExt for ConnectionSecuritySpec {
+    #[cfg(not(target_family = "wasm"))]
+    fn resolve_raw_mode<'a>(&'a self, spec: &ConnectionSpec) -> Result<&'a ConnectionSecurityMode> {
+        super::raw_mode::resolve_raw_mode(self, spec)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn exclusive_ca_hint(&self, spec: &ConnectionSpec, verifier_ca_key: Option<&str>) -> Option<crate::i18n::Message> {
+        super::exclusive_ca_hint::exclusive_ca_hint(self, spec, verifier_ca_key)
+    }
+
     /// Check the route's effective TLS policy using this descriptor, preserving its raw options.
     #[cfg(not(target_family = "wasm"))]
     fn validate_route(&self, spec: &ConnectionSpec) -> Result<()> {

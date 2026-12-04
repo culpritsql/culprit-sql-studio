@@ -15,7 +15,7 @@ fn rows() -> Vec<crate::Observation> {
         crate::Observation::sample(
             crate::source_id::FILE_CAPACITY,
             file.key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlDatabaseFile(Box::new(file)),
             )),
         ),
@@ -193,7 +193,7 @@ fn duplicate_keys_foreign_namespaces_wrong_populations_negative_or_approximate_q
                 read.observations[1] = read.observations[0].clone();
             }
             "foreign" => {
-                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlDatabaseFile(file),
                 )) = &mut read.observations[1].body
                 else {
@@ -224,7 +224,7 @@ fn ambiguous_allocation_parts_and_contradictory_native_file_units_are_refused() 
     ];
     assert!(!read.is_valid(), "a duplicate dimension cannot become the first representative value");
     read.observations = rows();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
         file,
     ))) = &mut read.observations[1].body
     else {
@@ -259,7 +259,7 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
         "wrong_kind",
     ] {
         let mut row = original.clone();
-        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlDatabaseFile(file),
         )) = &mut row.body
         else {
@@ -297,7 +297,7 @@ fn canonical_export_refuses_contradictory_native_file_meanings_before_any_seal_o
 #[test]
 fn sparse_and_missing_snapshot_flags_remain_independent_and_never_repair_native_size_meanings() {
     let mut row = rows().remove(1);
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlDatabaseFile(
         file,
     ))) = &mut row.body
     else {

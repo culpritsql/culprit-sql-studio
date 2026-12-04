@@ -12,7 +12,9 @@ async fn canonical_schema_queue_keeps_victim_gate_and_holder_sql_callers_and_cau
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
         test_support::assert_blocking_capture(&capture, &source, &records);
-        let report = crate::collected_resources::blocking(&capture).unwrap().report;
+        let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
+            .unwrap()
+            .report;
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed, "{case:?}");
         let queue = &report.metadata_queue.evidence.cascades[0];
         assert!(
@@ -63,7 +65,9 @@ async fn resource_groups_conversion_mars_reused_transactions_prefixes_missing_na
     for (source, records) in test_support::mssql_metadata_queue_evidence_cases().into_iter().skip(5) {
         let fixture = Fixture::new(source, records).await;
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        let report = crate::collected_resources::blocking(&capture).unwrap().report;
+        let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
+            .unwrap()
+            .report;
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Unavailable);
         assert!(
             report.metadata_queue.evidence.cascades.is_empty() && !report.metadata_queue.evidence.issues.is_empty()
@@ -82,7 +86,8 @@ async fn incomplete_canonical_frame_cannot_recover_missing_queue_facts_from_curr
     let fixture = Fixture::new(source, records).await;
     fixture.remove_first_row(TelemetryStream::ActivityObservations);
     let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-    let report = crate::collected_resources::blocking(&capture).unwrap().report;
+    let report =
+        crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster()).unwrap().report;
     assert!(!capture.is_read_complete());
     assert!(report.metadata_queue.evidence.cascades.is_empty());
     assert!(report.metadata_queue.evidence.issues.contains(&MetadataQueueIssue::IncompleteRead));
@@ -151,7 +156,9 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
         }
         let fixture = Fixture::new(source.clone(), records).await;
         let capture = fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-        let report = crate::collected_resources::blocking(&capture).unwrap().report;
+        let report = crate::collected_resources::blocking_in(&capture, &culprit_portable_roster::builtin_roster())
+            .unwrap()
+            .report;
         assert_eq!(report.metadata_queue.evidence.status, MetadataQueueStatus::Observed, "{label}");
         let original = capture.verified_original().unwrap();
         let explanation = explanations::blocking(&original).unwrap();
@@ -167,7 +174,10 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
     let (denied_source, denied_records) = mssql_metadata_queue_evidence(Case::PermissionDenied);
     let denied_fixture = Fixture::new(denied_source, denied_records).await;
     let denied_capture = denied_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-    let denied_report = crate::collected_resources::blocking(&denied_capture).unwrap().report;
+    let denied_report =
+        crate::collected_resources::blocking_in(&denied_capture, &culprit_portable_roster::builtin_roster())
+            .unwrap()
+            .report;
     assert_eq!(denied_report.metadata_queue.evidence.status, MetadataQueueStatus::Unavailable);
     assert!(denied_report.metadata_queue.evidence.cascades.is_empty());
     assert!(!denied_report.metadata_queue.evidence.issues.is_empty());
@@ -241,7 +251,9 @@ async fn azure_mi_readonly_permission_and_non_escalated_object_locks_preserve_ex
     }
     let obj_fixture = Fixture::new(two_actor_source, two_actor_records).await;
     let obj_capture = obj_fixture.read_families(&[EvidenceFamily::ActivityObservations]).await;
-    let obj_report = crate::collected_resources::blocking(&obj_capture).unwrap().report;
+    let obj_report = crate::collected_resources::blocking_in(&obj_capture, &culprit_portable_roster::builtin_roster())
+        .unwrap()
+        .report;
     assert_eq!(obj_report.metadata_queue.evidence.status, MetadataQueueStatus::Unavailable);
     assert!(obj_report.metadata_queue.evidence.cascades.is_empty());
     let obj_original = obj_capture.verified_original().unwrap();

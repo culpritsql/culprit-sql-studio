@@ -28,6 +28,7 @@ pub struct OutboxCaptureReader {
     source: LocalOutbox,
     budget: CompletedCaptureBudget,
     readers: Arc<Semaphore>,
+    roster: Arc<culprit_core::Roster>,
     #[cfg(test)]
     projection_boundary: Option<ProjectionBoundary>,
 }
@@ -36,12 +37,20 @@ pub struct OutboxCaptureReader {
 pub struct OutboxLocalCaptureReader(OutboxCaptureReader);
 
 impl OutboxLocalCaptureReader {
-    pub fn directory(directory: PathBuf, budget: CompletedCaptureBudget) -> Result<Self> {
-        OutboxCaptureReader::directory(directory, budget).map(Self)
+    pub fn directory(
+        directory: PathBuf,
+        budget: CompletedCaptureBudget,
+        roster: Arc<culprit_core::Roster>,
+    ) -> Result<Self> {
+        OutboxCaptureReader::directory(directory, budget, roster).map(Self)
     }
 
-    pub fn delivery(delivery: OutboxDelivery, budget: CompletedCaptureBudget) -> Result<Self> {
-        OutboxCaptureReader::delivery(delivery, budget).map(Self)
+    pub fn delivery(
+        delivery: OutboxDelivery,
+        budget: CompletedCaptureBudget,
+        roster: Arc<culprit_core::Roster>,
+    ) -> Result<Self> {
+        OutboxCaptureReader::delivery(delivery, budget, roster).map(Self)
     }
 }
 
@@ -69,23 +78,32 @@ struct DirectoryOwnership {
 }
 impl OutboxCaptureReader {
     /// The directory is acquired only during an action. A separate active owner returns Locked; no read bypasses it.
-    pub fn directory(directory: PathBuf, budget: CompletedCaptureBudget) -> Result<Self> {
+    pub fn directory(
+        directory: PathBuf,
+        budget: CompletedCaptureBudget,
+        roster: Arc<culprit_core::Roster>,
+    ) -> Result<Self> {
         if directory.as_os_str().is_empty() {
             return Err(DeliveryProblem::InvalidContract.error());
         }
-        Self::new(LocalOutbox::Directory(directory), budget)
+        Self::new(LocalOutbox::Directory(directory), budget, roster)
     }
 
     /// A host that already owns collection can share the same serialized actor without a second filesystem owner.
-    pub fn delivery(delivery: OutboxDelivery, budget: CompletedCaptureBudget) -> Result<Self> {
-        Self::new(LocalOutbox::Delivery(delivery), budget)
+    pub fn delivery(
+        delivery: OutboxDelivery,
+        budget: CompletedCaptureBudget,
+        roster: Arc<culprit_core::Roster>,
+    ) -> Result<Self> {
+        Self::new(LocalOutbox::Delivery(delivery), budget, roster)
     }
 
-    fn new(source: LocalOutbox, budget: CompletedCaptureBudget) -> Result<Self> {
+    fn new(source: LocalOutbox, budget: CompletedCaptureBudget, roster: Arc<culprit_core::Roster>) -> Result<Self> {
         Ok(Self {
             source,
             budget: budget.validate()?,
             readers: Arc::new(Semaphore::new(1)),
+            roster,
             #[cfg(test)]
             projection_boundary: None,
         })
@@ -256,9 +274,14 @@ impl OutboxCaptureReader {
                     .await
             }
             LocalCaptureReadPlan::Snapshot(datasets) => {
+                let roster = self.roster.clone();
                 delivery
                     .with_completed_snapshots(lookup, datasets, self.budget, operation, permit, move |capture| {
-                        let result = explain_operational(capture, analysis);
+                        let owner = match blocking_owner {
+                            Some(owner) => owner,
+                            None => roster.require(&capture.source().target.engine())?,
+                        };
+                        let result = explain_operational(capture, analysis, owner);
                         #[cfg(test)]
                         if let Some(boundary) = boundary {
                             boundary()?;
@@ -281,8 +304,9 @@ impl OutboxCaptureReader {
                     .await
             }
             LocalCaptureReadPlan::Blocking => {
+                let roster = self.roster.clone();
                 let project = move |capture| {
-                    let result = blocking::explain(capture, blocking_owner)
+                    let result = blocking::explain(capture, blocking_owner, &roster)
                         .map(|analysis| LocalCapturedAnalysis::Blocking(Box::new(analysis)));
                     #[cfg(test)]
                     if let Some(boundary) = boundary {
@@ -342,10 +366,7 @@ impl OutboxCaptureReader {
                     }
                 }
             }
-            let blocking_owner = authority
-                .filter(|_| matches!(request.analysis.read_plan(), LocalCaptureReadPlan::Blocking))
-                .map(|authority| authority.roster.require(&authority.engine))
-                .transpose()?;
+            let blocking_owner = authority.map(|authority| authority.roster.require(&authority.engine)).transpose()?;
             self.read(lookup, request.connection, request.analysis, request.operation, blocking_owner).await
         }
         .await;
@@ -439,10 +460,14 @@ fn explain_history(
 
 mod mssql;
 
-fn explain_operational(capture: CompletedSnapshot, kind: LocalCaptureAnalysisKind) -> Result<LocalCapturedAnalysis> {
+fn explain_operational(
+    capture: CompletedSnapshot,
+    kind: LocalCaptureAnalysisKind,
+    owner: culprit_core::ResolvedEngine,
+) -> Result<LocalCapturedAnalysis> {
     match kind {
-        LocalCaptureAnalysisKind::Mssql(native) => mssql::snapshot(capture, native),
-        _ => snapshot_report(kind, operational_original(capture)?),
+        LocalCaptureAnalysisKind::Mssql(native) => mssql::snapshot(capture, native, owner),
+        _ => snapshot_report(kind, operational_original(capture)?, owner),
     }
 }
 fn operational_original(capture: CompletedSnapshot) -> Result<LocalOperationalCapture> {
@@ -458,7 +483,11 @@ fn operational_original(capture: CompletedSnapshot) -> Result<LocalOperationalCa
         bytes_read,
     })
 }
-fn snapshot_report(kind: LocalCaptureAnalysisKind, original: LocalOperationalCapture) -> Result<LocalCapturedAnalysis> {
-    let report = super::explain_operational_report(kind, original.read())?;
+fn snapshot_report(
+    kind: LocalCaptureAnalysisKind,
+    original: LocalOperationalCapture,
+    owner: culprit_core::ResolvedEngine,
+) -> Result<LocalCapturedAnalysis> {
+    let report = super::explain_operational_report(kind, original.read(), owner)?;
     Ok(LocalCapturedAnalysis::Snapshot(LocalSnapshotAnalysis { original, report }))
 }

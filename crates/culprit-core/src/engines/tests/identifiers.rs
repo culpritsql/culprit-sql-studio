@@ -1,4 +1,4 @@
-use crate::{Dialect, EngineId, NewIndex, Online};
+use crate::{Dialect, NewIndex, Online};
 
 fn analyze(dialect: &dyn Dialect, schema: &str, table: &str) -> String {
     dialect.refresh_statistics(&dialect.qualified(&[schema, table])).unwrap()

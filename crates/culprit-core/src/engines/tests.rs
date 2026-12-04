@@ -6,7 +6,6 @@ use std::borrow::Cow;
 use super::*;
 
 mod identifiers;
-pub(super) mod portable_profile_parity;
 
 #[test]
 fn setting_literals_preserve_existing_advice_values() {
@@ -1182,4 +1181,20 @@ fn yugabyte_facts_keep_the_postgres_wire_syntax() {
 fn product_debug_tag(tag: &str) -> String {
     let (first, rest) = tag.split_at(1);
     format!("{}{rest}", first.to_ascii_uppercase())
+}
+
+#[test]
+fn complete_admitted_tables_dataset_statistics_coverage_matrix() {
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        let expected = matches!(engine.id(), owner if owner == crate::engine_ids::POSTGRES || owner == crate::engine_ids::YUGABYTE);
+        assert_eq!(engine.tables_dataset_proves_statistics_coverage(), expected, "{engine}");
+    }
+}
+
+#[test]
+fn table_write_counters_unavailable_with_replica_marker_matrix() {
+    for engine in culprit_portable_roster::builtin_roster().engines() {
+        let expected = engine.id() == crate::engine_ids::POSTGRES;
+        assert_eq!(engine.replica_table_write_counters_unavailable(), expected, "{engine}");
+    }
 }

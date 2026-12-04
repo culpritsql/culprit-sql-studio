@@ -702,7 +702,7 @@ fn sharing_keeps_public_deadlock_limits_without_private_collector_details() {
         (crate::engine_ids::MYSQL, include_str!("../../../../fixtures/mysql-demo.json"), "most recent deadlock"),
         (crate::engine_ids::MSSQL, include_str!("../../../../fixtures/mssql-demo.json"), "details omitted"),
     ] {
-        let roster = culprit_portable_roster::builtin_subset(&[engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let mut snapshot: Snapshot = serde_json::from_str(fixture).unwrap();
         snapshot.deadlocks = Some(crate::DeadlockReport {
             note: Some("Collection failed on private-collector-endpoint".into()),
@@ -740,14 +740,14 @@ fn sharing_rejects_relabelled_postgres_deadlock_snapshots_before_excluded_childr
     assert_eq!(original.identity.as_ref().unwrap().engine, crate::engine_ids::POSTGRES);
     for engine in [crate::engine_ids::MYSQL, crate::engine_ids::MSSQL] {
         let mut contradictory = original.clone();
-        contradictory.server.engine = engine;
+        contradictory.server.engine = engine.clone();
         contradictory.deadlocks = Some(crate::DeadlockReport {
             note: Some("Collection failed on private-collector-endpoint".into()),
             ..Default::default()
         });
         for roster in [
             culprit_portable_roster::builtin_roster(),
-            culprit_portable_roster::builtin_subset(&[engine.clone()]).unwrap(),
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap(),
         ] {
             assert_eq!(
                 crate::ResolvedSnapshot::resolve(&contradictory, &roster).err(),
@@ -1602,7 +1602,7 @@ fn f83_recorded_display_names_survive_an_unrelated_catalog_link() {
 
 #[test]
 fn f83_column_and_index_names_must_match_their_catalog_binding() {
-    use crate::{CatalogObjectRef, ResolvedSnapshot, Roster, Subject, SubjectKind};
+    use crate::{CatalogObjectRef, ResolvedSnapshot, Subject, SubjectKind};
 
     let report: crate::Report =
         serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.report.json")).unwrap();

@@ -74,7 +74,7 @@ pub(super) fn compilation_admission_matches_input<'a>(
             reference.key().is_ok_and(|key| references.insert(key))
                 && if matches!(
                     row.body,
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::CompilerWaiter(_)
                     ))
                 ) {
@@ -102,7 +102,7 @@ pub(super) fn report_matches_mssql_observation(
             },
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::PageWaitWriters(point),
                     )),
                 ..
@@ -124,7 +124,7 @@ pub(super) fn report_matches_mssql_observation(
             },
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::PageTaskHolders(point),
                     )),
                 ..
@@ -151,7 +151,7 @@ pub(super) fn report_matches_mssql_observation(
         ) => Some(
             matches!(
                 observation.body,
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::CompilerWaiter(_)
                 ))
             ) && episode.matches_compilation_admission_focus(&result.focus)
@@ -168,9 +168,7 @@ pub(super) fn report_matches_mssql_observation(
             },
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(
-                        page,
-                    ))),
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))),
                 ..
             }),
         ) => Some(
@@ -188,7 +186,7 @@ pub(super) fn report_matches_mssql_observation(
             },
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::ExecutionGrant(grant),
                     )),
                 ..
@@ -226,7 +224,7 @@ pub(super) fn report_matches_writer_input<'a>(
         && reference == observation
         && page.as_ref() == &focus.page
         && candidates.iter().eq(focus.candidates.iter().map(|candidate| &candidate.parent))
-        && matches!(&row.body, crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(point))) if focus.accepts_observation(&context, point))
+        && matches!(&row.body, crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWaitWriters(point))) if focus.accepts_observation(&context, point))
 }
 
 pub(super) fn report_matches_task_holder_input<'a>(
@@ -253,5 +251,5 @@ pub(super) fn report_matches_task_holder_input<'a>(
         && reference == observation
         && page.as_ref() == &focus.page
         && parent.as_ref() == &focus.participant.parent
-        && matches!(&row.body, crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(point))) if focus.accepts_observation(&context, point))
+        && matches!(&row.body, crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(point))) if focus.accepts_observation(&context, point))
 }

@@ -36,7 +36,7 @@ fn record(source: &CollectionDescription, row: PageTaskHolderObservation) -> Res
     Ok(TelemetryRecord::Operational(crate::Observation::sample(
         source.observation.snapshot().unwrap().sources[0].source.clone(),
         row.key()?,
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
             Box::new(row),
         ))),
     )))
@@ -157,7 +157,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
 
     let mut undeclared = native.clone();
     undeclared.source = holder_source.source.clone().into();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageTaskHolders(
         point,
     ))) = &mut undeclared.body
     else {
@@ -193,7 +193,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     let native = crate::Observation::sample(
         page.source.clone(),
         page.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))),
     );
     assert!(
         ExportedRecord::new_in(
@@ -206,7 +206,7 @@ fn logical_recipe_names_do_not_replace_the_declared_native_page_and_holder_sourc
     );
     let mut undeclared = native;
     undeclared.source = page_source.source.clone().into();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))) =
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(page))) =
         &mut undeclared.body
     else {
         panic!("native page row")

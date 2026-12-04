@@ -413,8 +413,8 @@ fn database_case_is_preserved_and_provider_sized_pages_are_enforced() {
     let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
     let profile = roster.require(&engine_ids::POSTGRES).unwrap().spec();
     search.accept([
-        flexible_database(&server, engine_ids::POSTGRES, profile, "Reports".into(), true),
-        flexible_database(&server, engine_ids::POSTGRES, profile, "reports".into(), true),
+        flexible_database(&server, &engine_ids::POSTGRES, profile, "Reports".into(), true),
+        flexible_database(&server, &engine_ids::POSTGRES, profile, "reports".into(), true),
     ]);
     assert_eq!(search.result.items.len(), 2, "Distinct PostgreSQL databases must not collapse");
     assert!(graph_entries(&json!({"data":vec![Value::Null;PAGE_SIZE+1]})).is_err());

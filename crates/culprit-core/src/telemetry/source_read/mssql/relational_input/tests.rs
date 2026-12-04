@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlQuestion;
-use crate::{DatabaseIdentity, EngineId, MeasurementScope, SourceState};
+use crate::{DatabaseIdentity, MeasurementScope, SourceState};
 
 struct Fixture {
     basis_source: CollectionDescription,
@@ -242,7 +242,7 @@ fn result(
             let record = TelemetryRecord::ObjectDefinition(
                 ObjectDefinitionRecord::new(
                     crate::source_id::RETAINED_PLANS.into(),
-                    ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(
+                    ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlRetainedPlan(Box::new(definition)),
                     )),
                 )

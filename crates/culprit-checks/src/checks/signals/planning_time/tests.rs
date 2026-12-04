@@ -9,7 +9,7 @@ use culprit_core::{
     telemetry::{NativePlanIdentity, NativeQueryIdentity},
 };
 
-fn measured(engine: EngineId, events: Option<f64>, text: &str) -> Snapshot {
+fn measured(engine: culprit_core::EngineId, events: Option<f64>, text: &str) -> Snapshot {
     let mut snapshot = snapshot_with(engine.clone());
     let workload = snapshot.workload.as_mut().unwrap();
     let mut query = workload
@@ -20,7 +20,7 @@ fn measured(engine: EngineId, events: Option<f64>, text: &str) -> Snapshot {
             let roster = query
                 .plan
                 .as_ref()
-                .map(|plan| culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap());
+                .map(|plan| culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap());
             let plans = roster.as_ref().map(|r| culprit_core::CheckEngines::Admitted(r).plans());
             crate::support::check_monitoring_query(query, crate::support::check_query_plan(query, plans))
         })
@@ -38,7 +38,7 @@ fn measured(engine: EngineId, events: Option<f64>, text: &str) -> Snapshot {
 fn diagnose(snapshot: &Snapshot) -> Finding {
     let mut findings = {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &PlanningTimeCheck,
@@ -149,7 +149,8 @@ fn a_compile_count_without_measured_planning_work_does_not_create_a_compilation_
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &snapshot;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             culprit_core::Check::run_in(
                 &PlanningTimeCheck,
@@ -175,7 +176,7 @@ fn compilation_directive_requires_compiling_history_and_visible_sql() {
         (culprit_core::engine_ids::POSTGRES, text, PlanningInvestigation::PreparationAndPlanChoice),
         (culprit_core::engine_ids::YUGABYTE, text, PlanningInvestigation::PreparationAndPlanChoice),
     ] {
-        let cases = planning_times(&measured(engine, Some(10.0), text))
+        let cases = planning_times(&measured(engine.clone(), Some(10.0), text))
             .into_iter()
             .map(|case| std::mem::discriminant(&case.investigation))
             .collect::<Vec<_>>();

@@ -61,7 +61,6 @@ pub use connection::{
 };
 pub use connection_security::ConnectionSecuritySpecExt;
 pub use connection_security::route::describe_connection_security;
-#[cfg(not(target_family = "wasm"))]
 pub use connection_security::{
     ConnectionSecurity, ConnectionSecurityInfo, ConnectionSecurityMode, ConnectionSecuritySpec,
 };

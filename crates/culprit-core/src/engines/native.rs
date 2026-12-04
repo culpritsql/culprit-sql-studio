@@ -5,6 +5,12 @@ use crate::Engine;
 
 /// Source-owned evidence, catalogs, and native admission for one engine.
 pub trait NativeEngineSpec: Send + Sync {
+    /// Portable policy for canonical reconstruction of original native records.
+    #[doc(hidden)]
+    fn record_profile(&self) -> Option<&'static super::Profile> {
+        None
+    }
+
     fn editor_catalog_queries(&self) -> Option<EditorCatalogQueries> {
         None
     }
@@ -220,7 +226,7 @@ pub(crate) fn retained_settings_product_id(format: crate::telemetry::NativeSetti
 
 /// The label of a recorded capability. Branded capabilities identify their own contribution.
 #[cfg(feature = "telemetry")]
-pub(crate) fn recorded_capability_label(capability: crate::Capability) -> String {
+pub fn recorded_capability_label(capability: crate::Capability) -> String {
     use crate::Capability;
     let profile = match capability {
         Capability::QueryStore | Capability::Showplan => Some(&culprit_mssql_portable::PROFILE),
@@ -229,15 +235,7 @@ pub(crate) fn recorded_capability_label(capability: crate::Capability) -> String
         Capability::ClickHouseQueryLog => Some(&culprit_clickhouse_portable::PROFILE),
         _ => None,
     };
-    let label = if capability == Capability::Showplan {
-        profile.map(|profile| profile.estimated_plans_label())
-    } else {
-        profile
-            .and_then(|profile| profile.capabilities.capability_labels.iter().find(|(kind, _)| *kind == capability))
-            .map(|&(_, label)| label)
-            .or_else(|| capability.shared_label_key())
-    };
-    label.map_or_else(|| capability.id(), |label| crate::i18n::t(label, &[]))
+    capability.label_for_profile(profile)
 }
 
 pub fn native_spec(engine: Engine) -> &'static dyn NativeEngineSpec {
@@ -302,7 +300,7 @@ mod tests {
 
     #[test]
     fn a_custom_owner_has_no_native_catalog() {
-        let roster = culprit_portable_roster::culprit_portable_roster::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let profile = roster.engines().next().unwrap().spec();
         let id = Box::leak(Box::new(crate::EngineId::from_static("fixture-owner")));
         let profile = Box::leak(Box::new(crate::Profile { id, ..*profile }));

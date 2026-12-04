@@ -19,7 +19,7 @@ fn fixture() -> (CollectionDescription, crate::Observation) {
     let row = crate::Observation::sample(
         TIMESCALE_CONTINUOUS_AGGREGATES_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::TimescaleContinuousAggregate(Box::new(point)),
         )),
     );
@@ -52,7 +52,7 @@ fn configuration_retains_native_nulls_and_qualified_labels_with_exact_current_so
     )
     .unwrap();
     assert_eq!(serde_json::from_value::<ExportedRecord>(serde_json::to_value(&original).unwrap()).unwrap(), original);
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleContinuousAggregate(point),
     )) = &read.observations[0].body
     else {
@@ -160,7 +160,7 @@ fn a_deadline_uses_the_source_clock_and_the_exact_materialization_and_objective(
     else {
         panic!()
     };
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::TimescaleContinuousAggregate(aggregate),
     )) = &mut row.body
     else {

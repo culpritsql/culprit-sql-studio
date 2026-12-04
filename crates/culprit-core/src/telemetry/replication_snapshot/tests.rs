@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EngineId, MeasurementScope, SourceState};
+use crate::{MeasurementScope, SourceState};
 use std::time::Duration;
 use std::time::SystemTime;
 

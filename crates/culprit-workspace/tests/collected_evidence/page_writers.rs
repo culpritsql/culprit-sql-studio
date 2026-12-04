@@ -31,7 +31,8 @@ async fn original_writer_replay_keeps_end_leaf_insert_candidates_separate_from_l
         let focus = native(&source, &records).0.clone();
         let fixture = Fixture::new(source.clone(), records).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-        let result = collected_resources::page_wait_writers(&capture).unwrap();
+        let result =
+            collected_resources::page_wait_writers(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert!(result.context.read_gaps.is_empty());
         assert_eq!(result.report.original_page, focus.page);
         assert_eq!(result.report.entries[0].parent, focus.candidates[0].parent);
@@ -79,11 +80,18 @@ async fn authenticated_writer_rosters_replay_the_same_native_access_relationship
         let context = NativeReadContext::from_snapshot(&source).unwrap();
         let coverage = &source.observation.snapshot().unwrap().sources[0];
         let outcome = SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None };
-        let expected =
-            culprit_checks::page_waits::explain_writers(focus, &context, Some(native), Some(&outcome)).unwrap();
+        let expected = culprit_checks::page_waits::explain_writers(
+            focus,
+            &context,
+            Some(native),
+            Some(&outcome),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        )
+        .unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
-        let result = collected_resources::page_wait_writers(&capture).unwrap();
+        let result =
+            collected_resources::page_wait_writers(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.context.source, source, "{case:?}");
         assert_eq!(result.context.records.len(), 1);
         assert!(result.context.read_gaps.is_empty());
@@ -161,7 +169,14 @@ fn privacy_guard_excludes_only_focus_identity_and_still_catches_literal_content(
     let (source, records) = page_writer_evidence(PageWriterCase::ReadOnly);
     let (focus, native) = native(&source, &records);
     let context = NativeReadContext::from_snapshot(&source).unwrap();
-    let mut report = culprit_checks::page_waits::explain_writers(focus, &context, Some(native), None).unwrap();
+    let mut report = culprit_checks::page_waits::explain_writers(
+        focus,
+        &context,
+        Some(native),
+        None,
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+    )
+    .unwrap();
     assert_eq!(report.focus_key, focus.key().unwrap());
 
     // A real export50 focus digest contains the four-digit SQL canary without carrying its literal value.
@@ -204,7 +219,8 @@ async fn preview_and_missing_writer_rows_preserve_original_header_but_never_manu
         assert!(capture.records().is_empty());
         assert!(!capture.is_read_complete());
         assert_eq!(fixture.recovery_object_reads(), opens);
-        let result = collected_resources::page_wait_writers(&capture).unwrap();
+        let result =
+            collected_resources::page_wait_writers(&capture, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(result.context.source, source);
         assert!(result.context.records.is_empty());
         assert_eq!(result.report.original_page, focus.page);

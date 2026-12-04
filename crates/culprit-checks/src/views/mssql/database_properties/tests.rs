@@ -69,7 +69,7 @@ fn persisted_raw_properties_reanalyze_to_the_same_report_and_sharing_keeps_an_ex
     assert_eq!(serde_json::to_value(before).unwrap(), serde_json::to_value(after).unwrap());
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };

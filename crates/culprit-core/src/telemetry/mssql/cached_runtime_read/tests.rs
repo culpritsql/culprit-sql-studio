@@ -63,7 +63,7 @@ fn read() -> CachedRuntimeRead {
         observations: vec![crate::Observation::sample(
             "native-plan-cache",
             runtime.context.identity.key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedRuntime(Box::new(runtime)),
             )),
         )],
@@ -76,7 +76,7 @@ fn exact_cache_entry_values_and_native_context_survive_without_an_archive_receip
     assert!(read.is_valid());
     let decoded: CachedRuntimeRead = serde_json::from_slice(&serde_json::to_vec(&read).unwrap()).unwrap();
     assert_eq!(decoded, read);
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &decoded.observations[0].body
     else {
@@ -112,7 +112,7 @@ fn missing_body_is_a_read_gap_and_never_rewrites_the_original_native_count() {
 fn a_query_hash_never_collapses_distinct_entries_or_repairs_a_duplicate_native_key() {
     let mut read = read();
     let mut next = read.observations[0].clone();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &mut next.body
     else {
@@ -187,7 +187,7 @@ fn read_reference_changes_with_native_scope_and_clock_but_is_not_counter_continu
     let original = read();
     let key = original.read_key().unwrap();
     let mut changed = original.clone();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &mut changed.observations[0].body
     else {
@@ -243,7 +243,7 @@ fn sharing_keeps_native_numbers_and_masks_reader_scope_and_unknown_labels_idempo
     };
     header.sources[0].source = "private-cache-native-label".into();
     read.observations[0].source = "private-cache-native-label".into();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlCachedRuntime(
         runtime,
     ))) = &mut read.observations[0].body
     else {
@@ -280,7 +280,7 @@ fn invalid_original_rows_are_withheld_before_masking_and_the_explicit_gap_surviv
         if malformed_key {
             read.observations[0].key = digest(b"changed-original-key");
         } else {
-            read.observations[0].body = crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            read.observations[0].body = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::SuspectPageHistory(Box::new(MssqlSuspectPageHistory {
                     database: "shop".into(),
                     native_database_id: "7".into(),

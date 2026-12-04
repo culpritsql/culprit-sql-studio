@@ -50,7 +50,11 @@ pub(crate) async fn run(command: NotifyCommand, out: &Out) -> Result<u8> {
                 writeln!(std::io::stderr().lock(), "{}", out.yellow(notice))?;
                 Ok(false)
             };
-            let options = NotifyRunOptions { dry_run, announce_discard: &announce_discard };
+            let options = NotifyRunOptions {
+                dry_run,
+                roster: std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+                announce_discard: &announce_discard,
+            };
             let report = crate::collection_shutdown::run(
                 &cancellation,
                 cfg.evaluate_and_deliver(&batch, options, &cancellation),
@@ -189,8 +193,16 @@ mod tests {
         let transport = RecordedTransport::default();
         let notifier = culprit_workspace::notify::builtin_notifier();
         let cancellation = CollectionCancellation::default();
-        let evaluate =
-            |dry_run| cfg.evaluate_with_credentials(&batch, dry_run, &notifier, &FixedCred, &transport, &cancellation);
+        let evaluate = |dry_run| {
+            cfg.evaluate_with_credentials(
+                &batch,
+                NotifyRunOptions::new(dry_run, std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
+                &notifier,
+                &FixedCred,
+                &transport,
+                &cancellation,
+            )
+        };
         let preview = evaluate(true).await.unwrap();
         assert_eq!(preview.events_emitted, 1);
         assert!(preview.warning.is_none());
@@ -231,7 +243,14 @@ mod tests {
         std::fs::write(&journal, old).unwrap();
         let offline = RecordedTransport::with_replies([Err(Error::internal("offline").with_hint("retry"))]);
         let error = cfg
-            .evaluate_with_credentials(&batch, false, &notifier, &FixedCred, &offline, &cancellation)
+            .evaluate_with_credentials(
+                &batch,
+                NotifyRunOptions::new(false, std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
+                &notifier,
+                &FixedCred,
+                &offline,
+                &cancellation,
+            )
             .await
             .unwrap_err();
         assert_eq!(error.hint, Some(format!("retry\n{warning}")));
@@ -240,7 +259,14 @@ mod tests {
         too_precise.evaluated_at = format!("2026-11-25T12:00:00.{}Z", "0".repeat(44));
         too_precise.incidents[0].episode_id = "ep2".into();
         let error = cfg
-            .evaluate_with_credentials(&too_precise, false, &notifier, &FixedCred, &transport, &cancellation)
+            .evaluate_with_credentials(
+                &too_precise,
+                NotifyRunOptions::new(false, std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
+                &notifier,
+                &FixedCred,
+                &transport,
+                &cancellation,
+            )
             .await
             .unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
@@ -308,7 +334,14 @@ mod tests {
             std::fs::write(input, serde_json::to_vec(&batch).unwrap()).unwrap();
             let from_file = read_batch(input).unwrap();
             let run = cfg
-                .evaluate_with_credentials(&from_file, false, &notifier, credentials, &transport, &cancel)
+                .evaluate_with_credentials(
+                    &from_file,
+                    NotifyRunOptions::new(false, std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
+                    &notifier,
+                    credentials,
+                    &transport,
+                    &cancel,
+                )
                 .await
                 .unwrap();
             assert!(run.warning.is_none());
@@ -344,7 +377,15 @@ mod tests {
         let notifier = culprit_workspace::notify::builtin_notifier();
         let cancellation = CollectionCancellation::default();
         let evaluate = async |transport: &RecordedTransport| {
-            cfg.evaluate_with_credentials(batch, false, &notifier, credentials, transport, &cancellation).await
+            cfg.evaluate_with_credentials(
+                batch,
+                NotifyRunOptions::new(false, std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
+                &notifier,
+                credentials,
+                transport,
+                &cancellation,
+            )
+            .await
         };
         let repair = t!("notify.github.repair_label", number = "42", label = "culprit");
         let warnings = format!("{}\n{repair}", t!("notify.store.discarded"));

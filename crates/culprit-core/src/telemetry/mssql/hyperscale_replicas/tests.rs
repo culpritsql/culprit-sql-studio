@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{DatabaseIdentity, EngineId, SourceState};
+use crate::{DatabaseIdentity, SourceState};
 const LOCAL: &str = "91487244-730d-4b83-8e49-d482241c7288";
 const REMOTE: &str = "11111111-1111-1111-1111-111111111111";
 pub(crate) fn source() -> CollectionDescription {
@@ -53,7 +53,7 @@ fn point() -> MssqlHyperscaleReplica {
 fn row(point: MssqlHyperscaleReplica) -> ReplicationObservation {
     ReplicationObservation {
         source: MSSQL_HYPERSCALE_REPLICAS_SOURCE.into(),
-        fact: ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(
+        fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::HyperscaleReplica(
             Box::new(point),
         ))),
     }

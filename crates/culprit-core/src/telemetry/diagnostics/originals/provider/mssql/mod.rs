@@ -10,7 +10,7 @@ pub(super) fn from_operational_record(
 ) -> Option<ProviderIncident> {
     let (
         ProviderIncidentSource::AgentJobs,
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlAgentHistory(
             run,
         ))),
     ) = (family, &row.body)
@@ -36,7 +36,7 @@ pub(super) fn observes_healthy_replication(family: ProviderIncidentSource, row: 
         (family, &row.fact),
         (
             ProviderIncidentSource::AvailabilityGroups,
-            ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(
+            ReplicationFact::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::AvailabilityGroup(point)
             ))
         ) if row.source == "availability-group-state"
@@ -51,7 +51,7 @@ pub(super) fn replication_incident_from_record(
 ) -> Option<ReplicationIncident> {
     let (
         ProviderIncidentSource::AvailabilityGroups,
-        ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(point))),
+        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(point))),
     ) = (family, &row.fact)
     else {
         return None;

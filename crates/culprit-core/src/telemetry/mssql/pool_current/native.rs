@@ -222,9 +222,7 @@ impl MssqlPoolCurrentAuthority {
                         .is_some_and(|bounds| bounds.contains(&space.observed_at))
             }
             (
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(
-                    file,
-                ))),
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::FileIo(file))),
                 crate::source_id::FILE_LATENCY,
             ) => {
                 (file.scope == crate::FileScope::Database

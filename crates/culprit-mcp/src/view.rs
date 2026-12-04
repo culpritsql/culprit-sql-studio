@@ -125,7 +125,7 @@ pub fn findings(report: &Report, category: Option<Category>, min: Severity, limi
     let locked: Vec<Value> = report
         .locked
         .iter()
-        .map(|l| json!({ "check": l.check.title, "needs": l.missing.iter().map(|c| c.label()).collect::<Vec<_>>() }))
+        .map(|l| json!({ "check": l.check.title, "needs": l.missing.iter().copied().map(culprit_core::engines::recorded_capability_label).collect::<Vec<_>>() }))
         .collect();
     json!({
         "scan": scan_header(report),

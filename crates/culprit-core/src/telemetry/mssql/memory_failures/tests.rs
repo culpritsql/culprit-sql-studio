@@ -1,6 +1,6 @@
 use super::*;
+use crate::MeasurementScope;
 use crate::telemetry::MssqlDataset;
-use crate::{EngineId, MeasurementScope};
 use serde_json::json;
 
 fn observation() -> MssqlOutOfMemoryObservation {
@@ -205,7 +205,7 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         crate::source_id::MEMORY_FAILURES,
         native.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
             Box::new(native.clone()),
         ))),
     ));
@@ -226,7 +226,7 @@ fn operational_record_identity_keeps_capture_separate_from_local_native_time() {
     .unwrap();
     assert_ne!(first.record_id, next.record_id, "the buffer snapshot is not an exactly-once event feed");
     let TelemetryRecord::Operational(row) = first.record else { panic!() };
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
         restored,
     ))) = row.body
     else {
@@ -242,16 +242,16 @@ fn native_keys_and_declared_source_membership_authenticate_embedded_memory_failu
     let mut row = crate::Observation::sample(
         crate::source_id::MEMORY_FAILURES,
         native.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
             Box::new(native),
         ))),
     );
     assert!(row.is_valid());
     row.key = observation().key().unwrap();
     let changed_key = {
-        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
-            crate::facts::MssqlFact::MssqlOutOfMemory(native),
-        )) = &mut row.body
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlOutOfMemory(
+            native,
+        ))) = &mut row.body
         else {
             panic!()
         };

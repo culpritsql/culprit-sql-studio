@@ -40,7 +40,7 @@ impl MssqlAgentJobsSnapshot {
             .observations
             .iter()
             .filter_map(|row| match &row.body {
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlAgentContext(point),
                 )) => Some(point.as_ref()),
                 _ => None,
@@ -51,7 +51,7 @@ impl MssqlAgentJobsSnapshot {
     }
     fn activity_session_matches_original_context(&self) -> bool {
         let before = self.observations.iter().find_map(|row| match &row.body {
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlAgentContext(point),
             )) if point.bound == MssqlAgentContextBound::Before => point.session.as_ref(),
             _ => None,
@@ -60,7 +60,7 @@ impl MssqlAgentJobsSnapshot {
             return true;
         };
         self.observations.iter().all(|row| match &row.body {
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlAgentJob(point),
             )) => point.activity.as_ref().is_none_or(|activity| activity.agent_session_id == before.session_id),
             _ => true,

@@ -11,9 +11,9 @@ pub(super) fn condition_from_record(
             DiagnosticSourceKind::NativeFailures,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
-                        crate::facts::MysqlFact::MysqlErrorLog(row),
-                    )),
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlErrorLog(
+                        row,
+                    ))),
                 ..
             }),
         ) if source.target.engine() == crate::engine_ids::MYSQL && row.priority == "Error" => {

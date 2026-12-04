@@ -174,8 +174,8 @@ pub(super) struct Replay;
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
 
     fn editor_catalog_queries(&self) -> Option<culprit_core::engines::EditorCatalogQueries> {
@@ -243,8 +243,8 @@ struct Explains;
 
 #[async_trait]
 impl Provider for Explains {
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -307,8 +307,8 @@ const SPILLED_SORT: &str = r#"[{"Plan": {
 #[cfg(feature = "postgres")]
 #[async_trait]
 impl Provider for NativeText {
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -389,8 +389,8 @@ struct SharedResourceReplay {
 
 #[async_trait]
 impl Provider for SharedResourceReplay {
-    fn engine(&self) -> EngineId {
-        self.engine.clone()
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(self.engine)).unwrap()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -851,8 +851,8 @@ struct RecordedRequestProvider {
 }
 #[async_trait]
 impl Provider for RecordedRequestProvider {
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await
@@ -981,8 +981,8 @@ struct DbPostureReplay;
 
 #[async_trait]
 impl Provider for DbPostureReplay {
-    fn engine(&self) -> EngineId {
-        engine_ids::POSTGRES
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::POSTGRES)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         Replay.probe().await

@@ -206,7 +206,8 @@ mod tests {
     fn notes_for(s: &Snapshot) -> Vec<(Severity, String, Option<String>)> {
         {
             let snapshot = s.clone();
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
@@ -366,11 +367,11 @@ mod tests {
     fn disabled_index_evidence_does_not_admit_a_relabelled_snapshot() {
         for owner in [culprit_core::engine_ids::MYSQL, culprit_core::engine_ids::POSTGRES] {
             let mut s = snapshot(10);
-            s.server.engine = owner;
+            s.server.engine = owner.clone();
             let mut off = index("ix_off", &["channel"]);
             (off.is_disabled, off.reads) = (true, Some(4.0));
             s.indexes = vec![off];
-            let roster = culprit_portable_roster::builtin_subset(&[owner]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap();
             assert_eq!(
                 culprit_core::ResolvedSnapshot::resolve(&s, &roster).err(),
                 Some(culprit_core::EngineRefusal::InvalidSource),
@@ -388,7 +389,8 @@ mod tests {
         s.indexes = vec![narrow, wide];
         let notes = {
             let snapshot = s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }

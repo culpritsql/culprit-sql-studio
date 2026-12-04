@@ -320,7 +320,8 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
         let roster = culprit_portable_roster::builtin_subset(&[]).unwrap();
         let expected = roster.require(&owner).unwrap_err();
         let excluded = service(&fixture, roster);
-        let admitted = service(&fixture, culprit_portable_roster::builtin_subset(&[owner]).unwrap());
+        let admitted =
+            service(&fixture, culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap());
         let mut text = Vec::new();
         let inputs = read_captures(&excluded, &request, &plan.companions, &token).await.unwrap();
         let mut output = EvidenceOutput { format, limit: bounded_output::DEFAULT_JSON_BYTES, writer: &mut text };
@@ -474,7 +475,9 @@ async fn blocking_command_keeps_the_focused_postgres_backend_context() {
         )
         .await
         .unwrap();
-    let saved = culprit_workspace::collected_resources::blocking(&original).unwrap();
+    let saved =
+        culprit_workspace::collected_resources::blocking_in(&original, &culprit_portable_roster::builtin_roster())
+            .unwrap();
     assert_eq!(saved.report.observed_rows, 2);
     assert_eq!(saved.report.relationships.len(), 1);
     assert!(saved.report.blocking.is_some());
@@ -637,7 +640,13 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
                 let report = culprit_workspace::collected_resources::native_failures(&original).unwrap();
                 saved.emit(&report, || observations::retained(&report.report)).unwrap();
             } else {
-                let report = culprit_workspace::collected_resources::compilation(&original, None, None).unwrap();
+                let report = culprit_workspace::collected_resources::compilation_in(
+                    &original,
+                    None,
+                    None,
+                    &culprit_portable_roster::builtin_roster(),
+                )
+                .unwrap();
                 saved.emit(&report, || observations::collected_compilation(&report)).unwrap();
             }
             assert_eq!(output, expected);
@@ -685,7 +694,12 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
             )
             .await
             .unwrap();
-        let expected = culprit_workspace::collected_resources::maintenance_blocking(&primary, &companion).unwrap();
+        let expected = culprit_workspace::collected_resources::maintenance_blocking_in(
+            &primary,
+            &companion,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         let scoped = service(&maintenance, roster);
         let mut output = Vec::new();
         let mut sink = EvidenceOutput { format, limit: common.max_output_bytes, writer: &mut output };

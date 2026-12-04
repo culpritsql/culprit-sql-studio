@@ -151,7 +151,13 @@ fn report(observation: &culprit_read::FrozenObservation) -> culprit_core::Blocki
             ActivityFrameRow { observation, reference: None }
         })
         .collect::<Vec<_>>();
-    culprit_checks::focused_blocking::explain(&observation.description, &rows, true).unwrap()
+    culprit_checks::focused_blocking::explain_in_roster(
+        &observation.description,
+        &rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap()
 }
 #[tokio::test]
 async fn selected_schema_wait_pays_two_same_reader_snapshots_and_proves_the_full_native_queue_with_an_idle_holder() {

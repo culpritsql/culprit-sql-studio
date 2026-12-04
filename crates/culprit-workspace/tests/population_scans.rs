@@ -3,9 +3,9 @@
 mod completed_runtime;
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, Category, Check, CheckEvidence, CheckInfo, DatabaseIdentity, EngineId, Error, ExplainMode, Finding,
-    LiveState, Plan, PopulationSnapshots, Provider, Result, RuntimePopulation, RuntimePopulationCatalog, ServerInfo,
-    Snapshot, SnapshotOptions,
+    AuthKind, Category, Check, CheckEvidence, CheckInfo, DatabaseIdentity, Error, ExplainMode, Finding, LiveState,
+    Plan, PopulationSnapshots, Provider, Result, RuntimePopulation, RuntimePopulationCatalog, ServerInfo, Snapshot,
+    SnapshotOptions,
     i18n::Message,
     telemetry::{CollectionStop, NativeIdentity, SourceShutdown},
 };
@@ -36,8 +36,8 @@ impl Drop for NativeProvider {
 }
 #[async_trait]
 impl Provider for NativeProvider {
-    fn engine(&self) -> EngineId {
-        culprit_core::engine_ids::MSSQL
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
     }
     fn source_shutdown(&self) -> SourceShutdown {
         self.0.shutdown

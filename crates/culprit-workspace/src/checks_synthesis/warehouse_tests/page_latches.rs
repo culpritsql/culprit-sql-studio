@@ -912,7 +912,8 @@ async fn allocation_pages_physical_io_shared_tempdb_and_reused_or_unmapped_targe
             "2020-01-01T12:00:01Z",
         )
         .await;
-        let analyzed = crate::collected_resources::page_waits(&cap, None).unwrap();
+        let analyzed =
+            crate::collected_resources::page_waits_in(&cap, None, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(analyzed.report.entries.len(), 1);
         assert!(analyzed.report.entries[0].verify.contains(&t!("view.page_waits.verify.allocation")));
         let TelemetryRecord::Operational(culprit_core::Observation {
@@ -1000,7 +1001,7 @@ async fn direct_task_holders_resolved_episodes_and_non_mssql_provider_waits_neve
         frame.coverage = StateSourceCoverage::observed(act_source.source.clone(), 1, false);
         let mut obs = test_support::activity_observation(DefinitionPayload::sql_with_grammar(
             "SELECT id FROM orders WHERE id = 9264",
-            crate::fixture_admission::fixture_engine(engine).grammar(),
+            crate::fixture_admission::fixture_engine(engine.clone()).grammar(),
         ));
         obs.statement_identity = None;
         obs.session_counters = ActivityCounters::default();

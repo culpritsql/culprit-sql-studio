@@ -66,7 +66,12 @@ fn assert_original(report: &Report, source: &CollectionDescription) {
     );
 }
 async fn analyze(workspace: &Workspace, captured: &Captured) -> LocalSnapshotAnalysis {
-    let reader = OutboxCaptureReader::delivery(captured.outbox.delivery(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        captured.outbox.delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = culprit_core::limits::OperationGuard::new(std::time::Duration::from_secs(5)).unwrap();
     let analysis = workspace
         .analyze_local_capture(

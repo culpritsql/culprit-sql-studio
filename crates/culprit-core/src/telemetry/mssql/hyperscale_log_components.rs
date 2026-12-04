@@ -115,7 +115,7 @@ impl HyperscaleLogComponentRead {
             && self.observations.len() <= source.records as usize
             && (!self.read_complete || self.observations.len() == source.records as usize)
             && self.observations.iter().all(|row| {
-                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::HyperscaleLogComponent(point),
                 )) = &row.body
                 else {

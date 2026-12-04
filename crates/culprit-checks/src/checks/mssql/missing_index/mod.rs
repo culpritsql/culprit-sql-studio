@@ -13,9 +13,8 @@ mod parameterized;
 #[cfg(test)]
 pub(crate) use candidates::merge_candidates;
 pub(crate) use candidates::{
-    Candidate, LargeIncludes, SCAN_ROWS, asking_queries, candidate_fix, candidate_fix_in, drop_large_includes,
-    drop_large_includes_in, fits_index_filter, large_includes_in, merge_candidates_in, readable_filter,
-    too_small_to_index, writes_per_day,
+    Candidate, LargeIncludes, SCAN_ROWS, asking_queries, candidate_fix_in, drop_large_includes, drop_large_includes_in,
+    fits_index_filter, large_includes_in, merge_candidates_in, readable_filter, too_small_to_index, writes_per_day,
 };
 #[cfg(test)]
 pub(crate) use parameterized::compares_to_parameter;

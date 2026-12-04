@@ -55,7 +55,7 @@ fn exact_native_allocations_zero_and_unknown_survive_the_operational_wire_contra
     let encoded = serde_json::to_string(&record).unwrap();
     let decoded: TelemetryRecord = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, record);
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::SessionMemory(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::SessionMemory(
         roundtrip,
     ))) = record_fact(&decoded)
     else {

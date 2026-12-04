@@ -1,5 +1,5 @@
 use super::*;
-use crate::{EngineId, SourceOverheadEvidence};
+use crate::SourceOverheadEvidence;
 // Preserve the exact adversarial value rather than rounding its decimal spelling.
 const ROUNDTRIP_ELAPSED_MS: f64 = f64::from_bits(0x4020_3271_bcdb_be01);
 fn original() -> CapturedSourceAcquisition {

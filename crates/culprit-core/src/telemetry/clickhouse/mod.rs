@@ -436,7 +436,7 @@ impl TelemetryRecord {
         match self {
             Self::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Clickhouse(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Clickhouse(
                         crate::facts::ClickhouseFact::Observation(point),
                     )),
                 ..

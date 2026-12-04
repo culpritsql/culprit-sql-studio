@@ -434,7 +434,7 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
     let record = TelemetryRecord::Operational(crate::Observation::sample(
         SOURCE,
         key,
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::PageWait(Box::new(
             value,
         )))),
     ));

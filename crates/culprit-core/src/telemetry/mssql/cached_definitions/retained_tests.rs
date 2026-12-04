@@ -88,9 +88,9 @@ fn retained_statement_and_plan_redact_together_and_have_two_exact_payload_refere
     let record = TelemetryRecord::ObjectDefinition(
         ObjectDefinitionRecord::new(
             "retained-plan-source".into(),
-            ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(
-                crate::facts::MssqlFact::MssqlRetainedPlan(Box::new(value)),
-            )),
+            ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::MssqlRetainedPlan(
+                Box::new(value),
+            ))),
         )
         .unwrap(),
     );

@@ -421,7 +421,8 @@ mod tests {
                 assert!(
                     !{
                         let plan: &culprit_core::Plan = p;
-                        let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+                        let roster =
+                            culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                         culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(view))
                     }
@@ -432,7 +433,7 @@ mod tests {
                     let snapshot: &culprit_core::Snapshot = &s;
                     let plan: &culprit_core::Plan = p;
                     assert_eq!(snapshot.server.engine, plan.engine);
-                    let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                     crate::query_plan_insights_in(
@@ -459,7 +460,7 @@ mod tests {
                 let snapshot: &culprit_core::Snapshot = s;
                 let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
                 assert_eq!(snapshot.server.engine, plan.engine);
-                let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 crate::query_plan_insights_in(
@@ -489,7 +490,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -513,7 +514,7 @@ mod tests {
                 let snapshot: &culprit_core::Snapshot = &s;
                 let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
                 assert_eq!(snapshot.server.engine, plan.engine);
-                let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 crate::query_plan_insights_in(
@@ -561,7 +562,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -581,7 +582,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -614,7 +615,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -644,7 +645,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = &p;
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -656,7 +657,7 @@ mod tests {
         });
         let redacted = {
             let plan: &culprit_core::Plan = &p;
-            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_plans::redact_plan_in(view)
         };
@@ -681,7 +682,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -703,13 +704,15 @@ mod tests {
         t.rows = Some(2_000_000.0);
         let report = {
             let snapshot = s;
-            let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let advice = {
             let report: &culprit_core::Report = &report;
-            let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+            let roster =
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
             crate::index_advice_in(
                 report,
@@ -742,7 +745,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = &plan;
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -771,7 +774,7 @@ mod tests {
             plan.root.facts_mut().output_columns = Some(output);
             plan.root.props.insert("OutputList".into(), display.into());
             let mut finding = insight.clone();
-            lookup_advice(&s, q, &plan, &mut finding, None);
+            lookup_advice(&s, q, &plan, &mut finding, Some(crate::test_engine_access(&s)));
             match expected {
                 Some(column) => {
                     assert!(finding.fix_sql.as_deref().is_some_and(|sql| sql.contains(column)), "{finding:?}")
@@ -807,7 +810,7 @@ mod tests {
             let snapshot: &culprit_core::Snapshot = s;
             let plan: &culprit_core::Plan = q.plan.as_ref().unwrap();
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -978,7 +981,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
             let snapshot: &culprit_core::Snapshot = &s;
             let plan: &culprit_core::Plan = &plan;
             assert_eq!(snapshot.server.engine, plan.engine);
-            let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+            let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             crate::query_plan_insights_in(
@@ -1007,7 +1010,7 @@ note: Estimated plan: misestimates, spills, unused memory grants and uneven thre
         ] {
             plan.root.facts_mut().output_columns = Some(output.iter().map(|c| c.to_string()).collect());
             let mut finding = insight.clone();
-            lookup_advice(&s, q, &plan, &mut finding, None);
+            lookup_advice(&s, q, &plan, &mut finding, Some(crate::test_engine_access(&s)));
             out.push(format!("fix: {}\nverify: {}", finding.fix, finding.verify));
         }
         same(
@@ -1041,7 +1044,7 @@ verify: Compare a newly compiled plan, lookup counts, reads and time under equiv
         same(
             {
                 let plan: &culprit_core::Plan = &plan;
-                let roster = culprit_portable_roster::builtin_subset(&[plan.engine.clone()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 culprit_plans::view::plan_view_resolved(view)
             }

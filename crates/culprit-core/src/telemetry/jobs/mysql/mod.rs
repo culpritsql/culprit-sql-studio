@@ -227,7 +227,7 @@ impl MysqlEventsSnapshot {
         }
         let mut keys = BTreeSet::new();
         self.observations.iter().all(|row| {
-            let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
                 crate::facts::MysqlFact::MysqlScheduledEvent(event),
             )) = &row.body
             else {

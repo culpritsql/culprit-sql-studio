@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DatabaseIdentity, EngineId, WorkloadKind, i18n::Message};
+use crate::{DatabaseIdentity, WorkloadKind, i18n::Message};
 
 fn batch() -> PopulationSnapshots {
     let mut requested: Snapshot =

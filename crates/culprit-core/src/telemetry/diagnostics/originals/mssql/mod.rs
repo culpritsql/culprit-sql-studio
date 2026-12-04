@@ -17,7 +17,7 @@ pub(super) fn condition_from_record(
             DiagnosticSourceKind::MemoryFailures,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlOutOfMemory(_),
                     )),
                 ..
@@ -27,7 +27,7 @@ pub(super) fn condition_from_record(
             DiagnosticSourceKind::NativeFailures,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlExtendedEvent(row),
                     )),
                 ..
@@ -39,7 +39,7 @@ pub(super) fn condition_from_record(
             DiagnosticSourceKind::Cleanup,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlCleanupHorizon(row),
                     )),
                 ..
@@ -55,9 +55,7 @@ pub(super) fn condition_from_record(
             DiagnosticSourceKind::TaskSpace,
             TelemetryRecord::Operational(crate::Observation {
                 body:
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
-                        row,
-                    ))),
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(row))),
                 ..
             }),
         ) if source.target.engine() == crate::engine_ids::MSSQL
@@ -137,8 +135,7 @@ pub(super) fn native_failure_database_point_is_consistent(scope: &DiagnosticScop
 
 pub(super) fn task_space_request(record: &TelemetryRecord) -> Option<&ActivityObservation> {
     let TelemetryRecord::Operational(crate::Observation {
-        body:
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(task))),
+        body: crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(task))),
         ..
     }) = record
     else {

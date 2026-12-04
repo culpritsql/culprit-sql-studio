@@ -185,8 +185,8 @@ impl ReadSteps {
 
 #[async_trait]
 impl Provider for PausedRead {
-    fn engine(&self) -> culprit_core::EngineId {
-        culprit_core::engine_ids::MSSQL
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(culprit_core::engine_ids::MSSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         self.replay.probe().await

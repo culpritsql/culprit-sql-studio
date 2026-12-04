@@ -19,9 +19,9 @@ fn read() -> MysqlEventsSnapshot {
     let row = crate::Observation::sample(
         MYSQL_SCHEDULED_EVENTS_SOURCE,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
-            crate::facts::MysqlFact::MysqlScheduledEvent(Box::new(point)),
-        )),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(
+            Box::new(point),
+        ))),
     );
     MysqlEventsSnapshot {
         context: NativeReadContext {
@@ -140,7 +140,7 @@ fn raw_export_refuses_foreign_vendor_scope_clock_schema_and_source_even_with_coh
                 snapshot.dataset = SnapshotDataset::Operational;
             }
             "schema" | "clock" => {
-                let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+                let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
                     crate::facts::MysqlFact::MysqlScheduledEvent(point),
                 )) = &mut row.body
                 else {
@@ -200,9 +200,9 @@ fn unproven_visibility_unknown_native_states_and_denial_remain_distinct_from_kno
 #[test]
 fn local_catalog_timestamps_never_accept_utc_offsets_and_native_nulls_are_not_zero_dates() {
     let mut read = read();
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
-        crate::facts::MysqlFact::MysqlScheduledEvent(event),
-    )) = &mut read.observations[0].body
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::MysqlScheduledEvent(
+        event,
+    ))) = &mut read.observations[0].body
     else {
         unreachable!()
     };

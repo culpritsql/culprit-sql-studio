@@ -20,7 +20,14 @@ fn observation() -> TaskSpaceObservation {
 
 fn report(rows: &[TaskSpaceObservation], state: SourceState) -> TaskSpaceReport {
     let source = SourceOutcome { source: culprit_core::source_id::TASK_SPACE.into(), state, reason: None };
-    culprit_checks::task_space::explain(&rows.iter().collect::<Vec<_>>(), Some(&source)).unwrap()
+    culprit_checks::task_space::explain(
+        &rows.iter().collect::<Vec<_>>(),
+        Some(&source),
+        culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        ),
+    )
+    .unwrap()
 }
 
 fn assert_no_native_payload(output: &str) {

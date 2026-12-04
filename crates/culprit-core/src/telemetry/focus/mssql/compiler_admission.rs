@@ -64,7 +64,7 @@ impl ActivityCompilationAdmissionFocusResult {
             return false;
         }
         match &row.body {
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::CompilerWaiter(waiter),
             )) => {
                 waiter.request.key == self.focus.original.key
@@ -92,7 +92,7 @@ impl ActivityCompilationAdmissionFocusResult {
                 return false;
             }
             match &row.body {
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::CompilerWaiter(_),
                 )) => waiter += 1,
                 crate::ObservationBody::CounterSet(counters) => {

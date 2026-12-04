@@ -56,7 +56,7 @@ fn row(point: MysqlGroupReplicationPoint) -> TelemetryRecord {
     TelemetryRecord::Operational(crate::Observation::sample(
         point.source(),
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
             crate::facts::MysqlFact::MysqlGroupReplication(Box::new(point)),
         )),
     ))

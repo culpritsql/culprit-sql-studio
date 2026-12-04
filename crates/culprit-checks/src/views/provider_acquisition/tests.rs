@@ -94,7 +94,7 @@ fn saved_current_observation_rereads_without_credentials_and_sharing_withdraws_i
     assert!(matches!(*report, ProviderAcquisitionReport::Available { .. }));
     let shared = {
         let snapshot: &culprit_core::Snapshot = &decoded;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };

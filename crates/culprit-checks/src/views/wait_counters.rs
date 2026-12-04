@@ -13,7 +13,7 @@ pub fn explain_snapshot(snapshot: &Snapshot) -> Result<Option<WaitCounterReport>
     };
     // The original pool authority remains shared history. A later database scan cannot rebind it.
     if let Some(authority) = &read.pool_current {
-        return explain(read, authority.before.pool.engine).map(Some);
+        return explain(read, authority.before.pool.engine.clone()).map(Some);
     }
     let comparison = read
         .context

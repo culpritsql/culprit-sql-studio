@@ -28,12 +28,15 @@ fn request_report(source: &CollectionDescription, rows: &[TelemetryRecord]) -> M
             grant.as_ref()
         })
         .collect::<Vec<_>>();
-    culprit_checks::request_memory::explain(
+    culprit_checks::request_memory::explain_in(
         culprit_checks::request_memory::RequestMemoryEvidence {
             context: &NativeReadContext::from_snapshot(source).unwrap(),
             observations: &observations,
         },
         Some(&source_outcome(source)),
+        culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        ),
     )
     .unwrap()
 }

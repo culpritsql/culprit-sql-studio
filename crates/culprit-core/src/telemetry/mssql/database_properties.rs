@@ -336,7 +336,7 @@ impl DatabasePropertiesRead {
             if !row.is_valid() || observation.is_some() {
                 return Err(crate::locate_error!(invalid()));
             }
-            let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::DatabaseProperties(point),
             )) = row.body
             else {

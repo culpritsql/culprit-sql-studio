@@ -16,9 +16,12 @@ async fn original_node_attachment_is_idempotent_and_a_changed_same_identity_with
     let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
     let (source, rows) = numa_node_evidence(NumaNodeCase::Exact);
     let fixture = LocalCaptureFixture::snapshot(source.clone(), rows).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let local = reader
         .analyze(LocalCaptureRequest {

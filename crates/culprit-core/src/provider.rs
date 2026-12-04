@@ -10,7 +10,7 @@ use ts_rs::TS;
 use crate::actual::QueryProgress;
 use crate::error::{Error, ErrorCode, Result};
 use crate::model::{
-    EngineId, LiveState, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot,
+    LiveState, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot,
 };
 use crate::plan::Plan;
 

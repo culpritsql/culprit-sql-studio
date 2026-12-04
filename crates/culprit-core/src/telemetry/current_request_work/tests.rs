@@ -45,7 +45,7 @@ fn mysql_point() -> MysqlCurrentRequestWorkObservation {
 
 fn mysql_row(input: &CurrentRequestWorkSnapshot) -> &MysqlCurrentRequestWorkObservation {
     match &input.observations[0].body {
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
             crate::facts::MysqlFact::CurrentRequestWork(point),
         )) => point,
         _ => panic!(),
@@ -54,7 +54,7 @@ fn mysql_row(input: &CurrentRequestWorkSnapshot) -> &MysqlCurrentRequestWorkObse
 
 fn edit_mysql_row(input: &mut CurrentRequestWorkSnapshot, f: impl FnOnce(&mut MysqlCurrentRequestWorkObservation)) {
     let row = &mut input.observations[0];
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
         point,
     ))) = &mut row.body
     else {
@@ -112,13 +112,13 @@ pub(in crate::telemetry) fn focus(
 ) -> ActivityRequestFocus {
     let roster = culprit_portable_roster::builtin_roster();
     let (actor, scope, statement_identity, statement) = match &input.observations[0].body {
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(
             crate::facts::MysqlFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::CurrentRequestWork(p),
         )) => (&p.actor, p.scope, &p.statement_identity, &p.statement),
         _ => panic!(),
@@ -300,7 +300,7 @@ fn export_sanitizes_sql_without_changing_exact_work_or_native_event_identity() {
     assert!(!encoded.contains("private-literal"));
     let TelemetryRecord::Operational(crate::Observation {
         body:
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
                 observed,
             ))),
         ..
@@ -363,7 +363,7 @@ fn current_work_export_reports_source_admission_fact_kind_and_owner_separately()
     let wrong_kind = Observation::sample(
         input.source.clone(),
         "wrong-kind",
-        ObservationBody::EngineId(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecoveryScope)),
+        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecoveryScope)),
     );
     let wrong_shape = Observation::sample(
         input.source.clone(),

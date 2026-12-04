@@ -116,6 +116,7 @@ async fn cancelled_history_intake_never_enters_the_normal_scan_factory() {
         let reader = OutboxLocalCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let cancellation = CollectionCancellation::default();

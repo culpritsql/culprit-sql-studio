@@ -6,8 +6,6 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-#[cfg(test)]
-use culprit_core::signals::{FileIo, FileKind, Replica, ReplicaRole};
 use culprit_core::{
     Capability, Dashboard, DashboardSignalSlot, Finding, ItemKind, LiveState, Profile, QueryStat, Report, ServerInfo,
     Severity, Signal, SignalStatus, SignalUnit, Snapshot, Tile, TileItem, TileKey, TileMetric, TileStatus, WaitScope,

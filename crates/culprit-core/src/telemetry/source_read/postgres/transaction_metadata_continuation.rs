@@ -67,7 +67,7 @@ impl TransactionMetadataContinuation {
         let Some((reference, row)) = rows.next() else {
             return false;
         };
-        let crate::ObservationBody::EngineId(crate::facts::EngineFact::Postgres(
+        let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
             crate::facts::PostgresFact::PostgresTransactionMetadata(point),
         )) = &row.body
         else {

@@ -7,8 +7,8 @@ use culprit_collector::{
 };
 use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, EngineId, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot,
-    SnapshotOptions, TelemetryProvider, telemetry::*,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
+    TelemetryProvider, telemetry::*,
 };
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::Arc;
@@ -28,8 +28,8 @@ impl Provider for CursorProvider {
     fn as_telemetry(&self) -> Option<&dyn TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> EngineId {
-        engine_ids::MYSQL
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        culprit_portable_roster::builtin_roster().require(&(engine_ids::MYSQL)).unwrap()
     }
     async fn probe(&self) -> Result<ServerInfo> {
         unreachable!()

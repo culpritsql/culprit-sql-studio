@@ -51,7 +51,7 @@ impl ScanGroup<'_> {
 pub(crate) fn filtered_scan(snapshot: &Snapshot) -> Vec<Finding> {
     {
         let snapshot: &culprit_core::Snapshot = snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_core::Check::run_in(
             &FilteredScanCheck,
@@ -112,7 +112,7 @@ fn scan_groups_for<'s>(
                 continue;
             }
             let Some((schema, table)) = split_object(object) else { continue };
-            if !permits_table_index_advice_in(snapshot, id, &schema, &table) {
+            if !permits_table_index_advice_in(snapshot, id.clone(), &schema, &table) {
                 continue;
             }
             let rows = scan_rows(snapshot, node, &schema, &table)

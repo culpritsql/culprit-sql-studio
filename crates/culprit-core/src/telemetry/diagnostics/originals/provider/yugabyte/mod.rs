@@ -20,7 +20,7 @@ pub(super) fn from_operational_record(
         {
             ProviderIncident::tracked_memory_limit(header, point)
         }
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Yugabyte(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Yugabyte(
             crate::facts::YugabyteFact::Termination(point),
         )) if row.source == YB_TERMINATED_QUERIES_SOURCE && point.key().ok()? == row.key => {
             ProviderIncident::termination(header, point)

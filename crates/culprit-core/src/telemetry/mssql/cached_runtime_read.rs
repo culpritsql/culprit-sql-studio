@@ -53,7 +53,7 @@ impl CachedRuntimeRead {
             if !observation.is_valid()
                 || !matches!(
                     &observation.body,
-                    crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                         crate::facts::MssqlFact::MssqlCachedRuntime(_)
                     ))
                 )

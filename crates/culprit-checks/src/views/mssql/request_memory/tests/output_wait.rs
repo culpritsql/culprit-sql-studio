@@ -254,7 +254,7 @@ fn the_same_native_spelling_cannot_borrow_another_engines_wait_meaning() {
         let report = super::super::explain_in(
             RequestMemoryEvidence { context: &native_context, observations: &rows },
             None,
-            crate::test_access(&culprit_core::engine_ids::MSSQL),
+            crate::test_access(&engine),
         )
         .unwrap();
         assert_eq!(report.entries[0].mechanism, None, "{engine:?}");

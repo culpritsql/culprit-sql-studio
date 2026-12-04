@@ -87,7 +87,11 @@ async fn captured_property_reports_keep_their_words_and_require_the_original_own
     let archive =
         capture_selected(source, rows, 1, "2020-01-01T12:00:00Z", &[EvidenceFamily::OperationalSamples]).await;
     let full = culprit_portable_roster::builtin_roster();
-    let legacy = crate::collected_resources::database_properties(&archive).unwrap();
+    let legacy = crate::collected_resources::database_properties_in(
+        &archive,
+        &culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
+    )
+    .unwrap();
     let scoped = crate::collected_resources::database_properties_in(&archive, &full).unwrap();
     assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&scoped).unwrap());
 
@@ -478,9 +482,11 @@ async fn scoped_blocking_and_cached_plans_bind_the_original_before_interpretatio
         EvidenceReadBudget { recovery_payloads: Some(RecoveryPayloadBudget::default()), ..Default::default() },
     )
     .await;
-    use crate::collected_resources::{blocking, blocking_in, cached_plans, cached_plans_in};
+    use crate::collected_resources::{blocking_in, cached_plans, cached_plans_in};
     let full = culprit_portable_roster::builtin_roster();
-    let legacy = blocking(&activity).unwrap();
+    let owner = activity.source().target.engine();
+    let subset = culprit_portable_roster::builtin_subset(&[owner]).unwrap();
+    let legacy = blocking_in(&activity, &subset).unwrap();
     let admitted = blocking_in(&activity, &full).unwrap();
     assert_eq!(serde_json::to_vec(&legacy).unwrap(), serde_json::to_vec(&admitted).unwrap());
     let legacy = cached_plans(&cached).unwrap();
@@ -955,32 +961,32 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
         Ok(())
     };
 
-    let mut saved = vec![];
-    analyze_original_with_catalogs_impl(&original, capture.range_id(), &pipeline, &catalogs, None, &mut |report| {
-        inspect_missing(&mut saved, report)
-    })
-    .unwrap();
+    let full_roster = culprit_portable_roster::builtin_roster();
+    let expected_owners = full_roster.engines().map(|engine| engine.id()).collect::<Vec<_>>();
+    check.0.lock().unwrap().clear();
     let mut full = vec![];
     analyze_original_for_findings(
         &original,
         capture.range_id(),
         &pipeline,
         &catalogs,
-        &culprit_portable_roster::builtin_roster(),
+        &full_roster,
         &mut |report| {
             let assessment = report.assessments.iter().find(|assessment| {
                 assessment.check == "archive-check-scope"
             }).expect("the extension must be assessed");
             assert_eq!(
                 serde_json::to_string(assessment).unwrap(),
-                r#"{"check":"archive-check-scope","title":"Archive check scope","status":"unavailable","reason":"GenericPlans was not collected"}"#,
+                r#"{"check":"archive-check-scope","title":"Archive check scope","status":"unavailable","reason":"This query capture does not include the evidence needed for this assessment."}"#,
             );
             inspect_missing(&mut full, report)
         },
     )
     .unwrap();
-    assert_eq!(saved.len(), 1);
-    assert_eq!(full, saved);
+    assert_eq!(full.len(), 1);
+    let calls = std::mem::take(&mut *check.0.lock().unwrap());
+    assert!(!calls.is_empty());
+    assert!(calls.iter().all(|scope| scope.as_deref() == Some(expected_owners.as_slice())), "{calls:?}");
 
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
     let mut scoped_missing = vec![];
@@ -989,7 +995,7 @@ async fn retained_snapshot_uses_only_the_supplied_check_catalog() {
         inspect_missing(&mut scoped_missing, report)
     })
     .unwrap();
-    assert_eq!(scoped_missing.len(), 1);
+    assert_eq!(scoped_missing, full);
     let calls = std::mem::take(&mut *check.0.lock().unwrap());
     assert!(!calls.is_empty());
     assert!(calls.iter().all(|scope| scope.as_deref() == Some(&[culprit_core::engine_ids::POSTGRES][..])), "{calls:?}");

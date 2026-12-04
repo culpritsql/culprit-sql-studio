@@ -5,13 +5,14 @@ use culprit_collector::outbox::{CompletedActivity, CompletedBlocking};
 pub(super) fn explain(
     capture: CompletedBlocking,
     owner: Option<culprit_core::ResolvedEngine>,
+    roster: &culprit_core::Roster,
 ) -> Result<LocalBlockingAnalysis> {
     let report = {
         let frame = capture.followup().frame()?;
         let rows = frame.rows().collect::<Vec<_>>();
         Box::new(match owner {
             Some(owner) => culprit_checks::focused_blocking::explain_in(frame.source(), &rows, true, owner)?,
-            None => culprit_checks::focused_blocking::explain(frame.source(), &rows, true)?,
+            None => culprit_checks::focused_blocking::explain_in_roster(frame.source(), &rows, true, roster)?,
         })
     };
     let bytes_read = capture.bytes_read();

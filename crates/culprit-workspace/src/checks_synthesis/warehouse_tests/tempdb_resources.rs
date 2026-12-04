@@ -358,7 +358,12 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
                 )
             })
             .unwrap();
-        let explanation = explanations::mssql::request_memory(&orig, waiter_pos).unwrap();
+        let explanation = explanations::mssql::request_memory(
+            &orig,
+            waiter_pos,
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        )
+        .unwrap();
         if idx == 0 {
             assert_eq!(explanation.candidates.len(), 1);
             assert!(
@@ -408,7 +413,12 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             )
         })
         .unwrap();
-    let gov_exp = explanations::mssql::request_memory(&gov_orig, gov_waiter).unwrap();
+    let gov_exp = explanations::mssql::request_memory(
+        &gov_orig,
+        gov_waiter,
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+    )
+    .unwrap();
     assert!(gov_exp.mechanism.as_deref().unwrap().contains(&t!("view.request_memory.tempdb.violations", count = "3")));
     assert!(gov_exp.action.as_deref().unwrap().contains(&t!("view.request_memory.tempdb.investigation")));
     assert!(gov_exp.limitations.contains(&t!("view.request_memory.tempdb.limit")));
@@ -435,7 +445,12 @@ async fn concurrent_modest_reservations_workload_group_tempdb_governance_and_mai
             )
         })
         .unwrap();
-    let maint_exp = explanations::mssql::request_memory(&maint_orig, maint_waiter).unwrap();
+    let maint_exp = explanations::mssql::request_memory(
+        &maint_orig,
+        maint_waiter,
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+    )
+    .unwrap();
     assert_eq!(maint_exp.candidates.len(), 1);
     let DefinitionPayload::Available { text, .. } = &maint_exp.candidates[0].sql else { panic!() };
     assert!(text.contains("ALTER INDEX"));
@@ -514,7 +529,9 @@ async fn tempdb_data_vs_log_xtp_metadata_memory_adr_pvs_and_shared_allocation_ma
     let shared_orig = shared_cap.verified_original().unwrap();
     let page_exp = explanations::original_observation(&shared_orig, 0).unwrap();
     assert!(page_exp.culprits.is_empty());
-    let page_view = crate::collected_resources::page_waits(&shared_cap, None).unwrap();
+    let page_view =
+        crate::collected_resources::page_waits_in(&shared_cap, None, &culprit_portable_roster::builtin_roster())
+            .unwrap();
     assert!(!page_view.report.entries.is_empty());
     for entry in &page_view.report.entries {
         assert!(!entry.investigation.contains("OPTIMIZE_FOR_SEQUENTIAL_KEY"));

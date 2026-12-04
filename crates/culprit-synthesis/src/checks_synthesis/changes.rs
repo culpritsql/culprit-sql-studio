@@ -102,7 +102,7 @@ impl<'a> ComparisonPlan<'a> {
         let DerivedChangeEvaluation::Settings { observed_after, observed_until, .. } = &comparison.evaluation else {
             return Err(locate_error!(invalid()));
         };
-        let roster = engine.roster();
+        let roster = engine.roster().expect("retained access has a roster");
         let previous = crate::collected_evidence::settings_snapshot_with(
             comparison.previous,
             comparison.before.values().cloned().collect(),
@@ -171,7 +171,7 @@ fn configurations(
             SettingNature::Unknown => return Err(DerivedContextIssue::PartialCatalog),
             SettingNature::Configuration => {}
         }
-        let setting = catalogs::settings::project_with_owner(original, value, engine)?;
+        let setting = catalogs::settings::project_with_owner(original, value, engine.clone())?;
         let key = serde_json::to_vec(&(&value.source, &value.namespace, &value.name, value.scope))
             .map_err(|_| DerivedContextIssue::PartialCatalog)?;
         if settings.insert(key, setting.clone()).is_some() || !names.insert(setting.name.to_ascii_lowercase()) {

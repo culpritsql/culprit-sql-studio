@@ -9,6 +9,10 @@ pub struct CatalogIdentifier {
 }
 
 impl CatalogIdentifier {
+    pub fn into_parts(self) -> (String, bool) {
+        (self.spelling, self.case_can_be_ambiguous)
+    }
+
     /// Match candidates broadly only where server settings can change name resolution.
     pub fn could_name(&self, catalog: &str) -> bool {
         self.is_exact(catalog)

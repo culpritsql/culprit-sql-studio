@@ -149,15 +149,7 @@ fn canonical_explanations_keep_distinct_native_receipts_and_do_not_assign_the_la
     assert_eq!(report.blocking.blocking.as_ref().unwrap().chains[0].tree.session, "44");
     assert_eq!(
         serde_json::to_value(report.maintenance).unwrap(),
-        serde_json::to_value(
-            super::super::maintenance_progress::explain(
-                &pair.snapshot,
-                true,
-                &culprit_portable_roster::builtin_roster()
-            )
-            .unwrap()
-        )
-        .unwrap()
+        serde_json::to_value(super::super::maintenance_progress::explain(&pair.snapshot, true,).unwrap()).unwrap()
     );
     assert_eq!(
         serde_json::to_value(report.blocking).unwrap(),

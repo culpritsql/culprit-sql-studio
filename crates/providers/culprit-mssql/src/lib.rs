@@ -110,8 +110,8 @@ mod workload;
 
 use async_trait::async_trait;
 use culprit_core::{
-    ConnectionSpec, EngineId, Environment, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
-    SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot, SnapshotOptions,
+    ConnectionSpec, Environment, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, SessionAction,
+    SessionActionOutcome, SessionActionTarget, Snapshot, SnapshotOptions,
 };
 
 pub use ado::parse_ado;
@@ -261,8 +261,8 @@ impl Provider for MssqlProvider {
         component_version()
     }
 
-    fn engine(&self) -> EngineId {
-        culprit_mssql_portable::ID
+    fn engine(&self) -> culprit_core::ResolvedEngine {
+        self.pool.engine()
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -462,7 +462,7 @@ impl Provider for MssqlProvider {
         let mut client = self.user_session().await?;
         let types = statement::statement_types(&mut client, sql).await?;
         Ok(types.map(|types| {
-            types.into_iter().map(|label| culprit_core::ServerStatement::for_engine(engine_ids::MSSQL, label)).collect()
+            types.into_iter().map(|label| culprit_core::ServerStatement::for_engine(self.engine(), label)).collect()
         }))
     }
 

@@ -26,6 +26,7 @@ pub mod profile;
 pub mod roster;
 pub mod server;
 pub mod session;
+#[cfg(feature = "native-profile")]
 pub mod span;
 pub mod statement_metrics;
 pub mod ts_exports;
@@ -55,6 +56,7 @@ pub use profile::*;
 pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAdmissionError};
 pub use server::{ResolvedServer, ServerInfo, version_at_least};
 pub use session::{SessionAction, session_number};
+#[cfg(feature = "native-profile")]
 pub use span::*;
 pub use statement_metrics::*;
 pub use waits::{SignalScope, WaitScope};
@@ -67,3 +69,7 @@ pub fn wire_name<T: serde::Serialize>(value: &T) -> String {
 fn invalid_source() -> Error {
     Error::invalid(t!("collection.invalid_source"))
 }
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod lookup_observer;

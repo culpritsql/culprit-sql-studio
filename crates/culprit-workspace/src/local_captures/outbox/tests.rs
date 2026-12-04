@@ -46,6 +46,7 @@ async fn one_canonical_local_capture_reuses_the_archive_view_and_preserves_every
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let result = read(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
@@ -100,9 +101,12 @@ async fn only_an_exact_original_definition_binding_may_provide_a_bounded_redacte
         }
     }
     let fixture = LocalCaptureFixture::query_history(case.source, case.records).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let result = read(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
     let statement = result.report().entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Captured);
@@ -117,9 +121,12 @@ async fn only_an_exact_original_definition_binding_may_provide_a_bounded_redacte
 async fn canonical_verification_and_projection_preserve_the_requested_language_without_changing_native_counts() {
     let case = page_server_read_evidence_cases().remove(0);
     let fixture = LocalCaptureFixture::query_history(case.source, case.records).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let result =
         culprit_core::i18n::scope_async("fr", read(&reader, &fixture.manifest.capture.observation_id)).await.unwrap();
     assert_eq!(
@@ -137,7 +144,12 @@ async fn canonical_verification_and_projection_preserve_the_requested_language_w
 async fn startup_directory_is_lazy_and_never_bypasses_an_existing_owner() {
     let case = page_server_read_evidence_cases().remove(0);
     let mut fixture = LocalCaptureFixture::query_history(case.source, case.records).await;
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let error = culprit_core::i18n::scope_async("fr", read(&reader, &fixture.manifest.capture.observation_id))
         .await
         .unwrap_err();
@@ -147,7 +159,12 @@ async fn startup_directory_is_lazy_and_never_bypasses_an_existing_owner() {
     let result = read(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
     assert_eq!(result.report().observed_rows, 1);
     let missing = fixture.directory.join("not-created-by-construction");
-    let _reader = OutboxCaptureReader::directory(missing.clone(), CompletedCaptureBudget::default()).unwrap();
+    let _reader = OutboxCaptureReader::directory(
+        missing.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     assert!(!missing.exists());
 }
 
@@ -173,6 +190,7 @@ async fn observed_window_and_unknown_population_metadata_never_become_a_complete
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let result = read(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
@@ -185,9 +203,12 @@ async fn observed_window_and_unknown_population_metadata_never_become_a_complete
 async fn journal_scope_and_queued_cancellation_cannot_return_another_connections_originals() {
     let case = page_server_read_evidence_cases().remove(0);
     let fixture = LocalCaptureFixture::query_history(case.source, case.records).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let error = reader
         .analyze(LocalCaptureRequest {
@@ -265,9 +286,12 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
     )
     .await;
     let projections = Arc::new(AtomicUsize::new(0));
-    let mut reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let mut reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     reader.projection_boundary = Some(Arc::new({
         let projections = projections.clone();
         move || {
@@ -305,6 +329,7 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
     let local = OutboxLocalCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     local
@@ -319,9 +344,12 @@ async fn scoped_capture_refuses_replaced_edited_and_unbound_routes_before_projec
         .unwrap();
 
     let unbound = LocalCaptureFixture::source_acquisition_on(connection, SourceAcquisitionCase::Complete, None).await;
-    let unbound_reader =
-        OutboxCaptureReader::delivery(unbound.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let unbound_reader = OutboxCaptureReader::delivery(
+        unbound.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let refusal = unbound_reader
         .analyze(LocalCaptureRequest {
             observation_id: &unbound.manifest.capture.observation_id,
@@ -356,9 +384,12 @@ async fn issued_capture_lookup_cannot_use_another_rows_observation_even_while_re
         Some(CaptureRoute { id: route.id, generation: route.generation }),
     )
     .await;
-    let mut reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let mut reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let projections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let reached = projections.clone();
     reader.projection_boundary = Some(Arc::new(move || {
@@ -415,8 +446,12 @@ async fn reassigned_journal_does_not_make_another_rows_sealed_capture_wait_for_a
         Some(CaptureRoute { id: route.id, generation: route.generation }),
     )
     .await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), Default::default()).unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        Default::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let id = &fixture.manifest.capture.observation_id;
     let kind = LocalCaptureAnalysisKind::SourceOverhead;
@@ -463,8 +498,12 @@ async fn an_observed_revocation_survives_restoring_the_capture_owners_files() {
         Some(CaptureRoute { id: route.id, generation: route.generation }),
     )
     .await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), Default::default()).unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        Default::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let observation = fixture.manifest.capture.observation_id.as_str();
     let analyze = || {

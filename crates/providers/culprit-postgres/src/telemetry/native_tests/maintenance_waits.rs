@@ -113,7 +113,7 @@ async fn an_original_native_activity_receipt_authenticates_the_focused_owner_and
                 .iter()
                 .map(|(observation, reference)| ActivityFrameRow { observation, reference: Some(reference) })
                 .collect::<Vec<_>>();
-            let report = culprit_checks::focused_blocking::explain(current.source(), &evidence, true).unwrap();
+            let report = culprit_checks::focused_blocking::explain_in_roster(current.source(), &evidence, true, &culprit_portable_roster::builtin_roster()).unwrap();
             assert_eq!(report.original, parent);
             let progress =
                 report.maintenance_progress.as_ref().expect("the automatic blocker read retained the waiting index");
@@ -125,9 +125,9 @@ async fn an_original_native_activity_receipt_authenticates_the_focused_owner_and
             assert!(report.relationships.iter().any(|edge| {
                 edge.waiter.session.id == original_key.session.id
                     && edge.owner_observed
-                    && matches!(&edge.owner, ActivityWaitOwner::Session { id, generation: Some(_) } if id == &holder)
+                    && matches!(&edge.owner, ActivityWaitOwner::Session { id, generation: Some(_) } if id.as_str() == holder.as_str())
             }), "the native closure must identify the actual independently held UPDATE backend");
-            let owner = rows.iter().find(|(row, _)| row.key.session.id == holder).unwrap().0;
+            let owner = rows.iter().find(|(row, _)| row.key.session.id.as_str() == holder.as_str()).unwrap().0;
             assert!(owner.key.request.is_none() && owner.statement_identity.is_none());
             assert!(matches!(owner.statement, DefinitionPayload::Unavailable { .. }));
             assert!(!report.relationships.is_empty());

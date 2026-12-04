@@ -18,7 +18,7 @@ telemetry = [
     "culprit-sqlite-portable/native-profile",
     "culprit-clickhouse-portable/native-profile",
 ]
-test-support = []
+test-support = ["culprit-model/test-support"]
 
 [dependencies]
 async-trait.workspace = true
@@ -40,4 +40,5 @@ zeroize.workspace = true
 stacker = "0.1.25"
 
 [dev-dependencies]
+culprit-model = { path = "../culprit-model", default-features = false, features = ["test-support"] }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }

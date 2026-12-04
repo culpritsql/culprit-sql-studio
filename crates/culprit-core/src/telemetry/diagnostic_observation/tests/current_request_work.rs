@@ -371,7 +371,7 @@ fn altered_raw_points_or_receipts_fail_and_partial_evidence_cannot_claim_complet
     let roster = culprit_portable_roster::builtin_roster();
     let (first, focus) = original();
     let mut captured = result(&focus, FocusedRequestBinding::Matched, FocusedRequestMembership::Observed, true);
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mysql(crate::facts::MysqlFact::CurrentRequestWork(
         point,
     ))) = &mut captured.2[0].1.body
     else {

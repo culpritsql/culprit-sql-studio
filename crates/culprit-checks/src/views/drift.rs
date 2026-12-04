@@ -865,9 +865,10 @@ mod tests {
             let previous: &culprit_core::Report = &report("alpha");
             let current: &culprit_core::Report = &report("prod");
             let previous_roster =
-                culprit_portable_roster::builtin_subset(&[previous.snapshot.server.engine.clone()]).unwrap();
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&previous.snapshot.server.engine))
+                    .unwrap();
             let current_roster =
-                culprit_portable_roster::builtin_subset(&[current.snapshot.server.engine.clone()]).unwrap();
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
             let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
             let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
             crate::drift_in(
@@ -905,9 +906,10 @@ mod tests {
             let previous: &culprit_core::Report = &a;
             let current: &culprit_core::Report = &b;
             let previous_roster =
-                culprit_portable_roster::builtin_subset(&[previous.snapshot.server.engine.clone()]).unwrap();
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&previous.snapshot.server.engine))
+                    .unwrap();
             let current_roster =
-                culprit_portable_roster::builtin_subset(&[current.snapshot.server.engine.clone()]).unwrap();
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
             let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
             let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
             crate::drift_in(
@@ -941,9 +943,10 @@ mod tests {
             let previous: &culprit_core::Report = &a;
             let current: &culprit_core::Report = &b;
             let previous_roster =
-                culprit_portable_roster::builtin_subset(&[previous.snapshot.server.engine.clone()]).unwrap();
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&previous.snapshot.server.engine))
+                    .unwrap();
             let current_roster =
-                culprit_portable_roster::builtin_subset(&[current.snapshot.server.engine.clone()]).unwrap();
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
             let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
             let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
             crate::drift_in(
@@ -980,9 +983,10 @@ mod tests {
             let previous: &culprit_core::Report = &a;
             let current: &culprit_core::Report = &b;
             let previous_roster =
-                culprit_portable_roster::builtin_subset(&[previous.snapshot.server.engine.clone()]).unwrap();
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&previous.snapshot.server.engine))
+                    .unwrap();
             let current_roster =
-                culprit_portable_roster::builtin_subset(&[current.snapshot.server.engine.clone()]).unwrap();
+                culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
             let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
             let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
             crate::drift_in(

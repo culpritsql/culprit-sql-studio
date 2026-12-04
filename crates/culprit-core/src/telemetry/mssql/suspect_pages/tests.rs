@@ -55,7 +55,7 @@ fn row(point: MssqlSuspectPageHistory) -> crate::Observation {
     crate::Observation::sample(
         crate::source_id::SUSPECT_PAGES,
         point.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPageHistory(
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::SuspectPageHistory(
             Box::new(point),
         ))),
     )

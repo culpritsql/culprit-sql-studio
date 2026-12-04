@@ -1202,8 +1202,8 @@ pub fn explain_replication(
 }
 
 /// Explain original job observations under the same scan namespace policy as the dashboard.
-pub fn explain_jobs(snapshot: &culprit_core::Snapshot) -> Result<Option<culprit_core::JobsReport>> {
-    culprit_checks::jobs::explain_snapshot(snapshot)
+pub fn explain_jobs(snapshot: &culprit_core::ResolvedSnapshot<'_>) -> Result<Option<culprit_core::JobsReport>> {
+    culprit_checks::jobs::explain_snapshot(snapshot.wire(), culprit_core::EngineAccess::admitted(snapshot.engine()))
 }
 
 /// Explain retained cache entries under the same namespace policy as snapshot analysis, without native I/O.
@@ -1240,8 +1240,9 @@ pub fn explain_blocking(
     source: &culprit_core::telemetry::CollectionDescription,
     rows: &[culprit_core::telemetry::ActivityFrameRow<'_>],
     read_complete: bool,
+    roster: &culprit_core::Roster,
 ) -> Result<culprit_core::BlockingReport> {
-    culprit_checks::focused_blocking::explain(source, rows, read_complete)
+    culprit_checks::focused_blocking::explain_in_roster(source, rows, read_complete, roster)
 }
 
 /// Lint SQL against a snapshot whose engine was admitted by the caller.

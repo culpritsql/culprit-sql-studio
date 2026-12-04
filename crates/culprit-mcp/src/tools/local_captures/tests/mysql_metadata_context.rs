@@ -20,6 +20,7 @@ async fn authenticated_ticket_context_uses_the_existing_local_tool_and_preserves
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         host.server = host.server.clone().with_local_captures(Arc::new(reader));

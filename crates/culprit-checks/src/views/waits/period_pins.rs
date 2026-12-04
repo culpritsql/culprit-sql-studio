@@ -13,7 +13,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
             snapshot.server.engine = engine.clone();
             {
                 let server = &mut snapshot.server;
-                let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+                let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
                 let owner = roster.require(&server.engine).unwrap();
                 server.set_platform_in(None, owner).unwrap()
             };
@@ -26,7 +26,8 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
             let assert_source = |snapshot: &_, scope, source: &str| {
                 let report = {
                     let snapshot: &culprit_core::Snapshot = snapshot;
-                    let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+                    let roster =
+                        culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
                     crate::views::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
                 }
@@ -41,7 +42,8 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     assert_source(&snapshot, WaitScope::SinceStartup, server);
                     {
                         let server = &mut snapshot.server;
-                        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+                        let roster =
+                            culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
                         let owner = roster.require(&server.engine).unwrap();
                         server.set_platform_in(Some(Platform::AzureSqlManagedInstance), owner).unwrap()
                     };
@@ -49,7 +51,8 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     assert_source(&snapshot, WaitScope::SinceStartup, &format!("{server} 30 minutes ago"));
                     {
                         let server = &mut snapshot.server;
-                        let roster = culprit_portable_roster::builtin_subset(&[server.engine.clone()]).unwrap();
+                        let roster =
+                            culprit_portable_roster::builtin_subset(std::slice::from_ref(&server.engine)).unwrap();
                         let owner = roster.require(&server.engine).unwrap();
                         server.set_platform_in(Some(Platform::AzureSqlDatabase), owner).unwrap()
                     };
@@ -106,6 +109,7 @@ fn wait_periods_keep_recorded_clocks_and_each_engines_missing_data_policy() {
                     };
                     assert_source(&snapshot, scope, source);
                 }
+                _ => panic!("missing wait-period pin for {engine}"),
             }
         }
     });

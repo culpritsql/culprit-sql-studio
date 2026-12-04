@@ -508,6 +508,66 @@ fn dataset_observer(dataset: MssqlDataset) -> Option<DatasetObserver> {
     }
 }
 
+// The selected page is independently authenticated and remains distinct from the focused report body.
+pub(in crate::checks_synthesis) fn contributes_original_page(
+    episode: &DiagnosticEpisode,
+    reference: &DiagnosticEvidenceRef,
+    source: &CollectionDescription,
+    row: &ExportedRecord,
+    originals: &[&dyn OriginalProjection],
+) -> Result<Option<bool>> {
+    let scope = &episode.scope;
+    if let DiagnosticSignal::PageTaskWait { page, key, statement_identity, task, .. } = &episode.signal
+        && page.as_ref() == reference
+    {
+        return Ok(Some(
+            source.target == scope.target
+                && source.partition == scope.partition
+                && page_observation(row).is_some_and(|point| {
+                    point.fits_source_scope(source)
+                        && &point.request.key == key
+                        && point.statement_identity.as_ref() == Some(statement_identity)
+                        && point.task_wait.as_ref() == Some(task.as_ref())
+                }),
+        ));
+    }
+    if let Some(report) = &episode.report
+        && let DiagnosticReport::PageWaitWriters { page, .. } | DiagnosticReport::PageTaskHolders { page, .. } = report
+        && page.as_ref() == reference
+    {
+        let Some((original, position)) = super::super::incidents::resolve(originals, report.evidence())? else {
+            return Ok(Some(false));
+        };
+        let report_source = original.source();
+        if !report.matches_observation(episode, report_source, original.records()[position].row()) {
+            return Ok(Some(false));
+        }
+        let Some(point) = page_observation(row) else { return Ok(Some(false)) };
+        use culprit_core::facts::{EngineFact, MssqlFact};
+        let SourceObservation::Snapshot { scope: Some(EngineFact::Mssql(fact)), .. } = &report_source.observation
+        else {
+            return Ok(Some(false));
+        };
+        return Ok(Some(match fact {
+            MssqlFact::PageWaitWritersScope { focus, .. } => focus.matches_page(source, point, reference),
+            MssqlFact::PageTaskHoldersScope { focus, .. } => focus.matches_page(source, point, reference),
+            _ => false,
+        }));
+    }
+    Ok(None)
+}
+
+fn page_observation(row: &ExportedRecord) -> Option<&PageWaitObservation> {
+    use culprit_core::facts::{EngineFact, MssqlFact};
+    match &row.record {
+        TelemetryRecord::Operational(culprit_core::Observation {
+            body: culprit_core::ObservationBody::Engine(EngineFact::Mssql(MssqlFact::PageWait(point))),
+            ..
+        }) => Some(point),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod dataset_tests {
     use super::*;

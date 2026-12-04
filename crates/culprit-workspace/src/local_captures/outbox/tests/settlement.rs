@@ -159,7 +159,12 @@ async fn assert_settlement(analysis: LocalCaptureAnalysisKind, exit: Exit) {
     let used = AtomicBool::new(false);
     let arrived = projection_return.clone();
     let budget = CompletedCaptureBudget { timeout: FIXTURE_READ_BUDGET, ..CompletedCaptureBudget::default() };
-    let mut reader = OutboxCaptureReader::directory(fixture.directory.clone(), budget).unwrap();
+    let mut reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        budget,
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     reader.projection_boundary = Some(Arc::new(move || {
         if used.swap(true, Ordering::SeqCst) {
             return Ok(());

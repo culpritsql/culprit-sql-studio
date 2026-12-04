@@ -890,129 +890,129 @@ LockEscalation: lock escalation
 Parallelism: intra-query parallelism
 Cycle: lock cycle
 
-## Mssql key lookup: KeyLookup
+## EngineId("mssql") key lookup: KeyLookup
 Key-lookup deadlock on shop.customers: a read through ix_email and a write to the same rows took their locks in opposite order; session 61's transaction was rolled back.
 The read finds rows through ix_email and then looks each one up in the table's main index; the write changes the main index first and then ix_email. Each ends up holding the lock the other needs next. It recurs whenever the two statements touch the same rows at the same time.
 - Make the read skip the lookup | Add the columns the read needs to ix_email (as INCLUDE columns) so it never touches the main index the write locks. The query's plan in Queries shows the Key Lookup and its output columns. | - | -
 - Let reads stop taking shared locks | With READ_COMMITTED_SNAPSHOT on, reads use row versions instead of shared locks, so a read can't be part of this cycle. It costs some tempdb space for the versions. | ALTER DATABASE [shop] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE; | config:read-committed-snapshot
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Mssql key lookup, no secondary named, no victim: KeyLookup
+## EngineId("mssql") key lookup, no secondary named, no victim: KeyLookup
 Key-lookup deadlock on shop.customers: a read through a secondary index and a write to the same rows took their locks in opposite order.
 The read finds rows through a secondary index and then looks each one up in the table's main index; the write changes the main index first and then the secondary index. Each ends up holding the lock the other needs next. It recurs whenever the two statements touch the same rows at the same time.
 - Make the read skip the lookup | Add the columns the read needs to the index it seeks (as INCLUDE columns) so it never touches the main index the write locks. The query's plan in Queries shows the Key Lookup and its output columns. | - | -
 - Let reads stop taking shared locks | With READ_COMMITTED_SNAPSHOT on, reads use row versions instead of shared locks, so a read can't be part of this cycle. It costs some tempdb space for the versions. | ALTER DATABASE [shop] SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE; | config:read-committed-snapshot
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Mssql conversion: LockConversion
+## EngineId("mssql") conversion: LockConversion
 Two transactions read the same rows of shop.orders, then both tried to change them; session 61's transaction was rolled back.
 Both took a shared lock to read, then asked for an exclusive lock to write. A shared lock lets the other reader in, so neither can upgrade: whoever asks second deadlocks. Typical of 'read, check, then update' code.
 - Take the write lock when you read | Read the rows you are about to change with an update lock, or do the check and the change in one UPDATE … WHERE statement. | SELECT … FROM … WITH (UPDLOCK, ROWLOCK) WHERE …; | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Mssql opposite order, who held what: OppositeOrder
+## EngineId("mssql") opposite order, who held what: OppositeOrder
 Two transactions locked shop.customers and shop.orders in opposite order and waited on each other; session 61's transaction was rolled back.
 Session 61 held shop.orders and wanted shop.customers; session 64 held shop.customers and wanted shop.orders. With the same order in both, the second would simply wait instead of deadlocking.
 - Touch tables and rows in the same order everywhere | Make every code path that changes shop.customers and shop.orders do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking. | - | -
 - Keep transactions short | Do reads, validation and outside calls before the transaction starts; hold locks only for the writes. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Mssql opposite order, rows of one table: OppositeOrder
+## EngineId("mssql") opposite order, rows of one table: OppositeOrder
 Two transactions locked shop.orders in opposite order and waited on each other; process p1's transaction was rolled back.
 Process p1 held a row of shop.orders (ix_a) and wanted a row of shop.orders (ix_b); process p2 held a row of shop.orders (ix_b) and wanted a row of shop.orders (ix_a). With the same order in both, the second would simply wait instead of deadlocking.
 - Touch tables and rows in the same order everywhere | Make every code path that changes shop.orders do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking. | - | -
 - Keep transactions short | Do reads, validation and outside calls before the transaction starts; hold locks only for the writes. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Mssql opposite order, who ran what: OppositeOrder
+## EngineId("mssql") opposite order, who ran what: OppositeOrder
 Two transactions locked the same data in opposite order and waited on each other; session 539's transaction was rolled back.
 Each transaction had already changed rows the other one wanted next: session 539 was running “UPDATE customers SET name = $1 WHERE id = $2” and session 545 “UPDATE orders SET note = 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…”. With the same order in both, the second would simply wait instead of deadlocking.
 - Touch tables and rows in the same order everywhere | Make every code path that changes the same data do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking. | - | -
 - Keep transactions short | Do reads, validation and outside calls before the transaction starts; hold locks only for the writes. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Mssql opposite order, nothing named: OppositeOrder
+## EngineId("mssql") opposite order, nothing named: OppositeOrder
 Two transactions locked the same data in opposite order and waited on each other.
 Each transaction locked one thing and then wanted what the other had already locked. With the same order in both, the second would simply wait instead of deadlocking.
 - Touch tables and rows in the same order everywhere | Make every code path that changes the same data do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking. | - | -
 - Keep transactions short | Do reads, validation and outside calls before the transaction starts; hold locks only for the writes. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Mssql escalation: LockEscalation
+## EngineId("mssql") escalation: LockEscalation
 A table-wide lock on shop.orders (lock escalation) collided with another transaction; session 61's transaction was rolled back.
 SQL Server turned thousands of row locks into one lock on the whole table to save memory. That table lock blocks everyone touching the table, so an otherwise harmless overlap became a cycle.
 - Change fewer rows per statement | Modify in batches (for example 2,000 rows at a time) and index the WHERE columns, so SQL Server keeps row locks instead of locking the whole table. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Mssql parallelism: Parallelism
+## EngineId("mssql") parallelism: Parallelism
 A parallel query deadlocked with its own threads; SQL Server broke the cycle, but the query lost time.
 Threads of the same parallel plan exchange rows and waited on each other. These are usually a symptom of a plan that goes parallel when it shouldn't (a scan that an index would avoid).
 - Fix the plan that goes parallel | Find the query in Queries: usually a scan an index would avoid. As a stopgap, OPTION (MAXDOP 1) on that query, or raise cost threshold for parallelism if it is still 5. | - | config:cost-threshold-for-parallelism
 
-## Mssql cycle of three on three tables: Cycle
+## EngineId("mssql") cycle of three on three tables: Cycle
 3 transactions waited on each other in a cycle on shop.a; session 61's transaction was rolled back.
 Each transaction holds a lock the next one needs. Consistent access order and shorter transactions break most cycles.
 - Touch tables and rows in the same order everywhere | Make every code path that changes shop.a do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking. | - | -
 - Keep transactions short | Do reads, validation and outside calls before the transaction starts; hold locks only for the writes. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Mssql cycle, nothing named: Cycle
+## EngineId("mssql") cycle, nothing named: Cycle
 3 transactions waited on each other in a cycle on the same data.
 Each transaction holds a lock the next one needs. Consistent access order and shorter transactions break most cycles.
 - Touch tables and rows in the same order everywhere | Make every code path that changes the same data do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking. | - | -
 - Keep transactions short | Do reads, validation and outside calls before the transaction starts; hold locks only for the writes. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Mssql three tables, a process with no session: OppositeOrder
+## EngineId("mssql") three tables, a process with no session: OppositeOrder
 Two transactions locked shop.a, shop.b and shop.c in opposite order and waited on each other; session 61's transaction was rolled back.
 Session 61 held shop.a and wanted shop.c; process p2 held shop.b and wanted shop.a; session 66 held shop.c and wanted shop.b. With the same order in both, the second would simply wait instead of deadlocking.
 - Touch tables and rows in the same order everywhere | Make every code path that changes shop.a, shop.b and shop.c do it in one order (for example, always the parent row first, and rows sorted by key). Then the second transaction waits instead of deadlocking. | - | -
 - Keep transactions short | Do reads, validation and outside calls before the transaction starts; hold locks only for the writes. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1205 and run the transaction again. | - | -
 
-## Postgres key lookup: KeyLookup
+## EngineId("postgres") key lookup: KeyLookup
 Key-lookup deadlock on shop.customers: a read through ix_email and a write to the same rows took their locks in opposite order; session 61's transaction was rolled back.
 The read finds rows through ix_email and then looks each one up in the table's main index; the write changes the main index first and then ix_email. Each ends up holding the lock the other needs next. It recurs whenever the two statements touch the same rows at the same time.
 - Change rows through the primary key | Look up the primary key values first, then update or lock by primary key, so both statements lock the main index in the same order. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch SQLSTATE 40P01 and run the transaction again. | - | -
 
-## Postgres conversion: LockConversion
+## EngineId("postgres") conversion: LockConversion
 Two transactions read the same rows of shop.orders, then both tried to change them; session 61's transaction was rolled back.
 Both took a shared lock to read, then asked for an exclusive lock to write. A shared lock lets the other reader in, so neither can upgrade: whoever asks second deadlocks. Typical of 'read, check, then update' code.
 - Take the write lock when you read | Read the rows you are about to change with an update lock, or do the check and the change in one UPDATE … WHERE statement. | SELECT … FROM … WHERE … FOR UPDATE; | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch SQLSTATE 40P01 and run the transaction again. | - | -
 
-## Yugabyte key lookup: KeyLookup
+## EngineId("yugabyte") key lookup: KeyLookup
 Key-lookup deadlock on shop.customers: a read through ix_email and a write to the same rows took their locks in opposite order; session 61's transaction was rolled back.
 The read finds rows through ix_email and then looks each one up in the table's main index; the write changes the main index first and then ix_email. Each ends up holding the lock the other needs next. It recurs whenever the two statements touch the same rows at the same time.
 - Change rows through the primary key | Look up the primary key values first, then update or lock by primary key, so both statements lock the main index in the same order. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch SQLSTATE 40P01 and run the transaction again. | - | -
 
-## Yugabyte conversion: LockConversion
+## EngineId("yugabyte") conversion: LockConversion
 Two transactions read the same rows of shop.orders, then both tried to change them; session 61's transaction was rolled back.
 Both took a shared lock to read, then asked for an exclusive lock to write. A shared lock lets the other reader in, so neither can upgrade: whoever asks second deadlocks. Typical of 'read, check, then update' code.
 - Take the write lock when you read | Read the rows you are about to change with an update lock, or do the check and the change in one UPDATE … WHERE statement. | SELECT … FROM … WHERE … FOR UPDATE; | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch SQLSTATE 40P01 and run the transaction again. | - | -
 
-## Mysql key lookup: KeyLookup
+## EngineId("mysql") key lookup: KeyLookup
 Key-lookup deadlock on shop.customers: a read through ix_email and a write to the same rows took their locks in opposite order; session 61's transaction was rolled back.
 The read finds rows through ix_email and then looks each one up in the table's main index; the write changes the main index first and then ix_email. Each ends up holding the lock the other needs next. It recurs whenever the two statements touch the same rows at the same time.
 - Change rows through the primary key | Look up the primary key values first, then update or lock by primary key, so both statements lock the main index in the same order. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1213 and run the transaction again. | - | -
 
-## Mysql conversion: LockConversion
+## EngineId("mysql") conversion: LockConversion
 Two transactions read the same rows of shop.orders, then both tried to change them; session 61's transaction was rolled back.
 Both took a shared lock to read, then asked for an exclusive lock to write. A shared lock lets the other reader in, so neither can upgrade: whoever asks second deadlocks. Typical of 'read, check, then update' code.
 - Take the write lock when you read | Read the rows you are about to change with an update lock, or do the check and the change in one UPDATE … WHERE statement. | SELECT … FROM … WHERE … FOR UPDATE; | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch error 1213 and run the transaction again. | - | -
 
-## Sqlite key lookup: KeyLookup
+## EngineId("sqlite") key lookup: KeyLookup
 Key-lookup deadlock on shop.customers: a read through ix_email and a write to the same rows took their locks in opposite order; session 61's transaction was rolled back.
 The read finds rows through ix_email and then looks each one up in the table's main index; the write changes the main index first and then ix_email. Each ends up holding the lock the other needs next. It recurs whenever the two statements touch the same rows at the same time.
 - Change rows through the primary key | Look up the primary key values first, then update or lock by primary key, so both statements lock the main index in the same order. | - | -
 - Retry the victim | A deadlock victim can be retried safely; the application should catch SQLITE_BUSY and run the transaction again. | - | -
 
-## Sqlite conversion: LockConversion
+## EngineId("sqlite") conversion: LockConversion
 Two transactions read the same rows of shop.orders, then both tried to change them; session 61's transaction was rolled back.
 Both took a shared lock to read, then asked for an exclusive lock to write. A shared lock lets the other reader in, so neither can upgrade: whoever asks second deadlocks. Typical of 'read, check, then update' code.
 - Take the write lock when you read | Read the rows you are about to change with an update lock, or do the check and the change in one UPDATE … WHERE statement. | SELECT … FROM … WHERE … FOR UPDATE; | -

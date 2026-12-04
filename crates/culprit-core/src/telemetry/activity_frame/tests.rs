@@ -1,6 +1,6 @@
 mod instance;
 use super::*;
-use crate::{DatabaseIdentity, EngineId, MeasurementScope};
+use crate::{DatabaseIdentity, MeasurementScope};
 pub(crate) use instance::instance_source;
 
 pub(crate) fn request(id: &str) -> ActivityObservation {

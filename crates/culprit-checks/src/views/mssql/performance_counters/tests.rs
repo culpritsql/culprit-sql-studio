@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 #[test]
 fn original_governor_rows_and_request_marker_refuse_another_member_process_or_clock() {
     let member = SharedResourceIdentity {
-        engine: crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-network"),
         native: NativeIdentity::new("native-instance"),
@@ -292,7 +292,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     snapshot.pressure.get_or_insert_with(Default::default).resource_counters = Some(vec![set]);
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -303,7 +303,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     assert!(!serde_json::to_string(&shared).unwrap().contains("canary"));
     let again = {
         let snapshot: &culprit_core::Snapshot = &shared;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -312,7 +312,7 @@ fn snapshot_sharing_keeps_a_repeatable_withheld_explanation_without_repairing_in
     set.counters[0].unit = CounterUnit::Bytes;
     let refused = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -356,7 +356,7 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
     let original = explain_snapshot_in(&snapshot, crate::test_engine_access(&snapshot)).unwrap().unwrap();
     let shared = {
         let snapshot: &culprit_core::Snapshot = &snapshot;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -369,7 +369,7 @@ fn scalar_descriptor_withholding_preserves_existing_same_read_fraction_relations
     assert!(actual.iter().any(|metric| metric.key == "view.counter_ratios.metric.percent"));
     let again = {
         let snapshot: &culprit_core::Snapshot = &shared;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         culprit_core::redact::redact_snapshot_in(&culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap())
             .unwrap()
     };
@@ -435,7 +435,7 @@ fn database_evidence() -> (CollectionDescription, culprit_core::Observation) {
         .into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: crate::test_access(&culprit_core::engine_ids::MSSQL).resolved().unwrap(),
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("host"),
                 native: NativeIdentity::new("instance"),

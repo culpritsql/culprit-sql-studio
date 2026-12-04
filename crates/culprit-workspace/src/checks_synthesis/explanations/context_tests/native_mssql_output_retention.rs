@@ -86,13 +86,26 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
     // 1. Verify OutputGrantRetention positive, ended, and resolved Gold.
     let grant_answer = build_grant_answer(r_basis, r_grant, &output_focus, &output_id)?;
     let grant_read = r_grant.verified_original()?.operational_read()?;
-    let grant_report = culprit_checks::output_grant_retention::explain(&grant_answer, &grant_read, None)?;
+    let grant_report = culprit_checks::output_grant_retention::explain(
+        &grant_answer,
+        &grant_read,
+        None,
+        culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        ),
+    )?;
     assert_eq!(grant_report.status, OutputGrantRetentionStatus::Observed);
 
     let grant_ended_answer = build_grant_answer(r_basis, r_grant_ended, &output_focus, &output_id)?;
     let grant_ended_read = r_grant_ended.verified_original()?.operational_read()?;
-    let grant_ended_report =
-        culprit_checks::output_grant_retention::explain(&grant_ended_answer, &grant_ended_read, None)?;
+    let grant_ended_report = culprit_checks::output_grant_retention::explain(
+        &grant_ended_answer,
+        &grant_ended_read,
+        None,
+        culprit_core::EngineAccess::admitted(
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap(),
+        ),
+    )?;
     assert_ne!(grant_ended_report.status, OutputGrantRetentionStatus::Observed);
 
     let answered_output_ep = output_ep
@@ -129,7 +142,12 @@ async fn prove(fixture: &mut OutputRetentionFixture<'_>, cancellation: &Collecti
             ActivityFrameRow { observation: obs, reference: Some(r) }
         })
         .collect::<Vec<_>>();
-    let block_report = culprit_checks::focused_blocking::explain(block_orig.source(), &block_frame_rows, true)?;
+    let block_report = culprit_checks::focused_blocking::explain_in_roster(
+        block_orig.source(),
+        &block_frame_rows,
+        true,
+        &culprit_portable_roster::builtin_roster(),
+    )?;
     assert_eq!(block_report.output_retention.evidence.status, OutputBlockingStatus::Observed);
 
     let block_diag_rows = block_refs

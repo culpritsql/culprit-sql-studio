@@ -65,8 +65,8 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
         ),
     ] {
         let context = NativeSettingsContext { format, version: raw.into() };
-        assert!(context.is_valid_for(engine));
-        let mut original = server(engine);
+        assert!(context.is_valid_for(engine.clone()));
+        let mut original = server(engine.clone());
         let owner = crate::test_support::engine(&roster, &engine);
         assert!(context.apply_server_metadata_in(&mut original, owner));
         let server_view = crate::ResolvedServer::open(&original, owner).unwrap();
@@ -175,7 +175,7 @@ fn retained_settings_preserve_original_product() {
     ] {
         for engine in roster.engines().map(|owner| owner.id()) {
             // Deliberately start with unrelated branding and recorded metadata.
-            let mut original = server(engine);
+            let mut original = server(engine.clone());
             original.product = "Unrelated Product 1".into();
             original.version = "prior".into();
             original.edition = Some("recorded edition".into());

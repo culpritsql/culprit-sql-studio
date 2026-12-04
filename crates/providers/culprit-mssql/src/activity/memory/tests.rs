@@ -366,9 +366,10 @@ async fn ungranted_native_null_and_zero_keep_the_same_waiter_but_distinct_grante
         assert_eq!(grant.statement_relationship, GrantStatementRelationship::ObservedCurrentStatement);
         assert_eq!(grant.native_null_columns.iter().any(|name| name == "granted_memory_kb"), expected.is_none());
         let original = grant.clone();
-        let report = culprit_checks::request_memory::explain(
+        let report = culprit_checks::request_memory::explain_in(
             culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &[grant] },
             None,
+            culprit_core::EngineAccess::admitted(crate::native_owner()),
         )
         .unwrap();
         let [entry] = report.entries.as_slice() else { panic!("one decoded native waiter") };
@@ -598,9 +599,10 @@ async fn decoded_output_wait_and_shared_request_reference_keep_the_same_native_g
             grant.resource = None;
         }
         let original = grant.clone();
-        let report = culprit_checks::request_memory::explain(
+        let report = culprit_checks::request_memory::explain_in(
             culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &[&grant] },
             None,
+            culprit_core::EngineAccess::admitted(crate::native_owner()),
         )
         .unwrap();
         let entry = &report.entries[0];

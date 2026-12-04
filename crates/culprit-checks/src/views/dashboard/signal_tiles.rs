@@ -3,6 +3,7 @@
 use super::*;
 use crate::support::check_query_plan;
 use culprit_core::IoAccounting;
+use culprit_core::{FileIo, FileKind, Replica, ReplicaRole};
 
 #[cfg(test)]
 mod io_tests;
@@ -541,7 +542,11 @@ pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<culpr
                 .iter()
                 .filter(|m| m.capability.is_workload_source() && m.capability != Capability::QueryLog)
                 .map(|m| {
-                    let mut item = TileItem::new(ItemKind::Capability, m.capability.id(), m.capability.label());
+                    let mut item = TileItem::new(
+                        ItemKind::Capability,
+                        m.capability.id(),
+                        culprit_core::engines::recorded_capability_label(m.capability),
+                    );
                     item.value = Some(t!("view.dashboard.statistics.off"));
                     item.status = Some(TileStatus::Bad);
                     item
@@ -644,8 +649,11 @@ pub(super) fn statistics(report: &Report, profile: &Profile, plans: Option<culpr
     ));
     if locked > 0 && tile.detail.is_none() {
         let needs: Vec<String> = {
-            let mut caps: Vec<String> =
-                report.locked.iter().flat_map(|l| l.missing.iter().map(|c| c.label())).collect();
+            let mut caps: Vec<String> = report
+                .locked
+                .iter()
+                .flat_map(|l| l.missing.iter().map(|c| culprit_core::engines::recorded_capability_label(*c)))
+                .collect();
             caps.sort_unstable();
             caps.dedup();
             caps

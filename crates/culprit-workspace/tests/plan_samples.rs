@@ -15,7 +15,7 @@ fn every_product_has_a_parseable_comparison_from_its_native_parser() {
         .collect();
     let mut seen = BTreeSet::new();
     for sample in captured::samples() {
-        let wire_product = serde_json::to_value(sample.product).unwrap();
+        let wire_product = serde_json::to_value(&sample.product).unwrap();
         let product_id = wire_product.as_str().unwrap();
         assert!(seen.insert(product_id.to_owned()), "Duplicate sample: {:?}", sample.product);
         for (name, plan) in sample.names.iter().zip(&sample.plans) {

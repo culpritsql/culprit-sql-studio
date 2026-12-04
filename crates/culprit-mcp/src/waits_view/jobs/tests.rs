@@ -1,7 +1,13 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, SourceOutcome, SourceState, telemetry::*};
+use culprit_core::{DatabaseIdentity, Report, SourceOutcome, SourceState, telemetry::*};
 const FROM: &str = "2026-11-15T12:00:00.123456Z";
 const UNTIL: &str = "2026-11-15T12:00:01.123456Z";
+fn resolved(report: &Report) -> ResolvedSnapshot<'_> {
+    static ROSTER: std::sync::LazyLock<culprit_core::Roster> =
+        std::sync::LazyLock::new(culprit_portable_roster::builtin_roster);
+    ResolvedSnapshot::open(&report.snapshot, &ROSTER, ROSTER.require(&report.snapshot.server.engine).unwrap()).unwrap()
+}
+
 fn metadata() -> TimescaleJobsMetadata {
     TimescaleJobsMetadata {
         extension: Some(NativeIdentity::new("17000").qualified("database_oid", "16384").qualified("version", "2.31.0")),
@@ -138,14 +144,14 @@ fn report() -> Box<Report> {
         state: SourceState::Collected,
         reason: None,
     });
-    report.jobs = culprit_workspace::explain_jobs(&report.snapshot).unwrap().map(Box::new);
+    report.jobs = culprit_workspace::explain_jobs(&resolved(&report)).unwrap().map(Box::new);
     report
 }
 #[test]
 fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_physical_context() {
     let report = report();
     let mut output = json!({});
-    attach(&mut output, &report);
+    attach(&mut output, &resolved(&report));
     assert_eq!(output["jobs"]["entries"].as_array().unwrap().len(), ENTRY_LIMIT);
     assert_eq!(output["jobs"]["entries_presented"], ENTRY_LIMIT);
     assert_eq!(output["jobs"]["entries_retained"], 9);
@@ -172,7 +178,7 @@ fn jobs_recompute_raw_points_keep_full_counts_and_bound_presentation_without_phy
 fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
     let mut report = report();
     let mut expected = json!({});
-    attach(&mut expected, &report);
+    attach(&mut expected, &resolved(&report));
     report.jobs.as_mut().unwrap().title = "STALE-PRIVATE-TITLE".into();
     report.jobs.as_mut().unwrap().summary = "STALE-PRIVATE-SUMMARY".into();
     report.jobs.as_mut().unwrap().native_rows = 999;
@@ -180,11 +186,11 @@ fn stale_or_missing_derived_reports_never_replace_the_original_native_jobs() {
         .metrics
         .push(Metric::said_text("view.jobs.metric.total_runs", "STALE-PRIVATE-COUNT"));
     let mut actual = json!({});
-    attach(&mut actual, &report);
+    attach(&mut actual, &resolved(&report));
     assert_eq!(actual, expected);
     report.jobs = None;
     let mut actual = json!({});
-    attach(&mut actual, &report);
+    attach(&mut actual, &resolved(&report));
     assert_eq!(actual, expected);
 }
 #[test]
@@ -217,7 +223,7 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
         assert!(report.snapshot.jobs_fact().unwrap().is_valid_jobs_read());
         assert!(report.jobs.is_some(), "a stale cached view must not admit foreign facts");
         let mut output = json!({});
-        attach(&mut output, &report);
+        attach(&mut output, &resolved(&report));
         assert!(output.get("jobs").is_none(), "{changed}");
         assert_eq!(output["jobs_unavailable"]["reason"], culprit_core::t!("view.jobs.invalid"));
         assert!(!output["jobs_unavailable"].to_string().contains("native_rows"));
@@ -228,7 +234,7 @@ fn unknown_outer_identity_retains_independent_native_points_with_the_shared_name
     let mut report = report();
     report.snapshot.identity = None;
     let mut output = json!({});
-    attach(&mut output, &report);
+    attach(&mut output, &resolved(&report));
     assert_eq!(output["jobs"]["native_rows"], 9);
     assert!(
         output["jobs"]["limitations"]
@@ -252,7 +258,7 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
     });
     assert!(report.jobs.is_some());
     let mut output = json!({});
-    attach(&mut output, &report);
+    attach(&mut output, &resolved(&report));
     assert_eq!(output["jobs_unavailable"]["sources"][0]["state"], "unavailable");
     assert_eq!(output["jobs_unavailable"]["sources"][0]["reason"]["text"], "Native permission denied.");
     assert!(output.get("jobs").is_none());
@@ -381,7 +387,7 @@ fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current
     )));
     report.jobs.as_mut().unwrap().summary = "PRIVATE-AGENT-CACHED-PROSE".into();
     let mut output = json!({});
-    attach(&mut output, &report);
+    attach(&mut output, &resolved(&report));
     assert_eq!(output["jobs"]["native_rows"], 3);
     assert_eq!(output["jobs"]["read_complete"], true);
     assert!(output.to_string().contains("250101"));

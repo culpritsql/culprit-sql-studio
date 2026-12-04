@@ -1,4 +1,3 @@
-use super::*;
 use crate::telemetry::DefinitionPayload;
 
 fn attribute(xml: &str, element: &str, name: &str) -> String {

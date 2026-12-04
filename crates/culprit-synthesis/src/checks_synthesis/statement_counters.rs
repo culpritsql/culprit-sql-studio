@@ -4,9 +4,7 @@
 use super::*;
 use crate::collected_evidence::{
     catalogs::CatalogContext,
-    statement_counters::{
-        StatementCounterOutcome, StatementFindingEvidence, analyze_statement_counters, analyze_statement_counters_in,
-    },
+    statement_counters::{StatementCounterOutcome, StatementFindingEvidence, analyze_statement_counters_in},
 };
 use std::collections::{BTreeMap, BTreeSet};
 

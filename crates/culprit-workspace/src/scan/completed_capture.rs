@@ -41,7 +41,10 @@ impl CompletedCaptureAnalysis {
 }
 
 enum Attachment {
-    Snapshot { dataset: SnapshotDataset, decode: fn(CompletedSnapshot) -> Result<CapturedScanEvidence> },
+    Snapshot {
+        dataset: SnapshotDataset,
+        decode: fn(CompletedSnapshot, culprit_core::ResolvedEngine) -> Result<CapturedScanEvidence>,
+    },
     ResourceSamples(fn(CompletedResourceSamples) -> Result<CompletedOriginal>),
 }
 fn unsupported() -> culprit_core::Error {
@@ -64,6 +67,7 @@ impl CompletedCaptureScanInput<'_> {
         connection: &str,
         budget: CompletedCaptureBudget,
         deadline: Instant,
+        roster: &culprit_core::Roster,
     ) -> Result<CompletedOriginal> {
         let original = match self.analysis.plan()? {
             Attachment::ResourceSamples(decode) => {
@@ -91,10 +95,11 @@ impl CompletedCaptureScanInput<'_> {
                         deadline,
                     )
                     .await?;
+                let owner = roster.require(&capture.source().target.engine())?;
                 CompletedOriginal {
                     rows: capture.records().len(),
                     bytes: capture.bytes_read(),
-                    evidence: decode(capture)?,
+                    evidence: decode(capture, owner)?,
                 }
             }
         };
@@ -256,7 +261,7 @@ impl Workspace {
                 return Err(CollectionStop::Cancelled.error());
             }
             let (budget, cutoff) = allowance.for_input(&input)?;
-            let original = input.read(name, budget, cutoff).await?;
+            let original = input.read(name, budget, cutoff, self.roster()).await?;
             allowance.charge(&original)?;
             originals.push(original.evidence);
         }

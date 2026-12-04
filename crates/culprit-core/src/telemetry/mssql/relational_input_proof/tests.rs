@@ -99,7 +99,7 @@ fn current_catalog_clock_is_checked_independently_without_changing_original_kind
         assert!(!definition.native_plan_proofs_match(&source), "outside collection: {clock}");
         let row = ObjectDefinitionRecord::new(
             "native-cache".into(),
-            ObjectDefinitionFact::EngineId(crate::facts::EngineFact::Mssql(
+            ObjectDefinitionFact::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlCachedDefinition(Box::new(definition.clone())),
             )),
         )

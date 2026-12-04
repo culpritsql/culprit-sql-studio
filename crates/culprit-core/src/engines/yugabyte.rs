@@ -43,6 +43,10 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 ];
 
 impl NativeEngineSpec for Yugabyte {
+    fn record_profile(&self) -> Option<&'static super::Profile> {
+        Some(&culprit_yugabyte_portable::PROFILE)
+    }
+
     #[cfg(feature = "telemetry")]
     fn archive_placeholder_sources(&self) -> &'static [&'static str] {
         ARCHIVE_PLACEHOLDERS
@@ -266,13 +270,14 @@ mod tests {
             "x/".repeat(1000),
         ] {
             assert!(yugabyte_profile.validate_session_id(&id).is_err(), "{id}");
-            assert!(Yugabyte.end_session(&id).is_none());
+            assert!(culprit_yugabyte_portable::PROFILE.dialect().end_session(&id).is_none());
         }
     }
     #[test]
     fn indexes_preserve_range_access_and_session_actions_require_node_identity() {
         let keys = vec!["created_at".into(), "id DESC".into()];
-        let sql = Yugabyte
+        let sql = culprit_yugabyte_portable::PROFILE
+            .dialect()
             .create_index(&NewIndex {
                 target: "public.orders",
                 unique: false,
@@ -285,8 +290,11 @@ mod tests {
             .unwrap();
         assert!(sql.contains("(created_at ASC, id DESC)"));
         assert!(!sql.contains("CONCURRENTLY"));
-        assert!(Yugabyte.end_session("42").is_none());
-        let sql = Yugabyte.end_session("3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00Z").unwrap();
+        assert!(culprit_yugabyte_portable::PROFILE.dialect().end_session("42").is_none());
+        let sql = culprit_yugabyte_portable::PROFILE
+            .dialect()
+            .end_session("3d2d9e10-555b-4ae2-a683-a8402505e416/42/2026-10-23T21:00:00Z")
+            .unwrap();
         assert!(
             sql.contains("yb_get_local_tserver_uuid")
                 && sql.contains("backend_start")

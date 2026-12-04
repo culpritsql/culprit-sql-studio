@@ -29,12 +29,19 @@ async fn an_authenticated_pair_reuses_the_same_pure_graph_and_preserves_all_nati
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let analysis = analyze(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
         let frame = analysis.followup().frame().unwrap();
         let rows = frame.rows().collect::<Vec<_>>();
-        let expected = culprit_checks::focused_blocking::explain(frame.source(), &rows, true).unwrap();
+        let expected = culprit_checks::focused_blocking::explain_in_roster(
+            frame.source(),
+            &rows,
+            true,
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         assert_eq!(serde_json::to_value(analysis.report()).unwrap(), serde_json::to_value(expected).unwrap());
         let report = analysis.report();
         let original = analysis.original().frame().unwrap();
@@ -76,6 +83,7 @@ async fn unavailable_owner_context_and_native_request_end_remain_explicit_after_
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let analysis = analyze(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
@@ -108,15 +116,23 @@ async fn unavailable_owner_context_and_native_request_end_remain_explicit_after_
 async fn cold_reads_retain_the_exact_original_capture_and_refuse_an_ordinary_activity_answer() {
     let (source, rows) = blocking_evidence(BlockingCase::Matched);
     let mut fixture = LocalCaptureFixture::activity(source, rows).await;
-    let delivery =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let delivery = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let before = analyze(&delivery, &fixture.manifest.capture.observation_id).await.unwrap();
     let parent = before.original().capture().clone();
     let report = serde_json::to_value(before.report()).unwrap();
     drop(delivery);
     drop(fixture.outbox.take());
-    let reader = OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+    let reader = OutboxCaptureReader::directory(
+        fixture.directory.clone(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let after = analyze(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
     assert_eq!(after.original().capture(), &parent);
     assert_eq!(serde_json::to_value(after.report()).unwrap(), report);
@@ -138,6 +154,7 @@ async fn selected_ticket_context_reopens_the_exact_original_and_keeps_candidates
         let reader = OutboxCaptureReader::delivery(
             fixture.outbox.as_ref().unwrap().delivery(),
             CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .unwrap();
         let first = analyze(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
@@ -149,8 +166,12 @@ async fn selected_ticket_context_reopens_the_exact_original_and_keeps_candidates
         let report = serde_json::to_value(first.report()).unwrap();
         drop(reader);
         drop(fixture.outbox.take());
-        let reader =
-            OutboxCaptureReader::directory(fixture.directory.clone(), CompletedCaptureBudget::default()).unwrap();
+        let reader = OutboxCaptureReader::directory(
+            fixture.directory.clone(),
+            CompletedCaptureBudget::default(),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        )
+        .unwrap();
         let cold = analyze(&reader, &fixture.manifest.capture.observation_id).await.unwrap();
         assert_eq!(cold.original().capture(), &original);
         assert_eq!(serde_json::to_value(cold.report()).unwrap(), report);
@@ -163,9 +184,12 @@ async fn scoped_blocking_checks_the_frame_owner_against_the_saved_engine() {
     let owner = source.target.engine();
     assert_ne!(owner, engine_ids::SQLITE);
     let fixture = LocalCaptureFixture::activity(source, rows).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), CompletedCaptureBudget::default())
-            .unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
     for (engine, accepted) in [(owner, true), (engine_ids::SQLITE, false)] {
         let guard = OperationGuard::new(reader.timeout()).unwrap();
@@ -198,8 +222,12 @@ async fn scoped_blocking_checks_structure_and_authority_before_engine_policy() {
     let (source, rows) = blocking_evidence(BlockingCase::Matched);
     let engine = source.target.engine();
     let fixture = LocalCaptureFixture::activity(source, rows).await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), Default::default()).unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        Default::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let route = fixture_route("local-evidence");
     for roster in [
         culprit_portable_roster::builtin_roster(),
@@ -220,7 +248,7 @@ async fn scoped_blocking_checks_structure_and_authority_before_engine_policy() {
                         Err(denied_capture_scope("local-evidence"))
                     }),
                     roster: roster.clone(),
-                    engine,
+                    engine: engine.clone(),
                 },
                 observation_id,
                 analysis: LocalCaptureAnalysisKind::Blocking,
@@ -246,7 +274,7 @@ async fn excluded_blocking_owner_is_rejected_before_a_corrupt_body_is_read() {
     full.add_connection_in(crate::NewConnection {
         name: name.into(),
         input: "postgres://reader@fixture.example.test/orders".into(),
-        engine: Some(engine),
+        engine: Some(engine.clone()),
         auth: Some(culprit_core::AuthKind::None),
         ..Default::default()
     })
@@ -260,8 +288,12 @@ async fn excluded_blocking_owner_is_rejected_before_a_corrupt_body_is_read() {
         CaptureRoute { id: route.id, generation: route.generation },
     )
     .await;
-    let reader =
-        OutboxCaptureReader::delivery(fixture.outbox.as_ref().unwrap().delivery(), Default::default()).unwrap();
+    let reader = OutboxCaptureReader::delivery(
+        fixture.outbox.as_ref().unwrap().delivery(),
+        Default::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+    )
+    .unwrap();
     let guard = OperationGuard::new(reader.timeout()).unwrap();
     let id = &fixture.manifest.capture.observation_id;
     let kind = LocalCaptureAnalysisKind::Blocking;

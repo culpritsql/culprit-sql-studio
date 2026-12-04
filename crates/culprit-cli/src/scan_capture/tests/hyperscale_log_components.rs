@@ -93,6 +93,7 @@ async fn cancelled_component_read_never_dispatches_the_native_scan() {
     let reader = OutboxLocalCaptureReader::delivery(
         fixture.outbox.as_ref().unwrap().delivery(),
         CompletedCaptureBudget::default(),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     let selection = CapturedOriginal {

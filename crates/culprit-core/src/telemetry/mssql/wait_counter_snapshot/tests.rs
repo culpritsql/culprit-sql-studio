@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{EngineId, MeasurementScope, ResetMarker, SourceState};
+use crate::{MeasurementScope, ResetMarker, SourceState};
 use std::time::{Duration, SystemTime};
 
 fn row() -> WaitCounterObservation {

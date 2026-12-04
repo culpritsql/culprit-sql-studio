@@ -186,9 +186,9 @@ fn task_outer_source_and_key_are_bound_and_payload_inventory_points_to_the_exact
     let observation = crate::Observation::sample(
         row.source.clone(),
         row.key().unwrap(),
-        crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(
-            Box::new(row),
-        ))),
+        crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::TaskSpace(Box::new(
+            row,
+        )))),
     );
     assert!(observation.is_valid());
     let mut wrong = observation.clone();

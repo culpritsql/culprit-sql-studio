@@ -44,7 +44,13 @@ async fn original_definitions_recover_supported_compile_policy_without_replacing
             Some(fixture) => Some(fixture.read_families(DEFINITIONS).await),
             None => None,
         };
-        let result = collected_resources::compilation(&capture, Some(&baseline), definitions.as_ref()).unwrap();
+        let result = collected_resources::compilation_in(
+            &capture,
+            Some(&baseline),
+            definitions.as_ref(),
+            &culprit_portable_roster::builtin_roster(),
+        )
+        .unwrap();
         assert_eq!(result.context.source, case.current.0, "{}", case.name);
         assert_eq!(result.context.capture, *capture.capture());
         assert_eq!(result.baseline_context.as_ref().unwrap().capture, *baseline.capture());
@@ -122,7 +128,13 @@ async fn missing_definition_rows_preserve_original_counters_and_read_gaps_withou
     definition.remove_family(TelemetryStream::QueryDefinitions);
     let capture = current.read_families(COUNTERS).await;
     let definitions = definition.read_families(DEFINITIONS).await;
-    let result = collected_resources::compilation(&capture, None, Some(&definitions)).unwrap();
+    let result = collected_resources::compilation_in(
+        &capture,
+        None,
+        Some(&definitions),
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     assert_eq!(result.report.entries[0].statement.as_ref().unwrap().binding, QueryStoreStatementBinding::NotObserved);
     assert!(result.report.entries[0].statement.as_ref().unwrap().preview.is_none());
     let selected = result.report.definition_read.unwrap();
@@ -147,7 +159,9 @@ async fn short_unicode_previews_cannot_supply_policy_before_exact_native_definit
     let opens = fixture.recovery_object_reads();
     let preview = fixture.read_families(DEFINITIONS).await;
     assert!(!preview.is_read_complete() && preview.records().is_empty());
-    let result = collected_resources::compilation(&capture, None, Some(&preview)).unwrap();
+    let result =
+        collected_resources::compilation_in(&capture, None, Some(&preview), &culprit_portable_roster::builtin_roster())
+            .unwrap();
     assert_eq!(result.report.entries[0].statement.as_ref().unwrap().binding, QueryStoreStatementBinding::NotObserved);
     assert!(
         !result.report.entries[0].metrics.iter().any(|metric| metric.is("view.compilation.metric.lifetime_duration"))
@@ -163,7 +177,13 @@ async fn short_unicode_previews_cannot_supply_policy_before_exact_native_definit
     let hydrated = fixture
         .read_families_with_recovery(DEFINITIONS, RecoveryPayloadBudget { max_objects: 1, max_bytes: batch.bytes })
         .await;
-    let result = collected_resources::compilation(&capture, None, Some(&hydrated)).unwrap();
+    let result = collected_resources::compilation_in(
+        &capture,
+        None,
+        Some(&hydrated),
+        &culprit_portable_roster::builtin_roster(),
+    )
+    .unwrap();
     let statement = result.report.entries[0].statement.as_ref().unwrap();
     assert_eq!(statement.binding, QueryStoreStatementBinding::Matched);
     assert!(!statement.preview_truncated);

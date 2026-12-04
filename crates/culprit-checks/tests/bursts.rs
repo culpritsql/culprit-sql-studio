@@ -69,7 +69,7 @@ fn the_n_plus_one_in_four_two_hour_bursts_is_busy_at_the_pace_it_ran() {
     let s = six_days("6", &[(0, 30_000.0), (3, 30_000.0), (4, 30_000.0), (72, 30_000.0)]);
     let report = {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -80,7 +80,8 @@ fn the_n_plus_one_in_four_two_hour_bursts_is_busy_at_the_pace_it_ran() {
     assert!(!f.metrics.iter().any(|m| m.label == "Runs per day"), "{:?}", f.metrics);
     let brief = {
         let report: &culprit_core::Report = &report;
-        let roster = culprit_portable_roster::builtin_subset(&[report.snapshot.server.engine.clone()]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
         culprit_checks::agent_brief_in(&admitted, f).unwrap()
     };
@@ -90,7 +91,7 @@ fn the_n_plus_one_in_four_two_hour_bursts_is_busy_at_the_pace_it_ran() {
     let steady: Vec<(usize, f64)> = (0..74).map(|i| (i, 120_000.0 / 74.0)).collect();
     let report = {
         let snapshot = six_days("6", &steady);
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -120,7 +121,7 @@ fn a_minute_in_two_hours() -> Snapshot {
 fn a_burst_in_two_hours_of_counters_is_graded_on_its_total() {
     let report = {
         let snapshot = a_minute_in_two_hours();
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
@@ -166,7 +167,7 @@ fn reads_that_waited_one_afternoon_and_stopped_are_said_by_when() {
     w.total_time_ms = w.queries.iter().map(|q| q.total_time_ms).sum();
     let report = {
         let snapshot = s;
-        let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
         culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };

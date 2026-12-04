@@ -37,7 +37,7 @@ fn point() -> MssqlAzureReplicaState {
 fn row(point: MssqlAzureReplicaState) -> ReplicationObservation {
     ReplicationObservation {
         source: MSSQL_AZURE_REPLICA_STATE_SOURCE.into(),
-        fact: ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(
+        fact: ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AzureReplicaState(
             Box::new(point),
         ))),
     }
@@ -113,9 +113,9 @@ fn shared_progress_keeps_existing_ag_json_flat_and_ag_identity_requirements_unch
         ..Default::default()
     };
     assert!(
-        ReplicationFact::EngineId(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(
-            Box::new(ag.clone())
-        )))
+        ReplicationFact::Engine(crate::facts::EngineFact::Mssql(crate::facts::MssqlFact::AvailabilityGroup(Box::new(
+            ag.clone()
+        ))))
         .is_valid()
     );
     let value = serde_json::to_value(&ag).unwrap();

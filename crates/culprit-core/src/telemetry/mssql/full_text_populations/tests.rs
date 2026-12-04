@@ -1,6 +1,6 @@
 use super::*;
 use crate::telemetry::MssqlDataset;
-use crate::{DatabaseIdentity, EngineId, ErrorCode};
+use crate::{DatabaseIdentity, ErrorCode};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FullTextPopulationCase {
@@ -96,7 +96,7 @@ pub fn full_text_population_evidence(case: FullTextPopulationCase) -> (Collectio
         vec![TelemetryRecord::Operational(crate::Observation::sample(
             MSSQL_FULL_TEXT_POPULATIONS_SOURCE,
             point.key().unwrap(),
-            crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+            crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                 crate::facts::MssqlFact::MssqlFullTextPopulation(Box::new(point)),
             )),
         ))]
@@ -166,7 +166,7 @@ fn original_nullable_runtime_rows_and_availability_survive_the_same_authenticate
 fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_original_authority() {
     let (source, rows) = full_text_population_evidence(FullTextPopulationCase::Processing);
     let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlFullTextPopulation(original),
     )) = &row.body
     else {
@@ -206,7 +206,7 @@ fn foreign_source_changed_target_member_clock_and_read_only_rows_never_acquire_o
 fn runtime_nulls_are_required_and_unknown_codes_are_not_rewritten_as_known_states() {
     let (_, rows) = full_text_population_evidence(FullTextPopulationCase::NativeNull);
     let TelemetryRecord::Operational(row) = &rows[0] else { panic!() };
-    let crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+    let crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
         crate::facts::MssqlFact::MssqlFullTextPopulation(point),
     )) = &row.body
     else {

@@ -88,7 +88,7 @@ impl CurrentExecutionProfileAnswer {
         let [(reference, row)] = rows else { return Err(crate::locate_error!(invalid())) };
         let TelemetryRecord::Operational(crate::Observation {
             body:
-                crate::ObservationBody::EngineId(crate::facts::EngineFact::Mssql(
+                crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
                     crate::facts::MssqlFact::MssqlCurrentExecutionProfile(point),
                 )),
             ..
