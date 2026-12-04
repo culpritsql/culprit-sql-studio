@@ -149,18 +149,13 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: true,
     date_cast_index_use: DateCastIndexUse::MaySeek,
     parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: true, unit: ParallelWorkerUnit::Threads }),
-    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(culprit_model::catalog_key!(
-        "insight.leading_wildcard.fix.mssql"
-    ))),
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(leading_wildcard_wording)),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording {
         generic_override: None,
         regular: Some(|input| (!input.observed_actuals).then_some(catalog_key!("insight.note.mssql_estimated"))),
     },
-    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
-        wording: catalog_key!("insight.non_sargable.fix.mssql"),
-        preserve_function_case: true,
-    },
+    non_sargable_advice,
     statistics_advice: Some(statistics_advice),
     spill_advice: Some(culprit_model::PlanSpillAdvice::StatementMemoryGrant),
     query_work: &QUERY_WORK,
@@ -631,6 +626,19 @@ fn not_in_spools(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_mo
         .filter(|child| is_row_count_spool(child))
         .collect();
     (!spools.is_empty()).then_some(spools)
+}
+
+fn leading_wildcard_wording(named: &str, column: &str) -> String {
+    culprit_model::t!("insight.leading_wildcard.fix.mssql", named = named, column = column)
+}
+
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
+    culprit_model::t!(
+        "insight.non_sargable.fix.mssql",
+        column = input.column,
+        table = input.table,
+        function = input.function
+    )
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {

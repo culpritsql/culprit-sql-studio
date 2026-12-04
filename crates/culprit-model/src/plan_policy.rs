@@ -119,8 +119,8 @@ impl PlanPolicy {
         self.plan.leading_wildcard_advice
     }
 
-    pub fn non_sargable_advice(self, flavor: Option<&str>, version: Option<&str>) -> crate::NonSargableAdvice {
-        (self.plan.non_sargable_advice)(flavor, version)
+    pub fn non_sargable_advice(self, input: crate::NonSargableAdviceInput<'_>) -> String {
+        (self.plan.non_sargable_advice)(input)
     }
 
     pub fn statistics_advice(self, input: crate::StatisticsAdviceInput<'_>) -> (String, Option<String>) {

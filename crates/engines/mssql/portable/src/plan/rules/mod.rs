@@ -233,16 +233,6 @@ fn conditions(n: &PlanNode) -> String {
     [n.seek_predicate.as_deref(), n.predicate.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" AND ")
 }
 
-pub(super) fn relation_label(name: &culprit_model::PlanRelationName) -> String {
-    name.catalog
-        .iter()
-        .chain(&name.schema)
-        .chain(std::iter::once(&name.relation))
-        .map(culprit_model::SqlIdent::as_str)
-        .collect::<Vec<_>>()
-        .join(".")
-}
-
 pub(super) fn qualified_relation(
     dialect: &dyn culprit_model::dialect::Dialect,
     name: &culprit_model::PlanRelationName,

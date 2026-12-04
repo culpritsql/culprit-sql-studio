@@ -180,15 +180,10 @@ static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: None,
-    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(culprit_model::catalog_key!(
-        "core.engines.clickhouse.sort_key"
-    ))),
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(leading_wildcard_wording)),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording { generic_override: None, regular: None },
-    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
-        wording: catalog_key!("core.engines.clickhouse.sort_key"),
-        preserve_function_case: false,
-    },
+    non_sargable_advice,
     statistics_advice: Some(statistics_advice),
     spill_advice: None,
     query_work: &culprit_model::PlanQueryWork::NONE,
@@ -471,6 +466,14 @@ fn connection_churn_spec(_server: ServerPolicyInput<'_>) -> Option<ConnectionChu
 fn classify_maintenance(tokens: &[SqlToken<'_>]) -> culprit_model::Result<Option<MaintenanceKind>> {
     Ok((word(tokens, 0, "OPTIMIZE") && word(tokens, 1, "TABLE") && tokens.len() > 2)
         .then_some(MaintenanceKind::TableOptimize))
+}
+
+fn leading_wildcard_wording(_: &str, _: &str) -> String {
+    culprit_model::t!("core.engines.clickhouse.sort_key")
+}
+
+fn non_sargable_advice(_: culprit_model::NonSargableAdviceInput<'_>) -> String {
+    culprit_model::t!("core.engines.clickhouse.sort_key")
 }
 
 fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {

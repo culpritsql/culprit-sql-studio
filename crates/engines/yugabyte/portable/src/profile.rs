@@ -78,9 +78,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: None,
-    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(culprit_model::catalog_key!(
-        "insight.leading_wildcard.fix.yugabyte"
-    ))),
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(leading_wildcard_wording)),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording {
         generic_override: None,
@@ -92,10 +90,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
             })
         }),
     },
-    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
-        wording: catalog_key!("insight.non_sargable.fix.yugabyte"),
-        preserve_function_case: false,
-    },
+    non_sargable_advice,
     statistics_advice: Some(statistics_advice),
     spill_advice: Some(culprit_model::PlanSpillAdvice::PerOperatorMemory),
     query_work: &family::QUERY_WORK,
@@ -549,6 +544,20 @@ pub fn session_target(session: &str) -> culprit_model::Result<(String, i32, Stri
 fn validate_session_id(session: &str) -> culprit_model::Result<()> {
     session_target(session).map(|_| ())
 }
+
+fn leading_wildcard_wording(_: &str, _: &str) -> String {
+    culprit_model::t!("insight.leading_wildcard.fix.yugabyte")
+}
+
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
+    culprit_model::t!(
+        "insight.non_sargable.fix.yugabyte",
+        column = input.column,
+        table = input.table,
+        function = input.lowercase_function
+    )
+}
+
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
     (culprit_model::t!("insight.misestimate.fix.yugabyte", table = input.table_leaf), input.refresh())
 }

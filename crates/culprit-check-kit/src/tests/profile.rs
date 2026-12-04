@@ -76,6 +76,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
 };
 
 static PLAN: PlanProfile = PlanProfile {
+    system_relation: |_, _, _| false,
     catalog_numbers: culprit_model::profile::PlanCatalogNumbers {
         logical_table_row_estimates: false,
         parallel_settings: None,
@@ -86,6 +87,12 @@ static PLAN: PlanProfile = PlanProfile {
     parallel_worker_rows: None,
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording { generic_override: None, regular: None },
+    leading_wildcard_advice: None,
+    non_sargable_advice: |_| String::new(),
+    statistics_advice: None,
+    spill_advice: None,
+    query_work: &culprit_model::PlanQueryWork::NONE,
+    unsupported_format: None,
     deadlock_retry_detail: None,
     deadlock_limitation: None,
     dialect: &FixtureDialect,

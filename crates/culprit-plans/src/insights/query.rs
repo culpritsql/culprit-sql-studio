@@ -60,17 +60,14 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
             t!("insight.non_sargable.fix.cast", column = &col)
         } else {
             let facts = cx.plan.facts();
-            let advice =
-                cx.input.policy().non_sargable_advice(facts.flavor.as_deref(), facts.server_version.as_deref());
-            let function = if advice.preserve_function_case { &func } else { &lower };
-            word(
-                advice.wording,
-                &[
-                    ("column", col.as_str().into()),
-                    ("table", leaf.as_str().into()),
-                    ("function", function.as_str().into()),
-                ],
-            )
+            cx.input.policy().non_sargable_advice(culprit_model::NonSargableAdviceInput {
+                column: &col,
+                table: &leaf,
+                function: &func,
+                lowercase_function: &lower,
+                flavor: facts.flavor.as_deref(),
+                server_version: facts.server_version.as_deref(),
+            })
         };
         d.verify = t!("insight.non_sargable.verify", table = &leaf, column = &col);
         out.push(d);
@@ -101,7 +98,7 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
             rows = format::count(read),
             kept = format::percent(filter_keeps(cx, n).unwrap_or(1.0))
         );
-        d.fix = word(advice.wording, &[("named", named.into()), ("column", col.into())]);
+        d.fix = (advice.wording)(named, col);
         d.fix_sql = advice.index_sql.and_then(|sql| {
             let column = culprit_model::SqlIdent::new(column.as_deref()?).ok()?;
             let qualified_table = cx.input.qualified(actionable_relation(n)?)?;

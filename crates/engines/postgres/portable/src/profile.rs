@@ -162,7 +162,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: Some(ParallelWorkerRows { includes_leader: false, unit: ParallelWorkerUnit::Processes }),
     leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice {
-        wording: catalog_key!("insight.leading_wildcard.fix.postgres"),
+        wording: leading_wildcard_wording,
         index_sql: Some(trigram_index_sql),
     }),
     plan_export_flavor_labels: &[],
@@ -176,10 +176,7 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
             })
         }),
     },
-    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
-        wording: catalog_key!("insight.non_sargable.fix.postgres"),
-        preserve_function_case: false,
-    },
+    non_sargable_advice,
     statistics_advice: Some(statistics_advice),
     spill_advice: Some(culprit_model::PlanSpillAdvice::PerOperatorMemory),
     query_work: &family::QUERY_WORK,
@@ -623,6 +620,20 @@ fn mutating_function(_: &str) -> bool {
 fn unknown_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
     None
 }
+
+fn leading_wildcard_wording(named: &str, column: &str) -> String {
+    culprit_model::t!("insight.leading_wildcard.fix.postgres", named = named, column = column)
+}
+
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
+    culprit_model::t!(
+        "insight.non_sargable.fix.postgres",
+        column = input.column,
+        table = input.table,
+        function = input.lowercase_function
+    )
+}
+
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
     let table = input.table_leaf;
     if input.on_expression {
