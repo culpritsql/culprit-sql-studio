@@ -1589,7 +1589,7 @@ fn f83_unreproduced_finding_display_uses_admitted_catalog_corroboration() {
 #[test]
 fn f83_recorded_display_names_survive_an_unrelated_catalog_link() {
     let (mut snapshot, mut finding) = finding_with_current_plan();
-    finding.id = "fixture:display".into();
+    finding.id = crate::FindingId::parse("fixture:display").unwrap();
     finding.facts.recommended_plan =
         Some(crate::FindingPlanRecommendation { plan: "current".into(), cpu_saved_share: None });
     finding.facts.runtime_variation = None;

@@ -58,7 +58,7 @@ pub struct Verification {
 /// had.
 pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verification {
     let targets: Vec<String> = if ids.is_empty() {
-        before.findings.iter().filter(|f| f.is_actionable()).map(|f| f.id.clone()).collect()
+        before.findings.iter().filter(|f| f.is_actionable()).map(|f| f.id.to_string()).collect()
     } else {
         ids.to_vec()
     };
@@ -82,8 +82,8 @@ pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verif
                 id: id.clone(),
                 title: now.as_ref().or(was.as_ref()).map(|f| f.title.clone()).unwrap_or_else(|| id.clone()),
                 status: VerifyStatus::Unknown,
-                before: was.map(|f| f.impact.label),
-                after: now.map(|f| f.impact.label),
+                before: was.map(|f| f.base.impact.label),
+                after: now.map(|f| f.base.impact.label),
                 note: Some(reason.explanation()),
             });
             continue;
@@ -174,10 +174,10 @@ pub fn compare_reports(before: &Report, after: &Report, ids: &[String]) -> Verif
                     || (f.queries.is_empty() && f.subject.kind != crate::SubjectKind::Query))
                 && f.is_actionable()
                 && !before.findings.iter().any(|b| b.id == f.id)
-                && !targets.contains(&f.id)
+                && !targets.iter().any(|id| id == f.id.as_str())
         })
         .map(|f| VerifiedFinding {
-            id: f.id.clone(),
+            id: f.id.to_string(),
             title: f.title.clone(),
             status: VerifyStatus::New,
             before: None,
@@ -264,8 +264,8 @@ mod counter_verification_tests {
             assert_eq!(result.findings[0].status, VerifyStatus::Unknown, "{engine:?}");
             // A schema change with normal rescan evidence can still be confirmed gone.
             before.findings[0].verification_basis = crate::VerificationBasis::Rescan;
-            let check = &before.findings[0].check;
-            let assessment = after.assessments.iter_mut().find(|a| &a.check == check).unwrap();
+            let check = before.findings[0].check.as_str();
+            let assessment = after.assessments.iter_mut().find(|a| a.check == check).unwrap();
             assessment.status = crate::CheckStatus::Assessed;
             assessment.reason = None;
             assert_eq!(compare_reports(&before, &after, &[]).findings[0].status, VerifyStatus::Fixed);
@@ -279,7 +279,7 @@ mod counter_verification_tests {
         before.findings.truncate(1);
         let finding = &mut before.findings[0];
         finding.verification_basis = crate::VerificationBasis::Rescan;
-        let check = finding.check.clone();
+        let check = finding.check.to_string();
         let mut after = before.clone();
         after.findings.clear();
         for status in

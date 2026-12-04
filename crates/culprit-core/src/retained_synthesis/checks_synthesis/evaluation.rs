@@ -221,7 +221,7 @@ fn check_states(
         } else {
             positions.insert(lock.check.id.as_str(), states.len());
             states.push(DerivedCheckEvaluation {
-                check: lock.check.id.clone(),
+                check: lock.check.id.to_string(),
                 status: CheckStatus::Unavailable,
                 reason: None,
                 missing: lock.missing.clone(),
