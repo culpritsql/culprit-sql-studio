@@ -13,12 +13,10 @@ SOURCES = PROVIDER / "src/sources.rs"
 COVERAGE = """
 pub mod source_id {
     pub const UNUSED: &str = "unused";
-    source_catalog! {
-        @archive_placeholders
+    pub const ALL: &[&str] = &[
         TABLES, QUERY_LOG, CURRENT_REQUEST_MEMORY, SHARED_RESOURCE_DETAILS,
-        @catalog_only
         crate::telemetry::LATE_SOURCE,
-    }
+    ];
 }
 impl Source {
     pub const QUERY_LOG: Self = Self { name: source_id::QUERY_LOG, reads: "any", delivers: &[] };

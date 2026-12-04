@@ -38,13 +38,17 @@ def core_path(expression):
 
 def core_catalog(text):
     syntax = mask_tokens(text, literals=True)
-    (invocation,) = re.finditer(r"\bsource_catalog\s*!\s*\{", syntax)
-    end = after_balanced(syntax, invocation.end(), BRACES, "{")
-    empty, *groups = re.split(r"@\w+\s*", syntax[invocation.end():end - 1])
-    if empty.strip() or not groups:
-        raise ValueError("expected grouped source_catalog! entries")
-    return {core_path(entry if "::" in entry else f"source_id::{entry}")
-            for group in groups for entry in paths(group)}
+    (mod_source_id,) = re.finditer(r"\bmod\s+source_id\s*\{", syntax)
+    end = after_balanced(syntax, mod_source_id.end(), BRACES, "{")
+    body = text[mod_source_id.end():end - 1]
+    all_lists = [value for name, value, _ in constant_values(body, r"&\s*\[\s*&\s*str\s*\]") if name == "ALL"]
+    if len(all_lists) != 1:
+        raise ValueError("expected one source_id::ALL list")
+    (all_value,) = all_lists
+    all_array = re.fullmatch(r"&\s*\[(.*)\]", all_value, re.S)
+    if not all_array:
+        raise ValueError("expected source_id::ALL array literal")
+    return {core_path(entry if "::" in entry else f"source_id::{entry}") for entry in paths(all_array[1])}
 
 
 def descriptor_id(value, core_descriptors):
