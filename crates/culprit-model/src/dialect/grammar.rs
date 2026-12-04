@@ -1,0 +1,534 @@
+//! Identifier quoting and SQL grammar shared by plan and catalog consumers.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::i18n::CatalogKey;
+
+#[cfg(feature = "native-profile")]
+use super::maintenance_kind::MaintenanceKind;
+
+/// The SQL grammar a server speaks, independently of its storage engine and measurements.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(transparent)]
+#[ts(type = "SqlSyntax")]
+pub struct SqlSyntax(std::borrow::Cow<'static, str>);
+
+impl SqlSyntax {
+    pub const fn from_static(tag: &'static str) -> Self {
+        Self(std::borrow::Cow::Borrowed(tag))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub struct GrammarProfile {
+    pub strict_identifier_quote: IdentifierQuote,
+    pub modes: &'static [SqlMode],
+    pub default_double_quote: DoubleQuote,
+    pub default_string_backslash_escapes: bool,
+    pub ansi_quotes_sql_mode: bool,
+    pub accept_bracket_identifiers: bool,
+    pub accept_backtick_identifiers: bool,
+    pub unambiguous_double_quoted_identifiers: bool,
+    pub backtick_identifier_backslash_escapes: bool,
+    pub double_quoted_identifier_backslash_escapes: bool,
+    pub reject_identifier_backslashes_for_catalog_lookup: bool,
+    pub lowercase_bare_catalog_identifiers: bool,
+    pub catalog_identifier_case_may_be_ambiguous: bool,
+    pub statement_word_extra_continue: &'static [u8],
+    pub predicate_case: PredicateCase,
+    pub bare_predicate_keywords: &'static [&'static str],
+    pub reserved_identifiers: &'static [&'static str],
+    pub dollar_quote: DollarQuote,
+    /// Asymmetric quotes in ClickHouse 25.8.12.129's `src/Parsers/Lexer.cpp:55–76,437–453`.
+    pub unicode_quotes: Option<UnicodeQuotes>,
+    /// Prefixes that permit a parenthesized bind name suffix. See SQLite's `src/tokenize.c`, `CC_VARALPHA`.
+    pub parenthesized_parameter_prefixes: &'static [u8],
+    pub e_prefixed_string_escapes: bool,
+    /// Accepted horizontal whitespace when a newline and another quote continue an escape string.
+    /// Empty disables continuation. See PostgreSQL 18 and YSQL `src/backend/parser/scan.l`, `quotecontinue` and `xqs`.
+    pub escape_string_continuation_space: &'static [u8],
+    /// MySQL 8.4.8 `strings/sql_chars.cc:96,109–110` and MariaDB 11.4.10 `mysys/charset.c:91,109–110`
+    /// start a comment at any hash. ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:356–366` requires space or `!`.
+    pub hash_line_comment: HashLineComment,
+    /// Whether `//` opens a line comment. See ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:320–329`.
+    pub slash_line_comments: bool,
+    /// A bare CR ends a line comment only under `CrOrLf`. See MySQL 8.4.8 `sql/sql_lex.cc:1752–1759`,
+    /// MariaDB 11.4.10 `sql/sql_lex.cc:2260–2265`, and ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:126–129`.
+    pub line_comment_end: LineCommentEnd,
+    pub read_dash_comment: DashCommentRule,
+    pub span_dash_comment: DashCommentRule,
+    pub nested_block_comments: bool,
+    pub executable_comments: bool,
+    pub unclosed_quote_after_separator_is_error: bool,
+    pub fingerprint_named_parameters: &'static [u8],
+    pub fingerprint_dollar_number_parameters: bool,
+    pub fingerprint_fold_unary_sign: bool,
+    pub fingerprint_interval_unit_prefix: Option<&'static str>,
+    pub insert_format_has_raw_payload: bool,
+    pub setting_text_literal: SettingTextLiteral,
+    pub preview_limit: PreviewLimit,
+    pub limit_offset_comma: bool,
+    pub counter_update_last_insert_id: bool,
+    pub implicit_statement_boundary: Option<ImplicitStatementBoundary>,
+    #[cfg(feature = "native-profile")]
+    pub maintenance: MaintenanceGrammar,
+}
+
+pub enum IdentifierQuote {
+    BracketDoubling,
+    BacktickBackslash,
+    BacktickDoubling,
+    DoubleQuoteDoubling,
+}
+pub enum PredicateCase {
+    Preserve,
+    FoldAll,
+    FoldOnlyUnqualified,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineCommentKind {
+    Dash,
+    Hash,
+    Slash,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HashLineComment {
+    Disabled,
+    Always,
+    SpaceOrBang,
+}
+
+impl HashLineComment {
+    /// A hash starts a new token, either a comment or punctuation rejected by the server.
+    pub fn ends_word(self) -> bool {
+        self != Self::Disabled
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LineCommentEnd {
+    CrOrLf,
+    Lf,
+}
+
+#[derive(Clone, Copy)]
+pub enum DashCommentRule {
+    Always,
+    AsciiSpaceOrControlOrEof,
+    UnicodeWhitespaceOrEof,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DollarQuote {
+    Disabled,
+    /// PostgreSQL identifier tags, with a matching closer required once the tag opens.
+    IdentifierTag,
+    /// ClickHouse 25.8.12.129 `src/Parsers/Lexer.cpp:458–489`: ASCII word bytes, including an initial digit.
+    /// Culprit still declines an opener with no closer, keeping the previous conservative admission.
+    AsciiWordTag,
+}
+
+pub struct UnicodeQuotes {
+    pub string: (char, char),
+    pub identifier: (char, char),
+}
+
+impl GrammarProfile {
+    pub fn starts_unicode_quote(&self, tail: &str) -> bool {
+        self.unicode_quotes.as_ref().is_some_and(|q| tail.starts_with([q.string.0, q.identifier.0]))
+    }
+
+    /// Relative byte range for an asymmetric quote, including both delimiters when closed.
+    pub fn unicode_quote(&self, tail: &str) -> Option<(DoubleQuote, usize, bool)> {
+        let quotes = self.unicode_quotes.as_ref()?;
+        let (kind, (open, close)) = if tail.starts_with(quotes.string.0) {
+            (DoubleQuote::String, quotes.string)
+        } else if tail.starts_with(quotes.identifier.0) {
+            (DoubleQuote::Identifier, quotes.identifier)
+        } else {
+            return None;
+        };
+        // The first closing character ends the token. Neither doubling nor a backslash extends it.
+        Some(match tail[open.len_utf8()..].find(close) {
+            Some(offset) => (kind, open.len_utf8() + offset + close.len_utf8(), true),
+            None => (kind, tail.len(), false),
+        })
+    }
+
+    pub fn dollar_quote_tag<'a>(&self, bytes: &'a [u8]) -> Option<&'a [u8]> {
+        if !bytes.starts_with(b"$") {
+            return None;
+        }
+        match self.dollar_quote {
+            DollarQuote::Disabled => None,
+            DollarQuote::IdentifierTag => super::lexical::dollar_tag(bytes, 0),
+            DollarQuote::AsciiWordTag => {
+                let tag_end = bytes.iter().skip(1).take_while(|b| b.is_ascii_alphanumeric() || **b == b'_').count() + 1;
+                (bytes.get(tag_end) == Some(&b'$')).then(|| &bytes[..=tag_end])
+            }
+        }
+    }
+
+    /// Relative byte offset of the next quote in a continued escape string.
+    pub fn escape_string_continuation(&self, tail: &str) -> Option<usize> {
+        if self.escape_string_continuation_space.is_empty() {
+            return None;
+        }
+        let mut i = 0;
+        let mut newline = false;
+        while let Some(&b) = tail.as_bytes().get(i) {
+            match b {
+                b'\r' | b'\n' => {
+                    newline = true;
+                    i += 1;
+                }
+                b if self.escape_string_continuation_space.contains(&b) => i += 1,
+                b'-' if let Some((LineCommentKind::Dash, len)) =
+                    self.line_comment(&tail[i..], self.read_dash_comment) =>
+                {
+                    i += len;
+                }
+                b'\'' if newline => return Some(i),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// An extended parameter's parenthesized suffix is part of the name, including comment-like bytes.
+    /// Ordinary parameters keep their existing tokenization.
+    pub fn parenthesized_parameter_end(&self, bytes: &[u8]) -> Option<usize> {
+        if self.parenthesized_parameter_prefixes.is_empty()
+            || !bytes.first().is_some_and(|b| self.parenthesized_parameter_prefixes.contains(b))
+        {
+            return None;
+        }
+        let mut i = 1;
+        let mut has_name = false;
+        while let Some(&b) = bytes.get(i) {
+            if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$' | 0x80..=0xff) {
+                i += 1;
+                has_name = true;
+            } else if bytes[i..].starts_with(b"::") {
+                i += 2;
+            } else {
+                break;
+            }
+        }
+        if !has_name || bytes.get(i) != Some(&b'(') {
+            return None;
+        }
+        let end = bytes[i + 1..].iter().position(|b| b.is_ascii_whitespace() || matches!(b, b')' | 0 | 0x0b))? + i + 1;
+        (bytes[end] == b')').then_some(end + 1)
+    }
+}
+
+pub enum SettingTextLiteral {
+    DoubledQuote,
+    EscapedBackslash,
+    EscapePrefixRejectNul,
+    HexOnUnsafeBytes,
+    UnicodePrefix,
+}
+pub enum PreviewLimit {
+    Top,
+    TrailingLimit,
+}
+
+/// How backslashes behave inside quoted text. MySQL and Postgres both have a server setting that flips this
+/// (NO_BACKSLASH_ESCAPES, standard_conforming_strings).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Backslash {
+    Escapes,
+    Literal,
+}
+
+/// What `"…"` is. MySQL's ANSI_QUOTES and SQL Server's QUOTED_IDENTIFIER flip it between a string and a name,
+/// independently of the backslash setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoubleQuote {
+    String,
+    Identifier,
+}
+
+/// One combination of the server settings that change how text is lexed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SqlMode {
+    pub backslash: Backslash,
+    pub double_quote: DoubleQuote,
+}
+
+pub struct ImplicitStatementBoundary {
+    pub second_statement: for<'a> fn(&[SqlToken<'a>]) -> Option<&'a str>,
+    pub error_hint: CatalogKey<'static>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SqlToken<'a> {
+    Word(&'a str),
+    /// A quoted identifier's raw text between its delimiters (`"name"`, `[name]`, `` `name` ``). The server treats it
+    /// like a word (it can name a function), so the read check must see it.
+    Quoted(&'a str, u8),
+    /// A delimited name with a known boundary whose value we do not decode.
+    OpaqueIdentifier(&'a str),
+    Semicolon(usize),
+    Punct(char),
+}
+
+#[cfg(feature = "native-profile")]
+pub struct MaintenanceGrammar {
+    pub classify_non_create: for<'a> fn(&[SqlToken<'a>]) -> crate::Result<Option<MaintenanceKind>>,
+    pub create_index: Option<CreateIndexGrammar>,
+}
+
+#[cfg(feature = "native-profile")]
+pub struct CreateIndexGrammar {
+    pub modifiers: &'static [&'static str],
+    pub or_replace: bool,
+    pub concurrently: bool,
+    pub if_not_exists: bool,
+    pub omitted_name: bool,
+    pub using_before_on: bool,
+    pub only_after_on: bool,
+}
+
+pub struct ReadSafetyProfile {
+    pub mutating_function: fn(&str) -> bool,
+    pub read_starts: &'static [&'static str],
+    pub side_effect_functions: &'static [&'static str],
+    pub side_effect_family: fn(&str) -> bool,
+    pub deny_advisory_function_names: bool,
+    pub deny_explain_pragma: bool,
+    pub deny_next_value_for: bool,
+}
+
+pub struct CompilationDirective {
+    pub clause: &'static str,
+    pub word: &'static str,
+}
+
+impl DashCommentRule {
+    pub fn accepts(self, following: &str) -> bool {
+        match self {
+            Self::Always => true,
+            Self::AsciiSpaceOrControlOrEof => following.as_bytes().first().is_none_or(|b| *b <= b' '),
+            Self::UnicodeWhitespaceOrEof => following.chars().next().is_none_or(char::is_whitespace),
+        }
+    }
+}
+
+impl GrammarProfile {
+    /// A line comment at the start of `text`, with its byte end excluding the line terminator.
+    pub fn line_comment(&self, text: &str, dash: DashCommentRule) -> Option<(LineCommentKind, usize)> {
+        let kind = if text.strip_prefix("--").is_some_and(|tail| dash.accepts(tail)) {
+            LineCommentKind::Dash
+        } else if text.strip_prefix('#').is_some_and(|tail| match self.hash_line_comment {
+            HashLineComment::Disabled => false,
+            HashLineComment::Always => true,
+            HashLineComment::SpaceOrBang => tail.starts_with([' ', '!']),
+        }) {
+            LineCommentKind::Hash
+        } else if self.slash_line_comments && text.starts_with("//") {
+            LineCommentKind::Slash
+        } else {
+            return None;
+        };
+        Some((kind, self.line_comment_body_end(text)))
+    }
+
+    pub fn line_comment_body_end(&self, text: &str) -> usize {
+        let end = match self.line_comment_end {
+            LineCommentEnd::CrOrLf => text.find(['\r', '\n']),
+            LineCommentEnd::Lf => text.find('\n'),
+        };
+        let Some(end) = end else { return text.len() };
+        // Keep CRLF together as trivia so redaction preserves both bytes.
+        if text.as_bytes()[end] == b'\n' && text[..end].ends_with('\r') { end - 1 } else { end }
+    }
+
+    pub fn quote_strict(&self, name: &str) -> String {
+        match self.strict_identifier_quote {
+            IdentifierQuote::BracketDoubling => format!("[{}]", name.replace(']', "]]")),
+            IdentifierQuote::BacktickBackslash => format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`")),
+            IdentifierQuote::BacktickDoubling => format!("`{}`", name.replace('`', "``")),
+            IdentifierQuote::DoubleQuoteDoubling => format!("\"{}\"", name.replace('"', "\"\"")),
+        }
+    }
+
+    pub fn folds_bare_predicate_identifiers(&self, qualified: bool) -> bool {
+        match self.predicate_case {
+            PredicateCase::Preserve => false,
+            PredicateCase::FoldAll => true,
+            PredicateCase::FoldOnlyUnqualified => !qualified,
+        }
+    }
+
+    pub fn is_reserved_identifier(&self, token: &str) -> bool {
+        let reserved = self.reserved_identifiers;
+        if reserved.is_empty() {
+            return false;
+        }
+        if token.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            reserved.binary_search(&token.to_ascii_lowercase().as_str()).is_ok()
+        } else {
+            reserved.binary_search(&token).is_ok()
+        }
+    }
+}
+
+impl GrammarProfile {
+    pub fn setting_literal(&self, value: &str) -> Option<String> {
+        if matches!(self.setting_text_literal, SettingTextLiteral::EscapePrefixRejectNul) && value.contains('\0') {
+            return None;
+        }
+        if is_unsigned_decimal(value) {
+            return Some(value.to_owned());
+        }
+        if matches!(self.setting_text_literal, SettingTextLiteral::HexOnUnsafeBytes)
+            && value.contains(['\\', '\0', '\u{1a}'])
+        {
+            // Hex text is independent of NO_BACKSLASH_ESCAPES and survives client NUL/EOF handling.
+            let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
+            return Some(format!("_utf8mb4 X'{hex}'"));
+        }
+        let quoted = value.replace('\'', "''");
+        Some(match self.setting_text_literal {
+            // E strings have the same meaning with either standard_conforming_strings setting.
+            SettingTextLiteral::EscapePrefixRejectNul if value.contains('\\') => {
+                format!("E'{}'", quoted.replace('\\', "\\\\"))
+            }
+            SettingTextLiteral::EscapedBackslash => format!("'{}'", quoted.replace('\\', "\\\\")),
+            SettingTextLiteral::UnicodePrefix if !value.is_ascii() => format!("N'{quoted}'"),
+            _ => format!("'{quoted}'"),
+        })
+    }
+}
+
+fn is_unsigned_decimal(value: &str) -> bool {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    !(whole.is_empty() && fraction.is_empty()) && whole.bytes().chain(fraction.bytes()).all(|c| c.is_ascii_digit())
+}
+
+/// Whether an index can be built while the table stays writable, as far as the caller knows. SQL Server needs an
+/// edition that has it; the other engines always can.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Online {
+    Yes,
+    No,
+    /// The edition isn't known (a plan seen without its server): say how, don't assume.
+    Unknown,
+}
+
+/// An index to suggest. `target` is the table name as it should appear in SQL. Catalog
+/// callers qualify it with [`Dialect::qualified`]. Lint callers supply the original target token.
+/// `name` is rendered by the dialect. Catalog keys can carry a trailing " DESC", as `IndexStat::columns` writes it.
+pub struct NewIndex<'a> {
+    pub target: &'a str,
+    pub unique: bool,
+    pub name: &'a str,
+    pub keys: &'a [String],
+    pub include: &'a [String],
+    /// The rows it keeps (a filtered or partial index), written as the engine keeps filters.
+    pub filter: Option<&'a str>,
+    pub online: Online,
+}
+
+/// Index keys from catalog statistics or from the original DDL.
+#[derive(Clone, Copy)]
+pub enum IndexKeys<'a> {
+    Catalog,
+    Statement { keys: &'a [&'a str], table_schema: &'a str },
+}
+
+pub trait Dialect: Send + Sync {
+    /// A name quoted for a script, with its closing delimiter doubled so a name can never end the quoting early.
+    fn quote(&self, ident: &str) -> String;
+
+    /// Names joined with dots, each quoted: `[dbo].[orders]`, `public.orders`.
+    fn qualified(&self, parts: &[&str]) -> String {
+        parts.iter().map(|p| self.quote(p)).collect::<Vec<_>>().join(".")
+    }
+
+    /// `CREATE INDEX`, built without blocking writes where the engine (and, for SQL Server, the edition) can; `None`
+    /// when the engine does not build conventional secondary B-tree indexes via `CREATE INDEX` (e.g. ClickHouse).
+    fn create_index(&self, index: &NewIndex) -> Option<String> {
+        self.create_index_with_keys(index, IndexKeys::Catalog)
+    }
+
+    /// Build an index using the selected source's column spelling.
+    fn create_index_with_keys(&self, _index: &NewIndex, _keys: IndexKeys<'_>) -> Option<String> {
+        None
+    }
+
+    /// `DROP INDEX`, without blocking where the engine can.
+    fn drop_index(&self, schema: &str, table: &str, index: &str) -> String;
+
+    /// Rewrite a table-local drop using exactly the table and index tokens from the statement.
+    fn drop_index_from_tokens(&self, _table: &str, _index: &str) -> Option<String> {
+        None
+    }
+
+    /// Recompute a table's optimizer statistics, with the engine's defaults (`target` already qualified); `None` when
+    /// the engine has no table-level statistics refresh statement.
+    fn refresh_statistics(&self, target: &str) -> Option<String>;
+
+    /// End another session (rolling its transaction back), by the id the engine shows for it; `None` when the engine
+    /// has no sessions to end or the target session id lacks required node/generation qualification.
+    fn end_session(&self, session: &str) -> Option<String>;
+}
+
+#[cfg(feature = "native-profile")]
+pub fn strip_asc_desc(column: &str) -> (&str, bool) {
+    let trimmed = column.trim_end();
+    if let Some(prefix) = trimmed.strip_suffix(" DESC").or_else(|| trimmed.strip_suffix(" desc")).or_else(|| {
+        let upper = trimmed.to_ascii_uppercase();
+        upper.ends_with(" DESC").then(|| &trimmed[..trimmed.len() - 5])
+    }) {
+        (prefix.trim_end(), true)
+    } else if let Some(prefix) = trimmed.strip_suffix(" ASC").or_else(|| trimmed.strip_suffix(" asc")).or_else(|| {
+        let upper = trimmed.to_ascii_uppercase();
+        upper.ends_with(" ASC").then(|| &trimmed[..trimmed.len() - 4])
+    }) {
+        (prefix.trim_end(), false)
+    } else {
+        (trimmed, false)
+    }
+}
+
+pub fn strip_direction(column: &str) -> &str {
+    column.strip_suffix(" DESC").unwrap_or(column)
+}
+
+/// The included columns that aren't keys already, quoted.
+pub fn included(d: &dyn Dialect, index: &NewIndex) -> Vec<String> {
+    index.include.iter().filter(|c| !index.keys.iter().any(|k| k.eq_ignore_ascii_case(c))).map(|c| d.quote(c)).collect()
+}
+
+impl IndexKeys<'_> {
+    pub fn render(self, dialect: &dyn Dialect, index: &NewIndex, force_order: bool) -> String {
+        let asc = if force_order { " ASC" } else { "" };
+        match self {
+            Self::Catalog => index
+                .keys
+                .iter()
+                .map(|key| {
+                    let name = strip_direction(key);
+                    let descending =
+                        if force_order { key.to_ascii_uppercase().ends_with(" DESC") } else { name.len() != key.len() };
+                    let direction = if descending { " DESC" } else { asc };
+                    format!("{}{direction}", dialect.quote(name))
+                })
+                .collect::<Vec<_>>(),
+            Self::Statement { keys, .. } => keys.iter().map(|token| format!("{token}{asc}")).collect(),
+        }
+        .join(", ")
+    }
+}
+
+pub fn unique(index: &NewIndex) -> &'static str {
+    if index.unique { "UNIQUE " } else { "" }
+}

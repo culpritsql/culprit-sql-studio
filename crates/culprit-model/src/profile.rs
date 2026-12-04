@@ -1,0 +1,1098 @@
+//! Static portable answers supplied by each engine.
+
+use std::borrow::Cow;
+
+use crate::dialect::grammar::{CompilationDirective, GrammarProfile, ReadSafetyProfile};
+#[cfg(feature = "native-profile")]
+use crate::i18n::Arg;
+use crate::i18n::{self, CatalogKey};
+use crate::{Ability, Capability, Dialect, EngineAbilities, Fix, ServerInfo, SessionAction};
+use crate::{EngineId, Platform};
+
+use crate::{
+    CheckSupport, CleanupEvidence, Connect, ConnectionChurnSpec, ConstraintValidation, CounterResetBasis,
+    EvidencePresentation, IndexWriteAccounting, LockHistory, OnlineIndexDdlKind, PartitionTail, PlanningStep,
+    ProductDescriptor, QueryFamilyGrouping, ReadUnit, Refusal, ReplicaLagKind, SequenceAllocationAdvice,
+    SessionIdFormat, SettingChange, StatementMetrics, StatisticsFreshness, StorageFileGrouping, TextSpec,
+    UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
+};
+
+pub struct Profile {
+    pub id: &'static EngineId,
+    pub debug_name: &'static str,
+    pub products: &'static [ProductDescriptor],
+    pub connection: &'static ConnectionProfile,
+    pub plan: &'static PlanProfile,
+    pub grammar: &'static GrammarProfile,
+    /// Legacy browser wire tag. The grammar itself is declared independently.
+    pub wire_sql_syntax: &'static str,
+    pub catalog: &'static CatalogProfile,
+    pub capabilities: &'static CapabilityProfile,
+    pub reporting: &'static ReportingProfile,
+}
+
+pub struct ConnectionProfile {
+    pub connection_options: &'static [(&'static str, &'static str)],
+    pub default_database: &'static str,
+    pub system_databases: &'static [&'static str],
+    pub default_port: Option<u16>,
+    pub connection_security: Option<TlsValues>,
+    pub session_advice: fn(&str) -> Option<String>,
+    pub connect: ConnectValues,
+    pub session_actions: &'static [SessionAction],
+    pub session_id_format: SessionIdFormat,
+    #[cfg(feature = "native-profile")]
+    pub live_session_id: fn(SessionIdFormat, &str, &str) -> String,
+    pub validate_session_id: fn(&str) -> crate::Result<()>,
+    pub waiting_state: &'static str,
+    pub validates_statements_on_server: bool,
+    pub server_read_statements: &'static [&'static str],
+    pub entra_allowed_host_suffixes: &'static [&'static str],
+    pub azure_database_label: &'static str,
+    pub azure_resource_type: Option<&'static str>,
+    pub read_safety: &'static ReadSafetyProfile,
+}
+
+pub struct PlanProfile {
+    pub catalog_numbers: PlanCatalogNumbers,
+    pub plan_work_threshold: fn(PlanCostInput<'_>) -> Option<f64>,
+    pub infer_unqualified_catalog_objects: bool,
+    pub date_cast_index_use: DateCastIndexUse,
+    pub parallel_worker_rows: Option<ParallelWorkerRows>,
+    pub plan_export_flavor_labels: &'static [PlanFlavorLabel],
+    pub coverage_wording: PlanCoverageWording,
+    pub deadlock_retry_detail: Option<TextSpec>,
+    pub deadlock_limitation: Option<TextSpec>,
+    pub dialect: &'static dyn Dialect,
+    pub table_dialects: &'static [(&'static str, &'static dyn Dialect)],
+    pub native_plan_extension: Option<&'static str>,
+    pub native_plan_save_label: &'static str,
+    pub native_plan_save_hint: &'static str,
+    pub at_prefixed_compiled_parameters: bool,
+    pub primary_key_size_note: Option<&'static str>,
+    pub distributed_query_workers: bool,
+    pub plans_may_be_generic: bool,
+    pub plan_omits_filter_predicates: bool,
+    pub supports_plan_trigger_timings: bool,
+    pub deadlock_key_lookup_uses_rcsi: bool,
+    pub deadlock_write_lock_hint_sql: &'static str,
+    pub has_uncosted_plan_sort_and_temp_steps: bool,
+    pub supports_memory_grant_feedback: bool,
+    pub nested_loop_conditions_support_cross_join_inference: bool,
+    pub redact_database_qualifiers: bool,
+    pub preserve_subplan_references: bool,
+    pub redact_function_to_two_parts: bool,
+    pub redact_parameter_type_schema: bool,
+    pub redact_xml_plan: bool,
+}
+
+/// How this engine's own catalog numbers qualify its plans.
+#[derive(Clone, Copy)]
+pub struct PlanCatalogNumbers {
+    pub logical_table_row_estimates: bool,
+    pub parallel_settings: Option<ParallelCatalogSettings>,
+}
+
+/// The owner's setting names. The cost threshold and server degree are server settings.
+#[derive(Clone, Copy)]
+pub struct ParallelCatalogSettings {
+    pub cost_threshold: &'static str,
+    pub server_max_degree: &'static str,
+    pub database_max_degree: &'static str,
+}
+
+/// Whether a prefix cast to `date` blocks index use in the shared plan rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DateCastIndexUse {
+    MaySeek,
+    TreatAsWrapped,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParallelWorkerRows {
+    pub includes_leader: bool,
+    pub unit: ParallelWorkerUnit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParallelWorkerUnit {
+    Threads,
+    Processes,
+}
+
+pub struct PlanFlavorLabel {
+    pub token: &'static str,
+    pub label: &'static str,
+}
+
+pub struct CoverageInput<'a> {
+    pub observed_actuals: bool,
+    pub flavor: Option<&'a str>,
+    pub version: Option<&'a str>,
+}
+
+#[derive(Clone, Copy)]
+pub struct PlanCoverageWording {
+    pub generic_override: Option<CatalogKey<'static>>,
+    pub regular: Option<fn(CoverageInput<'_>) -> Option<CatalogKey<'static>>>,
+}
+
+impl PlanCoverageWording {
+    pub fn regular_note(self, input: CoverageInput<'_>) -> Option<CatalogKey<'static>> {
+        self.regular.and_then(|note| note(input))
+    }
+}
+
+pub struct CatalogProfile {
+    /// A complete admitted Tables dataset also establishes statistics coverage.
+    pub tables_dataset_proves_statistics_coverage: bool,
+    pub inactive_index_state: fn(ServerPolicyInput<'_>) -> crate::IndexState,
+    pub hide_index: fn(ServerPolicyInput<'_>, &str, &str, &str) -> Option<String>,
+    pub unused_index_advice: fn(ServerPolicyInput<'_>, Option<&str>) -> String,
+    pub change_setting: fn(ServerPolicyInput<'_>, &str, &str) -> SettingChange,
+    pub default_setting_values: &'static [(&'static str, &'static str)],
+    pub database_setting: fn(ServerPolicyInput<'_>, &str, &str) -> Option<SettingChange>,
+    pub supports_online_rebuild: fn(ServerPolicyInput<'_>) -> bool,
+    pub refresh_statistics: fn(&dyn Dialect, &str) -> Fix,
+    pub index_advice_sources: fn(ServerPolicyInput<'_>, bool) -> Option<String>,
+    pub metadata_only_type_widening: fn(&str, TypeParameters, &str, TypeParameters) -> bool,
+    pub force_plan_sql: fn(&str, &str) -> Option<String>,
+    pub is_large_value_column_type: fn(&str) -> bool,
+    #[cfg(feature = "native-profile")]
+    pub table_ddl_generated_column_clauses: fn(&str, Option<&str>) -> Option<Vec<String>>,
+    #[cfg(feature = "native-profile")]
+    pub index_clustering_keywords: [&'static str; 2],
+    pub fk_type_affinity: fn(&str) -> Option<&'static str>,
+}
+
+pub struct CapabilityProfile {
+    pub index_write_accounting: IndexWriteAccounting,
+    pub uuid_storage: Option<UuidStorage>,
+    pub evidence_presentation: EvidenceValues,
+    pub partition_tail: PartitionTail,
+    pub constraint_validation: ConstraintValidation,
+    pub cleanup_evidence: CleanupEvidence,
+    pub abilities: EngineAbilities,
+    /// Labels for engine-owned capabilities; shared labels are supplied by the model.
+    pub capability_labels: &'static [(Capability, CatalogKey<'static>)],
+    pub estimated_plans_label: CatalogKey<'static>,
+    pub advisor_strips_database_prefix: bool,
+    pub foreign_key_requires_backing_index: bool,
+    pub requires_native_index_definition: bool,
+    pub online_index_ddl: OnlineIndexDdlKind,
+    pub supports_vacuum_and_not_valid_constraints: bool,
+    pub refusals: &'static [(Ability, RefusalKeys)],
+    pub refusal_fallback: RefusalKeys,
+    pub check_support: CheckSupport,
+    pub preserves_generated_index_name_case: bool,
+    pub requires_sharding_for_index_catalog: bool,
+    pub counts_per_index_writes: bool,
+    pub foreign_keys_opt_in_per_connection: bool,
+    pub enforces_integer_column_bounds: bool,
+    pub tracks_heap_hot_updates: bool,
+    pub compresses_large_values_out_of_line: bool,
+    pub character_types_share_fk_text_family: bool,
+}
+
+pub struct ReportingProfile {
+    pub unavailable_wait_categories: Option<CatalogKey<'static>>,
+    pub query_family_grouping: Option<QueryFamilyGrouping>,
+    pub lock_history: fn(ServerPolicyInput<'_>) -> LockHistory,
+    pub integrity_history_note: Option<&'static str>,
+    pub statement_metrics: StatementMetricValues,
+    pub wait_sampling: Option<WaitSampling>,
+    pub signal_scope: fn(ServerPolicyInput<'_>, &str) -> crate::MeasurementScope,
+    #[cfg(feature = "native-profile")]
+    pub scoped_signal_label: fn(&str, crate::SignalScope) -> Option<crate::i18n::Message>,
+    pub page_size_kb: Option<u32>,
+    pub limitation_keys: &'static [CatalogKey<'static>],
+    pub wait_not_per_statement: fn(ServerPolicyInput<'_>, &str) -> String,
+    #[cfg(feature = "native-profile")]
+    pub storage_file_label: fn(crate::FileKind, Option<&str>, &str) -> String,
+    pub missing_storage_latency_reason: fn(bool, bool, &str) -> String,
+    pub missing_connection_signal_reason: fn(ConnectionSignalInput<'_>) -> String,
+    pub missing_unfinished_runs_reason: fn(bool, Option<&str>, &str) -> String,
+    pub workload_window_start_is_exact_reset: bool,
+    #[cfg(feature = "native-profile")]
+    pub wait_report_scope_and_source: fn(WaitPolicyPeriod<'_>, bool) -> (crate::WaitScope, String),
+    pub strips_bracketed_database_prefix: bool,
+    pub rounds_windowed_workload_to_intervals: bool,
+    pub statement_digests_reset_with_table_counters: bool,
+    pub per_node_index_usage_resets: bool,
+    pub counter_reset_basis: CounterResetBasis,
+    pub unknown_counter_start_key: fn(ServerPolicyInput<'_>) -> Option<&'static str>,
+    pub many_keys_phrase: fn(&str) -> String,
+    pub bulk_insert_phrase: TextSpec,
+    pub sequence_allocation_advice: fn(ServerPolicyInput<'_>) -> SequenceAllocationAdvice,
+    pub deadlocks_keep_latest_only: bool,
+    pub unstable_query_guidance: UnstableQueryGuidance,
+    pub connection_churn_spec: fn(ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec>,
+    pub failing_query_windowed_aborts_without_codes: bool,
+    pub replica_lag_kind: ReplicaLagKind,
+    /// Table writes and modifications since analyze are unavailable when the provider marks the member as a replica.
+    pub replica_table_write_counters_unavailable: bool,
+    pub storage_file_grouping: StorageFileGrouping,
+    pub connection_slot_uses_processes: Option<bool>,
+    pub session_wait_reports_lock_type: bool,
+    pub idle_in_transaction_prevention_advice: TextSpec,
+    pub reader_lock_rcsi_advice: Option<TextSpec>,
+    pub numbers_query_store_plans: bool,
+    pub wait_log_category_meaning: TextSpec,
+    pub wait_log_category_gist: TextSpec,
+    pub explain_aggregate_run_variation: bool,
+    pub compilation_recheck_directive: Option<CompilationDirective>,
+    pub retains_statement_family_entries: bool,
+    pub unqualified_monitoring_relations: &'static [&'static str],
+}
+
+#[derive(Clone, Copy)]
+pub struct ServerPolicyInput<'a> {
+    pub product: &'static ProductDescriptor,
+    pub version: &'a str,
+    pub edition: Option<&'a str>,
+    pub platform: Option<Platform>,
+    pub database: &'a str,
+    pub capabilities: &'a [Capability],
+}
+
+impl ServerPolicyInput<'_> {
+    pub fn has(&self, capability: Capability) -> bool {
+        self.capabilities.contains(&capability)
+    }
+
+    pub fn on(&self, platform: Platform) -> bool {
+        self.platform == Some(platform)
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.product.label
+    }
+}
+
+pub struct PlanCostInput<'a> {
+    pub flavor: Option<&'a str>,
+    pub server_version: Option<&'a str>,
+    pub has_row_cost_basis: bool,
+}
+
+pub struct ConnectionSignalInput<'a> {
+    pub version: &'a str,
+    pub has_sessions: bool,
+    pub default_port: Option<u16>,
+    pub label: &'static str,
+}
+
+#[cfg(feature = "native-profile")]
+pub struct WaitPolicyPeriod<'a> {
+    pub server: ServerPolicyInput<'a>,
+    pub workload_hours: Option<f64>,
+    pub uptime_hours: Option<f64>,
+}
+
+pub type TypeParameters = Option<(u32, Option<u32>)>;
+
+pub struct RefusalKeys {
+    pub message: CatalogKey<'static>,
+    pub hint: Option<CatalogKey<'static>>,
+}
+
+impl RefusalKeys {
+    fn to_wire(&self) -> Refusal {
+        Refusal::new(self.message, self.hint)
+    }
+}
+
+pub struct ConnectValues {
+    pub choice: &'static str,
+    pub file: bool,
+    pub ssh: bool,
+    pub example: &'static str,
+    pub accepts: &'static str,
+}
+
+impl ConnectValues {
+    fn to_wire(&self) -> Connect {
+        Connect {
+            choice: self.choice.to_owned(),
+            file: self.file,
+            ssh: self.ssh,
+            example: self.example.to_owned(),
+            accepts: self.accepts.to_owned(),
+        }
+    }
+}
+
+pub struct EvidenceValues {
+    pub storage_about: &'static str,
+    pub storage_untimed: &'static str,
+    pub health_empty: &'static str,
+    pub generic_plan_context: &'static str,
+    pub statistics_freshness: StatisticsFreshness,
+    pub statistics_absence_known: bool,
+    pub workload_windowed_by_default: bool,
+    pub deadlock_source: &'static str,
+    pub wait_history: &'static str,
+    pub deadlock_time_window: bool,
+    pub retained_actual_plans: bool,
+}
+
+impl EvidenceValues {
+    fn to_wire(&self) -> EvidencePresentation {
+        EvidencePresentation {
+            storage_about: self.storage_about.to_owned(),
+            storage_untimed: self.storage_untimed.to_owned(),
+            health_empty: self.health_empty.to_owned(),
+            generic_plan_context: self.generic_plan_context.to_owned(),
+            statistics_freshness: self.statistics_freshness,
+            statistics_absence_known: self.statistics_absence_known,
+            workload_windowed_by_default: self.workload_windowed_by_default,
+            deadlock_source: self.deadlock_source.to_owned(),
+            wait_history: self.wait_history.to_owned(),
+            deadlock_time_window: self.deadlock_time_window,
+            retained_actual_plans: self.retained_actual_plans,
+        }
+    }
+}
+
+pub struct TlsModeValues {
+    pub value: &'static str,
+    pub aliases: &'static [&'static str],
+    pub raw_aliases: &'static [&'static str],
+    pub label: &'static str,
+    pub description: &'static str,
+    pub allows_plaintext: bool,
+    pub verifies_identity: bool,
+    pub verifies_chain: bool,
+    pub certificate_options: bool,
+    pub uses_ca: bool,
+    pub allows_trust_certificate: bool,
+    pub ca_verifies_certificate: bool,
+}
+
+impl TlsModeValues {
+    fn to_wire(&self) -> crate::ConnectionSecurityMode {
+        crate::ConnectionSecurityMode {
+            value: self.value.to_owned(),
+            aliases: self.aliases.iter().map(|value| (*value).to_owned()).collect(),
+            raw_aliases: self.raw_aliases,
+            label: self.label.to_owned(),
+            description: self.description.to_owned(),
+            allows_plaintext: self.allows_plaintext,
+            verifies_identity: self.verifies_identity,
+            verifies_chain: self.verifies_chain,
+            certificate_options: self.certificate_options,
+            uses_ca: self.uses_ca,
+            allows_trust_certificate: self.allows_trust_certificate,
+            ca_verifies_certificate: self.ca_verifies_certificate,
+        }
+    }
+}
+
+pub struct TlsValues {
+    pub modes: &'static [TlsModeValues],
+    pub raw_mode_trims_whitespace: bool,
+    pub raw_mode_ignores_separators: bool,
+    pub default_mode: &'static str,
+    pub local_default_mode: &'static str,
+    pub mode_option: &'static str,
+    pub mode_aliases: &'static [&'static str],
+    pub ca_option: &'static str,
+    pub ca_aliases: &'static [&'static str],
+    pub ca_is_exclusive: bool,
+    pub trust_certificate_option: Option<&'static str>,
+    pub hostname_option: Option<&'static str>,
+}
+
+impl TlsValues {
+    fn to_wire(&self) -> crate::ConnectionSecuritySpec {
+        crate::ConnectionSecuritySpec {
+            modes: self.modes.iter().map(TlsModeValues::to_wire).collect(),
+            raw_mode_trims_whitespace: self.raw_mode_trims_whitespace,
+            raw_mode_ignores_separators: self.raw_mode_ignores_separators,
+            default_mode: self.default_mode.to_owned(),
+            local_default_mode: self.local_default_mode.to_owned(),
+            mode_option: self.mode_option.to_owned(),
+            mode_aliases: self.mode_aliases.iter().map(|value| (*value).to_owned()).collect(),
+            ca_option: self.ca_option.to_owned(),
+            ca_aliases: self.ca_aliases.iter().map(|value| (*value).to_owned()).collect(),
+            ca_is_exclusive: self.ca_is_exclusive,
+            trust_certificate_option: self.trust_certificate_option.map(str::to_owned),
+            hostname_option: self.hostname_option.map(str::to_owned),
+        }
+    }
+}
+
+pub struct StatementMetricValues {
+    pub planning: PlanningStep,
+    pub planning_label: &'static str,
+    pub planning_setting: Option<&'static str>,
+    pub compilation_history: bool,
+    pub reads: ReadUnit,
+    pub reads_label: &'static str,
+    pub write_rows: Option<WriteRows>,
+    pub write_rows_label: Option<TextSpec>,
+    pub lock_time: bool,
+    pub log: WriteLog,
+    pub log_name: &'static str,
+    pub log_label: &'static str,
+    pub missing_costs_note: Option<&'static str>,
+    pub errors_note: Option<&'static str>,
+    pub runtime_note: &'static str,
+    pub runtime_histogram_note: Option<&'static str>,
+    pub runtime_cache_note: Option<&'static str>,
+}
+
+impl StatementMetricValues {
+    fn to_wire(&self) -> StatementMetrics {
+        StatementMetrics {
+            planning: self.planning,
+            planning_label: Cow::Borrowed(self.planning_label),
+            planning_setting: self.planning_setting.map(Cow::Borrowed),
+            compilation_history: self.compilation_history,
+            reads: self.reads,
+            reads_label: Cow::Borrowed(self.reads_label),
+            write_rows: self.write_rows,
+            write_rows_label: self.write_rows_label.as_ref().map(|text| Cow::Owned(text.render())),
+            lock_time: self.lock_time,
+            log: self.log,
+            log_name: Cow::Borrowed(self.log_name),
+            log_label: Cow::Borrowed(self.log_label),
+            missing_costs_note: self.missing_costs_note.map(Cow::Borrowed),
+            errors_note: self.errors_note.map(Cow::Borrowed),
+            runtime_note: Cow::Borrowed(self.runtime_note),
+            runtime_histogram_note: self.runtime_histogram_note.map(Cow::Borrowed),
+            runtime_cache_note: self.runtime_cache_note.map(Cow::Borrowed),
+        }
+    }
+}
+
+impl PlanProfile {
+    pub fn plan_work_threshold(&self, input: PlanCostInput<'_>) -> Option<f64> {
+        (self.plan_work_threshold)(input)
+    }
+
+    pub fn label_for_saved_flavor(&self, flavor: Option<&str>, primary_label: &'static str) -> &'static str {
+        flavor
+            .and_then(|flavor| {
+                self.plan_export_flavor_labels.iter().find(|alias| alias.token.eq_ignore_ascii_case(flavor))
+            })
+            .map_or(primary_label, |alias| alias.label)
+    }
+}
+
+impl Profile {
+    /// Borrow the recorded server metadata using the profile selected for that server.
+    pub fn server_policy<'a>(&self, server: &'a ServerInfo) -> ServerPolicyInput<'a> {
+        ServerPolicyInput {
+            product: self.product(&server.product).expect("an engine profile has a primary product"),
+            version: &server.version,
+            edition: server.edition.as_deref(),
+            platform: server.platform,
+            database: &server.database,
+            capabilities: &server.capabilities,
+        }
+    }
+
+    pub fn read_safety(&self) -> &'static ReadSafetyProfile {
+        self.connection.read_safety
+    }
+
+    pub fn products(&self) -> &'static [ProductDescriptor] {
+        self.products
+    }
+
+    pub fn product(&self, recorded: &str) -> Option<&'static ProductDescriptor> {
+        self.products
+            .iter()
+            .find(|product| product.prefix.is_some_and(|prefix| recorded.starts_with(prefix)))
+            .or_else(|| self.products.first())
+    }
+
+    pub fn label(&self) -> &'static str {
+        self.products.first().map_or("Database", |product| product.label)
+    }
+
+    pub fn connection_option(&self, normalized: &str) -> Option<&'static str> {
+        lookup(self.connection.connection_options, normalized)
+    }
+
+    pub fn default_database(&self) -> &'static str {
+        self.connection.default_database
+    }
+
+    pub fn system_databases(&self) -> &'static [&'static str] {
+        self.connection.system_databases
+    }
+
+    pub fn default_port(&self) -> Option<u16> {
+        self.connection.default_port
+    }
+
+    pub fn connection_security(&self) -> Option<crate::ConnectionSecuritySpec> {
+        self.connection.connection_security.as_ref().map(TlsValues::to_wire)
+    }
+
+    pub fn session_advice(&self, command: &str) -> Option<String> {
+        (self.connection.session_advice)(command)
+    }
+
+    pub fn connect(&self) -> Connect {
+        self.connection.connect.to_wire()
+    }
+
+    pub fn session_actions(&self) -> Vec<SessionAction> {
+        self.connection.session_actions.to_vec()
+    }
+
+    pub fn session_id_format(&self) -> SessionIdFormat {
+        self.connection.session_id_format
+    }
+
+    #[cfg(feature = "native-profile")]
+    pub fn live_session_id(&self, id: &str, generation: &str) -> String {
+        (self.connection.live_session_id)(self.session_id_format(), id, generation)
+    }
+
+    pub fn validate_session_id(&self, session: &str) -> crate::Result<()> {
+        (self.connection.validate_session_id)(session)
+    }
+
+    pub fn waiting_state(&self) -> &'static str {
+        self.connection.waiting_state
+    }
+
+    pub fn validates_statements_on_server(&self) -> bool {
+        self.connection.validates_statements_on_server
+    }
+
+    pub fn is_server_read_statement(&self, statement_type: &str) -> bool {
+        self.connection.server_read_statements.iter().any(|entry| entry.eq_ignore_ascii_case(statement_type.trim()))
+    }
+
+    pub fn entra_allowed_host_suffixes(&self) -> &'static [&'static str] {
+        self.connection.entra_allowed_host_suffixes
+    }
+
+    pub fn azure_database_label(&self) -> &'static str {
+        self.connection.azure_database_label
+    }
+
+    pub fn mutating_function(&self, name: &str) -> bool {
+        (self.read_safety().mutating_function)(name)
+    }
+
+    pub fn plan_work_threshold(&self, input: PlanCostInput<'_>) -> Option<f64> {
+        self.plan.plan_work_threshold(input)
+    }
+
+    pub fn parallel_thread_rows_include_leader(&self) -> Option<bool> {
+        self.plan.parallel_worker_rows.map(|rows| rows.includes_leader)
+    }
+
+    pub fn deadlock_retry_detail(&self) -> Option<String> {
+        self.plan.deadlock_retry_detail.as_ref().map(TextSpec::render)
+    }
+
+    pub fn deadlock_limitation(&self) -> Option<String> {
+        self.plan.deadlock_limitation.as_ref().map(TextSpec::render)
+    }
+
+    pub fn dialect(&self) -> &'static dyn Dialect {
+        self.plan.dialect
+    }
+
+    pub fn table_dialect(&self, kind: Option<&str>) -> &'static dyn Dialect {
+        kind.and_then(|kind| lookup(self.plan.table_dialects, kind)).unwrap_or(self.dialect())
+    }
+
+    pub fn native_plan_extension(&self) -> Option<&'static str> {
+        self.plan.native_plan_extension
+    }
+
+    pub fn native_plan_save_label(&self) -> &'static str {
+        self.plan.native_plan_save_label
+    }
+
+    pub fn native_plan_save_hint(&self) -> &'static str {
+        self.plan.native_plan_save_hint
+    }
+
+    pub fn at_prefixed_compiled_parameters(&self) -> bool {
+        self.plan.at_prefixed_compiled_parameters
+    }
+
+    pub fn primary_key_size_note(&self) -> Option<&'static str> {
+        self.plan.primary_key_size_note
+    }
+
+    pub fn distributed_query_workers(&self) -> bool {
+        self.plan.distributed_query_workers
+    }
+
+    pub fn plans_may_be_generic(&self) -> bool {
+        self.plan.plans_may_be_generic
+    }
+
+    pub fn plan_omits_filter_predicates(&self) -> bool {
+        self.plan.plan_omits_filter_predicates
+    }
+
+    pub fn supports_plan_trigger_timings(&self) -> bool {
+        self.plan.supports_plan_trigger_timings
+    }
+
+    pub fn deadlock_key_lookup_uses_rcsi(&self) -> bool {
+        self.plan.deadlock_key_lookup_uses_rcsi
+    }
+
+    pub fn deadlock_write_lock_hint_sql(&self) -> &'static str {
+        self.plan.deadlock_write_lock_hint_sql
+    }
+
+    pub fn has_uncosted_plan_sort_and_temp_steps(&self) -> bool {
+        self.plan.has_uncosted_plan_sort_and_temp_steps
+    }
+
+    pub fn supports_memory_grant_feedback(&self) -> bool {
+        self.plan.supports_memory_grant_feedback
+    }
+
+    pub fn grammar(&self) -> &'static GrammarProfile {
+        self.grammar
+    }
+
+    pub fn is_reserved_identifier(&self, token: &str) -> bool {
+        self.grammar.is_reserved_identifier(token)
+    }
+
+    pub fn inactive_index_state(&self, server: ServerPolicyInput<'_>) -> crate::IndexState {
+        (self.catalog.inactive_index_state)(server)
+    }
+
+    pub fn hide_index(&self, server: ServerPolicyInput<'_>, schema: &str, table: &str, index: &str) -> Option<String> {
+        (self.catalog.hide_index)(server, schema, table, index)
+    }
+
+    pub fn unused_index_advice(&self, server: ServerPolicyInput<'_>, table_kind: Option<&str>) -> String {
+        (self.catalog.unused_index_advice)(server, table_kind)
+    }
+
+    pub fn change_setting(&self, server: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
+        (self.catalog.change_setting)(server, name, value)
+    }
+
+    pub fn default_setting_value(&self, name: &str) -> Option<&'static str> {
+        lookup(self.catalog.default_setting_values, name)
+    }
+
+    pub fn database_setting(&self, server: ServerPolicyInput<'_>, name: &str, value: &str) -> Option<SettingChange> {
+        (self.catalog.database_setting)(server, name, value)
+    }
+
+    pub fn supports_online_rebuild(&self, server: ServerPolicyInput<'_>) -> bool {
+        (self.catalog.supports_online_rebuild)(server)
+    }
+
+    pub fn refresh_statistics(&self, target: &str) -> Fix {
+        (self.catalog.refresh_statistics)(self.dialect(), target)
+    }
+
+    pub fn index_advice_sources(&self, server: ServerPolicyInput<'_>, has_workload: bool) -> Option<String> {
+        (self.catalog.index_advice_sources)(server, has_workload)
+    }
+
+    pub fn metadata_only_type_widening(
+        &self,
+        old_base: &str,
+        old_params: TypeParameters,
+        new_base: &str,
+        new_params: TypeParameters,
+    ) -> bool {
+        (self.catalog.metadata_only_type_widening)(old_base, old_params, new_base, new_params)
+    }
+
+    pub fn force_plan_sql(&self, query_id: &str, plan_id: &str) -> Option<String> {
+        (self.catalog.force_plan_sql)(query_id, plan_id)
+    }
+
+    pub fn is_large_value_column_type(&self, data_type: &str) -> bool {
+        (self.catalog.is_large_value_column_type)(data_type)
+    }
+
+    #[cfg(feature = "native-profile")]
+    pub fn table_ddl_generated_column_clauses(&self, nullability: &str, default: Option<&str>) -> Option<Vec<String>> {
+        (self.catalog.table_ddl_generated_column_clauses)(nullability, default)
+    }
+
+    #[cfg(feature = "native-profile")]
+    pub fn table_ddl_index_clustering_keyword(&self, is_clustered: bool) -> &'static str {
+        self.catalog.index_clustering_keywords[usize::from(is_clustered)]
+    }
+
+    pub fn fk_type_affinity(&self, lower_trimmed: &str) -> Option<&'static str> {
+        (self.catalog.fk_type_affinity)(lower_trimmed)
+    }
+
+    pub fn index_write_accounting(&self) -> IndexWriteAccounting {
+        self.capabilities.index_write_accounting
+    }
+
+    pub fn uuid_storage(&self) -> Option<UuidStorage> {
+        self.capabilities.uuid_storage
+    }
+
+    pub fn evidence_presentation(&self) -> EvidencePresentation {
+        self.capabilities.evidence_presentation.to_wire()
+    }
+
+    pub fn partition_tail(&self) -> PartitionTail {
+        self.capabilities.partition_tail
+    }
+
+    pub fn constraint_validation(&self) -> ConstraintValidation {
+        self.capabilities.constraint_validation
+    }
+
+    pub fn cleanup_evidence(&self) -> CleanupEvidence {
+        self.capabilities.cleanup_evidence
+    }
+
+    pub fn abilities(&self) -> EngineAbilities {
+        self.capabilities.abilities
+    }
+
+    pub fn estimated_plans_label(&self) -> CatalogKey<'static> {
+        self.capabilities.estimated_plans_label
+    }
+
+    pub fn advisor_strips_database_prefix(&self) -> bool {
+        self.capabilities.advisor_strips_database_prefix
+    }
+
+    pub fn foreign_key_requires_backing_index(&self) -> bool {
+        self.capabilities.foreign_key_requires_backing_index
+    }
+
+    pub fn requires_native_index_definition(&self) -> bool {
+        self.capabilities.requires_native_index_definition
+    }
+
+    pub fn online_index_ddl(&self) -> OnlineIndexDdlKind {
+        self.capabilities.online_index_ddl
+    }
+
+    pub fn supports_vacuum_and_not_valid_constraints(&self) -> bool {
+        self.capabilities.supports_vacuum_and_not_valid_constraints
+    }
+
+    pub fn refusal(&self, ability: Ability) -> Refusal {
+        self.capabilities
+            .refusals
+            .iter()
+            .find(|(candidate, _)| *candidate == ability)
+            .map_or(&self.capabilities.refusal_fallback, |(_, keys)| keys)
+            .to_wire()
+    }
+
+    pub fn check_support(&self) -> CheckSupport {
+        self.capabilities.check_support
+    }
+
+    pub fn preserves_generated_index_name_case(&self) -> bool {
+        self.capabilities.preserves_generated_index_name_case
+    }
+
+    pub fn requires_docdb_sharding_for_index_catalog(&self) -> bool {
+        self.capabilities.requires_sharding_for_index_catalog
+    }
+
+    pub fn counts_per_index_writes(&self) -> bool {
+        self.capabilities.counts_per_index_writes
+    }
+
+    pub fn foreign_keys_opt_in_per_connection(&self) -> bool {
+        self.capabilities.foreign_keys_opt_in_per_connection
+    }
+
+    pub fn enforces_integer_column_bounds(&self) -> bool {
+        self.capabilities.enforces_integer_column_bounds
+    }
+
+    pub fn tracks_heap_hot_updates(&self) -> bool {
+        self.capabilities.tracks_heap_hot_updates
+    }
+
+    pub fn compresses_large_values_out_of_line(&self) -> bool {
+        self.capabilities.compresses_large_values_out_of_line
+    }
+
+    pub fn unavailable_wait_categories(&self) -> Option<CatalogKey<'static>> {
+        self.reporting.unavailable_wait_categories
+    }
+
+    pub fn query_family_grouping(&self) -> Option<QueryFamilyGrouping> {
+        self.reporting.query_family_grouping
+    }
+
+    pub fn lock_history(&self, server: ServerPolicyInput<'_>) -> LockHistory {
+        (self.reporting.lock_history)(server)
+    }
+
+    pub fn integrity_history_note(&self) -> Option<&'static str> {
+        self.reporting.integrity_history_note
+    }
+
+    pub fn statement_metrics(&self) -> StatementMetrics {
+        self.reporting.statement_metrics.to_wire()
+    }
+
+    pub fn wait_sampling(&self) -> Option<WaitSampling> {
+        self.reporting.wait_sampling
+    }
+
+    pub fn signal_scope(&self, server: ServerPolicyInput<'_>, key: &str) -> crate::MeasurementScope {
+        (self.reporting.signal_scope)(server, key)
+    }
+
+    #[cfg(feature = "native-profile")]
+    pub fn scoped_signal_label(&self, key: &str, scope: crate::SignalScope) -> Option<crate::i18n::Message> {
+        (self.reporting.scoped_signal_label)(key, scope)
+    }
+
+    pub fn page_size_kb(&self) -> Option<u32> {
+        self.reporting.page_size_kb
+    }
+
+    pub fn limitation_keys(&self) -> &'static [CatalogKey<'static>] {
+        self.reporting.limitation_keys
+    }
+
+    pub fn limitations(&self) -> Vec<String> {
+        self.reporting.limitation_keys.iter().map(|&key| i18n::t(key, &[])).collect()
+    }
+
+    pub fn wait_not_per_statement(&self, server: ServerPolicyInput<'_>, category: &str) -> String {
+        (self.reporting.wait_not_per_statement)(server, category)
+    }
+
+    #[cfg(feature = "native-profile")]
+    pub fn storage_file_label(&self, kind: crate::FileKind, database: Option<&str>, name: &str) -> String {
+        (self.reporting.storage_file_label)(kind, database, name)
+    }
+
+    pub fn missing_storage_latency_reason(
+        &self,
+        track_io_timing_off: bool,
+        has_performance_schema: bool,
+        family: &str,
+    ) -> String {
+        (self.reporting.missing_storage_latency_reason)(track_io_timing_off, has_performance_schema, family)
+    }
+
+    pub fn missing_connection_signal_reason(&self, version: &str) -> String {
+        (self.reporting.missing_connection_signal_reason)(ConnectionSignalInput {
+            version,
+            has_sessions: self.abilities().sessions,
+            default_port: self.default_port(),
+            label: self.label(),
+        })
+    }
+
+    pub fn missing_unfinished_runs_reason(&self, is_slow_log: bool, app_log: Option<&str>, family: &str) -> String {
+        (self.reporting.missing_unfinished_runs_reason)(is_slow_log, app_log, family)
+    }
+
+    pub fn workload_window_start_is_exact_reset(&self) -> bool {
+        self.reporting.workload_window_start_is_exact_reset
+    }
+
+    #[cfg(feature = "native-profile")]
+    pub fn wait_report_scope_and_source(
+        &self,
+        period: WaitPolicyPeriod<'_>,
+        attributed: bool,
+    ) -> (crate::WaitScope, String) {
+        (self.reporting.wait_report_scope_and_source)(period, attributed)
+    }
+
+    pub fn strips_bracketed_database_prefix(&self) -> bool {
+        self.reporting.strips_bracketed_database_prefix
+    }
+
+    pub fn rounds_windowed_workload_to_intervals(&self) -> bool {
+        self.reporting.rounds_windowed_workload_to_intervals
+    }
+
+    pub fn statement_digests_reset_with_table_counters(&self) -> bool {
+        self.reporting.statement_digests_reset_with_table_counters
+    }
+
+    pub fn per_node_index_usage_resets(&self) -> bool {
+        self.reporting.per_node_index_usage_resets
+    }
+
+    pub fn counter_reset_basis(&self) -> CounterResetBasis {
+        self.reporting.counter_reset_basis
+    }
+
+    pub fn unknown_counter_start_key(&self, server: ServerPolicyInput<'_>) -> Option<&'static str> {
+        (self.reporting.unknown_counter_start_key)(server)
+    }
+
+    pub fn many_keys_phrase(&self, verb: &str) -> String {
+        (self.reporting.many_keys_phrase)(verb)
+    }
+
+    pub fn bulk_insert_phrase(&self) -> String {
+        self.reporting.bulk_insert_phrase.render()
+    }
+
+    pub fn sequence_allocation_advice(&self, server: ServerPolicyInput<'_>) -> SequenceAllocationAdvice {
+        (self.reporting.sequence_allocation_advice)(server)
+    }
+
+    pub fn deadlocks_keep_latest_only(&self) -> bool {
+        self.reporting.deadlocks_keep_latest_only
+    }
+
+    pub fn unstable_query_guidance(&self) -> UnstableQueryGuidance {
+        self.reporting.unstable_query_guidance
+    }
+
+    pub fn connection_churn_spec(&self, server: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
+        (self.reporting.connection_churn_spec)(server)
+    }
+
+    pub fn failing_query_windowed_aborts_without_codes(&self) -> bool {
+        self.reporting.failing_query_windowed_aborts_without_codes
+    }
+
+    pub fn replica_lag_kind(&self) -> ReplicaLagKind {
+        self.reporting.replica_lag_kind
+    }
+
+    pub fn storage_file_grouping(&self) -> StorageFileGrouping {
+        self.reporting.storage_file_grouping
+    }
+
+    pub fn connection_slot_uses_processes(&self) -> Option<bool> {
+        self.reporting.connection_slot_uses_processes
+    }
+
+    pub fn session_wait_reports_lock_type(&self) -> bool {
+        self.reporting.session_wait_reports_lock_type
+    }
+
+    pub fn idle_in_transaction_prevention_advice(&self) -> String {
+        self.reporting.idle_in_transaction_prevention_advice.render()
+    }
+
+    pub fn reader_lock_rcsi_advice(&self) -> Option<String> {
+        self.reporting.reader_lock_rcsi_advice.as_ref().map(TextSpec::render)
+    }
+
+    pub fn numbers_query_store_plans(&self) -> bool {
+        self.reporting.numbers_query_store_plans
+    }
+
+    pub fn wait_log_category_meaning(&self) -> String {
+        self.reporting.wait_log_category_meaning.render()
+    }
+
+    pub fn wait_log_category_gist(&self) -> String {
+        self.reporting.wait_log_category_gist.render()
+    }
+
+    pub fn nested_loop_conditions_support_cross_join_inference(&self) -> bool {
+        self.plan.nested_loop_conditions_support_cross_join_inference
+    }
+
+    pub fn redact_database_qualifiers(&self) -> bool {
+        self.plan.redact_database_qualifiers
+    }
+
+    pub fn preserve_subplan_references(&self) -> bool {
+        self.plan.preserve_subplan_references
+    }
+
+    pub fn redact_function_to_two_parts(&self) -> bool {
+        self.plan.redact_function_to_two_parts
+    }
+
+    pub fn redact_parameter_type_schema(&self) -> bool {
+        self.plan.redact_parameter_type_schema
+    }
+
+    pub fn redact_xml_plan(&self) -> bool {
+        self.plan.redact_xml_plan
+    }
+
+    pub fn character_types_share_fk_text_family(&self) -> bool {
+        self.capabilities.character_types_share_fk_text_family
+    }
+
+    pub fn explain_aggregate_run_variation(&self) -> bool {
+        self.reporting.explain_aggregate_run_variation
+    }
+
+    pub fn compilation_recheck_directive(&self) -> Option<&'static CompilationDirective> {
+        self.reporting.compilation_recheck_directive.as_ref()
+    }
+
+    pub fn retains_statement_family_entries(&self) -> bool {
+        self.reporting.retains_statement_family_entries
+    }
+
+    pub fn unqualified_monitoring_relations(&self) -> &'static [&'static str] {
+        self.reporting.unqualified_monitoring_relations
+    }
+}
+
+fn lookup<V: Copy>(rows: &[(&str, V)], key: &str) -> Option<V> {
+    rows.iter().find(|(candidate, _)| *candidate == key).map(|(_, value)| *value)
+}
+
+pub fn validate_numeric_session_id(session: &str) -> crate::Result<()> {
+    crate::session_number(session).map(|_| ())
+}
+
+#[cfg(feature = "native-profile")]
+pub fn storage_file_name(_: crate::FileKind, _: Option<&str>, name: &str) -> String {
+    name.to_owned()
+}
+
+pub fn no_storage_latency_samples(_: bool, _: bool, _: &str) -> String {
+    crate::t!("view.dashboard.storage.none")
+}
+
+pub fn default_missing_connection_signal_reason(input: ConnectionSignalInput<'_>) -> String {
+    if !input.has_sessions && input.default_port.is_none() {
+        crate::t!("view.dashboard.connections.serverless", engine = input.label)
+    } else {
+        crate::t!("view.dashboard.connections.none")
+    }
+}
+
+pub fn default_missing_unfinished_runs_reason(is_slow_log: bool, app_log: Option<&str>, family: &str) -> String {
+    if is_slow_log {
+        crate::t!("view.dashboard.failures.slow_log", family = family)
+    } else if let Some(log) = app_log {
+        crate::t!("view.dashboard.failures.app_log", log = log)
+    } else {
+        crate::t!("view.dashboard.failures.none_reported", family = family)
+    }
+}
+
+/// A sentence about a period of `hours`, worded whole per unit as [`crate::span_words`] rounds it.
+#[cfg(feature = "native-profile")]
+pub fn wait_per_unit(hours: f64, keys: [CatalogKey<'static>; 3], args: &[(&str, Arg)]) -> String {
+    let (key, n) = match crate::span_length(hours) {
+        crate::SpanLength::Days(n) => (keys[0], n),
+        crate::SpanLength::Hours(n) => (keys[1], n),
+        crate::SpanLength::Minutes(n) => (keys[2], n),
+    };
+    let mut all = vec![("n", Arg::Number(n)), ("count", Arg::Text(crate::format::digits(format!("{n}"))))];
+    all.extend(args.iter().cloned());
+    i18n::t(key, &all)
+}

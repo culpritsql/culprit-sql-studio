@@ -13,6 +13,7 @@ doctest = false
 default = ["locales"]
 locales = []
 browser-catalog = []
+native-profile = []
 
 [dependencies]
 chrono.workspace = true
