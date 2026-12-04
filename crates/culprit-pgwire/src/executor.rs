@@ -284,8 +284,12 @@ async fn explain_text(
 
 fn parse_explain(json: &str, kind: PlanKind, statement: &str, owner: culprit_core::ResolvedEngine) -> Result<Plan> {
     use culprit_portable_roster::{AnyNativePlan, PLAN_REGISTRATIONS};
-    let value = serde_json::from_str(json)
-        .map_err(|error| Error::invalid(culprit_plans::json_parse_message(&error, Some(json.as_bytes()))))?;
+    let value = serde_json::from_str(json).map_err(|error| {
+        Error::internal(culprit_core::message!(
+            "provider.postgres.plan.unreadable",
+            error = culprit_plans::json_parse_message(&error, Some(json.as_bytes()))
+        ))
+    })?;
     let id = owner.id();
     let plan = if id == culprit_postgres_portable::ID {
         Plan::new(culprit_postgres_portable::plan::from_value(&value, kind, Some(statement), Some(json))?.plan)?

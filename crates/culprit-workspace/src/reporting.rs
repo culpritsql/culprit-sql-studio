@@ -113,6 +113,12 @@ pub(crate) struct Reports<'a> {
     pub checks: &'a [Arc<dyn Check>],
 }
 
+struct RouteReportInput {
+    path: std::path::PathBuf,
+    input: analysis::Input,
+    collected: Option<reports::DeferredCollection>,
+}
+
 impl Reports<'_> {
     /// Legacy timeline resolver. Named report readers use `try_reports_dir`.
     pub(crate) fn reports_dir(&self, name: &str) -> std::path::PathBuf {
@@ -203,7 +209,9 @@ impl Reports<'_> {
         window: Option<u32>,
         population: Option<&culprit_core::telemetry::NativeIdentity>,
     ) -> Result<Option<Report>> {
-        let Some((path, input)) = self.route_report_input(route, report_id, window, population)? else {
+        let Some(RouteReportInput { path, input, .. }) =
+            self.route_report_input(route, report_id, window, population, reports::ReplayPurpose::Analyze)?
+        else {
             return Ok(None);
         };
         self.replay_route_input(&path, input).map(Some)
@@ -215,7 +223,8 @@ impl Reports<'_> {
         report_id: Option<&str>,
         window: Option<u32>,
         population: Option<&culprit_core::telemetry::NativeIdentity>,
-    ) -> Result<Option<(std::path::PathBuf, analysis::Input)>> {
+        purpose: reports::ReplayPurpose,
+    ) -> Result<Option<RouteReportInput>> {
         let directory = self.paths.reports_dir(&route.stored.id);
         let summary;
         let selected = match report_id {
@@ -229,7 +238,7 @@ impl Reports<'_> {
             }
         };
         let path = report_path_at(&directory, &route.name, selected)?;
-        let input = reports::load_route_input(&path, selected, route, self.roster)?;
+        let (input, collected) = reports::load_route_input(&path, selected, route, self.roster, purpose)?;
         if report_id.is_none()
             && (window.is_some_and(|window| {
                 input.snapshot.options.as_ref().map(|options| options.window_in_minutes()) != Some(window)
@@ -248,7 +257,7 @@ impl Reports<'_> {
         if let Some(collected) = &input.retained.collected {
             owner.require_owner(&collected.server.engine)?;
         }
-        Ok(Some((path, input)))
+        Ok(Some(RouteReportInput { path, input, collected }))
     }
 
     fn replay_route_input(&self, path: &std::path::Path, input: analysis::Input) -> Result<Report> {
@@ -284,10 +293,16 @@ impl Reports<'_> {
         report_id: Option<&str>,
         select: impl FnOnce(ReportSelection<'_>) -> Result<T>,
     ) -> Result<Option<(Report, T)>> {
-        let Some((path, input)) = self.route_report_input(route, report_id, window_minutes, None)? else {
+        let Some(RouteReportInput { path, input, collected }) =
+            self.route_report_input(route, report_id, window_minutes, None, reports::ReplayPurpose::SelectRoute)?
+        else {
             return Ok(None);
         };
-        self.select_from_input(&path, input, select).map(Some)
+        let (mut report, selected) = self.select_from_input(&path, input, select)?;
+        if let Some(collected) = collected {
+            reports::attach_selected_collection(&path, &mut report, collected, self.roster)?;
+        }
+        Ok(Some((report, selected)))
     }
 
     fn select_from_input<T>(

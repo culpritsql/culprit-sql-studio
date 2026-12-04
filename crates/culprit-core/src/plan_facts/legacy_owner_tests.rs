@@ -1,4 +1,5 @@
-use crate::{Report, ResolvedReport, engines::ValueAdmissionError};
+use super::native_admission_tests::assert_producer;
+use crate::{Report, ResolvedReport};
 
 fn sqlite_report() -> Report {
     serde_json::from_str(include_str!("../../../../fixtures/sqlite-demo.report.json")).unwrap()
@@ -21,12 +22,18 @@ fn a_showplan_cache_verdict_keeps_its_owner_without_parameter_rows() {
         issues: vec![],
     };
     assert!(parameters.is_valid());
-    plan.facts_mut().parameter_context = Some(parameters);
-    assert_eq!(
-        sqlite.admit_value(&plan),
-        Err(ValueAdmissionError::Refused(sqlite.resolve(&crate::engine_ids::MSSQL).unwrap_err()))
+    let bytes = plan.encode_wire().unwrap();
+    assert_producer("cache verdict", crate::engine_ids::MSSQL, |plan| {
+        plan.facts.parameter_context = Some(parameters.clone());
+    });
+    assert!(
+        plan.edit_portable(|plan| {
+            plan.facts.parameter_context = Some(parameters);
+            Ok(())
+        })
+        .is_err()
     );
-    assert_eq!(culprit_portable_roster::builtin_roster().admit_value(&plan), Ok(()));
+    assert_eq!(plan.encode_wire().unwrap(), bytes);
 }
 
 #[test]
@@ -42,15 +49,18 @@ fn postgres_plan_metadata_uses_the_yugabyte_producer_when_shared() {
     })
     .unwrap();
     assert_eq!(yugabyte.admit_value(&plan), Ok(()));
-    plan.edit_portable(|plan| {
+    let bytes = plan.encode_wire().unwrap();
+    assert_producer("measured heap fetches", crate::engine_ids::POSTGRES, |plan| {
         plan.root.facts_mut().heap_fetches = Some(0.0);
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(
-        yugabyte.admit_value(&plan),
-        Err(ValueAdmissionError::Refused(yugabyte.resolve(&crate::engine_ids::POSTGRES).unwrap_err()))
+    });
+    assert!(
+        plan.edit_portable(|plan| {
+            plan.root.facts_mut().heap_fetches = Some(0.0);
+            Ok(())
+        })
+        .is_err()
     );
+    assert_eq!(plan.encode_wire().unwrap(), bytes);
 }
 
 #[test]
@@ -79,14 +89,16 @@ fn explicit_false_filesort_still_claims_mysql() {
     let mut plan = sqlite_report().snapshot.workload.unwrap().queries.into_iter().find_map(|query| query.plan).unwrap();
     assert_eq!(sqlite.admit_value(&plan), Ok(()));
 
-    plan.edit_portable(|plan| {
+    let bytes = plan.encode_wire().unwrap();
+    assert_producer("explicit filesort verdict", crate::engine_ids::MYSQL, |plan| {
         plan.root.facts_mut().filesort = Some(false);
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(
-        sqlite.admit_value(&plan),
-        Err(ValueAdmissionError::Refused(sqlite.resolve(&crate::engine_ids::MYSQL).unwrap_err()))
+    });
+    assert!(
+        plan.edit_portable(|plan| {
+            plan.root.facts_mut().filesort = Some(false);
+            Ok(())
+        })
+        .is_err()
     );
-    assert_eq!(culprit_portable_roster::builtin_roster().admit_value(&plan), Ok(()));
+    assert_eq!(plan.encode_wire().unwrap(), bytes);
 }
