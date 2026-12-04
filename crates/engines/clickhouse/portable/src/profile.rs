@@ -185,6 +185,14 @@ static PLAN: PlanProfile = PlanProfile {
     ))),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording { generic_override: None, regular: None },
+    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
+        wording: catalog_key!("core.engines.clickhouse.sort_key"),
+        preserve_function_case: false,
+    },
+    statistics_advice: Some(statistics_advice),
+    spill_advice: None,
+    query_work: &culprit_model::PlanQueryWork::NONE,
+    unsupported_format: None,
     deadlock_retry_detail: None,
     deadlock_limitation: None,
     dialect: &ClickHouse,
@@ -463,6 +471,10 @@ fn connection_churn_spec(_server: ServerPolicyInput<'_>) -> Option<ConnectionChu
 fn classify_maintenance(tokens: &[SqlToken<'_>]) -> culprit_model::Result<Option<MaintenanceKind>> {
     Ok((word(tokens, 0, "OPTIMIZE") && word(tokens, 1, "TABLE") && tokens.len() > 2)
         .then_some(MaintenanceKind::TableOptimize))
+}
+
+fn statistics_advice(_: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+    (culprit_model::t!("core.engines.clickhouse.sort_key"), None)
 }
 
 #[cfg(test)]

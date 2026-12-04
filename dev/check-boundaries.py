@@ -536,8 +536,14 @@ def verify_browser_filters(root=ROOT, *, compiled=False):
         match = """
           const [paths, patterns] = JSON.parse(await Bun.stdin.text());
           const globs = patterns.map(pattern => new Bun.Glob(pattern));
+          const subtreeRoots = patterns.filter(pattern => pattern.endsWith('/**'))
+            .map(pattern => new Bun.Glob(pattern.slice(0, -3)));
+          const coversTree = path => {
+            const parts = path.slice(0, -3).split('/');
+            return parts.some((_, i) => subtreeRoots.some(root => root.match(parts.slice(0, i + 1).join('/'))));
+          };
           console.log(JSON.stringify(paths.filter(path => path.endsWith('/**')
-            ? !patterns.some(p => p.endsWith('/**') && path.startsWith(p.slice(0, -2)))
+            ? !coversTree(path)
             : !globs.some(glob => glob.match(path)))));
         """
         missing = json.loads(subprocess.check_output(["bun", "-e", match], text=True,
@@ -1388,8 +1394,8 @@ PROFILE_SURFACE_TYPES = {
     "ConnectionSecuritySpec", "ConstraintValidation", "CounterResetBasis", "CoverageInput", "DateCastIndexUse",
     "Dialect", "EngineAbilities", "EngineId", "DatabaseProduct", "SqlSyntax",
     "EvidencePresentation", "Fix", "FileKind", "IndexState", "IndexWriteAccounting", "LockHistory",
-    "LeadingWildcardAdvice", "MeasurementScope", "Message", "OnlineIndexDdlKind", "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail",
-    "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "QueryFamilyGrouping", "Refusal",
+    "LeadingWildcardAdvice", "MeasurementScope", "Message", "NonSargableAdvice", "PlanSpillAdvice", "StatisticsAdviceInput", "OnlineIndexDdlKind", "ParallelCatalogSettings", "ParallelWorkerRows", "ParallelWorkerUnit", "PartitionTail",
+    "PlanCatalogNumbers", "PlanCoverageWording", "PlanFlavorLabel", "PlanQueryWork", "QueryFamilyGrouping", "Refusal",
     "ReplicaLagKind", "Result", "SequenceAllocationAdvice", "SessionAction", "SessionIdFormat", "SettingChange",
     "SignalScope", "StatementMetrics", "StorageFileGrouping", "UnstableQueryGuidance", "UuidStorage", "WaitScope",
     "WaitSampling",

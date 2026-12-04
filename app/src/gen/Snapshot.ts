@@ -13,16 +13,17 @@ import type { EscalationBaseline } from "./EscalationBaseline";
 import type { ForeignKey } from "./ForeignKey";
 import type { IndexStat } from "./IndexStat";
 import type { MissingIndex } from "./MissingIndex";
+import type { NativeIdentity } from "./NativeIdentity";
 import type { Observation } from "./Observation";
 import type { PlanCacheUse } from "./PlanCacheUse";
 import type { Pressure } from "./Pressure";
 import type { QueryFamily } from "./QueryFamily";
 import type { ResourceSample } from "./ResourceSample";
 import type { RuntimePopulationCatalog } from "./RuntimePopulationCatalog";
+import type { ScanRequestSummary } from "./ScanRequestSummary";
 import type { ServerInfo } from "./ServerInfo";
 import type { Setting } from "./Setting";
 import type { SizeBaseline } from "./SizeBaseline";
-import type { SnapshotOptions } from "./SnapshotOptions";
 import type { SourceOutcome } from "./SourceOutcome";
 import type { StatisticsInfo } from "./StatisticsInfo";
 import type { TableStat } from "./TableStat";
@@ -40,10 +41,6 @@ runtime_populations?: RuntimePopulationCatalog, workload: Workload | null, table
  * Pressure signals from cheap counters (compiles, memory grants, cache hits, open transactions).
  */
 pressure: Pressure | null, 
-/**
- * What the scan asked for; the workload's own window says what the source could actually cover.
- */
-options: SnapshotOptions | null, 
 /**
  * Statements that differ only in literal values (Query Store query_hash, pg_stat_statements entries).
  */
@@ -91,4 +88,4 @@ evictions_before: CountBaseline | null,
  * How big each table's data was at an earlier scan of the same database, set from the scans Culprit keeps: what
  * tells how fast a table grows. `None` without an earlier scan.
  */
-sizes_before: SizeBaseline | null, sources?: Array<SourceOutcome>, identity?: DatabaseIdentity | null, };
+sizes_before: SizeBaseline | null, sources?: Array<SourceOutcome>, identity?: DatabaseIdentity | null, scan_request: ScanRequestSummary | null, native_workload_selector?: NativeIdentity, };

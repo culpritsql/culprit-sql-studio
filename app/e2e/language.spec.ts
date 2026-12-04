@@ -185,7 +185,7 @@ test("Workload source labels refresh with the report without displaying its coun
     client.latestReport = async (name, windowMinutes, population) => {
       if (population === undefined) throw new Error("The exact default/group selector must be explicit");
       const report = await original(name, windowMinutes, population);
-      if (report && windowMinutes !== null && report.snapshot.options?.window_minutes !== windowMinutes) {
+      if (report && windowMinutes !== null && report.snapshot.scan_request?.window_minutes !== windowMinutes) {
         throw new Error("A language reread changed the requested report window");
       }
       return report && {

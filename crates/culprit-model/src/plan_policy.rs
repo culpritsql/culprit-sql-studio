@@ -119,6 +119,29 @@ impl PlanPolicy {
         self.plan.leading_wildcard_advice
     }
 
+    pub fn non_sargable_advice(self, flavor: Option<&str>, version: Option<&str>) -> crate::NonSargableAdvice {
+        (self.plan.non_sargable_advice)(flavor, version)
+    }
+
+    pub fn statistics_advice(self, input: crate::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+        match self.plan.statistics_advice {
+            Some(advice) => advice(input),
+            None => (crate::t!("insight.misestimate.fix.refresh", table = input.table_leaf), input.refresh()),
+        }
+    }
+
+    pub fn spill_advice(self) -> Option<crate::PlanSpillAdvice> {
+        self.plan.spill_advice
+    }
+
+    pub fn query_work(self) -> &'static crate::PlanQueryWork {
+        self.plan.query_work
+    }
+
+    pub fn unsupported_format(self, text: &str) -> Option<crate::i18n::CatalogKey<'static>> {
+        self.plan.unsupported_format.and_then(|describe| describe(text))
+    }
+
     pub fn nested_loop_conditions_support_cross_join_inference(self) -> bool {
         self.plan.nested_loop_conditions_support_cross_join_inference
     }

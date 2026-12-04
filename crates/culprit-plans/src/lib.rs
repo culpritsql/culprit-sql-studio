@@ -210,7 +210,11 @@ pub fn read_plan_in<F: NativePlanFacts, E: EngineOwners<EngineId> + 'static>(
             parsed.plan.raw = Some(probe.block.into());
             PlanWire::from_parts(parsed.plan, parsed.native)?
         }
-        None => return Err(unrecognized(probe.text).into()),
+        None => {
+            let unsupported_format =
+                scope.registrations.iter().find_map(|owner| owner.policy.unsupported_format(probe.text));
+            return Err(unrecognized(probe.text, unsupported_format).into());
+        }
     };
     finalize(&mut plan, scope, &mut observe)?;
     if !can_reopen_in(&plan, scope)? {
@@ -361,11 +365,10 @@ fn unreadable<F: NativePlanFacts>(codec: &CodecRegistration<F>, cause: Error) ->
     }
 }
 
-fn unrecognized(text: &str) -> Error {
+fn unrecognized(text: &str, unsupported_format: Option<culprit_model::i18n::CatalogKey<'static>>) -> Error {
     let prefix = text.trim_start();
-    let first = prefix.lines().next().unwrap_or("").trim();
-    let message = if first.starts_with("- Plan:") || prefix.contains("<explain xmlns=") {
-        t!("engine.plans.unrecognized.postgres_xml_yaml")
+    let message = if let Some(key) = unsupported_format {
+        insights::render_plan_key(key)
     } else if prefix.starts_with('<') {
         t!("engine.plans.unrecognized.xml")
     } else if prefix.contains("|--") {

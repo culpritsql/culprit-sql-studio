@@ -186,7 +186,9 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
 
     let full = fixture("excluded-collected-selection");
     let mut report = full.ws.latest_report("replay-demo", None).unwrap().unwrap();
+    let path = full.ws.connection_reports_dir("replay-demo").join(format!("{}.json", report.snapshot.id));
     let evidence = report.evidence.as_mut().unwrap();
+    let selected_query = evidence.input.queries()[0].id.clone();
     let mut collected = evidence.input.clone();
     collected.workload.as_mut().unwrap().queries[0].plan = Some(
         culprit_workspace::plan_io::read(
@@ -197,6 +199,11 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     );
     evidence.collected = Some(collected);
     reports::save_for_connection(&full.ws, "replay-demo", &report).unwrap();
+
+    let compact = std::fs::read(&path).unwrap();
+    let encoded: Value = serde_json::from_slice(&compact).unwrap();
+    let mut inline = serde_json::to_value(&report).unwrap();
+    inline["_culprit_owner"] = encoded["_culprit_owner"].clone();
 
     let opened = Arc::new(AtomicUsize::new(0));
     let count = opened.clone();
@@ -215,14 +222,25 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
     );
     let restricted = CulpritMcp::new(Arc::new(restricted), Options::default());
     let full = server(&full, Options::default());
-    for (tool, input) in [
-        ("finding", json!({"connection":"replay-demo","id":"missing-finding"})),
-        ("query", json!({"connection":"replay-demo","query_id":"missing-query"})),
-    ] {
-        let expected = call(&full, tool, input.clone()).await;
-        assert!(expected.0);
-        assert_eq!(expected.1["error"]["code"], "not_found");
-        assert_eq!(call(&restricted, tool, input).await, expected, "{tool}");
+    let refused = culprit_core::Error::from(culprit_core::EngineRefusal::unknown("postgres"));
+    for (encoding, bytes) in [("compact", compact), ("inline", serde_json::to_vec(&inline).unwrap())] {
+        std::fs::write(&path, bytes).unwrap();
+        for (tool, input) in [
+            ("finding", json!({"connection":"replay-demo","id":"missing-finding"})),
+            ("query", json!({"connection":"replay-demo","query_id":"missing-query"})),
+        ] {
+            let expected = call(&full, tool, input.clone()).await;
+            assert!(expected.0);
+            assert_eq!(expected.1["error"]["code"], "not_found");
+            assert_eq!(call(&restricted, tool, input).await, expected, "{encoding} {tool}");
+        }
+
+        let hit = json!({"connection":"replay-demo","query_id":selected_query});
+        let (failed, body) = call(&full, "query", hit.clone()).await;
+        assert!(!failed, "{encoding}: {body}");
+        let (failed, body) = call(&restricted, "query", hit).await;
+        assert!(failed, "{encoding}: {body}");
+        assert_eq!(body["error"], serde_json::to_value(&refused).unwrap(), "{encoding}");
     }
     assert_eq!(opened.load(Ordering::SeqCst), 0);
 }

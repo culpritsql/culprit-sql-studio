@@ -35,12 +35,16 @@ fn node(id: u32, op: &str, kind: NodeKind, children: Vec<PlanNode>) -> PlanNode 
 fn apps_plan() -> Plan {
     let mut apps = node(7, "Seq Scan", NodeKind::Scan, vec![]);
     apps.object = Some("public.apps".into());
+    apps.names.relation = crate::plan_fixture::relation("public.apps");
+    apps.names.alias = Some(culprit_core::SqlIdent::new("a").unwrap());
     apps.facts_mut().table_alias = Some("a".into());
     apps.predicate = Some("(a.deleted_at IS NULL)".into());
     (apps.est_rows, apps.rows_read, apps.table_rows) = (5_880.0, Some(6_285.0), Some(6_285.0));
     (apps.self_cost, apps.subtree_cost) = (186.43, 186.43);
     let mut shares = node(5, "Seq Scan", NodeKind::Scan, vec![]);
     shares.object = Some("public.app_shares".into());
+    shares.names.relation = crate::plan_fixture::relation("public.app_shares");
+    shares.names.alias = Some(culprit_core::SqlIdent::new("s").unwrap());
     shares.facts_mut().table_alias = Some("s".into());
     (shares.est_rows, shares.rows_read, shares.table_rows) = (845.0, Some(845.0), Some(845.0));
     (shares.self_cost, shares.subtree_cost) = (19.45, 19.45);
@@ -1588,9 +1592,8 @@ fn lead_scenarios(add: &mut impl FnMut(&'static str, Snapshot, &str)) {
     add("lead/lookups-looks-up", lookups_for_nothing(), "7");
     let mut s = lookups_for_nothing();
     s.server.engine = culprit_core::engine_ids::MYSQL;
-    crate::plan_fixture::edit(query_mut(&mut s, "7").plan.as_mut().expect("plan"), |plan| {
-        plan.engine = culprit_core::engine_ids::MYSQL
-    });
+    let plan = query_mut(&mut s, "7").plan.as_mut().expect("plan");
+    *plan = crate::plan_fixture::for_owner(plan, culprit_core::engine_ids::MYSQL);
     add("lead/lookups-rows-examined", s, "7");
     let mut s = lookups_for_nothing();
     crate::plan_fixture::edit(query_mut(&mut s, "7").plan.as_mut().expect("plan"), |plan| {
@@ -3679,7 +3682,7 @@ fn refused_plan_whole_scan_matches_missing_plan() {
     crate::plan_fixture::edit(&mut plan, |plan| {
         (plan.total_cost, plan.root.subtree_cost) = (177.44, 177.44);
     });
-    crate::plan_fixture::edit(&mut plan, |plan| plan.engine = culprit_core::engine_ids::MYSQL);
+    plan = crate::plan_fixture::for_owner(&plan, culprit_core::engine_ids::MYSQL);
     let q = &mut snapshot.workload.as_mut().unwrap().queries[0];
     q.text = APPS_QUERY.into();
     (q.mean_time_ms, q.executions) = (1.44, q.total_time_ms / 1.44);

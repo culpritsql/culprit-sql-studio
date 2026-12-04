@@ -1,0 +1,59 @@
+import { expect, test } from "bun:test";
+import mssql from "../../../fixtures/report-sections/mssql-agent-and-suspect-pages.report.json";
+import mysql from "../../../fixtures/report-sections/mysql-events.report.json";
+import coverage from "../../../fixtures/report-sections/mysql-events-coverage.json";
+
+test("the retained suspect-pages section records zero active rows in a collected sample", () => {
+  expect(mssql.snapshot.format).toBe(65);
+  expect(mssql.sections).toHaveLength(1);
+  const section = mssql.sections[0]!;
+  expect(section.header).toMatchObject({
+    id: "suspect_pages",
+    status: "collected",
+    observed_rows: 1,
+    sources: [{ source: "suspect_pages", state: "collected" }],
+    unavailable_reasons: [],
+    provenance: {
+      engine: "mssql", database: mssql.snapshot.identity, scan_id: mssql.snapshot.id,
+      taken_at: mssql.snapshot.taken_at,
+    },
+  });
+  const counter = (key: string) => section.body.values.find((value) => value.key === key)?.cell;
+  expect(counter("active_rows")).toEqual({ kind: "text", text: { text: "0" } });
+  expect(counter("retained_rows")).toEqual({ kind: "text", text: { text: "3" } });
+});
+
+test("Agent and Event Scheduler rows retain their own source and observation keys in the shared Jobs section", () => {
+  const receipts = [
+    { report: mssql, engine: "mssql", source: "mssql-agent-job-history", key: "original-agent-history" },
+    { report: mysql, engine: "mysql", source: "mysql-scheduled-events", key: "original-event" },
+  ];
+  for (const { report, engine, source, key } of receipts) {
+    const { snapshot, job_section: section } = report;
+    expect(snapshot.format).toBe(65);
+    expect(section.header).toMatchObject({
+      id: "jobs", status: "collected", observed_rows: 1, sources: [{ source, state: "collected" }],
+      provenance: { engine, database: snapshot.identity, scan_id: snapshot.id, taken_at: snapshot.taken_at },
+    });
+    expect(section.rows).toHaveLength(1);
+    expect(section.rows[0]).toMatchObject({ source, observation_key: key });
+  }
+  expect(mssql.job_section.rows[0]?.state).toBe("failed");
+  expect(mysql.job_section.rows[0]?.state).toBeNull();
+});
+
+test("measured-empty scheduler coverage carries zero while unavailable coverage carries a reason", () => {
+  expect(coverage.empty.header).toMatchObject({
+    id: "jobs", status: "empty", observed_rows: 0, unavailable_reasons: [],
+    sources: [{ source: "mysql-scheduled-events", state: "empty" }],
+  });
+  expect(coverage.unavailable.header).toMatchObject({
+    id: "jobs", status: "unavailable", observed_rows: null,
+    sources: [{ source: "mysql-scheduled-events", state: "unavailable" }],
+  });
+  expect(coverage.unavailable.header.unavailable_reasons).toHaveLength(1);
+  expect(coverage.unavailable.header.unavailable_reasons[0]?.source).toBe("mysql-scheduled-events");
+  expect(coverage.unavailable.header.unavailable_reasons[0]?.message.text).not.toBe("");
+  expect(coverage.empty.rows).toEqual([]);
+  expect(coverage.unavailable.rows).toEqual([]);
+});

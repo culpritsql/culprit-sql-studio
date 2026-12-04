@@ -18,7 +18,8 @@ function deferred<T>() {
 }
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const report = (id: string, windowMinutes = 60, population: NativeIdentity | null = null) => partial<Report>({ snapshot: {
-  id, connection: "a", server: { engine: "postgres" }, options: { window_minutes: windowMinutes, workload_population: population ?? undefined },
+  id, connection: "a", server: { engine: "postgres" }, scan_request: { window_minutes: windowMinutes, population: population ? "explicit" : "default" },
+  native_workload_selector: population ?? undefined,
   workload: population ? { population } : null,
 }, findings: [
   { id: "info", actionability: "information" }, { id: "issue", actionability: "needs-attention" },

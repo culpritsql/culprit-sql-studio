@@ -341,12 +341,15 @@ class BrowserWorkflowInputTests(unittest.TestCase):
         for crate in BOUNDARIES.PORTABLE_OWNERS["culprit-wasm"] | {"culprit-wasm"}:
             path = packages.get(crate, Path("crates") / crate)
             self.write(f"{path}/Cargo.toml", f'[package]\nname = "{crate}"')
+        for manifest in BOUNDARIES.BrowserInputs(self.root).workspace_manifests():
+            if not manifest.is_file():
+                self.write(manifest.relative_to(self.root), f'[package]\nname = "{manifest.parent.name}"')
         for name in ("Cargo.lock", "rust-toolchain.toml", "locales/en.json", "locales/.cldr/cardinals.json"):
             self.write(name, "")
         for name in ("wasm-sync.yml", "plan-viewer-sync.yml"):
             workflow = ".github/workflows/" + name
             actual = (BOUNDARIES.ROOT / workflow).read_text()
-            covered = ["crates/engines/**", "crates/culprit-portable-roster/**"]
+            covered = ["crates/culprit-portable-roster/**"]
             for pattern in covered:
                 if f'"{pattern}"' not in actual:
                     actual = actual.replace("    paths:\n", f'    paths:\n      - "{pattern}"\n', 1)
@@ -474,6 +477,20 @@ class BrowserWorkflowInputTests(unittest.TestCase):
         with patch.dict(BOUNDARIES.PORTABLE_OWNERS, {"culprit-wasm": owners}):
             with self.assertRaisesRegex(RuntimeError, r"wasm-sync.yml.*crates/new-layout/\*\*"):
                 BOUNDARIES.verify_browser_filters(self.root)
+
+    def test_new_portable_owner_uses_the_same_subtree_filter_in_both_publishers(self):
+        crate = "culprit-future-portable"
+        self.write("crates/engines/future/portable/Cargo.toml", f'[package]\nname = "{crate}"')
+        owners = BOUNDARIES.PORTABLE_OWNERS["culprit-wasm"] | {crate}
+        with patch.dict(BOUNDARIES.PORTABLE_OWNERS, {"culprit-wasm": owners}):
+            BOUNDARIES.verify_browser_filters(self.root)
+            for name in ("wasm-sync.yml", "plan-viewer-sync.yml"):
+                path = self.root / ".github/workflows" / name
+                source = path.read_text()
+                path.write_text(source.replace('"crates/engines/**/portable/**"', '"crates/engines/*/portable/*.rs"'))
+                with self.assertRaisesRegex(RuntimeError, rf"{name}.*crates/engines/future/portable/\*\*"):
+                    BOUNDARIES.verify_browser_filters(self.root)
+                path.write_text(source)
 
     def test_missing_inputs_and_filters_in_other_yaml_sections_cannot_pass(self):
         workflow = self.root / ".github/workflows/wasm-sync.yml"
@@ -954,12 +971,12 @@ class PlanManifestBoundaryTests(unittest.TestCase):
         root = BOUNDARIES.ROOT
         stack = BOUNDARIES.BrowserInputs(root).groups["wasm"]["stack_policy"]
         self.assertEqual(stack, "crates/culprit-model/src/plan/decode_stack_mib.txt")
-        required = BOUNDARIES.browser_crate_paths(root) | {stack}
+        BOUNDARIES.verify_browser_filters(root)
         for workflow in ("wasm-sync.yml", "plan-viewer-sync.yml"):
             source = (root / ".github/workflows" / workflow).read_text()
             push_paths = source.split("    paths:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
-            for path in required:
-                self.assertIn(f'"{path}"', push_paths, workflow)
+            self.assertIn(f'"{stack}"', push_paths, workflow)
+            self.assertIn('"crates/engines/**/portable/**"', push_paths, workflow)
             self.assertNotIn('"crates/culprit-core/**"', push_paths)
 
     def test_narrow_plan_surface_never_opens_wide_engine_profiles(self):

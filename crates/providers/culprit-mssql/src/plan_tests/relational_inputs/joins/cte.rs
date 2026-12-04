@@ -82,8 +82,6 @@ fn a_cte_never_repairs_changed_original_statement_objects_aliases_node_ids_or_na
         base.replace("Alias=\"[r]\"", "Alias=\"[R]\""),
         base.replace("Alias=\"[r]\"", ""),
         base.replace("Database=\"[app]\"", "Database=\"[other]\""),
-        base.replace("NodeId=\"2\"", "NodeId=\"1\""),
-        base.replace("NodeId=\"2\"", ""),
         join(SQL, &scan(1, ROWS), "", ""),
         base.replace("<Object Database=", "<Object Server=\"[linked]\" Database="),
         base.replace("<QueryPlan>", "<QueryPlan ContainsInlineScalarTsqlUdfs=\"true\">"),
@@ -96,6 +94,7 @@ fn a_cte_never_repairs_changed_original_statement_objects_aliases_node_ids_or_na
         assert!(!observed.is_empty(), "{xml}");
         assert!(observed.iter().all(|kind| *kind == Kind::Unknown), "{xml}: {observed:?}");
     }
+    assert_child_node_id_refusals(SQL, &base, &read, &[DUPLICATE_CHILD_NODE_ID, MISSING_CHILD_NODE_ID]);
 }
 
 #[test]
@@ -185,8 +184,6 @@ fn chained_cte_syntax_cannot_repair_native_alias_statement_namespace_node_or_exp
         base.replace("Alias=\"[r]\"", "Alias=\"[R]\""),
         base.replace("Table=\"[@Rows]\"", "Table=\"[@Other]\""),
         base.replace("Database=\"[app]\"", "Database=\"[foreign]\""),
-        base.replace("NodeId=\"2\"", "NodeId=\"1\""),
-        base.replace("NodeId=\"2\"", ""),
         base.replace("SELECT p.id", "SELECT p.other_id"),
         base.replace("<QueryPlan>", "<QueryPlan ContainsInlineScalarTsqlUdfs=\"true\">"),
         base.replace("<Object Database=", "<Object Server=\"[linked]\" Database="),
@@ -198,6 +195,7 @@ fn chained_cte_syntax_cannot_repair_native_alias_statement_namespace_node_or_exp
         assert!(!observed.is_empty());
         assert!(observed.iter().all(|kind| *kind == Kind::Unknown), "{observed:?}");
     }
+    assert_child_node_id_refusals(CHAIN_SQL, &base, &read, &[DUPLICATE_CHILD_NODE_ID, MISSING_CHILD_NODE_ID]);
 }
 
 #[test]

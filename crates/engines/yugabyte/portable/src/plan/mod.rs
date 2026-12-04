@@ -48,7 +48,18 @@ fn preflight(probe: &Probe<'_>) -> Result<()> {
 }
 
 pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
-    family::portable_facts::claim_portable_plan(plan, visitor)
+    family::portable_facts::claim_portable_plan(plan, visitor)?;
+    if plan.nodes().into_iter().any(|node| {
+        node.facts
+            .table_indexes
+            .iter()
+            .flatten()
+            .chain(node.facts.possible_index_columns.iter().flatten())
+            .any(|index| index.hash_columns.is_some())
+    }) {
+        visitor.claim(&crate::ID)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

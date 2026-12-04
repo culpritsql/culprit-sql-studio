@@ -268,7 +268,9 @@ impl Provider for Explains {
         plan.edit_portable(|plan_fields| {
             plan_fields.root.op = "Index Scan".into();
             plan_fields.root.kind = culprit_core::NodeKind::Seek;
-            plan_fields.root.index = Some("<13542>btree_hypothetical_ix".into());
+            let index = culprit_core::SqlIdent::new("<13542>btree_hypothetical_ix")?;
+            plan_fields.root.index = Some(index.as_str().to_owned());
+            plan_fields.root.names.index = Some(index);
             plan_fields.root.self_cost = (plan_fields.root.self_cost * 0.05).max(1.0);
             plan_fields.root.subtree_cost = plan_fields.root.self_cost;
             plan_fields.total_cost = plan_fields.root.self_cost;

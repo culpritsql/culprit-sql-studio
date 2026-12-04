@@ -1,10 +1,8 @@
 //! A local provider reply used by the desktop and MCP progress entry tests.
-use culprit_core::BuiltinPlanExt;
 use culprit_core::engine_ids;
 use culprit_core::{
     AuthKind, ExplainMode, LiveState, Plan, Provider, QueryProgress, Result, ResultSet, ServerInfo,
-    SnapshotDraft as Snapshot, SnapshotOptions,
-    telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus},
+    SnapshotDraft as Snapshot, SnapshotOptions, plan_facts::PlanParameterContext,
 };
 use culprit_workspace::plan_io;
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
@@ -19,11 +17,13 @@ pub fn configure(workspace: Workspace, foreign_child: bool) -> Workspace {
     let mut plan =
         plan_io::read(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#, workspace.roster()).unwrap();
     if foreign_child {
-        plan.set_current_type_schema(Some(Box::new(MssqlCurrentTypeSchema::unavailable(
-            at.into(),
-            MssqlCurrentTypeSchemaStatus::Restricted,
-        ))))
-        .unwrap();
+        // Simulate a provider returning compatible wire shape with facts from another producer.
+        plan.facts_mut().parameter_context = Some(PlanParameterContext {
+            retrieved_from_cache: Some(false),
+            parameters: Vec::new(),
+            uses: Vec::new(),
+            issues: Vec::new(),
+        });
     }
     reply.running = Some(true);
     reply.plan = Some(plan);

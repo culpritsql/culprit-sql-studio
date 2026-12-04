@@ -195,7 +195,7 @@ fn scoped_snapshot_redaction_matches_saved_for_mixed_engine_plans() {
     let output = serde_json::to_string(&shared).unwrap();
     assert_eq!(
         crate::telemetry::digest(output.as_bytes()),
-        "0202f60db2b1fd9b6ea1a865747a907518ffa0e5ce38b413ac7a591fa14b7ebb"
+        "2cee63f2f405516b8aead2aeb825b5ae8e116de9ec4d9300f7ebfdb5c75e73c9"
     );
     assert!(!output.contains(CURRENT_PLAN_SAMPLE));
     assert!(!output.contains(RETAINED_PLAN_SAMPLE));
@@ -1189,8 +1189,8 @@ fn clickhouse_archives_remove_heredocs_escaped_strings_comments_and_raw_insert_p
 #[test]
 fn scoped_partition_bounds_use_the_engines_default_quotes() {
     let mut snapshot_digests = [
-        "5cb0484a264ac7619eb65c036518a60b43067be6529ed78bdea2d40636ed4e91",
-        "ce5d943bce002da93921cfb7aa1065a17e94992fa4974f672e200cdd279a8d41",
+        "88ebeba5d0c585bf0f9837ea37670f8fd4a5905b3a28533145043778541c55a3",
+        "cf8546f30a6334b9890d6e7b7a0d39255d31d967c14a96c4c7818a21c478aad7",
     ]
     .into_iter();
     let source = r#"partition_bound=FOR VALUES IN ("partition-marker", '2026-10-01')"#;

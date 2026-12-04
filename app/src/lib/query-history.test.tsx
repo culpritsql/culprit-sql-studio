@@ -14,7 +14,7 @@ import { queryHistoryEmptyState } from "./query-history";
 function overview(): Report {
   return partial<Report>({
     snapshot: {
-      connection: "shop", workload: null, options: { window_minutes: 60 },
+      connection: "shop", workload: null, scan_request: { window_minutes: 60 },
       runtime_populations: structuredClone(POPULATIONS), sources: [],
       server: { engine: "postgres", missing: [{
         capability: "pg-stat-statements", reason: { text: "Native permission failure." },

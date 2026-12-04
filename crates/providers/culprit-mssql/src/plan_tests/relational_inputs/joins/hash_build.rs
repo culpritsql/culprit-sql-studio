@@ -72,7 +72,6 @@ fn a_completed_native_tvp_probe_is_still_only_access_evidence() {
 
 #[test]
 fn native_hash_role_refuses_other_algorithms_logical_semantics_adaptation_and_ambiguous_inputs() {
-    let roster = culprit_portable_roster::builtin_roster();
     let read = crate::plan_fixture::test_read_context("app");
     let native = native_hash();
     for (case, xml) in [
@@ -93,19 +92,12 @@ fn native_hash_role_refuses_other_algorithms_logical_semantics_adaptation_and_am
         ("empty-build-keys", native.replace(r#"<ColumnReference Table="[@Rows]" Alias="[r]" Column="id" />"#, "")),
         ("duplicate-keys", native.replace("<Hash>", "<Hash><HashKeysBuild><ColumnReference Column=\"id\" /></HashKeysBuild>")),
         ("extra-input", native.replace("</Hash>", &format!("{}</Hash>", scan(3, ITEMS)))),
-        ("missing-id", native.replace("NodeId=\"2\"", "")),
-        ("duplicate-id", native.replace("NodeId=\"2\"", "NodeId=\"1\"")),
     ] {
         let plan = parse(SQL, &xml, Some(&read));
         assert!(plan.root.facts().hash_build_input.is_none(), "{case}");
-        if matches!(case, "duplicate-id" | "missing-id") {
-            let observed = culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap())).unwrap().items;
-            assert!(observed.iter().all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")));
-            assert!(observed.iter().all(|insight| insight.fix_sql.is_none()));
-        } else {
-            assert_incomplete(&plan);
-        }
+        assert_incomplete(&plan);
     }
+    assert_child_node_id_refusals(SQL, &native, &read, &[DUPLICATE_CHILD_NODE_ID, MISSING_CHILD_NODE_ID]);
 }
 
 #[test]

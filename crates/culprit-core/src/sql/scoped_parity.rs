@@ -335,12 +335,12 @@ fn scoped_maintenance_matches_saved_entry() {
 #[test]
 fn scoped_write_target_resolution_matches_saved_entry() {
     let mut expected = [
-        "ec4cd3fd47ecc487eb53304e922a1e54423a513ec47414cbffba2b4e5952a196",
-        "e1a017379113cef2906d6a40f582040e096ed7ab86cef1249978d50f0ba1a73f",
-        "b50fe4f3feafe87fd872e684140d24f7090c4421e3aed3bf8cddf2915919e433",
-        "6307615720e8ac5bb5cdac3d91c8fbeca3dbe5c88a556a1a6a4771c39108eba9",
-        "98c1436becaf578d233b5dca30a6d247df92181e79212f9789d69bb741c7dfab",
-        "7088a5955f8dd9e823f68d29037bc8fc25faeb934cdb7d14576b2b517a3f4aec",
+        "57979cdd656321605578c676f360d8f211477a6f1e83e4206b4c8a3461e529e6",
+        "8e06b12ac7f5348be680a3bf83277d143a896ef77da64870970b2f6b03d41f36",
+        "0daefb5cf5fe3f3d43bdcfd0d1ca986788868aa3d8a23f87f4280519081386c7",
+        "28b2ea431f44ce37fdb35c06c29b4260ff55d9e75055c23a1de25a191a14a527",
+        "a7aed14a3e58fc7afffe79ef958899dbc1f05b55e8310f947294ab0dc8ce1856",
+        "be6d1ebf3aed36d3cea12b8f0cea16539dbf63c9f701ba08e2de6ae0265ac3c8",
     ]
     .into_iter();
     let source: crate::SnapshotDraft =
@@ -350,8 +350,14 @@ fn scoped_write_target_resolution_matches_saved_entry() {
         let mut scoped = source.clone();
         scoped.server.engine = engine.clone();
         scoped.workload.as_mut().unwrap().queries[0].text =
+            "WITH q AS (SELECT id FROM orders) UPDATE q SET seq = seq + 1".into();
+        resolve_write_targets_for_grammar(&mut scoped, owner.grammar());
+        assert_eq!(scoped.queries()[0].resolved_write_target.as_deref(), Some("orders"), "{engine:?}");
+
+        scoped.workload.as_mut().unwrap().queries[0].text =
             "WITH q AS (SELECT id FROM orders) UPDATE orders SET seq = seq + 1".into();
         resolve_write_targets_for_grammar(&mut scoped, owner.grammar());
+        assert_eq!(scoped.queries()[0].resolved_write_target, None, "{engine:?}");
         assert_eq!(
             crate::telemetry::digest(&serde_json::to_vec(&serde_json::to_value(scoped).unwrap()).unwrap()),
             expected.next().unwrap(),

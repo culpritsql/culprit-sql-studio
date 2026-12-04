@@ -105,7 +105,7 @@ test("a language reread replaces derived connection meanings and UI captions whi
       if (population === undefined) throw new Error("The original default/group selector is required");
       const report = await original(name, windowMinutes, population);
       if (!report) return report;
-      if (windowMinutes !== null && report.snapshot.options?.window_minutes !== windowMinutes) {
+      if (windowMinutes !== null && report.snapshot.scan_request?.window_minutes !== windowMinutes) {
         throw new Error("A language reread changed the original window");
       }
       const { connectionOutcomeReport } = await import(fixturePath);

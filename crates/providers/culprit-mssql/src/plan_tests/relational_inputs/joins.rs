@@ -1,7 +1,7 @@
 use super::*;
 
 use culprit_core::{
-    Plan,
+    ErrorCode, Plan, Result,
     telemetry::{MssqlModuleParameters, NativeReadContext},
 };
 
@@ -35,6 +35,10 @@ fn join(sql: &str, left: &str, right: &str, declarations: &str) -> String {
 }
 
 fn parse(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> Plan {
+    parse_result(sql, xml, read).unwrap()
+}
+
+fn parse_result(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> Result<Plan> {
     let mut statement = crate::cached_statements::context(&crate::grants::tests::row()).unwrap();
     statement.query_hash = Some("0x0123456789ABCDEF".into());
     let parameters = MssqlModuleParameters {
@@ -53,7 +57,21 @@ fn parse(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> Plan {
             origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read },
         },
     )
-    .unwrap()
+}
+
+const DUPLICATE_CHILD_NODE_ID: (&str, &str) = ("duplicate child NodeId", r#"NodeId="1""#);
+const MISSING_CHILD_NODE_ID: (&str, &str) = ("missing child NodeId collides with root 0", "");
+
+fn assert_child_node_id_refusals(sql: &str, xml: &str, read: &NativeReadContext, cases: &[(&str, &str)]) {
+    for (case, replacement) in cases {
+        let changed = xml.replacen(r#"NodeId="2""#, replacement, 1);
+        assert_ne!(changed, xml, "{case}");
+        let error = parse_result(sql, &changed, Some(read))
+            .err()
+            .unwrap_or_else(|| panic!("{case}: capture accepted an ambiguous operator ID"));
+        assert_eq!(error.code, ErrorCode::InvalidInput, "{case}");
+        assert_eq!(error.message, culprit_core::t!("collection.invalid_source"), "{case}");
+    }
 }
 
 fn kinds(plan: &Plan) -> Vec<Kind> {
@@ -144,8 +162,6 @@ fn expanded_missing_extra_or_ambiguous_objects_cannot_borrow_an_outer_parameter_
         base.replace("Alias=\"[i]\"", "Alias=\"[expanded]\""),
         base.replace("Schema=\"[dbo]\"", "Schema=\"[other]\""),
         base.replace("Database=\"[app]\"", ""),
-        base.replace("NodeId=\"2\"", "NodeId=\"1\""),
-        base.replace("NodeId=\"2\"", ""),
         base.replace("</NestedLoops>", &format!("{}</NestedLoops>", scan(3, ROWS))),
         base.replace("</NestedLoops>", &format!("{}</NestedLoops>", scan(3, r#"Table="[@Other]" Alias="[x]""#))),
         join(SQL, &scan(1, ROWS), "", ""),
@@ -154,6 +170,7 @@ fn expanded_missing_extra_or_ambiguous_objects_cannot_borrow_an_outer_parameter_
         let plan = parse(SQL, &xml, Some(&read));
         assert_eq!(plan.root.children[0].facts.relational_input.unwrap().qualified_kind(), Kind::Unknown, "{xml}");
     }
+    assert_child_node_id_refusals(SQL, &base, &read, &[DUPLICATE_CHILD_NODE_ID, MISSING_CHILD_NODE_ID]);
 }
 
 #[test]

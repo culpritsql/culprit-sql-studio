@@ -75,7 +75,7 @@ test("language reread replaces derived words and preserves the exact historical 
       if (population === undefined) throw new Error("Original population selector required");
       const report = await original(name, windowMinutes, population);
       if (!report) return report;
-      if (windowMinutes !== null && report.snapshot.options?.window_minutes !== windowMinutes) {
+      if (windowMinutes !== null && report.snapshot.scan_request?.window_minutes !== windowMinutes) {
         throw new Error("A language reread changed the original window");
       }
       const { pageServerReadReport } = await import(fixturePath);

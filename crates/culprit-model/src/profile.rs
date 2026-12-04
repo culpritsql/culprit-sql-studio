@@ -6,7 +6,7 @@ use crate::dialect::grammar::{CompilationDirective, GrammarProfile, ReadSafetyPr
 #[cfg(feature = "native-profile")]
 use crate::i18n::Arg;
 use crate::i18n::{self, CatalogKey};
-use crate::{Ability, Capability, Dialect, EngineAbilities, Fix, ServerInfo, SessionAction};
+use crate::{Ability, Capability, Dialect, EngineAbilities, Fix, ServerInfo, SessionAction, plan::PlanNode};
 use crate::{EngineId, Platform};
 
 use crate::{
@@ -64,6 +64,11 @@ pub struct PlanProfile {
     pub plan_export_flavor_labels: &'static [PlanFlavorLabel],
     pub coverage_wording: PlanCoverageWording,
     pub leading_wildcard_advice: Option<LeadingWildcardAdvice>,
+    pub non_sargable_advice: fn(Option<&str>, Option<&str>) -> NonSargableAdvice,
+    pub statistics_advice: Option<fn(StatisticsAdviceInput<'_>) -> (String, Option<String>)>,
+    pub spill_advice: Option<PlanSpillAdvice>,
+    pub query_work: &'static PlanQueryWork,
+    pub unsupported_format: Option<fn(&str) -> Option<CatalogKey<'static>>>,
     pub deadlock_retry_detail: Option<TextSpec>,
     pub deadlock_limitation: Option<TextSpec>,
     pub dialect: &'static dyn Dialect,
@@ -109,6 +114,93 @@ pub struct LeadingWildcardIndexInput<'a> {
     pub table_leaf: &'a str,
     pub column: &'a crate::SqlIdent,
     pub table_kind: Option<&'a str>,
+}
+
+/// Wording for a function around a filtered column.
+pub struct NonSargableAdvice {
+    pub wording: CatalogKey<'static>,
+    pub preserve_function_case: bool,
+}
+
+/// An actionable relation and plain predicate columns, already resolved by the plan rule.
+pub struct StatisticsAdviceInput<'a> {
+    pub dialect: &'a dyn Dialect,
+    pub table_leaf: &'a str,
+    pub qualified_table: Option<&'a str>,
+    pub columns: &'a [crate::SqlIdent],
+    pub on_expression: bool,
+    pub flavor: Option<&'a str>,
+    pub server_version: Option<&'a str>,
+}
+
+impl StatisticsAdviceInput<'_> {
+    pub fn refresh(&self) -> Option<String> {
+        self.dialect.refresh_statistics(self.qualified_table?)
+    }
+
+    pub fn quoted_columns(&self) -> String {
+        self.columns.iter().map(|column| self.dialect.quote(column.as_str())).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn statistic_name(&self, prefix: &str, suffix: &str) -> String {
+        let columns = self.columns.iter().map(crate::SqlIdent::as_str).collect::<Vec<_>>().join("_");
+        let name = format!("{prefix}{}_{columns}{suffix}", self.table_leaf).to_ascii_lowercase();
+        if name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            name
+        } else {
+            self.dialect.quote(&name)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum PlanSpillAdvice {
+    PerOperatorMemory,
+    SortMergePasses,
+    StatementMemoryGrant,
+}
+
+/// Native evidence and wording for portable rules about repeated query work.
+pub struct PlanQueryWork {
+    pub not_in: Option<PlanNotInWork>,
+    pub correlated_subquery: Option<PlanCorrelatedSubquery>,
+    pub buffered_loop: Option<PlanBufferedLoop>,
+    /// Native inner work already covered by a more specific rule or source counter.
+    pub exclude_loop_inner: Option<fn(&PlanNode) -> bool>,
+}
+
+impl PlanQueryWork {
+    pub const NONE: Self =
+        Self { not_in: None, correlated_subquery: None, buffered_loop: None, exclude_loop_inner: None };
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NotInWorkKind {
+    AntiJoin,
+    Subplan,
+    DependentPredicate,
+}
+
+pub struct PlanNotInWork {
+    pub kind: NotInWorkKind,
+    pub repeated_nodes: fn(&PlanNode) -> Option<Vec<&PlanNode>>,
+    pub title: CatalogKey<'static>,
+    pub detail: CatalogKey<'static>,
+}
+
+pub struct PlanCorrelatedSubquery {
+    /// The plan cost covers one subquery execution, as opposed to all executions at the parent.
+    pub cost_per_use: bool,
+    pub detail: CatalogKey<'static>,
+    pub detail_with_table: CatalogKey<'static>,
+}
+
+pub struct PlanBufferedLoop {
+    pub misjudged_detail: CatalogKey<'static>,
+    pub estimate_fix: CatalogKey<'static>,
+    pub verify: CatalogKey<'static>,
 }
 
 /// How this engine's own catalog numbers qualify its plans.

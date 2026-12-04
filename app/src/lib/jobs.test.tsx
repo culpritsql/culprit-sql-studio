@@ -82,7 +82,7 @@ test("a view from different native read bounds cannot authorize job detail prese
 });
 
 test("Jobs assesses the native-failure opt-in while an explicitly recorded log-source gap remains visible", () => {
-  const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, options: { collect_native_failures: true },
+  const report = healthReportFixture({ snapshot: { server: { engine: "postgres" }, scan_request: { collect_native_failures: true },
     sources: [{ source: JOBS_SOURCE, state: "unavailable", reason: { text: "Native job permission denied." } }] } });
   const render = () => renderToStaticMarkup(<HealthTab report={report} pressure={null} resources={[]} engineLabel="PostgreSQL" />);
   expect(render()).not.toContain(`aria-label="${t("view.native_failures.title")}"`);

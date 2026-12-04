@@ -162,6 +162,100 @@ fn trigram_advice_respects_managed_storage_and_native_engine_support() {
 }
 
 #[test]
+fn misestimate_remedies_use_the_admitted_owners_and_qualified_targets() {
+    let advice = |engine, table: &str, predicate: &str, version: Option<&str>| {
+        let mut scan = node(1, "Scan", NodeKind::Scan);
+        scan.object = Some(table.into());
+        scan.predicate = Some(predicate.into());
+        scan.est_rows = 10.0;
+        scan.act_rows = Some(2_000.0);
+        scan.act_executions = Some(1.0);
+        let mut plan = plan(engine, scan);
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+            plan.kind = PlanKind::Actual;
+            plan.facts.server_version = version.map(str::to_owned);
+        });
+        let item =
+            insight_items(&plan).into_iter().find(|item| item.rule == PortablePlanRule::Misestimate.id()).unwrap();
+        (item.fix, item.fix_sql)
+    };
+
+    let filters = "customer_id = 1 AND status = 2";
+    assert_eq!(
+        advice(ids::POSTGRES, "shop.orders", filters, None),
+        (
+            "Analyze orders, and tell PostgreSQL the filtered columns are related with extended statistics.".into(),
+            Some("ANALYZE shop.orders;\nCREATE STATISTICS orders_customer_id_status_stats (dependencies, mcv) ON customer_id, status FROM shop.orders;\nANALYZE shop.orders;".into()),
+        ),
+    );
+    let (fix, sql) = advice(ids::POSTGRES, "shop.orders", "lower(email) = 'sample'", None);
+    assert_eq!(
+        fix,
+        "Analyze orders; on PostgreSQL 14+ statistics on the expression itself help (CREATE STATISTICS … ON (expression) FROM table)."
+    );
+    assert_eq!(sql.as_deref(), Some("ANALYZE shop.orders;"));
+    assert_eq!(advice(ids::POSTGRES, "orders", filters, None).1, None);
+
+    let (fix, sql) = advice(ids::MSSQL, "shop.orders", filters, None);
+    assert_eq!(
+        fix,
+        "Refresh the statistics on orders with a full scan, and create statistics on the filtered columns together."
+    );
+    assert_eq!(
+        sql.as_deref(),
+        Some(
+            "UPDATE STATISTICS [shop].[orders] WITH FULLSCAN;\nCREATE STATISTICS st_orders_customer_id_status ON [shop].[orders] ([customer_id], [status]);"
+        ),
+    );
+    let (fix, sql) = advice(ids::YUGABYTE, "shop.orders", filters, None);
+    assert_eq!(
+        fix,
+        "Refresh YSQL optimizer statistics on orders and compare a measured plan with representative values."
+    );
+    assert_eq!(sql.as_deref(), Some("ANALYZE shop.orders;"));
+
+    let (fix, sql) = advice(ids::MYSQL, "shop.orders", "customer_id = 1", Some("8.0.36"));
+    assert_eq!(fix, "Refresh the statistics on orders and add a histogram on customer_id.");
+    assert_eq!(sql.as_deref(), Some("ANALYZE TABLE `shop`.`orders` UPDATE HISTOGRAM ON `customer_id`;"));
+    let (fix, sql) = advice(ids::MYSQL, "shop.orders", "customer_id = 1", Some("10.11.6-MariaDB"));
+    assert_eq!(fix, "Refresh the statistics on orders, with column statistics (histograms) on customer_id.");
+    assert_eq!(
+        sql.as_deref(),
+        Some("ANALYZE TABLE `shop`.`orders` PERSISTENT FOR COLUMNS (`customer_id`) INDEXES ();")
+    );
+    let (_, sql) = advice(ids::MYSQL, "shop.orders", "customer_id = 1", Some("5.7.44"));
+    assert_eq!(sql.as_deref(), Some("ANALYZE TABLE `shop`.`orders`;"));
+}
+
+#[test]
+fn warning_only_spills_have_no_invented_size_or_merge_passes() {
+    let mut sort = node(1, "Sort", NodeKind::Sort);
+    sort.warnings.push(culprit_model::plan::PlanWarning::Spill);
+    sort.self_cost = 4_000.0;
+    for (engine, advice) in [(ids::POSTGRES, "work_mem"), (ids::YUGABYTE, "work_mem"), (ids::MYSQL, "sort_buffer_size")]
+    {
+        let plan = plan(engine, sort.clone());
+        let item = insight_items(&plan).into_iter().find(|item| item.rule == PortablePlanRule::Spill.id()).unwrap();
+        assert_eq!(item.nodes, [1]);
+        assert!(item.fix.contains(advice), "{}", item.fix);
+        assert!(item.fix_sql.is_none());
+        assert!(!item.title.contains("bytes") && !item.title.contains("merge passes"), "{}", item.title);
+    }
+    assert!(!rules(&plan(ids::SQLITE, sort)).contains(&"spill".into()));
+}
+
+#[test]
+fn sqlite_subquery_labels_alone_do_not_prove_repeated_not_in_work() {
+    let mut root = node(0, "SCAN orders", NodeKind::Scan);
+    root.children = vec![node(1, "CORRELATED LIST SUBQUERY", NodeKind::Other)];
+    let mut plan = plan(ids::SQLITE, root);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+        plan.statement = Some("SELECT id FROM orders WHERE id NOT IN (SELECT id FROM archive)".into());
+    });
+    assert!(!rules(&plan).contains(&PortablePlanRule::NotIn.id().to_string()));
+}
+
+#[test]
 fn native_nested_loops_detect_cartesian_products_and_rules_advertise_ysql_support() {
     let mut join = node(0, "Nested Loop", NodeKind::Join);
     let mut outer = node(1, "Seq Scan", NodeKind::Scan);
@@ -1356,6 +1450,21 @@ fn not_in_is_only_row_by_row_probing() {
         ),
         vec!["not-in"]
     );
+}
+
+#[test]
+fn native_not_in_signatures_only_explain_work_under_their_own_policy() {
+    let mut scan = node(1, "Table scan", NodeKind::Scan);
+    scan.predicate = Some("not(<in_optimizer>(a.id,<exists>(b.id)))".into());
+    let rule = PortablePlanRule::NotIn.id().to_string();
+    assert!(rules(&plan(ids::MYSQL, scan.clone())).contains(&rule));
+    assert!(!rules(&plan(ids::SQLITE, scan)).contains(&rule));
+
+    let mut join = node(1, "Nested Loops", NodeKind::Join);
+    join.facts_mut().join_kind = Some(culprit_model::PlanJoinKind::Anti);
+    join.children.push(node(2, "Row Count Spool", NodeKind::Spool));
+    assert!(rules(&plan(ids::MSSQL, join.clone())).contains(&rule));
+    assert!(!rules(&plan(ids::POSTGRES, join)).contains(&rule));
 }
 
 #[test]

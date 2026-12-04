@@ -47,10 +47,10 @@ async function inject(page: Page, evidence: MysqlErrorLogSnapshot | null, view: 
     const state = getState();
     if (state.report.status !== "ready") throw new Error("The fixture report must be loaded");
     const report = structuredClone(state.report.report);
-    if (!report.snapshot.options) throw new Error("The fixture scan options must be present");
+    if (!report.snapshot.scan_request) throw new Error("The fixture scan options must be present");
     report.snapshot.pressure = null;
     report.snapshot.resources = [];
-    report.snapshot.options.collect_native_failures = requested;
+    report.snapshot.scan_request.collect_native_failures = requested;
     report.snapshot.observations = [
       ...(report.snapshot.observations ?? []).filter((o) => !(
         o.body.kind === "engine" && (

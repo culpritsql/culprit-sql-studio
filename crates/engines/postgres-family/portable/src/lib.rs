@@ -153,6 +153,41 @@ pub const CAPABILITY_LABELS: &[(Capability, CatalogKey<'static>)] =
 pub const DEADLOCK_RETRY_DETAIL: TextSpec =
     TextSpec { key: catalog_key!("core.deadlock.fix.retry.detail_code"), args: &[("code", "SQLSTATE 40P01")] };
 
+pub static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
+    not_in: Some(culprit_model::PlanNotInWork {
+        kind: culprit_model::NotInWorkKind::Subplan,
+        repeated_nodes: not_in_subplans,
+        title: catalog_key!("insight.not_in.title.postgres"),
+        detail: catalog_key!("insight.not_in.detail.postgres"),
+    }),
+    correlated_subquery: Some(culprit_model::PlanCorrelatedSubquery {
+        cost_per_use: false,
+        detail: catalog_key!("insight.correlated_subquery.detail.postgres"),
+        detail_with_table: catalog_key!("insight.correlated_subquery.detail.postgres_reading"),
+    }),
+    buffered_loop: None,
+    exclude_loop_inner: None,
+};
+
+fn not_in_subplans(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_model::plan::PlanNode>> {
+    let condition = node.predicate.as_deref()?.to_ascii_lowercase();
+    (condition.contains("not (") && condition.contains("subplan") && !condition.contains("hashed subplan")).then(|| {
+        node.children
+            .iter()
+            .filter(|child| {
+                child.facts().parent_relationship == Some(culprit_model::plan::PlanParentRelationship::SubPlan)
+            })
+            .collect()
+    })
+}
+
+pub fn unsupported_explain_format(text: &str) -> Option<CatalogKey<'static>> {
+    let text = text.trim_start();
+    let first = text.lines().next().unwrap_or_default().trim();
+    (first.starts_with("- Plan:") || text.contains("<explain xmlns="))
+        .then(|| catalog_key!("engine.plans.unrecognized.postgres_xml_yaml"))
+}
+
 pub const BULK_INSERT_PHRASE: TextSpec = TextSpec { key: catalog_key!("queries.bulk_insert.postgres"), args: &[] };
 
 pub const IDLE_IN_TRANSACTION_ADVICE: TextSpec =

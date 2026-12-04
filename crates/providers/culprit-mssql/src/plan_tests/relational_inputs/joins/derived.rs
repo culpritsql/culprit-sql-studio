@@ -83,8 +83,6 @@ fn derived_syntax_cannot_repair_changed_native_objects_statement_or_expanded_sco
         base.replace("Alias=\"[r]\"", "Alias=\"[R]\""),
         base.replace("Alias=\"[r]\"", ""),
         base.replace("Database=\"[app]\"", "Database=\"[other]\""),
-        base.replace("NodeId=\"2\"", "NodeId=\"1\""),
-        base.replace("NodeId=\"2\"", ""),
         join(SQL, &scan(1, ROWS), "", ""),
         base.replace("<Object Database=", "<Object Server=\"[linked]\" Database="),
         base.replace("<QueryPlan>", "<QueryPlan ContainsInlineScalarTsqlUdfs=\"true\">"),
@@ -98,6 +96,7 @@ fn derived_syntax_cannot_repair_changed_native_objects_statement_or_expanded_sco
     }
     let extra = base.replace("</NestedLoops>", &format!("{}</NestedLoops>", scan(3, ROWS)));
     assert_eq!(kinds(&parse(SQL, &extra, Some(&read))), vec![Kind::Unknown, Kind::Unknown]);
+    assert_child_node_id_refusals(SQL, &base, &read, &[DUPLICATE_CHILD_NODE_ID, MISSING_CHILD_NODE_ID]);
 }
 
 #[test]

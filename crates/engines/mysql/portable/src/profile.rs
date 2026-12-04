@@ -189,6 +189,11 @@ static PLAN: PlanProfile = PlanProfile {
     ))),
     plan_export_flavor_labels: &[PlanFlavorLabel { token: MARIADB_PRODUCT.id, label: MARIADB_PRODUCT.label }],
     coverage_wording: PlanCoverageWording { generic_override: None, regular: Some(plan_coverage_note) },
+    non_sargable_advice: non_sargable_advice,
+    statistics_advice: Some(statistics_advice),
+    spill_advice: Some(culprit_model::PlanSpillAdvice::SortMergePasses),
+    query_work: &QUERY_WORK,
+    unsupported_format: None,
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
         args: &[("error", "1213")],
@@ -799,6 +804,69 @@ fn added_index(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
     }
     group_end(tokens, at).ok_or_else(invalid)?;
     Ok(Some(MaintenanceKind::IndexCreate))
+}
+
+fn non_sargable_advice(flavor: Option<&str>, version: Option<&str>) -> culprit_model::NonSargableAdvice {
+    let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, flavor, version);
+    let wording = if mariadb {
+        catalog_key!("insight.non_sargable.fix.mariadb")
+    } else {
+        catalog_key!("insight.non_sargable.fix.mysql")
+    };
+    culprit_model::NonSargableAdvice { wording, preserve_function_case: mariadb }
+}
+
+static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
+    not_in: Some(culprit_model::PlanNotInWork {
+        kind: culprit_model::NotInWorkKind::DependentPredicate,
+        repeated_nodes: not_in_subquery,
+        title: catalog_key!("insight.not_in.title.mysql"),
+        detail: catalog_key!("insight.not_in.detail.mysql"),
+    }),
+    correlated_subquery: Some(culprit_model::PlanCorrelatedSubquery {
+        cost_per_use: true,
+        detail: catalog_key!("insight.correlated_subquery.detail.mysql"),
+        detail_with_table: catalog_key!("insight.correlated_subquery.detail.mysql_reading"),
+    }),
+    buffered_loop: Some(culprit_model::PlanBufferedLoop {
+        misjudged_detail: catalog_key!("insight.nested_loops.detail.misjudged_mysql"),
+        estimate_fix: catalog_key!("insight.nested_loops.fix.estimate_mysql"),
+        verify: catalog_key!("insight.nested_loops.verify.mysql"),
+    }),
+    exclude_loop_inner: Some(|node| node.facts().join_buffer.is_some() || node.facts().join_buffer_join_type.is_some()),
+};
+
+fn not_in_subquery(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_model::plan::PlanNode>> {
+    let condition = node.predicate.as_deref()?.to_ascii_lowercase();
+    let negated = condition.contains("<not>(<in_optimizer>") || condition.contains("not(<in_optimizer>");
+    // A materialized subquery builds once and is probed for every row.
+    let per_row = negated && condition.contains("<exists>") && !condition.contains("<materialize>");
+    (per_row && node.facts().anti_join != Some(true)).then(|| node.children.iter().collect())
+}
+
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+    let table = input.table_leaf;
+    let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version);
+    let histograms = input.server_version.is_none_or(|version| culprit_model::version_at_least(version, [8, 0, 0]));
+    if input.columns.is_empty() || (!mariadb && !histograms) {
+        return (culprit_model::t!("insight.misestimate.fix.refresh", table = table), input.refresh());
+    }
+    let columns =
+        culprit_model::format::list(&input.columns.iter().map(|column| column.as_str().to_owned()).collect::<Vec<_>>());
+    let fix = if mariadb {
+        culprit_model::t!("insight.misestimate.fix.mariadb_columns", table = table, columns = columns)
+    } else {
+        culprit_model::t!("insight.misestimate.fix.mysql_columns", table = table, columns = columns)
+    };
+    let sql = input.qualified_table.map(|target| {
+        let columns = input.quoted_columns();
+        if mariadb {
+            format!("ANALYZE TABLE {target} PERSISTENT FOR COLUMNS ({columns}) INDEXES ();")
+        } else {
+            format!("ANALYZE TABLE {target} UPDATE HISTOGRAM ON {columns};")
+        }
+    });
+    (fix, sql)
 }
 
 #[cfg(test)]

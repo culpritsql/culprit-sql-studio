@@ -16,7 +16,7 @@ function signal(scope: Signal["scope"]): Signal {
 function health(signals: Signal[]): string {
   const pressure = partial<Pressure>({ signals, uptime_hours: 48, files: [], replicas: [], oldest_transaction: null });
   const report = healthReportFixture({ findings: [], snapshot: {
-    server: { engine: "mssql" }, sources: [], options: {},
+    server: { engine: "mssql" }, sources: [], scan_request: null,
   } });
   return renderToStaticMarkup(<HealthTab report={report} pressure={pressure} resources={[]} engineLabel="SQL Server" />);
 }

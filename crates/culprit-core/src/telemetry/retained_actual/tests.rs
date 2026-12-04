@@ -197,11 +197,12 @@ fn retained_response_requires_an_actual_plan_from_the_provenance_database_engine
         .unwrap();
     assert!(!estimated.is_valid(), "a valid native DTO cannot turn an estimated plan into retained actual evidence");
     let mut wrong_engine = original.clone();
-    wrong_engine.plan = crate::Plan::new(crate::PortablePlan {
-        engine: crate::engine_ids::POSTGRES,
-        ..wrong_engine.plan.portable().clone()
-    })
-    .unwrap();
+    let mut postgres = crate::plan::plan_fixture(crate::engine_ids::POSTGRES);
+    postgres.kind = crate::PlanKind::Actual;
+    postgres.root.act_rows = Some(1.0);
+    postgres.root.act_executions = Some(1.0);
+    postgres.root.act_time_ms = Some(1.0);
+    wrong_engine.plan = crate::Plan::new(postgres).unwrap();
     assert!(!wrong_engine.is_valid());
     let mut wrong_source = original;
     wrong_source.provenance.statement.identity.sql_handle = "0x0000".into();

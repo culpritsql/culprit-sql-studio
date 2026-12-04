@@ -1280,8 +1280,12 @@ fn a_join_whose_plan_never_reads_the_child_by_the_key_is_not_the_foreign_keys() 
         let w = s.workload.as_mut().unwrap();
         let mut q = w.queries.iter().find(|q| q.id == "-3722457391793582113").cloned().expect("a scan of order_items");
         let scan = edit_scan(&mut q, |node| node.clone()).expect("its scan");
-        let node = |op: &str, kind: NodeKind, object: Option<&str>, predicate: Option<&str>, children| PlanNode {
-            names: Default::default(),
+        let node = |id, op: &str, kind: NodeKind, object: Option<&str>, predicate: Option<&str>, children| PlanNode {
+            id,
+            names: culprit_core::PlanNodeNames {
+                relation: object.and_then(crate::plan_fixture::relation),
+                ..Default::default()
+            },
             op: op.into(),
             kind,
             object: object.map(String::from),
@@ -1289,10 +1293,10 @@ fn a_join_whose_plan_never_reads_the_child_by_the_key_is_not_the_foreign_keys() 
             children,
             ..scan.clone()
         };
-        let orders = node("Seq Scan", NodeKind::Scan, Some("public.orders"), Some("(o.note ~~ $1)"), vec![]);
-        let items = node("Seq Scan", NodeKind::Scan, Some("public.order_items"), None, vec![]);
-        let hash = node("Hash", NodeKind::Other, None, None, vec![orders]);
-        let join = node("Hash Join", NodeKind::Join, None, Some("(i.order_id = o.id)"), vec![items, hash]);
+        let orders = node(1, "Seq Scan", NodeKind::Scan, Some("public.orders"), Some("(o.note ~~ $1)"), vec![]);
+        let items = node(2, "Seq Scan", NodeKind::Scan, Some("public.order_items"), None, vec![]);
+        let hash = node(3, "Hash", NodeKind::Other, None, None, vec![orders]);
+        let join = node(0, "Hash Join", NodeKind::Join, None, Some("(i.order_id = o.id)"), vec![items, hash]);
         q.id = "planted-join".into();
         q.text = "SELECT count(*) FROM orders o JOIN order_items i ON i.order_id = o.id WHERE o.note LIKE $1".into();
         if with_plan {

@@ -19,6 +19,7 @@ pub const SHARED_OPERATOR_FIELDS: &[&str] = &[
     "join_filter",
     "subplan_name",
     "aggregate_strategy",
+    "parent_relationship",
 ];
 
 pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, EngineId>) -> OwnerWalkResult {
@@ -45,5 +46,6 @@ fn has_shared_operator_facts(node: &PlanNode) -> bool {
         || facts.join_filter.is_some()
         || facts.subplan_name.is_some()
         || facts.aggregate_strategy.is_some()
+        || facts.parent_relationship.is_some()
         || node.children.iter().any(has_shared_operator_facts)
 }

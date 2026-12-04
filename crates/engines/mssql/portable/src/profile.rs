@@ -157,6 +157,14 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
         generic_override: None,
         regular: Some(|input| (!input.observed_actuals).then_some(catalog_key!("insight.note.mssql_estimated"))),
     },
+    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
+        wording: catalog_key!("insight.non_sargable.fix.mssql"),
+        preserve_function_case: true,
+    },
+    statistics_advice: Some(statistics_advice),
+    spill_advice: Some(culprit_model::PlanSpillAdvice::StatementMemoryGrant),
+    query_work: &QUERY_WORK,
+    unsupported_format: None,
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
         args: &[("error", "1205")],
@@ -597,6 +605,55 @@ fn connection_churn_spec(server: ServerPolicyInput<'_>) -> Option<ConnectionChur
         detail: ConnectionChurnDetail::PooledReuse,
         fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.mssql")),
     })
+}
+
+static QUERY_WORK: culprit_model::PlanQueryWork = culprit_model::PlanQueryWork {
+    not_in: Some(culprit_model::PlanNotInWork {
+        kind: culprit_model::NotInWorkKind::AntiJoin,
+        repeated_nodes: not_in_spools,
+        title: catalog_key!("insight.not_in.title.mssql"),
+        detail: catalog_key!("insight.not_in.detail.mssql"),
+    }),
+    correlated_subquery: None,
+    buffered_loop: None,
+    exclude_loop_inner: Some(is_row_count_spool),
+};
+
+fn is_row_count_spool(node: &culprit_model::plan::PlanNode) -> bool {
+    node.op == "Row Count Spool"
+}
+
+fn not_in_spools(node: &culprit_model::plan::PlanNode) -> Option<Vec<&culprit_model::plan::PlanNode>> {
+    let spools: Vec<_> = node
+        .children
+        .iter()
+        .flat_map(|child| std::iter::once(child).chain(child.children.iter()))
+        .filter(|child| is_row_count_spool(child))
+        .collect();
+    (!spools.is_empty()).then_some(spools)
+}
+
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+    let table = input.table_leaf;
+    let combined = input.columns.len() >= 2;
+    let fix = if combined {
+        culprit_model::t!("insight.misestimate.fix.mssql_columns", table = table)
+    } else {
+        culprit_model::t!("insight.misestimate.fix.mssql", table = table)
+    };
+    let sql = input.qualified_table.map(|target| {
+        let mut sql = format!("UPDATE STATISTICS {target} WITH FULLSCAN;");
+        if combined {
+            let name = input.statistic_name("st_", "");
+            let columns = input.quoted_columns();
+            sql.push_str(&format!(
+                "
+CREATE STATISTICS {name} ON {target} ({columns});"
+            ));
+        }
+        sql
+    });
+    (fix, sql)
 }
 
 #[cfg(test)]

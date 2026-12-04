@@ -1,0 +1,79 @@
+{
+  "empty": {
+    "header": {
+      "id": "jobs",
+      "title": {
+        "text": "Scheduled events"
+      },
+      "provenance": {
+        "engine": "mysql",
+        "scan_id": "20261011T120003.000Z",
+        "database": {
+          "engine": "mysql",
+          "database": "shop",
+          "location": {
+            "kind": "server",
+            "host": "scheduler.example",
+            "port": 33306,
+            "instance": null
+          },
+          "incarnation": null
+        },
+        "taken_at": "2026-10-11T12:00:03Z"
+      },
+      "status": "empty",
+      "sources": [
+        {
+          "source": "mysql-scheduled-events",
+          "state": "empty"
+        }
+      ],
+      "observed_rows": 0,
+      "unavailable_reasons": [],
+      "limitations": []
+    },
+    "rows": []
+  },
+  "unavailable": {
+    "header": {
+      "id": "jobs",
+      "title": {
+        "text": "Scheduled events"
+      },
+      "provenance": {
+        "engine": "mysql",
+        "scan_id": "20261011T120004.000Z",
+        "database": {
+          "engine": "mysql",
+          "database": "shop",
+          "location": {
+            "kind": "server",
+            "host": "scheduler.example",
+            "port": 33306,
+            "instance": null
+          },
+          "incarnation": null
+        },
+        "taken_at": "2026-10-11T12:00:04Z"
+      },
+      "status": "unavailable",
+      "sources": [
+        {
+          "source": "mysql-scheduled-events",
+          "state": "unavailable"
+        }
+      ],
+      "observed_rows": null,
+      "unavailable_reasons": [
+        {
+          "source": "mysql-scheduled-events",
+          "message": {
+            "text": "The native view or one of its required capabilities was unavailable. Inspect the original capability and source outcome before drawing a conclusion."
+          }
+        }
+      ],
+      "limitations": []
+    },
+    "rows": []
+  }
+}
