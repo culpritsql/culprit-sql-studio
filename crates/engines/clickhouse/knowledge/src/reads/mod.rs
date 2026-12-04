@@ -1,0 +1,245 @@
+//! Source declarations shared by scan, selected reads and replay.
+use culprit_model::{Capability, Result, Source, SourceId};
+use culprit_protocol::{CollectionBudget, CollectionStop, EngineTypes};
+use serde::de::DeserializeOwned;
+
+mod parameters;
+mod recipes;
+mod recorded;
+mod rows;
+pub mod source_id;
+mod validation;
+pub use parameters::*;
+pub use recipes::*;
+pub use recorded::*;
+pub use rows::*;
+pub use validation::*;
+
+use crate::evidence::*;
+
+pub const IDENTITY_SQL: &str = include_str!("sql/identity.sql");
+pub const EDITOR_COLUMNS_SQL: &str = "/* culprit */ SELECT c.database, c.table, if(t.engine = 'View', 'VIEW', 'BASE TABLE'), c.name, c.type FROM system.columns AS c INNER JOIN system.tables AS t ON (t.database,t.name)=(c.database,c.table) WHERE c.database=currentDatabase() ORDER BY c.table,c.position";
+pub const EDITOR_DATABASES_SQL: &str = "/* culprit */ SELECT name FROM system.databases ORDER BY name";
+pub const PLAN_AVAILABILITY_SQL: &str = concat!(
+    "/* culprit */ SELECT owner.*, (SELECT count() FROM system.columns WHERE database='system' AND table='query_log' AND name='query_plan' AND type='JSON') AS present FROM (",
+    include_str!("sql/identity.sql"),
+    ") AS owner"
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Required native scope. The session that supplies these rows must be able to read the selected
+/// system tables. None of these reads needs a writable role.
+pub enum Target {
+    Database,
+    Node,
+    DatabaseOrNode,
+    RecordedRequest,
+    ProcessList,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    Scan,
+    Operational(u8),
+    NodeHealth,
+    OperationalAndNode(u8),
+    QueryFamilies,
+    Activity,
+    Recorded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sharing {
+    /// Identifier masking and SQL redaction follow the native observation's declared shape.
+    Observation,
+    /// Catalog facts or numeric buckets do not contain raw statement or connection detail.
+    Measurements,
+    /// Only the checked projection can be shared. The driver row carries statement or actor data.
+    Projection,
+}
+
+#[derive(Clone)]
+pub struct Read {
+    pub source: Source,
+    pub statements: &'static [&'static str],
+    pub target: Target,
+    pub usage: Use,
+    pub row_limit: u32,
+    pub sharing: Sharing,
+}
+
+impl Read {
+    pub fn source_id(&self) -> Result<SourceId> {
+        SourceId::parse(self.source.name)
+    }
+
+    /// The SQL uses the session's system-table permissions, including optional logs. No declaration
+    /// requires a writable primary. The target distinguishes unscoped reads from exact native witnesses.
+    /// A native refusal is emitted as coverage by the host rather than pre-empted by a new probe.
+    pub fn budget(&self) -> CollectionBudget {
+        CollectionBudget { max_snapshot_rows: self.row_limit, ..CollectionBudget::default() }
+    }
+
+    pub fn limit(&self, caller: &CollectionBudget) -> u32 {
+        self.row_limit.min(caller.max_snapshot_rows)
+    }
+}
+
+pub trait DeclaredRead: EngineTypes<Scope = ReadScope, Target = ReadScope, Dataset = ClickHouseDataset> {
+    type DriverRow: DeserializeOwned;
+    const READ: Read;
+}
+
+macro_rules! reads {
+    ($(
+        $marker:ident: $name:ident, $key:literal, [$($delivers:ident),*],
+        $wire:ty => $row:ty, $target:ident, $use:expr, $max:expr, $share:ident,
+        [$($sql:expr),+ $(,)?];
+    )+) => {
+        $(
+            pub struct $marker;
+
+            impl EngineTypes for $marker {
+                type Row = $row;
+                type Scope = ReadScope;
+                type Target = ReadScope;
+                type Dataset = ClickHouseDataset;
+            }
+
+            impl DeclaredRead for $marker {
+                type DriverRow = $wire;
+                const READ: Read = Read {
+                    source: Source {
+                        name: source_id::$name,
+                        reads: culprit_model::catalog_key!($key),
+                        delivers: &[$(Capability::$delivers),*],
+                    },
+                    statements: &[$($sql),+],
+                    target: Target::$target,
+                    usage: $use,
+                    row_limit: $max,
+                    sharing: Sharing::$share,
+                };
+            }
+        )+
+
+        pub const READS: &[Read] = &[$($marker::READ),+];
+    };
+}
+
+reads! {
+    Tables: TABLES, "provider.clickhouse.source.tables", [TableStats],
+    TableRow => TableRow, Database, Use::Scan, 1024, Measurements, [include_str!("sql/tables.sql")];
+    Columns: COLUMNS, "provider.clickhouse.source.columns", [],
+    ColumnRow => ColumnRow, Database, Use::Scan, 8192, Measurements, [include_str!("sql/columns.sql")];
+    WorkloadLog: WORKLOAD, "provider.clickhouse.history", [ClickHouseQueryLog],
+    FamilyRow => ClickHouseQueryFamily, Database, Use::Scan, 500, Projection, [include_str!("sql/workload.sql")];
+    LogTimeline: CLICKHOUSE_TIMELINE, "provider.clickhouse.source.timeline", [],
+    TimelineRow => TimelineRow, Database, Use::Scan, 72 * 33, Measurements, [include_str!("sql/timeline.sql")];
+    NodeMinutes: CLICKHOUSE_NODE_MINUTES, "provider.clickhouse.source.node_minutes", [],
+    ClickHouseNodeMinute => ClickHouseNodeMinute, DatabaseOrNode, Use::OperationalAndNode(0), 128, Observation,
+    [include_str!("sql/node_minutes.sql")];
+    WorkerPool: CLICKHOUSE_WORKER_POOL_WINDOW, "provider.clickhouse.source.worker_pool_window", [],
+    ClickHouseWorkerPoolMinute => ClickHouseWorkerPoolWindow, Node, Use::NodeHealth, 5, Observation,
+    [include_str!("sql/worker_pool_window.sql")];
+    ActivityMinutes: CLICKHOUSE_ACTIVITY_MINUTES, "provider.clickhouse.source.activity_minutes", [],
+    ClickHouseActivityMinute => ClickHouseActivityMinute, Database, Use::Operational(1), 128, Observation,
+    [include_str!("sql/activity_minutes.sql")];
+    DiskSpace: CLICKHOUSE_DISK_SPACE, "provider.clickhouse.source.disk_space", [],
+    ClickHouseDiskSpace => ClickHouseDiskSpace, Database, Use::Operational(2), 128, Observation,
+    [include_str!("sql/disk_space.sql")];
+    PartMinutes: CLICKHOUSE_PART_MINUTES, "provider.clickhouse.source.part_minutes", [],
+    ClickHousePartsMinute => ClickHousePartsMinute, Database, Use::Operational(3), 128, Observation,
+    [include_str!("sql/part_minutes.sql")];
+    LiveProcesses: CLICKHOUSE_LIVE, "provider.clickhouse.live", [Sessions],
+    LiveProcessRow => LiveProcessRow, Database, Use::Activity, 200, Projection,
+    [include_str!("sql/live.sql"), include_str!("sql/current_work.sql")];
+    ViewEvents: CLICKHOUSE_VIEW_EVENTS, "provider.clickhouse.source.view_events", [],
+    ClickHouseViewEvent => ClickHouseViewEvent, Database, Use::Operational(12), 128, Observation,
+    [include_str!("sql/view_events.sql")];
+    WorkerExecutions: CLICKHOUSE_WORKER_EXECUTIONS, "provider.clickhouse.source.worker_executions", [],
+    ClickHouseWorkerExecution => ClickHouseWorkerExecution, Database, Use::Operational(13), 128, Observation,
+    [include_str!("sql/worker_executions.sql")];
+    DistributedRegressions: CLICKHOUSE_DISTRIBUTED_REGRESSIONS, "provider.clickhouse.source.distributed_regressions", [],
+    ClickHouseDistributedRegression => ClickHouseDistributedRegression, Database, Use::Operational(14), 128, Observation,
+    [include_str!("sql/distributed_regressions.sql")];
+    ExecutionPressure: CLICKHOUSE_EXECUTION_PRESSURE, "provider.clickhouse.source.execution_pressure", [],
+    ClickHouseExecutionPressure => ClickHouseExecutionPressure, Database, Use::Operational(15), 128, Observation,
+    [include_str!("sql/execution_pressure.sql")];
+    Failures: CLICKHOUSE_FAILURES, "provider.clickhouse.source.failures", [],
+    ClickHouseFailure => ClickHouseFailure, Database, Use::Operational(4), 128, Observation,
+    [include_str!("sql/failures.sql")];
+    Parts: CLICKHOUSE_PARTS, "provider.clickhouse.source.parts", [],
+    ClickHouseParts => ClickHouseParts, Database, Use::Operational(5), 128, Observation, [include_str!("sql/active_parts.sql")];
+    Merges: CLICKHOUSE_MERGES, "provider.clickhouse.source.merges", [],
+    ClickHouseMerge => ClickHouseMerge, Database, Use::Operational(6), 128, Observation, [include_str!("sql/merges.sql")];
+    Mutations: CLICKHOUSE_MUTATIONS, "provider.clickhouse.source.mutations", [],
+    ClickHouseMutation => ClickHouseMutation, Database, Use::Operational(7), 128, Observation, [include_str!("sql/mutations.sql")];
+    Replicas: CLICKHOUSE_REPLICAS, "provider.clickhouse.source.replicas", [],
+    ClickHouseReplica => ClickHouseReplica, Database, Use::Operational(8), 128, Observation, [include_str!("sql/replicas.sql")];
+    ReplicationQueue: CLICKHOUSE_REPLICATION_QUEUE, "provider.clickhouse.source.replication_queue", [],
+    ClickHouseReplicationTask => ClickHouseReplicationTask, Database, Use::Operational(9), 128, Observation,
+    [include_str!("sql/replication_queue.sql")];
+    DistributionQueue: CLICKHOUSE_DISTRIBUTION_QUEUE, "provider.clickhouse.source.distribution_queue", [],
+    ClickHouseDistributedQueue => ClickHouseDistributedQueue, Database, Use::Operational(10), 128, Observation,
+    [include_str!("sql/distribution_queue.sql")];
+    AsyncInserts: CLICKHOUSE_ASYNC_INSERTS, "provider.clickhouse.source.async_inserts", [],
+    ClickHouseAsyncInsert => ClickHouseAsyncInsert, Database, Use::Operational(11), 128, Observation,
+    [include_str!("sql/async_inserts.sql")];
+    RecordedExecution: CLICKHOUSE_EXECUTION, "provider.clickhouse.source.execution", [],
+    ExecutionRow => ClickHouseExecution, RecordedRequest, Use::Recorded, 1, Observation, [include_str!("sql/execution.sql")];
+    QueryMetrics: CLICKHOUSE_QUERY_METRICS, "provider.clickhouse.source.query_metrics", [],
+    ClickHouseQuerySample => ClickHouseQuerySample, RecordedRequest, Use::Recorded, 128, Observation,
+    [include_str!("sql/query_samples.sql")];
+    PartHistory: CLICKHOUSE_PART_HISTORY, "provider.clickhouse.source.part_history", [],
+    ClickHousePartEvent => ClickHousePartEvent, RecordedRequest, Use::Recorded, 128, Observation, [include_str!("sql/part_history.sql")];
+    PartRetention: CLICKHOUSE_PART_RETENTION, "provider.clickhouse.source.part_retention", [],
+    ClickHousePartRetention => ClickHousePartRetention, RecordedRequest, Use::Recorded, 16, Observation,
+    [include_str!("sql/part_retention.sql")];
+    PlanComparison: CLICKHOUSE_PLAN_COMPARISON, "provider.clickhouse.source.plan_comparison", [],
+    TerminalPlanRow => ClickHousePlanComparison, RecordedRequest, Use::Recorded, 1, Observation,
+    [PLAN_AVAILABILITY_SQL, include_str!("sql/recorded_plans.sql")];
+    QueryFamilies: CLICKHOUSE_QUERY_FAMILIES, "provider.clickhouse.history", [],
+    FamilyRow => ClickHouseQueryFamily, Database, Use::QueryFamilies, 128, Observation, [include_str!("sql/workload.sql")];
+}
+
+/// Current request and live activity have a distinct driver projection from the interactive live list.
+pub struct Activity;
+impl EngineTypes for Activity {
+    type Row = CurrentRequestWork;
+    type Scope = ReadScope;
+    type Target = ReadScope;
+    type Dataset = ClickHouseDataset;
+}
+impl DeclaredRead for Activity {
+    type DriverRow = ProcessRow;
+    const READ: Read = Read {
+        statements: &[include_str!("sql/current_work.sql")],
+        row_limit: 128,
+        target: Target::ProcessList,
+        ..LiveProcesses::READ
+    };
+}
+
+pub fn sources() -> impl ExactSizeIterator<Item = &'static Source> {
+    READS.iter().map(|read| &read.source)
+}
+
+/// Only the selected declaration's native decoder sees these bytes. Page limits and session settlement
+/// remain in the host, which may need to cancel a read that exceeds its allowance.
+pub fn decode_row<D: DeclaredRead>(bytes: &[u8], budget: &CollectionBudget) -> Result<D::DriverRow> {
+    if bytes.len() > budget.page_bytes.min(budget.total_bytes) as usize {
+        return Err(CollectionStop::ByteLimit.error());
+    }
+    serde_json::from_slice(bytes).map_err(|_| invalid_response())
+}
+
+fn invalid_response() -> culprit_model::Error {
+    culprit_model::Error::new(
+        culprit_model::ErrorCode::QueryFailed,
+        culprit_model::message!("provider.clickhouse.response"),
+    )
+}
+
+#[cfg(test)]
+mod tests;

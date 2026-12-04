@@ -1,0 +1,420 @@
+//! A positive native verdict may produce a finding and an archived incident. Queue size alone is context.
+use super::*;
+use crate::reads::source_id;
+
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+#[derive(culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = culprit_clickhouse_portable::ID)]
+pub enum ClickHouseIncident {
+    SustainedCpu,
+    LowMemoryHeadroom,
+    GrowingMergeQueue,
+    GlobalWorkerQueueDelay,
+    MemoryLimit,
+    PartsLimit,
+    ConcurrencyLimit,
+    TaskSchedulingFailure,
+    DeadlockAvoided,
+    Timeout,
+    DiskSpace,
+    Keeper,
+    RejectedQuery,
+    QueryLimit,
+    ReplicaUnavailable,
+    NetworkFailure,
+    ReadOnlyWrite,
+    MutationFailure,
+    ReplicaReadOnly,
+    ReplicaSessionExpired,
+    ReplicationRetry,
+    DistributedSendBlocked,
+    ReplicaDelay,
+    AsyncInsertFailure,
+    MaterializedViewFailure,
+    SlowMaterializedView,
+    DistributedQueryRegression,
+    ExternalSort,
+    ExternalAggregation,
+    ExternalJoin,
+    ExternalDistinct,
+    ExternalSet,
+    PackedPartWriterSpill,
+    MemoryOvercommitWait,
+    WorkerQueueWait,
+    CpuSlotWait,
+    ThreadPoolLockWait,
+    ReadWriteLockWait,
+}
+pub const CLICKHOUSE_INCIDENT_SOURCES: &[&str] = &[
+    source_id::CLICKHOUSE_FAILURES,
+    source_id::CLICKHOUSE_MUTATIONS,
+    source_id::CLICKHOUSE_VIEW_EVENTS,
+    source_id::CLICKHOUSE_DISTRIBUTED_REGRESSIONS,
+    CLICKHOUSE_PRESSURE_SOURCE,
+    source_id::CLICKHOUSE_REPLICAS,
+    source_id::CLICKHOUSE_REPLICATION_QUEUE,
+    source_id::CLICKHOUSE_DISTRIBUTION_QUEUE,
+    source_id::CLICKHOUSE_ASYNC_INSERTS,
+];
+const REPLICA_DELAY_SECONDS: u64 = 300;
+impl ClickHouseObservation {
+    pub fn execution_lookup(&self, target: &DatabaseIdentity) -> Option<ClickHouseInvestigation> {
+        let (request, table, earlier_request) = match self {
+            Self::Failure(failure) => {
+                let table = match failure.tables.as_slice() {
+                    [table] if failure.total_tables == 1 => {
+                        table.strip_prefix(&format!("{}.", target.database)).map(str::to_owned)
+                    }
+                    _ => None,
+                };
+                (failure.request(), table, None)
+            }
+            Self::DistributedRegression(regression) => (regression.request(), None, regression.earlier_request()),
+            Self::ExecutionPressure(row) => (row.request.clone(), None, None),
+            _ => return None,
+        };
+        let lookup = ClickHouseInvestigation { target: target.clone(), request, table, earlier_request };
+        lookup.is_valid().then_some(lookup)
+    }
+
+    /// Recurring faults share a subject while the original execution or queue entry keeps its own identity.
+    pub fn incident_subject(&self) -> Option<String> {
+        let incident = self.incident()?;
+        let identity = self.identity();
+        if let Self::WorkerPoolWindow(row) = self {
+            return identity_key(
+                &NativeIdentity::new("clickhouse-global-worker-queue-v1").qualified("node", &row.node),
+            )
+            .ok();
+        }
+        if let Self::NodePressure(row) = self {
+            return identity_key(
+                &NativeIdentity::new("clickhouse-node-condition-v1")
+                    .qualified("node", &row.node)
+                    .qualified("metric", row.metric.key()),
+            )
+            .ok();
+        }
+        let mut group = NativeIdentity::new("clickhouse-incident-subject-v1")
+            .qualified("node", identity.qualifiers.get("node")?)
+            .qualified("database", identity.qualifiers.get("database")?)
+            .qualified("condition", serde_json::to_string(&incident).ok()?);
+        match self {
+            Self::DistributedRegression(row) => group = group.qualified("family", &row.family),
+            Self::ExecutionPressure(row) => {
+                group = group.qualified("family", &row.family).qualified("event", row.event.native_name())
+            }
+            Self::Failure(row) => {
+                group = group.qualified("family", &row.family).qualified("exception", &row.exception_name);
+            }
+            _ => group = group.qualified("table", identity.qualifiers.get("table")?),
+        }
+        identity_key(&group).ok()
+    }
+    /// A completed minute preceding the native failure is context only. A later merge cannot explain an earlier error.
+    pub fn preceding_parts(&self, minute: &ClickHousePartsMinute) -> bool {
+        let Self::Failure(failure) = self else { return false };
+        let end = failure.ended_us / 1_000_000;
+        failure.node == minute.node
+            && failure.database == minute.database
+            && failure.tables.contains(&format!("{}.{}", minute.database, minute.table))
+            && (end - CLICKHOUSE_PART_CONTEXT_US / 1_000_000..=end - 60).contains(&minute.minute)
+    }
+    /// Compare only the last complete shared node minute with the time of this specific memory error.
+    pub fn resource_context(&self, context: &Self) -> Option<String> {
+        let Self::Failure(failure) = self else { return None };
+        let last_complete_minute = failure.ended_us.div_euclid(60_000_000) * 60 - 60;
+        if let Self::ActivityMinute(row) = context
+            && matches!(self.incident(), Some(ClickHouseIncident::MemoryLimit | ClickHouseIncident::Timeout))
+            && row.node == failure.node
+            && row.database == failure.database
+            && row.minute == last_complete_minute
+        {
+            return Some(culprit_model::t!(
+                "provider.clickhouse.activity_context",
+                running = culprit_model::format::count(row.running_queries as f64),
+                merges = culprit_model::format::count(row.merges as f64),
+                mutations = culprit_model::format::count(row.mutations as f64)
+            ));
+        }
+        let Self::NodeMinute(row) = context else { return None };
+        if self.incident() != Some(ClickHouseIncident::MemoryLimit)
+            || row.node != failure.node
+            || row.database != failure.database
+            || last_complete_minute != row.minute
+        {
+            return None;
+        }
+        Some(culprit_model::t!(
+            "provider.clickhouse.memory_context",
+            memory = culprit_model::format::bytes(failure.memory_usage as f64),
+            resident = culprit_model::format::bytes(row.resident_bytes?),
+            headroom = culprit_model::format::bytes(row.cgroup_headroom_bytes?)
+        ))
+    }
+    /// Render the recorded entity and native clock/counters for both live and archived findings.
+    pub fn summary(&self) -> String {
+        if let Self::WorkerPoolWindow(row) = self {
+            return row.summary();
+        }
+        if let Self::NodePressure(row) = self {
+            return row.summary();
+        }
+        if let Self::Failure(row) = self {
+            return culprit_model::t!(
+                "provider.clickhouse.query_summary",
+                node = &row.node,
+                database = &row.database,
+                error = &row.exception_name,
+                request = &row.query_id,
+                duration = culprit_model::format::duration(row.query_duration_ms as f64),
+                rows = culprit_model::format::count(row.read_rows as f64)
+            );
+        }
+        if let Self::ExecutionPressure(row) = self {
+            return row.summary();
+        }
+        if let Self::DistributedRegression(row) = self {
+            return culprit_model::t!(
+                "provider.clickhouse.regression_summary",
+                family = &row.family,
+                earlier = culprit_model::format::duration(row.earlier_ms as f64 / row.earlier_runs as f64),
+                recent = culprit_model::format::duration(row.recent_ms as f64 / row.recent_runs as f64),
+                runs = culprit_model::format::count(row.recent_runs as f64)
+            );
+        }
+        if let Self::ViewEvent(row) = self {
+            if row.exception_code == 0 {
+                return culprit_model::t!(
+                    "provider.clickhouse.view_duration",
+                    view = &row.view_name,
+                    duration = culprit_model::format::duration(row.view_duration_ms as f64),
+                    request = &row.initial_query_id,
+                    destination = &row.view_target
+                );
+            }
+            return culprit_model::t!(
+                "provider.clickhouse.view_summary",
+                view = &row.view_name,
+                destination = &row.view_target,
+                duration = culprit_model::format::duration(row.view_duration_ms as f64),
+                request = &row.initial_query_id,
+                code = row.exception_code
+            );
+        }
+        if let Self::Replica(row) = self {
+            return culprit_model::t!(
+                "provider.clickhouse.replica_summary",
+                node = &row.node,
+                table = format!("{}.{}", row.database, row.table),
+                replica = &row.replica_name,
+                tasks = culprit_model::format::count(row.queue_size as f64),
+                lag = culprit_model::format::duration(row.absolute_delay as f64 * 1000.)
+            );
+        }
+        let identity = self.identity();
+        let label = |key: &str| identity.qualifiers.get(key).map(String::as_str).unwrap_or_default();
+        let record = ["mutation_id", "node_name", "replica_name", "query_id", "queue"]
+            .iter()
+            .find_map(|key| identity.qualifiers.get(*key))
+            .map(String::as_str)
+            .unwrap_or_default();
+        culprit_model::t!(
+            "provider.clickhouse.table_summary",
+            node = label("node"),
+            database = label("database"),
+            table = label("table"),
+            record = record
+        )
+    }
+    pub fn incident(&self) -> Option<ClickHouseIncident> {
+        use ClickHouseIncident::*;
+        if !self.is_valid() {
+            return None;
+        }
+        Some(match self {
+            Self::WorkerPoolWindow(row) if row.sustained() => GlobalWorkerQueueDelay,
+            Self::NodePressure(row) => match row.metric {
+                ClickHousePressureMetric::QuotaCpu => SustainedCpu,
+                ClickHousePressureMetric::MemoryHeadroom => LowMemoryHeadroom,
+                ClickHousePressureMetric::ReplicatedMergeQueue => GrowingMergeQueue,
+            },
+            Self::DistributedRegression(_) => DistributedQueryRegression,
+            Self::ExecutionPressure(row) => row.event.incident(),
+            Self::Failure(row) => return ClickHouseIncident::from_exception_name(&row.exception_name),
+            Self::ViewEvent(row) => {
+                if row.exception_code > 0 {
+                    MaterializedViewFailure
+                } else {
+                    SlowMaterializedView
+                }
+            }
+            Self::Mutation(row) if row.last_failure_seconds > 0 && !row.latest_failed_part.is_empty() => {
+                MutationFailure
+            }
+            Self::Replica(row) if row.is_session_expired == 1 => ReplicaSessionExpired,
+            Self::Replica(row) if row.is_readonly == 1 => ReplicaReadOnly,
+            Self::ReplicationTask(row) if row.has_exception == 1 && row.num_tries > 0 => ReplicationRetry,
+            Self::DistributedQueue(row) if row.is_blocked == 1 && row.data_files > 0 => DistributedSendBlocked,
+            Self::Replica(row) if row.queue_size > 0 && row.absolute_delay >= REPLICA_DELAY_SECONDS => ReplicaDelay,
+            Self::AsyncInsert(row) if matches!(row.status.as_str(), "ParsingError" | "FlushError") => {
+                AsyncInsertFailure
+            }
+            _ => return None,
+        })
+    }
+}
+impl ClickHouseIncident {
+    pub fn from_exception_name(name: &str) -> Option<Self> {
+        use ClickHouseIncident::*;
+        Some(match name {
+            "TOO_MANY_ROWS" | "TOO_MANY_BYTES" | "QUOTA_EXCEEDED" | "TOO_SLOW" => QueryLimit,
+            "NO_ACTIVE_REPLICAS" | "TOO_FEW_LIVE_REPLICAS" | "ALL_REPLICAS_ARE_STALE" => ReplicaUnavailable,
+            "NETWORK_ERROR" | "ALL_CONNECTION_TRIES_FAILED" | "CANNOT_READ_FROM_SOCKET" => NetworkFailure,
+            "READONLY" | "TABLE_IS_READ_ONLY" => ReadOnlyWrite,
+            "MEMORY_LIMIT_EXCEEDED" | "MEMORY_LIMIT_EXCEEDED_FOR_USER" => MemoryLimit,
+            "TOO_MANY_PARTS" => PartsLimit,
+            "TOO_MANY_SIMULTANEOUS_QUERIES" | "TOO_MANY_SIMULTANEOUS_QUERIES_FOR_USER" => ConcurrencyLimit,
+            "CANNOT_SCHEDULE_TASK" => TaskSchedulingFailure,
+            "DEADLOCK_AVOIDED" => DeadlockAvoided,
+            "TIMEOUT_EXCEEDED" | "SOCKET_TIMEOUT" => Timeout,
+            "NOT_ENOUGH_SPACE" | "CANNOT_RESERVE" => DiskSpace,
+            "KEEPER_EXCEPTION" | "NO_ZOOKEEPER" => Keeper,
+            "QUERY_WAS_CANCELLED" | "QUERY_WAS_CANCELLED_BY_CLIENT" => return None,
+            _ => RejectedQuery,
+        })
+    }
+    pub fn is_shared_node(self) -> bool {
+        matches!(
+            self,
+            Self::SustainedCpu | Self::LowMemoryHeadroom | Self::GrowingMergeQueue | Self::GlobalWorkerQueueDelay
+        )
+    }
+    pub fn has_execution_lookup(self) -> bool {
+        matches!(
+            self,
+            Self::DistributedQueryRegression
+                | Self::ExternalSort
+                | Self::ExternalAggregation
+                | Self::ExternalJoin
+                | Self::ExternalDistinct
+                | Self::ExternalSet
+                | Self::PackedPartWriterSpill
+                | Self::MemoryOvercommitWait
+                | Self::WorkerQueueWait
+                | Self::CpuSlotWait
+                | Self::ThreadPoolLockWait
+                | Self::ReadWriteLockWait
+                | Self::MemoryLimit
+                | Self::Timeout
+                | Self::PartsLimit
+                | Self::DiskSpace
+                | Self::QueryLimit
+                | Self::ConcurrencyLimit
+                | Self::TaskSchedulingFailure
+                | Self::DeadlockAvoided
+                | Self::ReplicaUnavailable
+                | Self::NetworkFailure
+                | Self::ReadOnlyWrite
+                | Self::Keeper
+                | Self::RejectedQuery
+        )
+    }
+    pub fn title(self) -> String {
+        match self {
+            Self::SustainedCpu => culprit_model::t!("provider.clickhouse.pressure.cpu.title"),
+            Self::LowMemoryHeadroom => culprit_model::t!("provider.clickhouse.pressure.memory.title"),
+            Self::GlobalWorkerQueueDelay => culprit_model::t!("provider.clickhouse.pressure.worker_queue.title"),
+            Self::GrowingMergeQueue => culprit_model::t!("provider.clickhouse.pressure.merges.title"),
+            Self::DistributedQueryRegression => culprit_model::t!("provider.clickhouse.incident.regression.title"),
+            Self::ExternalSort => culprit_model::t!("provider.clickhouse.execution_pressure.sort.title"),
+            Self::ExternalAggregation => culprit_model::t!("provider.clickhouse.execution_pressure.aggregation.title"),
+            Self::ExternalJoin => culprit_model::t!("provider.clickhouse.execution_pressure.join.title"),
+            Self::ExternalDistinct => culprit_model::t!("provider.clickhouse.execution_pressure.distinct.title"),
+            Self::ExternalSet => culprit_model::t!("provider.clickhouse.execution_pressure.set.title"),
+            Self::PackedPartWriterSpill => {
+                culprit_model::t!("provider.clickhouse.execution_pressure.packed_part.title")
+            }
+            Self::MemoryOvercommitWait => culprit_model::t!("provider.clickhouse.execution_pressure.memory_wait.title"),
+            Self::WorkerQueueWait => culprit_model::t!("provider.clickhouse.execution_pressure.worker.title"),
+            Self::CpuSlotWait => culprit_model::t!("provider.clickhouse.execution_pressure.cpu_slot.title"),
+            Self::ThreadPoolLockWait => culprit_model::t!("provider.clickhouse.execution_pressure.pool_lock.title"),
+            Self::ReadWriteLockWait => culprit_model::t!("provider.clickhouse.execution_pressure.rwlock.title"),
+            Self::MemoryLimit => culprit_model::t!("provider.clickhouse.incident.memorylimit.title"),
+            Self::PartsLimit => culprit_model::t!("provider.clickhouse.incident.partslimit.title"),
+            Self::ConcurrencyLimit => culprit_model::t!("provider.clickhouse.incident.concurrencylimit.title"),
+            Self::TaskSchedulingFailure => culprit_model::t!("provider.clickhouse.incident.scheduling.title"),
+            Self::DeadlockAvoided => culprit_model::t!("provider.clickhouse.incident.deadlock_avoided.title"),
+            Self::Timeout => culprit_model::t!("provider.clickhouse.incident.timeout.title"),
+            Self::DiskSpace => culprit_model::t!("provider.clickhouse.incident.diskspace.title"),
+            Self::Keeper => culprit_model::t!("provider.clickhouse.incident.keeper.title"),
+            Self::QueryLimit => culprit_model::t!("provider.clickhouse.incident.querylimit.title"),
+            Self::ReplicaUnavailable => culprit_model::t!("provider.clickhouse.incident.replicaunavailable.title"),
+            Self::NetworkFailure => culprit_model::t!("provider.clickhouse.incident.networkfailure.title"),
+            Self::ReadOnlyWrite => culprit_model::t!("provider.clickhouse.incident.readonlywrite.title"),
+            Self::RejectedQuery => culprit_model::t!("provider.clickhouse.incident.rejectedquery.title"),
+            Self::MutationFailure => culprit_model::t!("provider.clickhouse.incident.mutationfailure.title"),
+            Self::ReplicaReadOnly => culprit_model::t!("provider.clickhouse.incident.replicareadonly.title"),
+            Self::ReplicaSessionExpired => {
+                culprit_model::t!("provider.clickhouse.incident.replicasessionexpired.title")
+            }
+            Self::ReplicationRetry => culprit_model::t!("provider.clickhouse.incident.replicationretry.title"),
+            Self::DistributedSendBlocked => culprit_model::t!("provider.clickhouse.incident.distributed.title"),
+            Self::ReplicaDelay => culprit_model::t!("provider.clickhouse.incident.lag.title"),
+            Self::MaterializedViewFailure => culprit_model::t!("provider.clickhouse.incident.view_failure.title"),
+            Self::SlowMaterializedView => culprit_model::t!("provider.clickhouse.incident.view_slow.title"),
+            Self::AsyncInsertFailure => culprit_model::t!("provider.clickhouse.incident.asyncinsertfailure.title"),
+        }
+    }
+    pub fn followup(self) -> String {
+        match self {
+            Self::SustainedCpu => culprit_model::t!("provider.clickhouse.pressure.cpu.followup"),
+            Self::LowMemoryHeadroom => culprit_model::t!("provider.clickhouse.pressure.memory.followup"),
+            Self::GlobalWorkerQueueDelay => culprit_model::t!("provider.clickhouse.pressure.worker_queue.followup"),
+            Self::GrowingMergeQueue => culprit_model::t!("provider.clickhouse.pressure.merges.followup"),
+            Self::DistributedQueryRegression => culprit_model::t!("provider.clickhouse.incident.regression.followup"),
+            Self::ExternalSort => culprit_model::t!("provider.clickhouse.execution_pressure.sort.followup"),
+            Self::ExternalAggregation => {
+                culprit_model::t!("provider.clickhouse.execution_pressure.aggregation.followup")
+            }
+            Self::ExternalJoin => culprit_model::t!("provider.clickhouse.execution_pressure.join.followup"),
+            Self::ExternalDistinct => culprit_model::t!("provider.clickhouse.execution_pressure.distinct.followup"),
+            Self::ExternalSet => culprit_model::t!("provider.clickhouse.execution_pressure.set.followup"),
+            Self::PackedPartWriterSpill => {
+                culprit_model::t!("provider.clickhouse.execution_pressure.packed_part.followup")
+            }
+            Self::MemoryOvercommitWait => {
+                culprit_model::t!("provider.clickhouse.execution_pressure.memory_wait.followup")
+            }
+            Self::WorkerQueueWait => culprit_model::t!("provider.clickhouse.execution_pressure.worker.followup"),
+            Self::CpuSlotWait => culprit_model::t!("provider.clickhouse.execution_pressure.cpu_slot.followup"),
+            Self::ThreadPoolLockWait => culprit_model::t!("provider.clickhouse.execution_pressure.pool_lock.followup"),
+            Self::ReadWriteLockWait => culprit_model::t!("provider.clickhouse.execution_pressure.rwlock.followup"),
+            Self::MemoryLimit => culprit_model::t!("provider.clickhouse.incident.memorylimit.followup"),
+            Self::PartsLimit => culprit_model::t!("provider.clickhouse.incident.partslimit.followup"),
+            Self::ConcurrencyLimit => culprit_model::t!("provider.clickhouse.incident.concurrencylimit.followup"),
+            Self::TaskSchedulingFailure => culprit_model::t!("provider.clickhouse.incident.scheduling.followup"),
+            Self::DeadlockAvoided => culprit_model::t!("provider.clickhouse.incident.deadlock_avoided.followup"),
+            Self::Timeout => culprit_model::t!("provider.clickhouse.incident.timeout.followup"),
+            Self::DiskSpace => culprit_model::t!("provider.clickhouse.incident.diskspace.followup"),
+            Self::Keeper => culprit_model::t!("provider.clickhouse.incident.keeper.followup"),
+            Self::QueryLimit => culprit_model::t!("provider.clickhouse.incident.querylimit.followup"),
+            Self::ReplicaUnavailable => culprit_model::t!("provider.clickhouse.incident.replicaunavailable.followup"),
+            Self::NetworkFailure => culprit_model::t!("provider.clickhouse.incident.networkfailure.followup"),
+            Self::ReadOnlyWrite => culprit_model::t!("provider.clickhouse.incident.readonlywrite.followup"),
+            Self::RejectedQuery => culprit_model::t!("provider.clickhouse.incident.rejectedquery.followup"),
+            Self::MutationFailure => culprit_model::t!("provider.clickhouse.incident.mutationfailure.followup"),
+            Self::ReplicaReadOnly => culprit_model::t!("provider.clickhouse.incident.replicareadonly.followup"),
+            Self::ReplicaSessionExpired => {
+                culprit_model::t!("provider.clickhouse.incident.replicasessionexpired.followup")
+            }
+            Self::ReplicationRetry => culprit_model::t!("provider.clickhouse.incident.replicationretry.followup"),
+            Self::DistributedSendBlocked => culprit_model::t!("provider.clickhouse.incident.distributed.followup"),
+            Self::ReplicaDelay => culprit_model::t!("provider.clickhouse.incident.lag.followup"),
+            Self::MaterializedViewFailure => culprit_model::t!("provider.clickhouse.incident.view_failure.followup"),
+            Self::SlowMaterializedView => culprit_model::t!("provider.clickhouse.incident.view_slow.followup"),
+            Self::AsyncInsertFailure => culprit_model::t!("provider.clickhouse.incident.asyncinsertfailure.followup"),
+        }
+    }
+}
