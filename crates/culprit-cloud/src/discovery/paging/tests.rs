@@ -302,7 +302,8 @@ fn continuation_validation_rejects_other_collections_and_authorities() {
 
 #[tokio::test]
 async fn exhausted_budgets_launch_no_more_work_and_keep_partial_status() {
-    let mut search = Search::new(&[], deadline(), DiscoveryScope::Saved);
+    let roster = culprit_core::builtin_roster();
+    let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
     search.success = true;
     search.requests = MAX_REQUESTS;
     let touched = std::sync::atomic::AtomicBool::new(false);
@@ -318,7 +319,10 @@ async fn exhausted_budgets_launch_no_more_work_and_keep_partial_status() {
     assert!(!touched.load(std::sync::atomic::Ordering::SeqCst));
     let result = search.finish().unwrap();
     assert!(result.has_more && !result.warnings.is_empty());
-    assert!(Search::new(&[], Instant::now(), DiscoveryScope::Saved).request(async { Ok(()) }).await.is_err());
+    let roster = culprit_core::builtin_roster();
+    assert!(
+        Search::new(&[], Instant::now(), DiscoveryScope::Preview(&roster)).request(async { Ok(()) }).await.is_err()
+    );
 }
 
 #[tokio::test]
@@ -368,10 +372,12 @@ async fn known_servers_remain_available_when_their_database_listing_is_denied() 
 #[test]
 fn database_case_is_preserved_and_provider_sized_pages_are_enforced() {
     let server: FlexibleServer = serde_json::from_value(flexible()).unwrap();
-    let mut search = Search::new(&[], deadline(), DiscoveryScope::Saved);
+    let roster = culprit_core::builtin_roster();
+    let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
+    let profile = roster.require(&Engine::Postgres).unwrap().spec();
     search.accept([
-        flexible_database(&server, Engine::Postgres, Engine::Postgres.spec(), "Reports".into(), true),
-        flexible_database(&server, Engine::Postgres, Engine::Postgres.spec(), "reports".into(), true),
+        flexible_database(&server, Engine::Postgres, profile, "Reports".into(), true),
+        flexible_database(&server, Engine::Postgres, profile, "reports".into(), true),
     ]);
     assert_eq!(search.result.items.len(), 2, "Distinct PostgreSQL databases must not collapse");
     assert!(graph_entries(&json!({"data":vec![Value::Null;PAGE_SIZE+1]})).is_err());
@@ -383,7 +389,8 @@ fn database_case_is_preserved_and_provider_sized_pages_are_enforced() {
 
 #[tokio::test(start_paused = true)]
 async fn an_inflight_request_has_a_deadline() {
-    let mut search = Search::new(&[], deadline(), DiscoveryScope::Saved);
+    let roster = culprit_core::builtin_roster();
+    let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
     let error = search
         .request(async {
             tokio::time::sleep(REQUEST_TIMEOUT * 2).await;
@@ -435,14 +442,16 @@ async fn a_search_that_cannot_finish_says_why_in_english() {
         cursor.advance(Some("a".into())).unwrap_err().message,
         "The cloud returned an invalid or repeated continuation token"
     );
-    let mut search = Search::new(&[], Instant::now(), DiscoveryScope::Saved);
+    let roster = culprit_core::builtin_roster();
+    let mut search = Search::new(&[], Instant::now(), DiscoveryScope::Preview(&roster));
     assert_eq!(
         search.request(async { Ok(()) }).await.unwrap_err().message,
         "Discovery reached its search budget; narrow the search or choose specific regions"
     );
     search.success = true;
     assert_eq!(search.finish().unwrap().warnings, ["Discovery reached its search budget; more matches may exist"]);
-    let mut search = Search::new(&[], deadline(), DiscoveryScope::Saved);
+    let roster = culprit_core::builtin_roster();
+    let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
     let slow = search.request(async {
         tokio::time::sleep(REQUEST_TIMEOUT * 2).await;
         Ok(())

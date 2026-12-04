@@ -25,7 +25,7 @@ fn native_provider_selection_uses_metadata_without_authentication_or_network_wor
 fn built_in_recognizers_preserve_the_host_matrix_for_all_engines() {
     let azure = test_support::azure();
     let aws = test_support::aws();
-    for engine in Engine::ALL {
+    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
         let cases = [
             (" Shop.database.windows.net. ", Some("orders"), Some(Engine::Mssql), false),
             ("shop.database.windows.net .", Some("orders"), Some(Engine::Mssql), false),
@@ -137,7 +137,10 @@ async fn scoped_cloud_services_filter_extension_rows_before_returning_them() {
     let scoped = registry.discover_in(Cloud::Azure, &request, &roster).await.unwrap();
     assert_eq!(scoped.items.len(), 1);
     assert_eq!(scoped.items[0].engine, Engine::Postgres);
-    assert_eq!(registry.discover(Cloud::Azure, &request).await.unwrap().items.len(), 2);
+    assert_eq!(
+        registry.discover_in(Cloud::Azure, &request, &culprit_core::builtin_roster()).await.unwrap().items.len(),
+        2
+    );
 }
 #[derive(Default)]
 struct Cache(Mutex<Option<Vec<u8>>>);
@@ -202,7 +205,11 @@ async fn injected_roles_are_independent_and_cached_metadata_is_owned_by_the_metr
     assert_eq!(first.reads.load(Ordering::SeqCst), 1);
     assert_eq!(discoveries.load(Ordering::SeqCst), 0);
     services
-        .discover(Cloud::Azure, &DiscoveryRequest { terms: vec!["fixture".into()], regions: vec![] })
+        .discover_in(
+            Cloud::Azure,
+            &DiscoveryRequest { terms: vec!["fixture".into()], regions: vec![] },
+            &culprit_core::builtin_roster(),
+        )
         .await
         .unwrap();
     assert_eq!(discoveries.load(Ordering::SeqCst), 1);

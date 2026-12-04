@@ -283,10 +283,7 @@ async fn azure_with(
 
 async fn azure_sql(transport: &impl AzureTransport, search: &mut Search<'_>) -> Result<()> {
     const RESOURCE_TYPE: &str = "microsoft.sql/servers";
-    let owner = match search.scope.roster() {
-        Some(roster) => azure_owner(roster, RESOURCE_TYPE).map(|engine| (engine.id(), engine.spec())),
-        None => Some((Engine::Mssql, Engine::Mssql.spec())),
-    };
+    let owner = azure_owner(search.scope.roster(), RESOURCE_TYPE);
     if owner.is_none() && !search.scope.requires_complete_coverage() {
         return Ok(());
     }
@@ -299,7 +296,7 @@ async fn azure_sql(transport: &impl AzureTransport, search: &mut Search<'_>) -> 
         for row in data {
             let row: Row = serde_json::from_value(row.clone())
                 .map_err(|_| Error::new(ErrorCode::QueryFailed, t!("engine.discover.unreadable_sql_database")))?;
-            let Some((engine, profile)) = owner else {
+            let Some(engine) = owner else {
                 if search.matches(&row.server, Some(&row.database)) {
                     search.result.has_more = true;
                 }
@@ -312,7 +309,7 @@ async fn azure_sql(transport: &impl AzureTransport, search: &mut Search<'_>) -> 
             if search.accept([DiscoveredDatabase {
                 alias: String::new(),
                 cloud: Cloud::Azure,
-                engine,
+                engine: engine.id(),
                 environment: infer_environment(&format!("{} {}", row.database, row.server)),
                 server: row.server,
                 host,
@@ -320,7 +317,7 @@ async fn azure_sql(transport: &impl AzureTransport, search: &mut Search<'_>) -> 
                 location: row.location,
                 subscription: row.subscription,
                 resource_group: row.resource_group,
-                port: profile.default_port(),
+                port: engine.spec().default_port(),
                 user: None,
                 region: None,
                 auth: AuthKind::Entra,
@@ -430,22 +427,19 @@ async fn flexible_children(
 }
 
 async fn azure_flexible(transport: &impl AzureTransport, search: &mut Search<'_>) -> Result<()> {
-    let query = match search.scope {
-        DiscoveryScope::Preview(roster) => {
-            let kinds = roster
-                .engines()
-                .filter_map(|engine| engine.spec().connection.azure_resource_type)
-                .filter(|kind| kind.to_ascii_lowercase().ends_with("/flexibleservers"))
-                .map(|kind| format!("'{}'", kind.to_ascii_lowercase()))
-                .collect::<Vec<_>>();
-            if kinds.is_empty() {
-                return Ok(());
-            }
-            flexible_query(&kinds.join(", "))
+    let query = if let DiscoveryScope::Preview(roster) = search.scope {
+        let kinds = roster
+            .engines()
+            .filter_map(|engine| engine.spec().connection.azure_resource_type)
+            .filter(|kind| kind.to_ascii_lowercase().ends_with("/flexibleservers"))
+            .map(|kind| format!("'{}'", kind.to_ascii_lowercase()))
+            .collect::<Vec<_>>();
+        if kinds.is_empty() {
+            return Ok(());
         }
-        DiscoveryScope::Saved | DiscoveryScope::Inventory(_) => {
-            flexible_query("'microsoft.dbforpostgresql/flexibleservers', 'microsoft.dbformysql/flexibleservers'")
-        }
+        flexible_query(&kinds.join(", "))
+    } else {
+        flexible_query("'microsoft.dbforpostgresql/flexibleservers', 'microsoft.dbformysql/flexibleservers'")
     };
     let mut page = Cursor::default();
     let mut bearer = None;
@@ -456,17 +450,15 @@ async fn azure_flexible(transport: &impl AzureTransport, search: &mut Search<'_>
         for server in servers {
             let server: FlexibleServer = serde_json::from_value(server.clone())
                 .map_err(|_| Error::new(ErrorCode::QueryFailed, t!("engine.discover.unreadable_flexible_server")))?;
-            let owner = match search.scope.roster() {
-                Some(roster) => azure_owner(roster, &server.kind).map(|engine| (engine.id(), engine.spec())),
-                None => flexible_engine(&server.kind).map(|engine| (engine, engine.spec())),
-            };
-            let Some((engine, profile)) = owner else {
+            let Some(owner) = azure_owner(search.scope.roster(), &server.kind) else {
                 if search.scope.requires_complete_coverage() && flexible_engine(&server.kind).is_some() {
                     // The server may have a matching database even if its own name does not match.
                     search.result.has_more = true;
                 }
                 continue;
             };
+            let engine = owner.id();
+            let profile = owner.spec();
             if !server.kind.to_ascii_lowercase().ends_with("/flexibleservers") {
                 continue;
             }

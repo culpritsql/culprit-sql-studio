@@ -94,10 +94,13 @@ pub(crate) enum DiscoveryScope<'a> {
 }
 
 impl<'a> DiscoveryScope<'a> {
-    fn roster(self) -> Option<&'a Roster> {
+    fn roster(self) -> &'a Roster {
         match self {
-            Self::Saved => None,
-            Self::Preview(roster) | Self::Inventory(roster) => Some(roster),
+            Self::Saved => {
+                static BUILTIN: std::sync::OnceLock<Roster> = std::sync::OnceLock::new();
+                BUILTIN.get_or_init(culprit_core::builtin_roster)
+            }
+            Self::Preview(roster) | Self::Inventory(roster) => roster,
         }
     }
 
@@ -291,11 +294,8 @@ fn azure_owner(roster: &Roster, resource_type: &str) -> Option<ResolvedEngine> {
     })
 }
 
-fn discovery_profile(id: Engine, roster: Option<&Roster>) -> Option<&'static Profile> {
-    match roster {
-        Some(roster) => roster.resolve(&id).ok().map(ResolvedEngine::spec),
-        None => Some(id.spec()),
-    }
+fn discovery_profile(id: Engine, roster: &Roster) -> Option<&'static Profile> {
+    roster.resolve(&id).ok().map(ResolvedEngine::spec)
 }
 
 /// `shop` matches `shop-alp-db` but not `tenant_t_kjrshopbj3g236fv8_db`: plain terms match whole name segments, terms with separators match anywhere.
@@ -350,7 +350,7 @@ fn alias_for(d: &DiscoveredDatabase, profile: Option<&Profile>) -> String {
     alias.chars().take(64).collect()
 }
 
-fn assign_aliases(list: &mut [DiscoveredDatabase], roster: Option<&Roster>) {
+fn assign_aliases(list: &mut [DiscoveredDatabase], roster: &Roster) {
     for d in list.iter_mut() {
         d.alias = alias_for(d, discovery_profile(d.engine, roster));
     }
@@ -549,7 +549,7 @@ mod tests {
             db("sql-acme-prd", "shop-prd-db"),
             db("sql-acme-prd-failover", "shop-prd-db"),
         ];
-        assign_aliases(&mut list, Some(&culprit_core::builtin_roster()));
+        assign_aliases(&mut list, &culprit_core::builtin_roster());
         assert_eq!(list[0].alias, "shop-alpha-db");
         assert_eq!(list[0].environment, Environment::Staging);
         assert_eq!(list[1].alias, "shop-prod-db");
@@ -595,7 +595,7 @@ mod tests {
             "111122223333",
             &serde_json::from_str(INSTANCES).unwrap(),
             &serde_json::from_str(CLUSTERS).unwrap(),
-            |engine, _, _, _| discovery_profile(engine, Some(&roster)),
+            |engine, _, _, _| discovery_profile(engine, &roster),
         )
     }
 
@@ -630,18 +630,26 @@ mod tests {
     #[test]
     fn same_names_in_two_regions_get_region_suffixes() {
         let mut list: Vec<DiscoveredDatabase> = rows("us-east-1").into_iter().chain(rows("eu-central-1")).collect();
-        assign_aliases(&mut list, Some(&culprit_core::builtin_roster()));
+        assign_aliases(&mut list, &culprit_core::builtin_roster());
         let aliases: Vec<&str> = list.iter().map(|d| d.alias.as_str()).collect();
         assert!(aliases.contains(&"shop-prod-db-use1") && aliases.contains(&"shop-prod-db-euc1"), "{aliases:?}");
         assert!(aliases.contains(&"orders-reader-euc1"));
         let mut single = rows("us-east-1");
-        assign_aliases(&mut single, Some(&culprit_core::builtin_roster()));
+        assign_aliases(&mut single, &culprit_core::builtin_roster());
         assert_eq!(single[0].alias, "shop-prod-db");
     }
 
     #[tokio::test]
     async fn bad_regions_are_rejected_before_calling_aws() {
-        let e = aws_rds(&crate::test_support::aws(), &["us-east-1 --profile x".into()], &[]).await.unwrap_err();
+        let roster = culprit_core::builtin_roster();
+        let e = aws_rds_in(
+            &crate::test_support::aws(),
+            &["us-east-1 --profile x".into()],
+            &[],
+            DiscoveryScope::Preview(&roster),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(e.code, ErrorCode::InvalidInput);
     }
 

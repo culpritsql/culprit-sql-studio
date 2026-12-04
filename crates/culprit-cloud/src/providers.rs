@@ -31,7 +31,8 @@ impl DiscoveryProvider for AzureCloud {
         Cloud::Azure
     }
     async fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryResult> {
-        discovery::azure(self, &request.terms).await
+        let roster = culprit_core::builtin_roster();
+        discovery::azure_in(self, &request.terms, discovery::DiscoveryScope::Preview(&roster)).await
     }
 }
 #[async_trait]
@@ -40,7 +41,8 @@ impl DiscoveryProvider for AwsCloud {
         Cloud::Aws
     }
     async fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryResult> {
-        discovery::aws_rds(self, &request.regions, &request.terms).await
+        let roster = culprit_core::builtin_roster();
+        discovery::aws_rds_in(self, &request.regions, &request.terms, discovery::DiscoveryScope::Preview(&roster)).await
     }
 }
 #[async_trait]
