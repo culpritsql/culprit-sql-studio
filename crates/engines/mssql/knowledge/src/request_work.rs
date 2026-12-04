@@ -101,3 +101,19 @@ pub fn details(work: RequestWorkReader<'_>) -> RequestWorkDetails {
         verify: t!("view.current_request_work.mssql.verify"),
     }
 }
+
+/// Summary for admitted participants. A zero count represents an observed empty read.
+pub fn participant_summary(participants: usize, waiting: usize) -> String {
+    use culprit_model::{format, t};
+    if participants == 0 {
+        t!("view.request_memory.summary.empty")
+    } else {
+        t!(
+            "view.request_memory.summary.participants",
+            n = participants,
+            count = format::count(participants as f64),
+            waiting = format::count(waiting as f64),
+            granted = format::count((participants - waiting) as f64)
+        )
+    }
+}

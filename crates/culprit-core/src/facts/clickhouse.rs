@@ -525,10 +525,16 @@ pub fn declared_partition(partition: &SourcePartition) -> culprit_protocol::Sour
 }
 
 pub fn observations(snapshot: &Snapshot) -> impl Iterator<Item = &ClickHouseObservation> {
-    snapshot.observations.iter().filter_map(|obs| match &obs.body {
-        ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_ref()),
-        _ => None,
-    })
+    snapshot.clickhouse_observations()
+}
+
+impl Snapshot {
+    pub(crate) fn clickhouse_observations(&self) -> impl Iterator<Item = &ClickHouseObservation> {
+        self.observations.iter().filter_map(|row| match &row.body {
+            ObservationBody::Engine(EngineFact::Clickhouse(ClickhouseFact::Observation(point))) => Some(point.as_ref()),
+            _ => None,
+        })
+    }
 }
 
 pub fn observations_mut(snapshot: &mut Snapshot) -> impl Iterator<Item = &mut ClickHouseObservation> {
@@ -593,3 +599,5 @@ pub fn investigation_selection(focus: impl Into<Box<ClickHouseInvestigation>>) -
 pub(super) fn snapshot_question_scope(_question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
     None
 }
+
+mod report_projection;

@@ -4,100 +4,22 @@
 use super::*;
 use culprit_model::t;
 
-pub(crate) struct Candidate {
-    pub(crate) schema: String,
-    pub(crate) table: String,
-    pub(crate) equality: Vec<String>,
-    pub(crate) inequality: Vec<String>,
-    pub(crate) include: Vec<String>,
-    pub(crate) seeks: f64,
-    pub(crate) scans: f64,
-    pub(crate) weight: f64,
-    pub(crate) impact_pct: f64,
-    pub(crate) query_hashes: Vec<String>,
-    /// The optimizer requests merged into this candidate, its own first.
-    pub(crate) requests: Vec<MissingIndex>,
-}
-
-impl Candidate {
-    fn from(m: &MissingIndex) -> Candidate {
-        Candidate {
-            schema: m.schema.clone(),
-            table: m.table.clone(),
-            equality: m.equality.clone(),
-            inequality: m.inequality.clone(),
-            include: m.include.clone(),
-            seeks: m.seeks,
-            scans: m.scans,
-            weight: m.avg_query_cost * (m.avg_impact_pct / 100.0) * (m.seeks + m.scans),
-            impact_pct: m.avg_impact_pct,
-            query_hashes: m.query_hashes.clone(),
-            requests: vec![m.clone()],
-        }
-    }
-
-    pub(crate) fn keys(&self) -> Vec<String> {
-        self.equality.iter().chain(self.inequality.iter()).cloned().collect()
-    }
-
-    fn same_table(&self, other: &Candidate) -> bool {
-        self.schema.eq_ignore_ascii_case(&other.schema) && self.table.eq_ignore_ascii_case(&other.table)
-    }
-
-    /// The index built for `other` (its [`Candidate::keys`], the order the DDL writes them) serves `self` as well as
-    /// self's own would: it leads with self's equality columns, in any order, then self's range columns in order. Only
-    /// then can self's queries seek it; an index that merely contains self's columns further along (`(CustomerId,
-    /// Status)` for a request on `Status`) could only be scanned, so the two stay apart and keep their own counts.
-    fn covered_by(&self, other: &Candidate) -> bool {
-        if !self.same_table(other) {
-            return false;
-        }
-        let theirs = other.keys();
-        let n = self.equality.len();
-        theirs.len() >= n + self.inequality.len()
-            && lower_set(&theirs[..n]) == lower_set(&self.equality)
-            && self.inequality.iter().zip(&theirs[n..]).all(|(a, b)| a.eq_ignore_ascii_case(b))
-    }
-
-    fn absorb(&mut self, other: Candidate) {
-        let keys = lower_set(&self.keys());
-        for c in other.include.into_iter().chain(other.inequality) {
-            let lc = c.to_ascii_lowercase();
-            if !keys.contains(&lc) && !self.include.iter().any(|i| i.eq_ignore_ascii_case(&c)) {
-                self.include.push(c);
-            }
-        }
-        self.seeks += other.seeks;
-        self.scans += other.scans;
-        self.weight += other.weight;
-        self.impact_pct = self.impact_pct.max(other.impact_pct);
-        self.query_hashes.extend(other.query_hashes);
-        self.requests.extend(other.requests);
-    }
-}
+pub use culprit_mssql::optimizer_requests::Candidate;
 
 #[cfg(test)]
 pub(crate) fn merge_candidates(snapshot: &Snapshot) -> Vec<Candidate> {
     merge_candidates_in(snapshot, snapshot.server.engine.clone())
 }
 
-pub(crate) fn merge_candidates_in(snapshot: &Snapshot, engine: EngineId) -> Vec<Candidate> {
-    let mut all: Vec<Candidate> = snapshot
+pub(crate) fn admitted_requests(snapshot: &Snapshot, engine: EngineId) -> impl Iterator<Item = &MissingIndex> {
+    snapshot
         .missing_indexes
         .iter()
-        .filter(|m| permits_table_index_advice_in(snapshot, engine.clone(), &m.schema, &m.table))
-        .filter(|m| m.seeks + m.scans >= 10.0 && m.avg_impact_pct >= 10.0)
-        .map(Candidate::from)
-        .collect();
-    all.sort_by(|a, b| b.keys().len().cmp(&a.keys().len()).then(b.weight.total_cmp(&a.weight)));
-    let mut merged: Vec<Candidate> = Vec::new();
-    for c in all {
-        match merged.iter_mut().find(|m| c.covered_by(m)) {
-            Some(target) => target.absorb(c),
-            None => merged.push(c),
-        }
-    }
-    merged
+        .filter(move |request| permits_table_index_advice_in(snapshot, engine.clone(), &request.schema, &request.table))
+}
+
+pub(crate) fn merge_candidates_in(snapshot: &Snapshot, engine: EngineId) -> Vec<Candidate> {
+    culprit_mssql::optimizer_requests::merge_candidates(admitted_requests(snapshot, engine))
 }
 
 /// An existing index whose leading keys already match the suggestion: the fix is to widen it (or, disabled, to bring
@@ -401,16 +323,18 @@ pub(crate) enum CreateNote<'a> {
 /// The fix for an optimizer request (its include list already trimmed): widen the index that has its keys, bring a
 /// disabled one back, point at one that already leads with them, or create a new one. The missing-index finding and
 /// the index advisor both take it from here, so they never disagree.
-pub(crate) fn candidate_fix_in(
-    snapshot: &Snapshot,
-    c: &Candidate,
-    linked: &[&QueryStat],
-    access: crate::EngineAccess,
-) -> CandidateFix {
-    candidate_remedy_fix(snapshot, c, linked, &candidate_remedy(snapshot, c, linked, access), access)
+impl CandidateFix {
+    pub(crate) fn choose(
+        snapshot: &Snapshot,
+        c: &Candidate,
+        linked: &[&QueryStat],
+        access: crate::EngineAccess,
+    ) -> CandidateFix {
+        candidate_remedy_fix(snapshot, c, linked, &candidate_remedy(snapshot, c, linked, access), access)
+    }
 }
 
-/// [`candidate_fix_in`]'s decision: which of the table's indexes serves the request, and how.
+/// [`CandidateFix::choose`]'s decision: which of the table's indexes serves the request, and how.
 pub(crate) fn candidate_remedy<'a>(
     snapshot: &'a Snapshot,
     c: &Candidate,
@@ -449,7 +373,7 @@ fn filtered(i: &IndexStat) -> (&'static str, String) {
     }
 }
 
-/// [`candidate_fix_in`]'s words for a remedy.
+/// [`CandidateFix::choose`]'s words for a remedy.
 pub(crate) fn candidate_remedy_fix(
     snapshot: &Snapshot,
     c: &Candidate,
@@ -589,9 +513,11 @@ pub(super) fn request_severity(snapshot: &Snapshot, c: &Candidate, linked: &[&Qu
 /// history, recommends the same index, an index costs every write more than it saves. The missing-index finding and the
 /// index advisor both ask this, so neither advises what the other calls not worth it.
 pub(crate) fn too_small_to_index(snapshot: &Snapshot, c: &Candidate, linked: &[&QueryStat]) -> bool {
-    snapshot.table(&c.schema, &c.table).and_then(|t| t.rows).is_some_and(|rows| rows < SCAN_ROWS)
-        && request_severity(snapshot, c, linked) == Severity::Low
-        && crate::analysis::tuning::recommended_create(snapshot, &c.schema, &c.table, &c.keys()).is_none()
+    culprit_mssql::optimizer_requests::too_small_to_index(
+        snapshot.table(&c.schema, &c.table).and_then(|table| table.rows),
+        || request_severity(snapshot, c, linked),
+        || crate::analysis::tuning::recommended_create(snapshot, &c.schema, &c.table, &c.keys()).is_some(),
+    )
 }
 
 /// What a request on a table too small for an index to pay ([`too_small_to_index`]) says beside its request.
@@ -684,42 +610,16 @@ fn unlinked_severity(snapshot: &Snapshot, c: &Candidate, lookups: f64) -> Severi
     if c.impact_pct >= 70.0 && often { Severity::Medium } else { Severity::Low }
 }
 
-/// The queries behind a candidate: linked by query_hash (SQL Server 2019+), or whose plan carries the same request.
+/// Link only plans admitted at the same boundary as the rest of the check.
 pub(crate) fn asking_queries<'a>(
     queries: &'a [QueryStat],
-    c: &Candidate,
+    candidate: &Candidate,
     plans: Option<crate::CheckPlans<'_>>,
 ) -> Vec<&'a QueryStat> {
-    queries
-        .iter()
-        .filter(|q| q.query_hash.as_ref().is_some_and(|h| c.query_hashes.iter().any(|x| x.eq_ignore_ascii_case(h))))
-        .chain(queries.iter().filter(|q| plan_asks_for(q, c, plans)))
-        .fold(Vec::new(), |mut acc, q| {
-            if !acc.iter().any(|a: &&QueryStat| a.id == q.id) {
-                acc.push(q);
-            }
-            acc
-        })
-}
-
-fn plan_asks_for(q: &QueryStat, c: &Candidate, plans: Option<crate::CheckPlans<'_>>) -> bool {
-    check_query_plan(q, plans).is_some_and(|input| {
-        let p = input.wire();
-        p.index_hints.iter().any(|h| {
-            let table_ok = h.target.as_ref().is_some_and(|relation| {
-                relation.relation.as_str().eq_ignore_ascii_case(&c.table)
-                    && relation.schema.as_ref().is_some_and(|schema| schema.as_str().eq_ignore_ascii_case(&c.schema))
-            });
-            // The same equality and range columns, not simply another request on this table.
-            let equal = |keys: &[crate::SqlIdent], columns: &[String]| {
-                keys.iter().map(|key| key.as_str().to_ascii_lowercase()).collect::<std::collections::BTreeSet<_>>()
-                    == columns.iter().map(|name| name.to_ascii_lowercase()).collect()
-            };
-            let same = |equality: &[String], inequality: &[String]| {
-                equal(&h.equality, equality) && equal(&h.inequality, inequality)
-            };
-            table_ok
-                && (same(&c.equality, &c.inequality) || c.requests.iter().any(|r| same(&r.equality, &r.inequality)))
-        })
-    })
+    candidate.linked_queries(
+        queries,
+        |query| &query.id,
+        |query| query.query_hash.as_deref(),
+        |query| Some(check_query_plan(query, plans)?.wire().index_hints.as_slice()),
+    )
 }

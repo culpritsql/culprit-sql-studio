@@ -21,9 +21,8 @@ pub(crate) struct JobsReadDescriptor<'a> {
 }
 
 pub(crate) fn descriptor(read: &EngineFact) -> Option<JobsReadDescriptor<'_>> {
-    crate::analysis::views::mssql::agent_jobs::descriptor(read)
-        .or_else(|| crate::analysis::views::postgres::timescale_jobs::descriptor(read))
-        .or_else(|| crate::analysis::views::mysql::event_jobs::descriptor(read))
+    let (schedule, read_complete) = read.native_schedule()?;
+    Some(schedule.descriptor(read_complete))
 }
 
 fn invalid() -> Error {
@@ -181,9 +180,7 @@ fn event_bounds(entry: &JobExecution) -> Result<Option<(String, Option<String>)>
             Ok(Some((canonical_time(started_at)?, reported_until.as_deref().map(canonical_time).transpose()?)))
         }
         JobExecutionPlacement::SourceQualifiedWindow => {
-            let Some((observed_from, observed_until)) =
-                crate::analysis::views::mssql::agent_jobs::executions::active_window_bounds(&entry.time)
-            else {
+            let Some((observed_from, observed_until)) = entry.time.active_window_bounds() else {
                 return Err(locate_error!(invalid()));
             };
             Ok(Some((canonical_time(observed_from)?, Some(canonical_time(observed_until)?))))

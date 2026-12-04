@@ -10,6 +10,7 @@ pub mod checks;
 pub mod galera;
 pub mod jobs;
 pub mod native_failures;
+pub mod operational_sections;
 pub mod operations;
 pub mod reads;
 pub mod replica_view;
@@ -27,3 +28,5 @@ fn label(value: &str) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+pub mod incident_history;

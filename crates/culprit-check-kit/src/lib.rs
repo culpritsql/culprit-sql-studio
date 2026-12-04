@@ -24,6 +24,7 @@ extern crate self as culprit_check_kit;
 pub use culprit_model::{Result, finding::Finding};
 
 pub mod evidence;
+pub mod preparation;
 pub mod replication;
 pub mod request_work;
 pub mod sections;
@@ -46,3 +47,5 @@ mod tests;
 
 // The lower adapter also has a distinct name for source-level item tooling.
 pub use crate::diagnose as check;
+
+pub mod partition_tail;

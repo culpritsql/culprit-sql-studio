@@ -79,17 +79,7 @@ pub struct DefaultPartition<'s> {
     severity: Severity,
 }
 
-/// A range-partitioned table whose last partition ends within a week, or ended within one, with no DEFAULT or MAXVALUE
-/// partition to catch what comes after.
-#[derive(Clone)]
-pub struct ExpiringPartition {
-    parent: String,
-    parts: usize,
-    last_part: String,
-    bound_literal: String,
-    days_remaining: f64,
-    severity: Severity,
-}
+pub use culprit_check_kit::partition_tail::ExpiringPartition;
 
 /// A large single-column B-tree on an append-only table's time column, which a BRIN index could replace.
 #[derive(Clone)]
@@ -131,7 +121,9 @@ fn decide(snapshot: &Snapshot, access: EngineAccess) -> Vec<TableBloat<'_>> {
     bloated.truncate(5);
     let mut cases: Vec<TableBloat<'_>> = bloated.into_iter().map(TableBloat::Bloated).collect();
     cases.extend(default_partitions(snapshot).into_iter().map(TableBloat::DefaultPartition));
-    cases.extend(expiring_partitions(snapshot, access).into_iter().map(TableBloat::Expiring));
+    cases.extend(
+        crate::analysis::partition_tail::expiring_partitions(snapshot, access).into_iter().map(TableBloat::Expiring),
+    );
     cases.extend(brin_opportunities(snapshot, access).into_iter().map(TableBloat::Brin));
     cases.sort_by(|a, b| base_score(b.severity()).total_cmp(&base_score(a.severity())));
     cases
@@ -227,7 +219,7 @@ fn words(case: &TableBloat<'_>, qualified: impl Fn(&str, &str) -> String, quote:
     match case {
         TableBloat::Bloated(row) => bloated_words(row, qualified),
         TableBloat::DefaultPartition(row) => default_partition_words(row),
-        TableBloat::Expiring(row) => expiring_partition_words(row),
+        TableBloat::Expiring(row) => culprit_check_kit::partition_tail::expiring_partition_words(row),
         TableBloat::Brin(row) => brin_words(row, qualified, quote),
     }
 }
@@ -274,137 +266,21 @@ fn bloated_words(b: &Bloated<'_>, qualified: impl Fn(&str, &str) -> String) -> W
     words
 }
 
-/// The range-partitioned tables whose last partition ends, or ended, within a week. sequence-capacity reports them on
-/// engines table-bloat doesn't run on.
-pub(crate) fn expiring_partitions(snapshot: &Snapshot, access: EngineAccess) -> Vec<ExpiringPartition> {
-    if access.profile().partition_tail() != crate::engines::PartitionTail::FromCatalog {
-        return Vec::new();
-    }
-    let Some(now_epoch) = parse_epoch_seconds(snapshot.taken_at.as_str()) else {
-        return Vec::new();
-    };
-    let mut by_parent: std::collections::BTreeMap<String, Vec<(String, String)>> = std::collections::BTreeMap::new();
-    for t in &snapshot.tables {
-        if let Some(parent) = t.partition_of.as_deref() {
-            if let Some(bound) = t.storage.as_ref().and_then(|s| s.partition_bounds().into_iter().next()) {
-                let parent_qual = if parent.contains('.') || t.schema.is_empty() {
-                    parent.to_string()
-                } else {
-                    format!("{}.{parent}", t.schema)
-                };
-                let entry = by_parent.entry(parent_qual).or_default();
-                if !entry.iter().any(|(name, _)| name == &t.name) {
-                    entry.push((t.name.clone(), bound.to_string()));
-                }
-            }
-        } else if let Some(storage) = t.storage.as_ref() {
-            let parent = t.qualified();
-            for bound in storage.partition_bounds() {
-                let (expr, part_name) = bound
-                    .rsplit_once("):")
-                    .map(|(left, right)| (format!("{left})"), right.to_string()))
-                    .unwrap_or_else(|| (bound.to_string(), t.name.clone()));
-                let entry = by_parent.entry(parent.clone()).or_default();
-                if !entry.iter().any(|(name, _)| name == &part_name) {
-                    entry.push((part_name, expr));
-                }
-            }
-        }
-    }
-    by_parent
-        .into_iter()
-        .filter_map(|(parent, parts)| {
-            let mut parsed = Vec::with_capacity(parts.len());
-            for (part_name, bound) in &parts {
-                if bound.eq_ignore_ascii_case("default") || bound.to_ascii_uppercase().contains("MAXVALUE") {
-                    return None;
-                }
-                let (literal, epoch) = parse_range_upper_bound(bound)?;
-                parsed.push((part_name.as_str(), literal, epoch));
-            }
-            let (last_part, bound_literal, max_epoch) = parsed.into_iter().max_by(|a, b| a.2.total_cmp(&b.2))?;
-            let days_remaining = (max_epoch - now_epoch) / 86_400.0;
-            if !(-7.0..=7.0).contains(&days_remaining) {
-                return None;
-            }
-            Some(ExpiringPartition {
-                last_part: last_part.to_string(),
-                parts: parts.len(),
-                parent,
-                bound_literal,
-                days_remaining,
-                severity: if days_remaining <= 2.0 { Severity::High } else { Severity::Medium },
-            })
-        })
-        .collect()
-}
-
 /// An expiring partition, worded. Its finding is table-bloat's, whichever check reports it.
-pub(crate) fn expiring_partition_finding(_: &Snapshot, e: ExpiringPartition) -> Finding {
-    let words = expiring_partition_words(&e);
-    let case = TableBloat::Expiring(e);
-    let verdict = verdict(&case);
-    kit::legacy("table-bloat", evidence(case), verdict, words)
+impl ExpiringPartitionFinding for ExpiringPartition {
+    fn into_finding(self) -> Finding {
+        let e = self;
+        let words = culprit_check_kit::partition_tail::expiring_partition_words(&e);
+        let case = TableBloat::Expiring(e);
+        let verdict = verdict(&case);
+        kit::legacy("table-bloat", evidence(case), verdict, words)
+    }
 }
 
-fn expiring_partition_words(e: &ExpiringPartition) -> Words {
-    let parent = &e.parent;
-    let parent_short = parent.rsplit('.').next().unwrap_or(parent);
-    let last_part = &e.last_part;
-    let bound_literal = &e.bound_literal;
-    let bound_date = bound_literal.get(..10).unwrap_or(bound_literal);
-    let (parts, days_remaining) = (e.parts, e.days_remaining);
-    let mut words = Words::default();
-    if days_remaining > 0.0 {
-        words.title = t!(
-            "check.table_bloat.partition.title.ends",
-            parent = parent_short,
-            part = last_part,
-            date = bound_date,
-            days = format::days(days_remaining)
-        );
-        words.impact_label = t!("check.table_bloat.partition.impact.ends", days = format::days(days_remaining));
-    } else {
-        words.title =
-            t!("check.table_bloat.partition.title.ended", parent = parent_short, part = last_part, date = bound_date);
-        words.impact_label = t!("check.table_bloat.partition.impact.ended", date = bound_date);
-    }
-    words.summary =
-        t!("check.table_bloat.partition.summary", parent = parent, n = parts, part = last_part, bound = bound_literal);
-    words.metric_labels =
-        vec![t!("check.table_bloat.partition.metric.partitions"), t!("check.table_bloat.partition.metric.days")];
-    words.fix = Some(Fix {
-        summary: t!("check.table_bloat.partition.fix", parent = parent, bound = bound_literal),
-        sql: None,
-        cost: Some(t!("check.table_bloat.partition.fix_cost")),
-    });
-    words.verify = vec![t!("check.table_bloat.partition.verify", parent = parent)];
-    words
+pub(crate) trait ExpiringPartitionFinding {
+    fn into_finding(self) -> Finding;
 }
 
-fn parse_range_upper_bound(bound: &str) -> Option<(String, f64)> {
-    let upper = bound.to_ascii_uppercase();
-    let after = if upper.starts_with("FOR VALUES FROM") {
-        let to_pos = upper.find(" TO (")?;
-        bound.get(to_pos + 5..)?.trim_start()
-    } else {
-        let less_pos = upper.find("VALUES LESS THAN")?;
-        let rest = bound.get(less_pos + "VALUES LESS THAN".len()..)?.trim_start();
-        rest.strip_prefix('(')?.trim_start()
-    };
-    let literal = after.strip_prefix('\'')?.split('\'').next()?.trim();
-    if literal.is_empty() {
-        return None;
-    }
-    let epoch = if literal.contains(['T', ' ']) {
-        parse_epoch_seconds(literal)?
-    } else if literal.len() == 10 {
-        parse_epoch_seconds(&format!("{literal}T00:00:00Z"))?
-    } else {
-        return None;
-    };
-    Some((literal.to_string(), epoch))
-}
 fn is_time_series_column(snapshot: &Snapshot, schema: &str, table: &str, col_name: &str) -> bool {
     if col_name.is_empty() || !col_name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return false;

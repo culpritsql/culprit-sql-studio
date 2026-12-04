@@ -9,6 +9,18 @@ pub(crate) mod executions;
 mod shared;
 
 pub(crate) use shared::section_from_report;
+
+pub(crate) trait NativeSchedule {
+    fn descriptor(&self, read_complete: bool) -> executions::JobsReadDescriptor<'_>;
+    fn explain(
+        &self,
+        read_complete: bool,
+        maximum: usize,
+        executions: JobExecutionProjection,
+        engine: crate::EngineAccess,
+    ) -> Result<JobsReport>;
+}
+
 pub use shared::section_snapshot;
 
 pub(crate) fn invalid() -> Error {
@@ -64,12 +76,8 @@ fn validate(fact: &EngineFact) -> Result<()> {
 
 fn explain_validated(fact: &EngineFact, max_entries: usize, engine: crate::EngineAccess) -> Result<JobsReport> {
     let executions = executions::project(fact, max_entries)?;
-    let mut report = crate::analysis::views::mysql::event_jobs::try_explain(fact, max_entries, &executions, engine)
-        .or_else(|| {
-            crate::analysis::views::postgres::timescale_jobs::try_explain(fact, max_entries, &executions, engine)
-        })
-        .or_else(|| crate::analysis::views::mssql::agent_jobs::try_explain(fact, max_entries, &executions))
-        .ok_or_else(|| locate_error!(invalid()))??;
+    let (schedule, read_complete) = fact.native_schedule().ok_or_else(|| locate_error!(invalid()))?;
+    let mut report = schedule.explain(read_complete, max_entries, executions, engine)?;
     report.limitations.push(t!("view.jobs.execution.limit.records"));
     report.limitations.push(t!("view.jobs.execution.limit.cause"));
     report.limitations.push(t!(

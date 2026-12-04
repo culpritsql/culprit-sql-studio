@@ -53,17 +53,7 @@ fn render_report(
         source_state: source.map(|source| source.state),
         source_reason: source.and_then(|source| source.reason_text().map(str::to_owned)),
         title: t!("view.request_memory.title"),
-        summary: if observations.is_empty() {
-            t!("view.request_memory.summary.empty")
-        } else {
-            t!(
-                "view.request_memory.summary.participants",
-                n = observations.len(),
-                count = format::count(observations.len() as f64),
-                waiting = format::count(waiting as f64),
-                granted = format::count((observations.len() - waiting) as f64)
-            )
-        },
+        summary: culprit_mssql::request_work::participant_summary(observations.len(), waiting),
         limitations,
         entries: cases.into_iter().map(|participant| render(participant, &resources, grammar)).collect(),
         admission_resources: resources.into_iter().map(|resource| resource.admission).collect(),

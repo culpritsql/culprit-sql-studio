@@ -801,13 +801,19 @@ pub fn focused_blocking_with_maintenance_progress(
 pub fn blocking_maintenance_progress(
     observation: &SourceObservation,
 ) -> Option<&PostgresMaintenanceProgressObservation> {
-    match observation {
-        SourceObservation::Activity {
-            header: Some(ActivityCaptureHeader::FocusedBlocking { .. }),
-            scope: Some(EngineFact::Postgres(PostgresFact::BlockingMaintenanceProgress(point))),
-            ..
-        } => Some(point),
-        _ => None,
+    observation.maintenance_progress_in_blocking()
+}
+
+impl SourceObservation {
+    pub(crate) fn maintenance_progress_in_blocking(&self) -> Option<&PostgresMaintenanceProgressObservation> {
+        match self {
+            SourceObservation::Activity {
+                header: Some(ActivityCaptureHeader::FocusedBlocking { .. }),
+                scope: Some(EngineFact::Postgres(PostgresFact::BlockingMaintenanceProgress(point))),
+                ..
+            } => Some(point),
+            _ => None,
+        }
     }
 }
 
@@ -818,3 +824,5 @@ pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQues
         _ => None,
     }
 }
+
+mod report_projection;

@@ -20,15 +20,3 @@ pub(crate) mod storage_capacity;
 pub(crate) mod sync_stats_refresh;
 pub(crate) mod tier_limit;
 pub(crate) mod tuning_advice;
-
-pub(crate) fn config_cases<'s>(
-    s: &'s crate::SnapshotDraft,
-    access: crate::EngineAccess,
-    plans: crate::CheckPlans<'_>,
-) -> Vec<crate::analysis::checks::config::ConfigCase<'s>> {
-    if access.id() == crate::engine_ids::MSSQL {
-        config::decide(s, access, plans).into_iter().map(crate::analysis::checks::config::ConfigCase::Mssql).collect()
-    } else {
-        Vec::new()
-    }
-}

@@ -4,7 +4,7 @@ use crate::{
     SourceState,
     facts::{EngineFact, MysqlFact},
 };
-use culprit_model::{DatabaseIdentity, ErrorCode, Unit};
+use culprit_model::{DatabaseIdentity, ErrorCode, Metric, Unit};
 
 fn mysql_obs(row: &crate::Observation) -> &MysqlCurrentRequestWorkObservation {
     let crate::ObservationBody::Engine(EngineFact::Mysql(MysqlFact::CurrentRequestWork(obs))) = &row.body else {

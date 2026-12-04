@@ -2,7 +2,6 @@
 use crate::analysis::checks::pressure::kit::{self, ScanEvidence};
 use crate::analysis::checks::queries::*;
 use crate::analysis::evidence::{QueryMeasure, Requirement as Evidence};
-use crate::statement_work_report::StatementRetryCounts;
 use culprit_check_kit::{
     Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Tense, Verdict, Wording, Words,
     evidence::{RateBasis, Requirement, query_stopped},
@@ -134,32 +133,19 @@ fn qualify<'a, P, C, V, W, T>(
     })
 }
 
-fn legacy_counts(counts: StatementRetryCounts) -> RetryCounts {
-    let count = |value: Option<String>| value.as_deref().and_then(|value| Counter::parse(value).ok());
-    RetryCounts {
-        total: count(counts.total),
-        conflicts: count(counts.conflicts),
-        read_restarts: count(counts.read_restarts),
-    }
-}
-
-pub(crate) fn retry_reading(engine: crate::Engine, query_position: usize, query: &QueryStat) -> Option<RetryReading> {
-    let (member, counts) = crate::native_spec(engine).query_retries(query)?;
-    Some(RetryReading {
-        query_position,
-        identity: query.native_identity.clone()?,
-        member,
-        counts: legacy_counts(counts),
-    })
-}
-
 fn frequent_retries(snapshot: &Snapshot, access: crate::EngineAccess) -> Vec<RetriedStatement<'_>> {
     let Some(workload) = snapshot.workload.as_ref() else { return Vec::new() };
     let native = crate::native_spec(access.resolved().expect("check access is admitted"));
     app_queries_in(snapshot, access)
         .filter_map(|query| {
             let (member, counts) = native.query_retries(query)?;
-            qualify(query, &legacy_counts(counts), &member, workload, crate::analysis::all_stopped(snapshot, &[query]))
+            qualify(
+                query,
+                &crate::analysis::portable::query_retry_counts(counts),
+                &member,
+                workload,
+                crate::analysis::all_stopped(snapshot, &[query]),
+            )
         })
         .collect()
 }

@@ -84,16 +84,17 @@ pub(crate) fn scan_groups_in<'s>(
     access: crate::EngineAccess,
     plans: Option<crate::CheckPlans<'_>>,
 ) -> Vec<ScanGroup<'s>> {
-    scan_groups_for(snapshot, access.id(), access.profile(), app_queries_in(snapshot, access), plans)
+    scan_groups_for(snapshot, access, app_queries_in(snapshot, access), plans)
 }
 
 fn scan_groups_for<'s>(
     snapshot: &'s Snapshot,
-    id: EngineId,
-    profile: &crate::Profile,
+    access: crate::EngineAccess,
     queries: impl Iterator<Item = &'s QueryStat>,
     plans: Option<crate::CheckPlans<'_>>,
 ) -> Vec<ScanGroup<'s>> {
+    let profile = access.profile();
+    let native = crate::native_spec(access.resolved().expect("check access is admitted"));
     let mut groups: Vec<ScanGroup> = Vec::new();
     for q in queries {
         let Some(plan) = crate::analysis::support::check_query_plan(q, plans).map(|p| p.wire()) else { continue };
@@ -121,7 +122,7 @@ fn scan_groups_for<'s>(
                 continue;
             }
             let Some((schema, table)) = plan_target(snapshot, node) else { continue };
-            if !permits_table_index_advice_in(snapshot, id.clone(), &schema, &table) {
+            if !native.permits_table_index_advice(snapshot, &schema, &table) {
                 continue;
             }
             let rows = scan_rows(snapshot, node, &schema, &table)

@@ -11,6 +11,7 @@ pub mod declared_read;
 pub mod included_columns;
 pub mod last_actual_plans;
 pub mod native_failures;
+pub mod operational_sections;
 pub mod platform;
 pub mod query_store;
 pub mod read_sources;
@@ -27,3 +28,11 @@ pub mod worker_queue;
 
 mod authority;
 pub use authority::{AzureDatabaseAuthority, LocalDatabaseAuthority, SqlServerVersion};
+
+pub mod cleanup;
+
+pub mod incident_history;
+
+pub mod optimizer_requests;
+
+pub mod plan_replacement;

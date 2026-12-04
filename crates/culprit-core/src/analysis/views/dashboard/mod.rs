@@ -86,7 +86,7 @@ fn operational_tiles(report: &Report, owner: crate::ResolvedEngine, profile: &Pr
                 .map(|finding| (finding.severity, finding.title.as_str()));
             let health =
                 health::dashboard_health(worst, |source| snapshot.source_outcome(source).map(|state| state.state));
-            let points: Vec<_> = crate::facts::clickhouse::observations(snapshot).cloned().collect();
+            let points: Vec<_> = snapshot.clickhouse_observations().cloned().collect();
             let replication = health::dashboard_replication(
                 &points,
                 snapshot.source_outcome(CLICKHOUSE_REPLICAS),

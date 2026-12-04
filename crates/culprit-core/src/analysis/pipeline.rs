@@ -487,28 +487,6 @@ fn explained_native_failures(snapshot: &mut Snapshot) -> Option<crate::RetainedF
     admit_explanation(snapshot, source_id, crate::message!("view.native_failures.invalid_capture"), result)
 }
 
-fn explained_request_memory(
-    snapshot: &mut Snapshot,
-    access: crate::EngineAccess,
-) -> Option<crate::MemoryParticipantsReport> {
-    let captured = snapshot.pressure.as_ref()?.request_memory.as_ref()?;
-    let source = snapshot.sources.iter().find(|source| source.source == captured.source);
-    let result = if captured.is_valid()
-        && captured.observations.iter().all(|row| row.fits_database_capture(&snapshot.server.database))
-    {
-        let rows: Vec<_> = captured.observations.iter().collect();
-        crate::analysis::request_memory::explain_in(
-            crate::analysis::request_memory::RequestMemoryEvidence { context: &captured.context, observations: &rows },
-            source,
-            access,
-        )
-    } else {
-        Err(crate::Error::invalid(crate::t!("view.request_memory.invalid_capture")))
-    };
-    let source_id = captured.source.clone();
-    mssql::admit_explanation(snapshot, source_id, crate::message!("view.request_memory.invalid_capture"), result)
-}
-
 pub(crate) fn admit_explanation<R>(
     snapshot: &mut Snapshot,
     source_id: String,

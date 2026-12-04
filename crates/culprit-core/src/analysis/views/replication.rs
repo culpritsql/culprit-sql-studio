@@ -135,22 +135,7 @@ fn native_entry(
 
 fn conditions(row: &ReplicationObservation) -> Vec<ReplicationCondition> {
     match &row.fact {
-        ReplicationFact::Engine(fact) => {
-            use crate::facts::{EngineFact, MssqlFact};
-            use culprit_mssql::replication::{database_conditions, geo_conditions};
-            match fact {
-                EngineFact::Mssql(MssqlFact::AzureReplicaState(point)) => {
-                    Some(database_conditions(point.progress.is_suspended, point.progress.state, None))
-                }
-                EngineFact::Mssql(MssqlFact::AvailabilityGroup(point)) => Some(database_conditions(
-                    point.progress.is_suspended,
-                    point.progress.state,
-                    point.replica.as_ref().and_then(|replica| replica.connected_state),
-                )),
-                EngineFact::Mssql(MssqlFact::GeoLink(point)) => Some(geo_conditions(point.state)),
-                _ => None,
-            }
-        }
+        ReplicationFact::Engine(fact) => fact.replication_conditions(),
         ReplicationFact::Native(sample) => {
             with_sample(row, sample, |sample| streaming::conditions(sample).or_else(|| channel::conditions(sample)))
         }

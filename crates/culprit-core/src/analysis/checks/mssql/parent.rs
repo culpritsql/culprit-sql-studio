@@ -10,22 +10,25 @@ pub(crate) fn permits_table_index_advice_in(snapshot: &Snapshot, engine: EngineI
     if engine != crate::engine_ids::MSSQL {
         return true;
     }
-    if snapshot.sources.iter().any(|source| {
+    let table_source_unreadable = snapshot.sources.iter().any(|source| {
         source.source == crate::source_id::TABLES
             && matches!(source.state, crate::SourceState::Unavailable | crate::SourceState::NotApplicable)
-    }) {
-        return false;
-    }
+    });
     let matches = |parent_schema: &str, parent_name: &str| {
         parent_schema.eq_ignore_ascii_case(schema) && parent_name.eq_ignore_ascii_case(name)
     };
-    if let Some(catalog) = crate::facts::mssql::indexed_views(snapshot)
-        && (!catalog.is_valid()
-            || matches!(catalog.source.state, crate::SourceState::Unavailable | crate::SourceState::NotApplicable)
-            || catalog.indexes.iter().any(|index| matches(&index.parent_schema, &index.parent_name)))
-    {
-        return false;
-    }
-    // This is current advice admission only. A matching label does not bind a historical plan incarnation.
-    snapshot.tables.iter().filter(|table| matches(&table.schema, &table.name)).count() == 1
+    culprit_mssql::optimizer_requests::permits_table_advice(
+        table_source_unreadable,
+        || {
+            crate::facts::mssql::indexed_views(snapshot).is_some_and(|catalog| {
+                !catalog.is_valid()
+                    || matches!(
+                        catalog.source.state,
+                        crate::SourceState::Unavailable | crate::SourceState::NotApplicable
+                    )
+                    || catalog.indexes.iter().any(|index| matches(&index.parent_schema, &index.parent_name))
+            })
+        },
+        || snapshot.tables.iter().filter(|table| matches(&table.schema, &table.name)).count(),
+    )
 }

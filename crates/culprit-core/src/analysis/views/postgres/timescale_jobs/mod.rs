@@ -30,46 +30,43 @@ pub(crate) fn timescale_status(point: &TimescaleJobRun) -> JobExecutionStatus {
     }
 }
 
-pub(crate) fn descriptor(fact: &EngineFact) -> Option<JobsReadDescriptor<'_>> {
-    let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete }) = fact else {
-        return None;
-    };
-    let namespace_bytes = serde_json::to_vec(&(
-        TIMESCALE_JOBS_SOURCE,
-        &snapshot.metadata.extension,
-        snapshot.metadata.run_view,
-        snapshot.metadata.run_view.and_then(|view| snapshot.metadata.view(view)),
-    ))
-    .map_err(|_| locate_error!(invalid()));
-    Some(JobsReadDescriptor {
-        primary_source: TIMESCALE_JOBS_SOURCE,
-        context: &snapshot.context,
-        sources: &snapshot.sources,
-        observations: &snapshot.observations,
-        read_complete: *read_complete,
-        namespace_bytes,
-        collect_entries: Box::new(move |acquisition| {
-            let mut out = Vec::new();
-            for row in &snapshot.observations {
-                if let Some(entry) = executions::entry(row, acquisition)? {
-                    out.push(entry);
+impl crate::analysis::views::jobs::NativeSchedule for TimescaleJobsSnapshot {
+    fn descriptor(&self, read_complete: bool) -> JobsReadDescriptor<'_> {
+        let namespace_bytes = serde_json::to_vec(&(
+            TIMESCALE_JOBS_SOURCE,
+            &self.metadata.extension,
+            self.metadata.run_view,
+            self.metadata.run_view.and_then(|view| self.metadata.view(view)),
+        ))
+        .map_err(|_| locate_error!(invalid()));
+        JobsReadDescriptor {
+            primary_source: TIMESCALE_JOBS_SOURCE,
+            context: &self.context,
+            sources: &self.sources,
+            observations: &self.observations,
+            read_complete,
+            namespace_bytes,
+            collect_entries: Box::new(move |acquisition| {
+                let mut out = Vec::new();
+                for row in &self.observations {
+                    if let Some(entry) = executions::entry(row, acquisition)? {
+                        out.push(entry);
+                    }
                 }
-            }
-            Ok(out)
-        }),
-    })
-}
+                Ok(out)
+            }),
+        }
+    }
 
-pub(crate) fn try_explain(
-    fact: &EngineFact,
-    max_entries: usize,
-    executions: &JobExecutionProjection,
-    engine: crate::EngineAccess,
-) -> Option<Result<JobsReport>> {
-    let EngineFact::Postgres(PostgresFact::TimescaleJobs { snapshot, read_complete }) = fact else {
-        return None;
-    };
-    Some(explain_bounded(snapshot, *read_complete, max_entries, executions.clone(), engine))
+    fn explain(
+        &self,
+        read_complete: bool,
+        maximum: usize,
+        executions: JobExecutionProjection,
+        engine: crate::EngineAccess,
+    ) -> Result<JobsReport> {
+        explain_bounded(self, read_complete, maximum, executions, engine)
+    }
 }
 
 pub(crate) fn explain_bounded(

@@ -15,6 +15,27 @@ pub trait NativeEngineSpec: Send + Sync {
         None
     }
 
+    /// Configuration decisions and wording from the admitted native owner.
+    #[cfg(feature = "telemetry")]
+    fn configuration_cases<'s>(
+        &self,
+        _snapshot: &'s crate::SnapshotDraft,
+        _access: crate::EngineAccess,
+        _plans: crate::CheckPlans<'_>,
+    ) -> Vec<crate::analysis::ConfigCase<'s>> {
+        Vec::new()
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn read_committed_snapshot_off(&self, _snapshot: &crate::SnapshotDraft) -> bool {
+        false
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn permits_table_index_advice(&self, _snapshot: &crate::SnapshotDraft, _schema: &str, _table: &str) -> bool {
+        true
+    }
+
     /// Statistics age rules supplied by the native owner for a selected catalog.
     #[cfg(feature = "telemetry")]
     fn stale_statistics(

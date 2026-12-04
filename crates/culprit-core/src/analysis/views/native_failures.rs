@@ -1,8 +1,5 @@
 //! Source-owned error identifiers explain retained diagnostics without assigning a current query or resource owner.
-use crate::{
-    RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState,
-    facts::{EngineFact, MssqlFact, MysqlFact, PostgresFact},
-};
+use crate::{RetainedFailureExplanation, RetainedFailureReport, SourceOutcome, SourceState, facts::EngineFact};
 use culprit_model::{Error, Result, format, locate_error, t};
 
 pub(crate) struct NativeFailureDescriptor<'a> {
@@ -14,63 +11,7 @@ pub(crate) struct NativeFailureDescriptor<'a> {
 }
 
 pub(crate) fn descriptor(fact: &EngineFact) -> Option<NativeFailureDescriptor<'_>> {
-    match fact {
-        EngineFact::Mysql(MysqlFact::ErrorLog(evidence)) => Some(NativeFailureDescriptor {
-            source: &evidence.source,
-            has_resource: evidence.resource.is_some(),
-            is_valid: evidence.is_valid(),
-            engine_limitations: Vec::new(),
-            entries: evidence
-                .observations
-                .iter()
-                .map(|row| {
-                    let (title, explanation, investigation) = culprit_mysql_knowledge::native_failures::explanation(
-                        row.error_code.as_deref(),
-                        row.subsystem.as_deref(),
-                        &row.priority,
-                    )
-                    .unwrap_or_else(unclassified_texts);
-                    explanation_entry(row.position, title, explanation, investigation)
-                })
-                .collect(),
-        }),
-        EngineFact::Postgres(PostgresFact::LogFailures(evidence)) => Some(NativeFailureDescriptor {
-            source: &evidence.source,
-            has_resource: evidence.resource.is_some(),
-            is_valid: evidence.is_valid(),
-            engine_limitations: culprit_postgres_knowledge::native_failures::limitations(
-                !evidence.observations.is_empty(),
-                evidence.observations.iter().any(|row| row.timestamp_utc.is_none()),
-            ),
-            entries: evidence
-                .observations
-                .iter()
-                .map(|row| {
-                    let (title, explanation, investigation) =
-                        postgres_explanation(row.kind(), row.deadlock.as_ref().map(|graph| graph.pattern));
-                    explanation_entry(row.position, title, explanation, investigation)
-                })
-                .collect(),
-        }),
-        EngineFact::Mssql(MssqlFact::ExtendedEvents(evidence)) => Some(NativeFailureDescriptor {
-            source: &evidence.source,
-            has_resource: evidence.resource.is_some(),
-            is_valid: evidence.is_valid(),
-            engine_limitations: culprit_mssql::native_failures::limitations(
-                !evidence.observations.is_empty(),
-                evidence.observations.iter().any(|row| row.timestamp_utc.is_none()),
-            ),
-            entries: evidence
-                .observations
-                .iter()
-                .map(|row| {
-                    let (title, explanation, investigation) = culprit_mssql::native_failures::explanation(&row.kind);
-                    explanation_entry(row.position, title, explanation, investigation)
-                })
-                .collect(),
-        }),
-        _ => None,
-    }
+    fact.native_failure_descriptor()
 }
 
 pub(crate) fn postgres_explanation(

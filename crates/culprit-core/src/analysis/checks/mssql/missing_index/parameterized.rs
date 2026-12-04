@@ -102,41 +102,24 @@ impl ParameterizedFilter<'_> {
 /// The filtered index on the request's table whose filter's columns the asking queries compare to parameters, and whose
 /// leading keys are the request's other equality columns. Its keys may lack the request's range columns, and it may
 /// lack included columns: [`ParameterizedFilter::remainder`] says what's left.
-pub(crate) fn parameterized_filter<'a>(
-    snapshot: &'a Snapshot,
-    c: &Candidate,
-    asking: &[&QueryStat],
-) -> Option<ParameterizedFilter<'a>> {
-    // A disabled index serves nothing, however its queries write the filter.
-    let on_table = |i: &&IndexStat| {
-        i.schema.eq_ignore_ascii_case(&c.schema) && i.table.eq_ignore_ascii_case(&c.table) && !i.is_disabled
-    };
-    snapshot.indexes.iter().filter(on_table).find_map(|i| {
-        let conditions = index_filter_equalities(i)?;
-        // Every condition of the filter: the request asks for its column, and a query passes it as a parameter.
-        let all_passed = conditions.iter().all(|(column, _)| {
-            c.equality.iter().any(|k| k.eq_ignore_ascii_case(column))
-                && asking.iter().any(|q| compares_to_parameter(&q.text, &c.table, column))
-        });
-        if !all_passed {
-            return None;
-        }
-        let in_filter = |k: &&String| conditions.iter().any(|(column, _)| column.eq_ignore_ascii_case(k));
-        let rest: Vec<String> = c.equality.iter().filter(|k| !in_filter(k)).cloned().collect();
-        let range: Vec<String> = c.inequality.iter().filter(|k| !in_filter(k)).cloned().collect();
-        let keys: Vec<String> = i.key_names().iter().map(|k| k.to_string()).collect();
-        if rest.is_empty() || keys.len() < rest.len() || lower_set(&keys[..rest.len()]) != lower_set(&rest) {
-            return None;
-        }
-        let has_range = keys.len() >= rest.len() + range.len()
-            && range.iter().zip(&keys[rest.len()..]).all(|(a, b)| a.eq_ignore_ascii_case(b));
-        Some(ParameterizedFilter {
-            index: i,
-            keys: keys[..rest.len()].iter().chain(&range).cloned().collect(),
-            missing_range: if has_range { Vec::new() } else { range },
-            conditions,
+impl<'a> ParameterizedFilter<'a> {
+    pub(crate) fn select(snapshot: &'a Snapshot, candidate: &Candidate, asking: &[&QueryStat]) -> Option<Self> {
+        snapshot.indexes.iter().find_map(|index| {
+            // A disabled index serves nothing, however its queries write the filter.
+            if index.is_disabled
+                || !index.schema.eq_ignore_ascii_case(&candidate.schema)
+                || !index.table.eq_ignore_ascii_case(&candidate.table)
+            {
+                return None;
+            }
+            let conditions = index_filter_equalities(index)?;
+            let index_keys = || index.key_names().iter().map(|key| key.to_string()).collect();
+            let (keys, missing_range) = candidate.parameterized_keys(&conditions, index_keys, |column| {
+                asking.iter().any(|query| compares_to_parameter(&query.text, &candidate.table, column))
+            })?;
+            Some(Self { index, keys, missing_range, conditions })
         })
-    })
+    }
 }
 
 /// Whether `text` compares `table`'s `column` to a parameter: `[column] = @p`, `t.column = @p` or `@p = column`.

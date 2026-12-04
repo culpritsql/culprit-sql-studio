@@ -267,7 +267,7 @@ fn qualify_catalog_insight(
         return;
     }
     let Some(access) = engine else { return };
-    let fixed = crate::analysis::indexes::candidate_fix_in(snapshot, &candidate, &[query], access);
+    let fixed = crate::analysis::indexes::CandidateFix::choose(snapshot, &candidate, &[query], access);
     if fixed.fix.sql.is_none() && fixed.widens.is_some() {
         i.severity = Severity::Low;
         let object = format!("{schema}.{table}");

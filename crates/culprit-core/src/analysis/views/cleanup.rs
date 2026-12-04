@@ -1,6 +1,6 @@
 //! Cleanup mechanisms retain their native populations and references without assigning SQL ownership.
 use super::source_coverage;
-use crate::{CleanupReference, CleanupReport, SourceOutcome, SourceState, telemetry::*};
+use crate::{CleanupReference, CleanupReport, SourceOutcome, SourceState, facts::CleanupObservation, telemetry::*};
 use culprit_model::{Error, Result, format, locate_error, t};
 use std::{
     borrow::Cow,
@@ -77,7 +77,7 @@ pub fn explain(evidence: CleanupEvidence<'_>, sources: &[SourceOutcome]) -> Resu
 pub(crate) fn native_source_is_consistent(source: Option<&SourceOutcome>, rows: &[&crate::Observation]) -> bool {
     if source
         .is_some_and(|source| source.state == SourceState::Empty && rows.iter().all(|row| row.source == source.source))
-        && rows.iter().all(|row| crate::analysis::views::mssql::cleanup_points::is_empty_cleanup_horizon(&row.body))
+        && rows.iter().all(|row| row.body.cleanup_observation().is_some_and(CleanupObservation::is_empty_horizon))
     {
         return source_coverage::consistent_source(source, std::iter::empty());
     }
@@ -157,30 +157,29 @@ fn validate<'a>(evidence: CleanupEvidence<'a>, sources: &[SourceOutcome]) -> Res
         }
     }
     let mut points = Vec::new();
-    let mut metadata = None;
+    let mut metadata: Option<&RetentionCoverage> = None;
     for row in evidence.native {
         if !row.is_valid() || !keys.insert((row.source.to_string(), row.key.clone())) {
             return Err(locate_error!(invalid()));
         }
         *counts.entry(row.source.to_string()).or_default() += 1;
-        if let Some(holder) = crate::analysis::views::postgres::cleanup_retention::retention_holder(&row.body) {
-            if evidence.retention.is_some() || holder.source != row.source {
-                return Err(locate_error!(invalid()));
+        match row.body.cleanup_observation() {
+            Some(CleanupObservation::Holder(holder)) => {
+                if evidence.retention.is_some() || holder.source != row.source {
+                    return Err(locate_error!(invalid()));
+                }
+                holders.push(holder);
             }
-            holders.push(holder);
-        } else if let Some(coverage) =
-            crate::analysis::views::postgres::cleanup_retention::retention_coverage(&row.body)
-        {
-            if evidence.retention.is_some()
-                || row.source != RetentionCoverage::SOURCE
-                || metadata.replace(coverage).is_some()
-            {
-                return Err(locate_error!(invalid()));
+            Some(CleanupObservation::Coverage(coverage)) => {
+                if evidence.retention.is_some()
+                    || row.source != RetentionCoverage::SOURCE
+                    || metadata.replace(coverage).is_some()
+                {
+                    return Err(locate_error!(invalid()));
+                }
             }
-        } else if crate::analysis::views::mssql::cleanup_points::accepts_native_point(&row.body) {
-            points.push(*row);
-        } else {
-            return Err(locate_error!(invalid()));
+            Some(CleanupObservation::Horizon(_) | CleanupObservation::VersionStore) => points.push(*row),
+            _ => return Err(locate_error!(invalid())),
         }
     }
     if holders.len() > MAX_RETENTION_HOLDERS {

@@ -5,7 +5,7 @@ use super::*;
 pub(super) fn health(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
     if s.pressure.as_ref().is_none_or(|p| p.signals.is_empty()) {
-        if let Some(resources) = crate::facts::yugabyte::node_resources(s) {
+        if let Some(resources) = s.node_resources() {
             let view = culprit_yugabyte_knowledge::dashboard::nodes(
                 resources.nodes.iter().map(|node| node.available),
                 resources.nodes_expected,

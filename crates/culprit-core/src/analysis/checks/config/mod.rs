@@ -18,8 +18,6 @@ use crate::analysis::checks::mysql::config as mysql;
 use crate::analysis::checks::postgres::config as postgres;
 use crate::analysis::checks::sqlite::config as sqlite;
 
-pub(crate) use mssql::{read_committed_snapshot_off, row_versioning_candidate};
-
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[&dyn Check] = &[&ConfigCheck];
 
@@ -42,12 +40,28 @@ check!(
     evidence = &[Evidence::Settings, Evidence::ConfigurationApplicability],
 );
 
-/// What a setting establishes, by the engine whose setting it is.
-pub enum ConfigCase<'s> {
-    Mssql(mssql::Case<'s>),
-    Postgres(postgres::Case<'s>),
-    Mysql(mysql::Case<'s>),
-    Sqlite(sqlite::Case<'s>),
+/// A configuration decision retains the wording function of the owner that made it.
+pub struct ConfigCase<'s> {
+    word: Box<dyn ConfigurationWords + 's>,
+}
+
+impl<'s> ConfigCase<'s> {
+    pub(crate) fn new(word: impl FnOnce(&Snapshot, EngineAccess) -> Finding + Send + Sync + 's) -> Self {
+        Self { word: Box::new(word) }
+    }
+}
+
+trait ConfigurationWords: Send + Sync {
+    fn render(self: Box<Self>, snapshot: &Snapshot, access: EngineAccess) -> Finding;
+}
+
+impl<F> ConfigurationWords for F
+where
+    F: FnOnce(&Snapshot, EngineAccess) -> Finding + Send + Sync,
+{
+    fn render(self: Box<Self>, snapshot: &Snapshot, access: EngineAccess) -> Finding {
+        self(snapshot, access)
+    }
 }
 
 fn config_cases<'s>(
@@ -55,25 +69,15 @@ fn config_cases<'s>(
     access: EngineAccess,
     plans: crate::CheckPlans<'_>,
 ) -> Vec<(EngineAccess, ConfigCase<'s>)> {
-    [
-        crate::analysis::checks::mssql::config_cases(snapshot, access, plans),
-        crate::analysis::checks::postgres::config_cases(snapshot, access),
-        crate::analysis::checks::mysql::config_cases(snapshot, access),
-        crate::analysis::checks::sqlite::config_cases(snapshot, access),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|case| (access, case))
-    .collect()
+    crate::native_spec(access.resolved().expect("check access is admitted"))
+        .configuration_cases(snapshot, access, plans)
+        .into_iter()
+        .map(|case| (access, case))
+        .collect()
 }
 
 fn config_finding(snapshot: &Snapshot, (access, case): (EngineAccess, ConfigCase<'_>)) -> Finding {
-    match case {
-        ConfigCase::Mssql(case) => mssql::render(snapshot, case, access),
-        ConfigCase::Postgres(case) => postgres::render(snapshot, case, access),
-        ConfigCase::Mysql(case) => mysql::render(snapshot, case, access),
-        ConfigCase::Sqlite(case) => sqlite::render(snapshot, case, access),
-    }
+    case.word.render(snapshot, access)
 }
 
 /// Choose the same configuration registration as the retained entry, after the caller admits the scan.
@@ -152,4 +156,11 @@ pub(crate) fn server_option_in(
     let mut change = setting_change_in(server, name, value, profile);
     change.sql = change.sql.map(|sql| format!("EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\n{sql}"));
     change
+}
+
+/// SQL shape identifies a candidate, but aggregate lock waits cannot establish what caused a wait.
+pub(crate) fn row_versioning_candidate(query: &crate::QueryStat, plans: Option<crate::CheckPlans<'_>>) -> bool {
+    matches!(statement_handle_of(&query.text), Handle::Read(_))
+        && crate::analysis::queries::kind_of_with_plan(query, check_query_plan(query, plans).map(|p| p.wire()))
+            != crate::analysis::queries::StatementKind::Locking
 }

@@ -1,10 +1,9 @@
 //! Native event counters describe the selected request's work, without deriving spill cost or resource limits.
-use crate::facts::{ClickhouseFact, EngineFact, MssqlFact, MysqlFact, PostgresFact};
 use crate::{CurrentRequestWorkEntry, CurrentRequestWorkReport, telemetry::*};
 use culprit_check_kit::request_work::RequestWorkDetails;
 use culprit_clickhouse_knowledge::health;
-use culprit_model::{Error, Metric, Result, locate_error, t};
-use culprit_mssql::request_work::{self as mssql, PlanReading, RequestWorkReader};
+use culprit_model::{Error, Result, locate_error, t};
+use culprit_mssql::request_work as mssql;
 use culprit_mysql_knowledge::request_work as mysql;
 use culprit_postgres_knowledge::request_work as postgres;
 
@@ -12,7 +11,8 @@ pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Re
     if !snapshot.is_valid_read(read_complete) {
         return Err(locate_error!(Error::invalid(t!("view.current_request_work.invalid"))));
     }
-    let entries: Vec<CurrentRequestWorkEntry> = snapshot.observations.iter().map(entry).collect::<Result<_>>()?;
+    let entries: Vec<CurrentRequestWorkEntry> =
+        snapshot.observations.iter().map(crate::Observation::request_work_entry).collect::<Result<_>>()?;
     let mut limitations = vec![t!("view.current_request_work.limit.point")];
     if snapshot.profile == CurrentRequestWorkProfile::MysqlStatementEvent {
         limitations.extend(mysql::limitations());
@@ -32,12 +32,7 @@ pub fn explain(snapshot: &CurrentRequestWorkSnapshot, read_complete: bool) -> Re
     if !snapshot.coverage.complete_scope {
         limitations.push(t!("view.current_request_work.limit.sampled"));
     }
-    let statement_events = || {
-        snapshot.observations.iter().filter_map(|row| match &row.body {
-            crate::ObservationBody::Engine(EngineFact::Mysql(MysqlFact::CurrentRequestWork(row))) => Some(row.as_ref()),
-            _ => None,
-        })
-    };
+    let statement_events = || snapshot.observations.iter().filter_map(|row| row.body.statement_event_work());
     mysql::limitations_before_statement(
         statement_events().map(|row| (row.scope == ActivityScopeBasis::SessionDatabase, row.work.as_ref())),
         &mut limitations,
@@ -87,98 +82,8 @@ fn summary(snapshot: &CurrentRequestWorkSnapshot) -> String {
     }
 }
 
-fn entry(row: &crate::Observation) -> Result<CurrentRequestWorkEntry> {
-    if !row.is_valid() {
-        return Err(locate_error!(Error::invalid(t!("view.current_request_work.invalid"))));
-    }
-    let crate::ObservationBody::Engine(fact) = &row.body else {
-        return Err(locate_error!(Error::invalid(t!("view.current_request_work.invalid"))));
-    };
-    // Decode the admitted union once. Each native owner words only its own validated payload.
-    match fact {
-        EngineFact::Clickhouse(ClickhouseFact::CurrentRequestWork(row)) => {
-            let declared = row.declared()?;
-            let words = health::word_request_work(&declared);
-            Ok(build_entry(
-                declared.key()?,
-                declared.observed_at,
-                declared.actor,
-                declared.database,
-                row.scope,
-                declared.statement_identity,
-                declared.statement,
-                words.title,
-                RequestWorkDetails {
-                    explanation: words.explanation,
-                    metrics: words.metrics.into_iter().map(|(key, text)| Metric::said_text(key, text)).collect(),
-                    investigation: words.investigation,
-                    verify: words.verify,
-                },
-            ))
-        }
-        EngineFact::Mysql(MysqlFact::CurrentRequestWork(row)) => Ok(build_entry(
-            row.key()?,
-            row.observed_at.clone(),
-            row.actor.clone(),
-            row.database.clone(),
-            row.scope,
-            row.statement_identity.clone(),
-            row.statement.clone(),
-            None,
-            mysql::details(&row.work),
-        )),
-        EngineFact::Postgres(PostgresFact::CurrentRequestWork(row)) => Ok(build_entry(
-            row.key()?,
-            row.observed_at.clone(),
-            row.actor.clone(),
-            row.database.clone(),
-            row.scope,
-            row.statement_identity.clone(),
-            row.statement.clone(),
-            None,
-            postgres::details(&row.progress),
-        )),
-        EngineFact::Mssql(MssqlFact::CurrentRequestWork(row)) => {
-            let work = &row.work;
-            let plan = match &work.current_plan {
-                MssqlCurrentRequestPlan::Observed { observed_from, observed_until, context, plan } => {
-                    PlanReading::Observed {
-                        from: observed_from,
-                        until: observed_until,
-                        generation: &context.identity.plan_generation,
-                        compiled: &context.identity.created_without_offset,
-                        available: plan.is_available(),
-                    }
-                }
-                MssqlCurrentRequestPlan::Unavailable { reason } => PlanReading::Unavailable { reason: *reason },
-            };
-            let details = mssql::details(RequestWorkReader {
-                elapsed_ms: work.elapsed_ms,
-                cpu_ms: work.cpu_ms,
-                reads: &work.reads,
-                writes: &work.writes,
-                logical_reads: &work.logical_reads,
-                rows_returned: &work.rows_returned,
-                plan,
-            });
-            Ok(build_entry(
-                row.key()?,
-                row.observed_at.clone(),
-                row.actor.clone(),
-                row.database.clone(),
-                row.scope,
-                row.statement_identity.clone(),
-                row.statement.clone(),
-                None,
-                details,
-            ))
-        }
-        _ => Err(locate_error!(Error::invalid(t!("view.current_request_work.invalid")))),
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
-fn build_entry(
+pub(crate) fn build_entry(
     observation_key: String,
     observed_at: String,
     actor: ActivityKey,

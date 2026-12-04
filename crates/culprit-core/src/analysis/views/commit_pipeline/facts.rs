@@ -1,8 +1,6 @@
 //! Keep original scope/clock/coverage per fact. Independent points never establish the current wait's cause.
 use super::*;
-use crate::facts::{EngineFact, MssqlFact, PostgresFact, YugabyteFact};
 use culprit_model::locate_error;
-use culprit_mssql::commit_evidence;
 pub(super) fn append(
     originals: &[Original<'_>],
     report: &mut CommitPipelineReport,
@@ -67,7 +65,7 @@ pub(super) fn append(
                 {
                     Some(CommitPipelineFact::Allocation { original: origin, point: Box::new(point.clone()) })
                 }
-                crate::ObservationBody::Engine(fact) => engine_fact(origin, fact),
+                crate::ObservationBody::Engine(fact) => fact.commit_observation(origin),
                 _ => None,
             };
             if let Some(fact) = fact {
@@ -76,35 +74,6 @@ pub(super) fn append(
         }
     }
     Ok(())
-}
-fn engine_fact(original: CommitPipelineOriginal, fact: &EngineFact) -> Option<CommitPipelineFact> {
-    match fact {
-        EngineFact::Mssql(MssqlFact::FileIo(point)) if commit_evidence::is_log_io(point.kind) => {
-            Some(CommitPipelineFact::FileIo { original, point: point.clone() })
-        }
-        EngineFact::Mssql(MssqlFact::ConfiguredLogRateLimits(point)) => {
-            Some(CommitPipelineFact::ConfiguredRates { original, point: point.clone() })
-        }
-        EngineFact::Mssql(MssqlFact::MssqlCleanupHorizon(point)) => point
-            .oldest_confirmed
-            .as_deref()
-            .filter(|transaction| commit_evidence::has_log_records(transaction.log_record_count.as_deref()))
-            .map(|transaction| CommitPipelineFact::Engine {
-                original,
-                fact: EngineFact::Mssql(MssqlFact::MssqlCleanupTransaction(Box::new(transaction.clone()))),
-            }),
-        EngineFact::Mssql(MssqlFact::MssqlDatabaseFile(point))
-            if commit_evidence::is_log_catalog_file(&point.native_type) =>
-        {
-            Some(CommitPipelineFact::Engine { original, fact: fact.clone() })
-        }
-        EngineFact::Mssql(MssqlFact::HyperscaleLogComponent(_))
-        | EngineFact::Postgres(PostgresFact::MaintenanceProgress(_))
-        | EngineFact::Yugabyte(YugabyteFact::MaintenanceProgress(_)) => {
-            Some(CommitPipelineFact::Engine { original, fact: fact.clone() })
-        }
-        _ => None,
-    }
 }
 
 fn replica(original: &Original<'_>, context: &NativeReadContext, report: &mut CommitPipelineReport) -> Result<()> {

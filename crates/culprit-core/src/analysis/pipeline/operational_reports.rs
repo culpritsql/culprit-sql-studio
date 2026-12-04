@@ -1,104 +1,136 @@
-//! Assemble the existing operational explanations in preparation order, before checks read the snapshot.
-use super::{
-    configured_log_rates, connection_outcomes, counter_ratios, explained_native_failures, explained_request_memory,
-    jobs, maintenance_progress,
-    mssql::{
-        change_capture, cleanup, compilation, compiler_admission, completed_spills, database_properties,
-        explained_memory_failures, explained_page_waits, explained_task_space, full_text_populations,
-        hyperscale_log_components, index_configuration, indexed_views, instance_resources, managed_instance_resources,
-        memory_clerks, numa_nodes, page_server_reads, performance_counters, pool_settings, query_runtime_fragments,
-        query_wait_fragments, storage, table_full_text, table_memory, table_temporal, tempdb_metadata_memory,
-    },
-    mysql::{explained_session_memory, galera, group_replication},
-    replication, statement_work, wait_counters,
-};
-use crate::{OperationalReports, SnapshotDraft as Snapshot};
+//! Assemble concrete sections in admitted evidence order, before checks read the snapshot.
+
+use crate::{EngineAccess, OperationalReports, SnapshotDraft as Snapshot};
+use culprit_check_kit::preparation::{PreparationStep, prepare};
 use culprit_model::{EngineId, EngineOwners};
 
-fn compose<R: EngineOwners<EngineId> + Default>(engine: &EngineId, explain: impl FnOnce() -> R) -> R {
-    if R::FIXED_OWNER.is_none_or(|owner| &owner == engine) { explain() } else { R::default() }
+pub(super) struct ReportPreparation<'a> {
+    pub(super) snapshot: &'a mut Snapshot,
+    pub(super) engine: EngineId,
+    access: EngineAccess,
+    pub(super) reports: OperationalReports,
 }
 
-pub(super) fn explain(snapshot: &mut Snapshot, access: crate::EngineAccess) -> OperationalReports {
-    let engine = snapshot.server.engine.clone();
-    let section = if engine == crate::engine_ids::MSSQL {
-        let result = crate::analysis::suspect_pages::explain_snapshot(snapshot);
-        super::admit_explanation(
-            snapshot,
-            crate::reports::suspect_pages::SECTION_ID.into(),
-            crate::message!("view.suspect_pages.invalid"),
-            result,
-        )
-        .flatten()
-        .map(|section| vec![section])
-    } else {
-        None
-    };
-    let mut job_section = None;
-    macro_rules! reports {
-        ($($field:ident: $explain:expr),+ $(,)?) => {
-            OperationalReports {
-                $($field: compose(&engine, || $explain)),+,
-                // These reports describe independently scoped recorded originals. The snapshot
-                // walk admits those owners before composition, separately from the scan root.
-                sections: section,
-                job_section,
-                group_replication: group_replication::explain(snapshot),
-                galera: galera::explain(snapshot),
-            }
-        };
+impl ReportPreparation<'_> {
+    fn accepts<R: EngineOwners<EngineId>>(&self) -> bool {
+        R::FIXED_OWNER.is_none_or(|owner| owner == self.engine)
     }
 
-    reports! {
-        memory_failures: explained_memory_failures(snapshot),
-        native_failures: explained_native_failures(snapshot),
-        request_memory: explained_request_memory(snapshot, access),
-        session_memory: explained_session_memory(snapshot),
-        page_waits: explained_page_waits(snapshot, access),
-        task_space: explained_task_space(snapshot, access),
-        query_compilation: compilation::explain(snapshot, access),
-        compiler_admission: compiler_admission::explain(snapshot),
-        source_acquisitions: crate::analysis::source_overhead::explain_snapshot(snapshot),
-        provider_acquisition: crate::analysis::provider_acquisition::explain_snapshot(snapshot),
-        performance_counters: performance_counters::explain(snapshot, access),
-        counter_ratios: counter_ratios::explain(snapshot),
-        wait_counters: wait_counters::explain(snapshot),
-        maintenance_progress: maintenance_progress::explain(snapshot),
-        replication: replication::explain(snapshot),
-        connection_outcomes: connection_outcomes::explain(snapshot),
-        configured_log_rates: configured_log_rates::explain(snapshot),
-        hyperscale_log_components: hyperscale_log_components::explain(snapshot),
-        memory_clerks: memory_clerks::explain(snapshot),
-        tempdb_metadata_memory: tempdb_metadata_memory::explain(snapshot),
-        managed_instance_resources: managed_instance_resources::explain(snapshot),
-        table_memory: table_memory::explain(snapshot),
-        full_text_populations: full_text_populations::explain(snapshot),
-        change_capture: change_capture::explain(snapshot),
-        database_properties: database_properties::explain(snapshot, access),
-        pool_settings: pool_settings::explain(snapshot),
-        table_full_text: table_full_text::explain(snapshot),
-        table_temporal: table_temporal::explain(snapshot),
-        index_configuration: index_configuration::explain(snapshot),
-        indexed_views: indexed_views::explain(snapshot),
-        storage: storage::explain(snapshot),
-        instance_resources: instance_resources::explain(snapshot),
-        numa_nodes: numa_nodes::explain(snapshot),
-        jobs: {
-            let (report, section) = jobs::explain(snapshot, access);
-            job_section = section;
-            report
-        },
-        statement_work: statement_work::explain(snapshot, access),
-        page_server_reads: page_server_reads::explain(snapshot),
-        query_wait_fragments: query_wait_fragments::explain(snapshot),
-        runtime_fragments: query_runtime_fragments::explain(snapshot),
-        completed_spills: completed_spills::explain(snapshot),
-        cleanup: cleanup::explain(snapshot),
+    pub(super) fn project<R: EngineOwners<EngineId>>(
+        &mut self,
+        field: impl FnOnce(&mut OperationalReports) -> &mut R,
+        interpret: impl FnOnce(&mut Snapshot, EngineAccess) -> R,
+    ) {
+        if self.accepts::<R>() {
+            *field(&mut self.reports) = interpret(self.snapshot, self.access);
+        }
     }
+
+    fn native_failures(&mut self) {
+        self.project(
+            |reports| &mut reports.native_failures,
+            |snapshot, _access| super::explained_native_failures(snapshot),
+        );
+    }
+
+    fn source_acquisitions(&mut self) {
+        self.project(
+            |reports| &mut reports.source_acquisitions,
+            |snapshot, _access| crate::analysis::source_overhead::explain_snapshot(snapshot),
+        );
+    }
+
+    fn provider_acquisition(&mut self) {
+        self.project(
+            |reports| &mut reports.provider_acquisition,
+            |snapshot, _access| crate::analysis::provider_acquisition::explain_snapshot(snapshot),
+        );
+    }
+
+    fn counter_ratios(&mut self) {
+        self.project(
+            |reports| &mut reports.counter_ratios,
+            |snapshot, _access| super::counter_ratios::explain(snapshot),
+        );
+    }
+
+    fn wait_counters(&mut self) {
+        self.project(|reports| &mut reports.wait_counters, |snapshot, _access| super::wait_counters::explain(snapshot));
+    }
+
+    fn maintenance_progress(&mut self) {
+        self.project(
+            |reports| &mut reports.maintenance_progress,
+            |snapshot, _access| super::maintenance_progress::explain(snapshot),
+        );
+    }
+
+    fn replication(&mut self) {
+        self.project(|reports| &mut reports.replication, |snapshot, _access| super::replication::explain(snapshot));
+    }
+
+    fn connection_outcomes(&mut self) {
+        self.project(
+            |reports| &mut reports.connection_outcomes,
+            |snapshot, _access| super::connection_outcomes::explain(snapshot),
+        );
+    }
+
+    fn configured_log_rates(&mut self) {
+        self.project(
+            |reports| &mut reports.configured_log_rates,
+            |snapshot, _access| super::configured_log_rates::explain(snapshot),
+        );
+    }
+
+    fn jobs(&mut self) {
+        if self.accepts::<Option<Box<crate::JobsReport>>>() {
+            let (report, section) = super::jobs::explain(self.snapshot, self.access);
+            self.reports.jobs = report;
+            self.reports.job_section = section;
+        }
+    }
+
+    fn statement_work(&mut self) {
+        self.project(
+            |reports| &mut reports.statement_work,
+            |snapshot, access| super::statement_work::explain(snapshot, access),
+        );
+    }
+}
+
+fn common_steps<'a>() -> [PreparationStep<fn(&mut ReportPreparation<'a>)>; 11] {
+    [
+        PreparationStep::new(2, ReportPreparation::native_failures),
+        PreparationStep::new(9, ReportPreparation::source_acquisitions),
+        PreparationStep::new(10, ReportPreparation::provider_acquisition),
+        PreparationStep::new(12, ReportPreparation::counter_ratios),
+        PreparationStep::new(13, ReportPreparation::wait_counters),
+        PreparationStep::new(14, ReportPreparation::maintenance_progress),
+        PreparationStep::new(15, ReportPreparation::replication),
+        PreparationStep::new(16, ReportPreparation::connection_outcomes),
+        PreparationStep::new(17, ReportPreparation::configured_log_rates),
+        PreparationStep::new(34, ReportPreparation::jobs),
+        PreparationStep::new(35, ReportPreparation::statement_work),
+    ]
+}
+
+pub(super) fn explain(snapshot: &mut Snapshot, access: EngineAccess) -> OperationalReports {
+    let engine = snapshot.server.engine.clone();
+    let mut preparation = ReportPreparation { snapshot, engine, access, reports: OperationalReports::default() };
+    prepare(
+        &mut preparation,
+        common_steps()
+            .into_iter()
+            .chain(culprit_mssql::operational_sections::steps::<ReportPreparation<'_>>())
+            .chain(culprit_mysql_knowledge::operational_sections::steps::<ReportPreparation<'_>>()),
+    );
+    preparation.reports
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::mssql::{database_properties, instance_resources, memory_clerks, performance_counters};
     use super::*;
     use crate::{SourceOutcome, SourceState, source_id, telemetry};
     use culprit_model::EngineId;

@@ -19,13 +19,6 @@ static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
     declaration
 });
 
-pub(crate) fn scan_evidence(
-    snapshot: &Snapshot,
-    origin: culprit_model::SectionProvenance,
-) -> ScanEvidence<Vec<ClickHouseObservation>> {
-    ScanEvidence::new(origin, crate::facts::clickhouse::observations(snapshot).cloned().collect())
-}
-
 fn has_clickhouse_observations(s: &Snapshot) -> bool {
     crate::facts::clickhouse::observations(s).next().is_some()
 }

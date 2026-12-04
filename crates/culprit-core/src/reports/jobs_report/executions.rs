@@ -371,6 +371,15 @@ pub struct JobExecutionEvent {
 mod tests;
 
 impl JobExecutionTime {
+    pub(crate) fn active_window_bounds(&self) -> Option<(&str, &str)> {
+        match self {
+            Self::MssqlAgentActive { observed_from: Some(from), observed_until: Some(until), .. } => {
+                Some((from, until))
+            }
+            _ => None,
+        }
+    }
+
     fn admission_owner(&self) -> Option<crate::EngineId> {
         match self {
             Self::MssqlAgentActive { .. } | Self::MssqlLocal { .. } => Some(crate::engines::admission_ids::MSSQL),

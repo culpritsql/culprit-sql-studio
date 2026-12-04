@@ -124,3 +124,5 @@ mod tests {
 pub fn maintenance_commit_context() -> String {
     culprit_model::t!("view.commit_pipeline.context.maintenance")
 }
+
+pub mod partition_bound;

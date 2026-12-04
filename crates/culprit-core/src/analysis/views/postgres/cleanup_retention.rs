@@ -4,7 +4,7 @@ use crate::{
     source_id,
     telemetry::*,
 };
-use culprit_model::{Metric, Result, format, key, t};
+use culprit_model::Result;
 
 pub(crate) fn retention_observation(
     source: impl Into<crate::SourceId>,
@@ -12,22 +12,6 @@ pub(crate) fn retention_observation(
     holder: RetentionObservation,
 ) -> crate::Observation {
     crate::Observation::engine_sample(source, key, PostgresFact::Retention(Box::new(holder)).into())
-}
-
-pub(crate) fn retention_holder(body: &crate::ObservationBody) -> Option<&RetentionObservation> {
-    match body {
-        crate::ObservationBody::Engine(EngineFact::Postgres(PostgresFact::Retention(holder))) => Some(holder.as_ref()),
-        _ => None,
-    }
-}
-
-pub(crate) fn retention_coverage(body: &crate::ObservationBody) -> Option<&RetentionCoverage> {
-    match body {
-        crate::ObservationBody::Engine(EngineFact::Postgres(PostgresFact::RetentionCoverage(coverage))) => {
-            Some(coverage)
-        }
-        _ => None,
-    }
 }
 
 pub(crate) fn reference(row: &RetentionObservation) -> Result<CleanupReference> {
@@ -70,11 +54,13 @@ pub(crate) fn boundaries(
                 population.oldest_observed(horizon).into_iter().map(reference).collect::<Result<_>>()?;
             Ok(CleanupBoundary {
                 horizon,
-                complete: metadata_complete
-                    && source_complete
-                    && canonical_complete
-                    && comparable
-                    && population.is_horizon_complete(horizon),
+                complete: culprit_postgres_knowledge::cleanup_view::boundary_complete(
+                    metadata_complete,
+                    source_complete,
+                    canonical_complete,
+                    comparable,
+                    population.is_horizon_complete(horizon),
+                ),
                 oldest_observed,
             })
         })
@@ -82,51 +68,33 @@ pub(crate) fn boundaries(
 }
 
 pub(crate) fn explain(row: &RetentionObservation) -> Result<CleanupExplanation> {
-    let (mechanism, detail) = match row.holder {
-        CleanupHolder::Session => (CleanupMechanism::SessionHorizon, t!("view.cleanup.retainer.session")),
-        CleanupHolder::ReplicationSlot => (CleanupMechanism::ReplicationSlotHorizon, t!("view.cleanup.retainer.slot")),
-        CleanupHolder::PreparedTransaction => {
-            (CleanupMechanism::PreparedTransactionHorizon, t!("view.cleanup.retainer.prepared"))
-        }
+    use culprit_postgres_knowledge::cleanup_view::{self, RetentionReading};
+    let words = cleanup_view::explain(RetentionReading {
+        holder: row.holder,
+        name: &row.name,
+        observed_at: &row.observed_at,
+        age_seconds: row.age_seconds,
+        current_query: row
+            .query
+            .as_ref()
+            .map(|query| query.relationship == RetentionQueryRelationship::ExecutingAtObservation),
+        session_unresolved: row.unresolved_session_id.is_some(),
+        horizons: &mut row.horizons.iter().map(|horizon| {
+            (horizon.native_name.as_str(), horizon.native_value.as_str(), horizon.transactions_behind.as_deref())
+        }),
+    });
+    let mechanism = match row.holder {
+        CleanupHolder::Session => CleanupMechanism::SessionHorizon,
+        CleanupHolder::ReplicationSlot => CleanupMechanism::ReplicationSlotHorizon,
+        CleanupHolder::PreparedTransaction => CleanupMechanism::PreparedTransactionHorizon,
     };
-    let mut explanation = vec![detail];
-    if let Some(context) = &row.query {
-        explanation.push(match context.relationship {
-            RetentionQueryRelationship::ExecutingAtObservation => t!("view.cleanup.retainer.current_context"),
-            RetentionQueryRelationship::PreviousStatement => t!("view.cleanup.retainer.previous_context"),
-        });
-    } else if row.unresolved_session_id.is_some() {
-        explanation.push(t!("view.cleanup.retainer.unresolved_session"));
-    }
-    let mut metrics = vec![Metric::said_text(key!("view.cleanup.metric.observed"), row.observed_at.clone())];
-    if let Some(age) = row.age_seconds {
-        metrics.push(Metric::said_text(
-            key!("view.cleanup.metric.age"),
-            t!("common.duration.s", n = format::digits(age.to_string())),
-        ));
-    }
-    for horizon in &row.horizons {
-        metrics.push(
-            Metric::text(t!("view.cleanup.metric.horizon", name = &horizon.native_name), horizon.native_value.clone())
-                .keyed(&format!("native-horizon:{}", horizon.native_name)),
-        );
-        if let Some(distance) = &horizon.transactions_behind {
-            metrics.push(
-                Metric::text(
-                    t!("view.cleanup.metric.distance", name = &horizon.native_name),
-                    format::digits(distance.clone()),
-                )
-                .keyed(&format!("native-distance:{}", horizon.native_name)),
-            );
-        }
-    }
     Ok(CleanupExplanation {
         reference: reference(row)?,
         mechanisms: vec![mechanism],
-        title: t!("view.cleanup.retainer.title", name = &row.name),
-        explanation: explanation.join(" "),
-        metrics,
-        investigation: t!("view.cleanup.retainer.investigate"),
-        verify: t!("view.cleanup.retainer.verify"),
+        title: words.title,
+        explanation: words.explanation,
+        metrics: words.metrics,
+        investigation: words.investigation,
+        verify: words.verify,
     })
 }

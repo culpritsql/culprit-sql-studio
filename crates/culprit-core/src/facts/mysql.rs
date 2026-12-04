@@ -795,3 +795,5 @@ impl MysqlFact {
 pub(super) fn snapshot_question_scope(_question: crate::telemetry::SourceReadQuestion) -> Option<super::EngineFact> {
     None
 }
+
+mod report_projection;

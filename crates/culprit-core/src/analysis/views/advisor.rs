@@ -11,7 +11,7 @@ use crate::{
 use culprit_model::finding::SubjectKind;
 use culprit_model::{Capability, Profile, format, t};
 
-use crate::analysis::indexes::{asking_queries, backs_foreign_key, is_unused_in, same_keys, writes_per_day};
+use crate::analysis::indexes::{backs_foreign_key, is_unused_in, same_keys, writes_per_day};
 use crate::analysis::support::*;
 
 use crate::analysis::indexes::{IndexCatalogRows, MAX_INCLUDE};
@@ -198,14 +198,24 @@ fn collect_optimizer_candidates(
 ) {
     let s = scope.snapshot;
     let queries = s.queries();
-    let requests = crate::analysis::indexes::merge_candidates_in(s, scope.engine.id());
+    let native = crate::native_spec(scope.engine.resolved().expect("advisor access is admitted"));
+    let requests = culprit_mssql::optimizer_requests::merge_candidates(
+        s.missing_indexes
+            .iter()
+            .filter(|request| native.permits_table_index_advice(s, &request.schema, &request.table)),
+    );
     for mut c in requests {
         let keys = c.keys();
         let table_name = format!("{}.{}", c.schema, c.table);
-        let asking = asking_queries(queries, &c, plans);
+        let asking = c.linked_queries(
+            queries,
+            |query| &query.id,
+            |query| query.query_hash.as_deref(),
+            |query| Some(check_query_plan(query, plans)?.wire().index_hints.as_slice()),
+        );
         // An index the table has would serve these queries if they wrote its filter as a literal: only what it can't do
         // then is left to create, filtered like it.
-        let parameterized = crate::analysis::indexes::parameterized_filter(s, &c, &asking);
+        let parameterized = crate::analysis::indexes::ParameterizedFilter::select(s, &c, &asking);
         // A table too small for an index to pay: the missing-index finding says there's nothing to create.
         if parameterized.is_none() && crate::analysis::indexes::too_small_to_index(s, &c, &asking) {
             continue;
@@ -284,7 +294,7 @@ fn collect_optimizer_candidates(
             None => {
                 // The same fix the missing-index finding gives: widen or bring back the index with these keys, or
                 // create one.
-                let fix = crate::analysis::indexes::candidate_fix_in(s, &c, &asking, scope.engine);
+                let fix = crate::analysis::indexes::CandidateFix::choose(s, &c, &asking, scope.engine);
                 // A fix that rebuilds an existing index keeps that index's keys and adds the rest as included columns:
                 // the candidate shows what its statement builds.
                 let rebuilt = fix.fix.sql.as_ref().and(fix.widens.as_ref()).and_then(|name| {

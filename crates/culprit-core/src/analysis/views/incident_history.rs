@@ -7,8 +7,6 @@ use crate::{
 use culprit_model::{Result, format, locate_error, t};
 use std::collections::BTreeMap;
 mod mssql;
-mod mysql;
-mod postgres;
 
 /// Authenticated callers supply the receipt for this exact revision body. Imported rows deliberately have none.
 pub struct HistoryRevision<'a> {
@@ -163,12 +161,7 @@ fn entry(
                 verdict.and_then(|v| v.investigation).unwrap_or_else(|| incident.next_step(episode.lifecycle))
             }
         } else if let Some(next) = episode.source_reads.iter().find_map(|stage| match &stage.state {
-            SourceReadStageState::Answered { answer } => match answer.as_ref() {
-                SourceReadAnswer::Mssql(value) => mssql::next_step(value),
-                SourceReadAnswer::Postgres(_)
-                | SourceReadAnswer::Mysql(_)
-                | SourceReadAnswer::ReadableSecondaryRecovery(_) => None,
-            },
+            SourceReadStageState::Answered { answer } => answer.history_next_step(),
             _ => None,
         }) {
             next
@@ -212,8 +205,7 @@ fn evidence_links(
     }
     for stage in episode.source_reads.iter() {
         if let Some(reuse) = episode.source_read_context_reuse(&stage.focus)
-            && let SourceReadQuestion::Mssql(question) = reuse.question
-            && let Some(label) = mssql::reuse_evidence_label(question)
+            && let Some((label, _)) = reuse.question.history_reuse()
         {
             evidence.push(link(label, reuse.reference, &availability));
         }
@@ -260,9 +252,9 @@ fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -
     }
     for stage in episode.source_reads.iter() {
         if let Some(reuse) = episode.source_read_context_reuse(&stage.focus)
-            && let SourceReadQuestion::Mssql(question) = reuse.question
-            && mssql::append_reuse(question, &mut reasons)
+            && let Some((_, details)) = reuse.question.history_reuse()
         {
+            reasons.extend(details);
             continue;
         }
         reasons.push(t!(
@@ -278,20 +270,9 @@ fn recorded_reasons(revision: &DiagnosticRevision, predecessor_selected: bool) -
             }
         ));
         reasons.extend(stage.focus.question.recorded_prompt());
-        match stage.focus.question {
-            SourceReadQuestion::Mssql(_) => mssql::append_prerequisite(&stage.focus.prerequisite, &mut reasons),
-            SourceReadQuestion::Postgres(_) => postgres::append_prerequisite(&stage.focus.prerequisite, &mut reasons),
-            SourceReadQuestion::Mysql(_) | SourceReadQuestion::ReadableSecondaryRecovery => {}
-        }
+        stage.focus.question.append_history_prerequisite(&stage.focus.prerequisite, &mut reasons);
         if let SourceReadStageState::Answered { answer } = &stage.state {
-            match answer.as_ref() {
-                SourceReadAnswer::Mssql(value) => mssql::append(value, &mut reasons),
-                SourceReadAnswer::Postgres(value) => postgres::append(value, &mut reasons),
-                SourceReadAnswer::Mysql(value) => mysql::append(value, &mut reasons),
-                SourceReadAnswer::ReadableSecondaryRecovery(value) => {
-                    reasons.extend(super::readable_secondary_recovery::answer_reasons(value))
-                }
-            }
+            answer.append_history(&mut reasons);
         }
         match &stage.state {
             SourceReadStageState::Deferred { issue } | SourceReadStageState::Stopped { issue } => {

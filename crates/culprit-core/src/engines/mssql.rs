@@ -124,6 +124,36 @@ const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
 
 impl NativeEngineSpec for Mssql {
     #[cfg(feature = "telemetry")]
+    fn read_committed_snapshot_off(&self, snapshot: &crate::SnapshotDraft) -> bool {
+        culprit_mssql::optimizer_requests::read_committed_snapshot_off(crate::analysis::config::value(
+            snapshot,
+            &["is_read_committed_snapshot_on"],
+        ))
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn permits_table_index_advice(&self, snapshot: &crate::SnapshotDraft, schema: &str, table: &str) -> bool {
+        crate::analysis::indexes::permits_table_index_advice_in(snapshot, crate::engine_ids::MSSQL, schema, table)
+    }
+
+    #[cfg(feature = "telemetry")]
+    fn configuration_cases<'s>(
+        &self,
+        snapshot: &'s crate::SnapshotDraft,
+        access: crate::EngineAccess,
+        plans: crate::CheckPlans<'_>,
+    ) -> Vec<crate::analysis::ConfigCase<'s>> {
+        use crate::analysis::checks::{
+            config::ConfigCase,
+            mssql::config::{decide, render},
+        };
+        decide(snapshot, access, plans)
+            .into_iter()
+            .map(|case| ConfigCase::new(move |snapshot, access| render(snapshot, case, access)))
+            .collect()
+    }
+
+    #[cfg(feature = "telemetry")]
     fn worker_queue(
         &self,
         snapshot: &crate::SnapshotDraft,

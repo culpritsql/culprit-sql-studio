@@ -123,7 +123,8 @@ fn lock_waits_in<'s>(
                 ranking_score: score_for_share(comparison).max(base_score(severity)),
                 no_rate: daily_ms.is_none(),
                 complete: query.measured_wait_ms(WaitClass::Lock).is_some(),
-                versioning_candidate: crate::analysis::config::read_committed_snapshot_off(snapshot, engine.id())
+                versioning_candidate: crate::native_spec(engine.resolved().expect("check access is admitted"))
+                    .read_committed_snapshot_off(snapshot)
                     && crate::analysis::config::row_versioning_candidate(query, Some(plans)),
             })
         })

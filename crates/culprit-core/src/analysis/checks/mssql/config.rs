@@ -35,7 +35,7 @@ pub enum Case<'s> {
     },
 }
 
-pub(super) fn decide<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: crate::CheckPlans<'_>) -> Vec<Case<'s>> {
+pub(crate) fn decide<'s>(snapshot: &'s Snapshot, access: EngineAccess, plans: crate::CheckPlans<'_>) -> Vec<Case<'s>> {
     let (leading, trailing): (Vec<_>, Vec<_>) =
         query_store::cases(snapshot).into_iter().partition(|case| case.is_operation_mode());
     let mut out = leading.into_iter().map(Case::QueryStore).collect::<Vec<_>>();
@@ -271,18 +271,8 @@ fn serial_only(snapshot: &Snapshot) -> bool {
     db_maxdop == Some(1.0) || (db_maxdop.is_none_or(|d| d == 0.0) && server_maxdop == Some(1.0)) || cpus == Some(1.0)
 }
 
-/// Whether READ_COMMITTED_SNAPSHOT is known to be off for this database (SQL Server): reads under read committed then
-/// wait for the locks writes hold on their rows.
-pub(crate) fn read_committed_snapshot_off(snapshot: &Snapshot, engine: crate::EngineId) -> bool {
-    engine == crate::engine_ids::MSSQL && value(snapshot, &["is_read_committed_snapshot_on"]).is_some_and(|v| !is_on(v))
-}
-
-/// SQL shape identifies a candidate only. Aggregate lock waits establish neither the lock resource/mode nor the
-/// session isolation, so they cannot establish that row versioning would remove the wait.
 pub(crate) fn row_versioning_candidate(q: &crate::QueryStat, plans: Option<crate::CheckPlans<'_>>) -> bool {
-    matches!(statement_handle_of(&q.text), Handle::Read(_))
-        && crate::analysis::queries::kind_of_with_plan(q, check_query_plan(q, plans).map(|p| p.wire()))
-            != crate::analysis::queries::StatementKind::Locking
+    crate::analysis::config::row_versioning_candidate(q, plans)
 }
 
 /// Observed lock waiting on candidate read statements; its cause and the effect of changing isolation remain unknown.

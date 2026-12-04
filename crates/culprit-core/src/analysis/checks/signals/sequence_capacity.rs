@@ -42,7 +42,9 @@ fn near_limits(s: &Snapshot, access: EngineAccess) -> Vec<NearLimit<'_>> {
         })
         .collect();
     if !access.profile().supports_vacuum_and_not_valid_constraints() {
-        out.extend(super::expiring_partitions(s, access).into_iter().map(NearLimit::Partition));
+        out.extend(
+            crate::analysis::partition_tail::expiring_partitions(s, access).into_iter().map(NearLimit::Partition),
+        );
     }
     out.extend(int32_primary_keys_near_limit(s, access));
     out
@@ -158,7 +160,8 @@ fn sequence_capacity_finding(s: &Snapshot, case: NearLimit<'_>) -> Finding {
             f
         }
         NearLimit::Partition(partition) => {
-            let mut f = super::expiring_partition_finding(s, partition);
+            use crate::analysis::checks::postgres::table_bloat::ExpiringPartitionFinding;
+            let mut f = partition.into_finding();
             f.check = "sequence-capacity".into();
             f
         }

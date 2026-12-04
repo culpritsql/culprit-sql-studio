@@ -8,17 +8,6 @@ pub(crate) struct QualifiedAgentWindow {
     pub observed_until: String,
 }
 
-pub(crate) fn active_window_bounds(time: &JobExecutionTime) -> Option<(&str, &str)> {
-    match time {
-        JobExecutionTime::MssqlAgentActive {
-            observed_from: Some(observed_from),
-            observed_until: Some(observed_until),
-            ..
-        } => Some((observed_from.as_str(), observed_until.as_str())),
-        _ => None,
-    }
-}
-
 /// Active SQL Server Agent job rows remain in `sysjobactivity` with `stop_execution_date IS NULL` even if Agent stops
 /// or restarts. Only a complete, unchanged read bracketed by the same running Agent session and running Agent service
 /// rows qualifies the UTC observation window `[observed_from, observed_until]`.

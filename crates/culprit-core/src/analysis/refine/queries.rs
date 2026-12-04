@@ -130,7 +130,7 @@ fn timeline(
     match source.facts.refine_role {
         Some(FindingRole::Regression) => crate::analysis::queries::regression_timeline_in(s, query, access),
         Some(FindingRole::PlanRegression) => {
-            crate::analysis::queries::plan_regression_timeline_in(s, query, named, access, plans)
+            crate::analysis::queries::PlanRegression::timeline(s, query, named, access, plans)
         }
         _ => None,
     }

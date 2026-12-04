@@ -103,7 +103,7 @@ impl<'s> Catalog<'s> {
 }
 
 /// The file's findings, under the retained configuration check.
-pub(super) fn decide(snapshot: &Snapshot) -> Vec<Case<'_>> {
+pub(crate) fn decide(snapshot: &Snapshot) -> Vec<Case<'_>> {
     Catalog {
         server: &snapshot.server,
         settings: &snapshot.settings,

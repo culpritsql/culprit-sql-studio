@@ -126,13 +126,21 @@ fn analyze_with_native_signals(
         .and_then(|pressure| pressure.retention.clone())
         .map(|value| ScanEvidence::new(origin.clone(), value));
     let threadpool = ScanEvidence::new(origin.clone(), pressure::worker_pressure::worker_queue(snapshot, access));
-    let clickhouse = clickhouse::clickhouse_health::scan_evidence(snapshot, origin.clone());
+    let clickhouse = ScanEvidence::new(origin.clone(), snapshot.clickhouse_observations().cloned().collect());
     let retries = ScanEvidence::new(
         origin,
         workload
             .iter()
             .enumerate()
-            .filter_map(|(position, query)| yugabyte::internal_retries::retry_reading(engine, position, query))
+            .filter_map(|(query_position, query)| {
+                let (member, counts) = crate::native_spec(engine).query_retries(query)?;
+                Some(yugabyte::internal_retries::RetryReading {
+                    query_position,
+                    identity: query.native_identity.clone()?,
+                    member,
+                    counts: query_retry_counts(counts),
+                })
+            })
             .collect(),
     );
     let signals: &[&dyn Check] = &[
@@ -231,4 +239,15 @@ pub fn grade_portable_dashboard(
     use checks::pressure::health;
     let declarations = health::graded_declarations().into_iter().chain(checks.iter().copied()).collect::<Vec<_>>();
     health::grade_portable_findings(pressure, findings, &declarations);
+}
+
+pub(super) fn query_retry_counts(
+    counts: crate::statement_work_report::StatementRetryCounts,
+) -> culprit_yugabyte_knowledge::retries::RetryCounts {
+    let count = |value: Option<String>| value.as_deref().and_then(|value| culprit_model::Counter::parse(value).ok());
+    culprit_yugabyte_knowledge::retries::RetryCounts {
+        total: count(counts.total),
+        conflicts: count(counts.conflicts),
+        read_restarts: count(counts.read_restarts),
+    }
 }

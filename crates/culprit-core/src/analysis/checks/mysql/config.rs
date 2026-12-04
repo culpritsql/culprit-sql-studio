@@ -51,7 +51,7 @@ pub enum Case<'s> {
     },
 }
 
-pub(super) fn decide(snapshot: &Snapshot) -> Vec<Case<'_>> {
+pub(crate) fn decide(snapshot: &Snapshot) -> Vec<Case<'_>> {
     let mut out = settings(snapshot);
     out.extend(health(snapshot));
     out

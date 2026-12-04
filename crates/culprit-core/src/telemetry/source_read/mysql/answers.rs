@@ -30,3 +30,12 @@ impl MysqlQuestion {
         }
     }
 }
+
+#[cfg(feature = "telemetry")]
+impl MysqlAnswer {
+    pub(crate) fn history_reason(&self) -> String {
+        match self {
+            Self::MetadataLockContext(_) => culprit_mysql_knowledge::incident_history::metadata_lock_context(),
+        }
+    }
+}

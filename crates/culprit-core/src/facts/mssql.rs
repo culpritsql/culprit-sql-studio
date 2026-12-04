@@ -845,3 +845,5 @@ pub(super) fn snapshot_question_scope(question: crate::telemetry::SourceReadQues
         _ => None,
     }
 }
+
+mod report_projection;

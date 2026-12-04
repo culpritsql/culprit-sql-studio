@@ -417,3 +417,12 @@ impl MssqlQuestion {
         }
     }
 }
+
+#[cfg(feature = "telemetry")]
+impl MssqlPrerequisite {
+    pub(crate) fn append_history(&self, reasons: &mut Vec<String>) {
+        if matches!(self, Self::ObservedQueryHistoryFailure { .. }) {
+            reasons.push(culprit_mssql::incident_history::compilation_prerequisite());
+        }
+    }
+}

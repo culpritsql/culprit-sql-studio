@@ -34,14 +34,14 @@ mod parameterized;
 #[cfg(test)]
 pub(crate) use candidates::merge_candidates;
 pub(crate) use candidates::{
-    Candidate, SCAN_ROWS, asking_queries, candidate_fix_in, merge_candidates_in, readable_filter, too_small_to_index,
+    Candidate, CandidateFix, SCAN_ROWS, asking_queries, merge_candidates_in, readable_filter, too_small_to_index,
 };
 #[cfg(test)]
 pub(crate) use parameterized::compares_to_parameter;
-pub(crate) use parameterized::{Remainder, parameterized_filter};
+pub(crate) use parameterized::{ParameterizedFilter, Remainder};
 
 use candidates::{
-    CandidateFix, LastAsked, MEASURED_READS, Remedy, TooSmall, candidate_remedy, candidate_remedy_fix, reads_per_run,
+    LastAsked, MEASURED_READS, Remedy, TooSmall, candidate_remedy, candidate_remedy_fix, reads_per_run,
     request_severity, too_small, too_small_words, wanted_before_window,
 };
 use parameterized::{LiteralFilter, literal_filter, literal_filter_finding};
@@ -132,7 +132,7 @@ fn decide<'s>(
 ) -> IndexRequest<'s> {
     let keys = c.keys();
     let linked = asking_queries(queries, &c, Some(plans));
-    if let Some(miss) = parameterized_filter(snapshot, &c, &linked) {
+    if let Some(miss) = ParameterizedFilter::select(snapshot, &c, &linked) {
         return IndexRequest::Literal(literal_filter(snapshot, access, c, linked, miss));
     }
     let rows = snapshot.table(&c.schema, &c.table).and_then(|t| t.rows);

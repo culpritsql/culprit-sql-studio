@@ -35,7 +35,6 @@ pub use crate::analysis::checks::mysql::missing_histogram::*;
 pub use crate::analysis::checks::postgres::hot_updates::*;
 pub use crate::analysis::checks::postgres::jit_overhead::*;
 pub use crate::analysis::checks::postgres::table_bloat::*;
-pub(crate) use crate::analysis::checks::postgres::table_bloat::{expiring_partition_finding, expiring_partitions};
 pub use big_result::*;
 pub use connection_churn::*;
 pub use failing_query::*;

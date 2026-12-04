@@ -390,7 +390,7 @@ pub(super) fn replication(report: &Report, empty_status: TileStatus, empty_messa
 /// Statements whose runs fail or are cancelled (timeouts), from the counts the engine keeps per statement.
 pub(super) fn failures(report: &Report, profile: &Profile) -> Tile {
     let s = &report.snapshot;
-    if let Some(history) = crate::facts::yugabyte::termination_history(s) {
+    if let Some(history) = s.termination_history() {
         use culprit_yugabyte_knowledge::dashboard::{Terminations, visible_terminations};
         let count = history.events.len();
         let view = Terminations {

@@ -36,9 +36,7 @@ pub(super) fn collect<'a>(
                         set,
                         values: facts::counter_values(owner, &observation.source, set),
                     }),
-                    crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
-                        crate::facts::MssqlFact::FileIo(file),
-                    )) if culprit_mssql::commit_evidence::is_log_io(file.kind) => {
+                    body if let Some(reset) = body.log_file_reset() => {
                         // The current file DTO has no independently qualified file-incarnation/reset companion.
                         // Original cumulative points survive without substituting catalog/name/process guesses.
                         gap(
@@ -46,7 +44,7 @@ pub(super) fn collect<'a>(
                             None,
                             Some(&row.reference),
                             None,
-                            if file.reset == ResetMarker::Unknown {
+                            if reset == &ResetMarker::Unknown {
                                 CommitPipelineIntervalIssue::UnknownReset
                             } else {
                                 CommitPipelineIntervalIssue::FileCounterIdentityUnavailable

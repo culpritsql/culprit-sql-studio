@@ -1,9 +1,5 @@
 //! Pure interpretation of authenticated native recovery context. Long-running reads and aggregate deltas are not causes.
-use crate::{
-    ObservationBody,
-    facts::{EngineFact, MssqlFact, PostgresFact},
-    telemetry::*,
-};
+use crate::telemetry::*;
 use culprit_model::{Result, locate_error};
 
 pub fn explain(
@@ -33,34 +29,7 @@ pub fn explain(
     if !observation.is_valid() || !answer.matches_observation(observation) {
         return Err(locate_error!(CollectionStop::InvalidPage.error()));
     }
-    let request_end = match &observation.body {
-        ObservationBody::Engine(EngineFact::Postgres(PostgresFact::ReadableSecondaryRecovery(point))) => {
-            if !point.matches_answer(answer) {
-                return Err(locate_error!(CollectionStop::InvalidPage.error()));
-            }
-            report.readers = point.native_blocking_readers();
-            report.conflict_changes = point.conflict_changes()?;
-            if point.before.is_some() && point.after.is_some() {
-                use culprit_postgres_knowledge::secondary_recovery as view;
-                report.summary = view::summary();
-                report.investigation = view::investigation();
-                report.limitations.extend(view::limitations(&report.conflict_changes));
-            }
-            point.request_end
-        }
-        ObservationBody::Engine(EngineFact::Mssql(MssqlFact::ReadableSecondaryRecovery(point))) => {
-            if !point.matches_answer(answer) {
-                return Err(locate_error!(CollectionStop::InvalidPage.error()));
-            }
-            report.readers = point.native_blocking_readers();
-            if point.before.is_some() && point.after.is_some() {
-                report.summary = culprit_mssql::secondary_recovery::summary();
-                report.investigation = culprit_mssql::secondary_recovery::investigation();
-            }
-            point.request_end
-        }
-        _ => return Err(locate_error!(CollectionStop::InvalidPage.error())),
-    };
+    let request_end = observation.secondary_recovery_context(answer, &mut report)?;
     if request_end != BlockingRequestState::SameStatement {
         report.limitations.push(crate::t!("view.secondary_recovery.limit.request"));
     }
@@ -70,7 +39,7 @@ pub fn explain(
     Ok(report)
 }
 
-pub(super) fn answer_reasons(answer: &ReadableSecondaryRecoveryAnswer) -> Vec<String> {
+pub(crate) fn answer_reasons(answer: &ReadableSecondaryRecoveryAnswer) -> Vec<String> {
     vec![
         crate::t!("view.secondary_recovery.question"),
         if answer.observation.is_some() {

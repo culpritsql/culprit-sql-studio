@@ -7,8 +7,9 @@
 //! - The other modules are the checks, grouped by what they look at, and the views built from a report (dashboard,
 //!   digest, index advice, drift, agent brief).
 
-mod checks;
+pub(crate) mod checks;
 pub mod evidence;
+mod partition_tail;
 pub mod pipeline;
 use culprit_checks as plugin_scan;
 mod portable;
@@ -29,6 +30,8 @@ pub(crate) mod support;
 mod views;
 
 // Expose check areas and concrete report views from a single module.
+#[doc(hidden)]
+pub use checks::config::ConfigCase;
 pub(crate) use checks::maintenance::autovacuum_trigger;
 pub use checks::tuning;
 pub(crate) use checks::{config, deadlocks, index_health, indexes, pressure, queries, signals};

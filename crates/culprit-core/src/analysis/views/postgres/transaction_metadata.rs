@@ -139,15 +139,6 @@ pub fn explain(
     words::append(&mut report);
     Ok(report)
 }
-pub(crate) fn answer_reasons(answer: &TransactionMetadataAnswer) -> Vec<String> {
-    if !answer.is_valid() || answer.observation.is_none() {
-        return vec![crate::t!("view.transaction_metadata.limit.unavailable")];
-    }
-    vec![
-        crate::t!("view.transaction_metadata.answer", count = answer.overflowed_backends.len() as u32),
-        crate::t!("view.transaction_metadata.limit.cause"),
-    ]
-}
 fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }

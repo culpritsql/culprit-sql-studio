@@ -68,6 +68,23 @@ const fn same_source_name(left: &[u8], right: &[u8]) -> bool {
 }
 
 impl NativeEngineSpec for Sqlite {
+    #[cfg(feature = "telemetry")]
+    fn configuration_cases<'s>(
+        &self,
+        snapshot: &'s crate::SnapshotDraft,
+        _access: crate::EngineAccess,
+        _plans: crate::CheckPlans<'_>,
+    ) -> Vec<crate::analysis::ConfigCase<'s>> {
+        use crate::analysis::checks::{
+            config::ConfigCase,
+            sqlite::config::{decide, render},
+        };
+        decide(snapshot)
+            .into_iter()
+            .map(|case| ConfigCase::new(move |snapshot, access| render(snapshot, case, access)))
+            .collect()
+    }
+
     fn record_profile(&self) -> Option<&'static super::Profile> {
         Some(&culprit_sqlite_portable::PROFILE)
     }

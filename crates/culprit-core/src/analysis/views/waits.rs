@@ -184,7 +184,7 @@ fn mechanisms(
 }
 
 fn activity(snapshot: &Snapshot, profile: &crate::Profile) -> Option<ActivityReport> {
-    let history = crate::facts::yugabyte::activity_history(snapshot)?;
+    let history = snapshot.activity_history()?;
     Some(culprit_yugabyte_knowledge::activity_report::activity(
         history,
         snapshot.queries().iter().map(|query| (query.id.as_str(), query.text.as_str())),

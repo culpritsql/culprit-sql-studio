@@ -44,7 +44,7 @@ pub enum Case<'s> {
     },
 }
 
-pub(super) fn decide(snapshot: &Snapshot) -> Vec<Case<'_>> {
+pub(crate) fn decide(snapshot: &Snapshot) -> Vec<Case<'_>> {
     let mut out = Vec::new();
     // Planner cost constants are a model of this installation's cache and storage. A default ratio, including on
     // managed storage, proves no slow plan and justifies no database-wide change. Keep them visible in settings.

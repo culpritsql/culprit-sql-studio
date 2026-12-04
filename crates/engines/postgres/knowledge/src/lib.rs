@@ -109,3 +109,7 @@ mod tests {
         assert!(names.iter().all(|name| culprit_model::SourceId::parse(name).is_ok()));
     }
 }
+
+pub mod cleanup_view;
+
+pub mod incident_history;
