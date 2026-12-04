@@ -1,0 +1,96 @@
+//! YugabyteDB-owned reads, DocDB measurements and plan experiments.
+
+pub mod docdb;
+pub mod hints;
+pub mod retries;
+
+use culprit_model::{Source, catalog_key};
+use culprit_protocol::{CollectionTarget, EngineTypes};
+
+pub struct YugabyteCapture;
+
+impl EngineTypes for YugabyteCapture {
+    type Row = YugabyteRow;
+    type Scope = CollectionTarget;
+    type Target = ();
+    type Dataset = DocdbRead;
+}
+
+macro_rules! reads {
+    ($($kind:ident($row:ty) => ($name:literal, $description:expr, $capabilities:expr)),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+        #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+        #[serde(rename_all = "kebab-case")]
+        pub enum DocdbRead { $($kind),+ }
+
+        #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, ts_rs::TS, culprit_model::EngineOwners)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+        #[engine_owners(fixed = culprit_yugabyte_portable::ID)]
+        #[serde(tag = "kind", content = "value", rename_all = "kebab-case")]
+        pub enum YugabyteRow { $($kind($row)),+ }
+
+        impl DocdbRead {
+            pub const ALL: &[Self] = &[$(Self::$kind),+];
+
+            pub fn source(self) -> Source {
+                match self {
+                    $(Self::$kind => Source { name: $name, reads: $description, delivers: $capabilities }),+
+                }
+            }
+
+            pub fn accepts(self, row: &YugabyteRow) -> bool {
+                matches!((self, row), $((Self::$kind, YugabyteRow::$kind(_)))|+)
+            }
+
+            /// Check dataset/source coherence before any native row interpretation.
+            pub fn validate_capture(self, capture: &culprit_protocol::CapturedRead<YugabyteCapture>) -> culprit_model::Result<()> {
+                capture.validate()?;
+                let source = self.source().name;
+                if capture.description.target == capture.description.scope
+                    && capture.description.target.engine() == culprit_yugabyte_portable::ID
+                    && capture.description.source.as_str() == source
+                    && capture.rows.iter().all(|sample| {
+                        sample.source.as_str() == source && self.accepts(&sample.row)
+                    })
+                {
+                    Ok(())
+                } else {
+                    Err(culprit_protocol::CollectionStop::InvalidPage.error())
+                }
+            }
+        }
+    };
+}
+
+reads! {
+    CounterEpochs(docdb::CounterEpoch) => ("docdb-counter-epochs", catalog_key!("provider.yugabyte.source.epochs"), &[]),
+    IndexUsage(docdb::IndexUsage) => ("docdb-index-usage", catalog_key!("provider.yugabyte.source.index_usage"), &[culprit_model::Capability::IndexUsage]),
+    PlanHistory(docdb::PlanHistoryRow) => ("docdb-plan-history", catalog_key!("provider.yugabyte.source.plan_history"), &[]),
+    ActivityHistory(docdb::ActivityRow) => ("docdb-activity-history", catalog_key!("provider.yugabyte.source.activity_history"), &[]),
+    Terminations(docdb::TerminationRow) => ("docdb-terminations", catalog_key!("provider.yugabyte.source.terminations"), &[]),
+    NodeResources(docdb::NodeResources) => ("docdb-node-resources", catalog_key!("provider.yugabyte.source.node_resources"), &[]),
+}
+
+pub fn sources() -> impl Iterator<Item = Source> {
+    DocdbRead::ALL.iter().copied().map(DocdbRead::source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn source_inventory_matches_the_exact_docdb_sources() {
+        let names: Vec<_> = sources().map(|source| source.name).collect();
+        assert_eq!(
+            names,
+            [
+                "docdb-counter-epochs",
+                "docdb-index-usage",
+                "docdb-plan-history",
+                "docdb-activity-history",
+                "docdb-terminations",
+                "docdb-node-resources"
+            ]
+        );
+    }
+}
