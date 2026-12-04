@@ -1,0 +1,47 @@
+//! Portable PostgreSQL profile and dialect.
+
+use culprit_model::EngineId;
+
+mod dialect;
+mod profile;
+mod timescale;
+
+pub use dialect::{Postgres, RESERVED_IDENTIFIERS};
+pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE, TIMESCALE_FRESHNESS_OPTION};
+
+pub static ID: EngineId = EngineId::from_static("postgres");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::dialect::Dialect;
+
+    #[test]
+    fn narrow_plan_policy_shares_the_owner_profile_facts() {
+        assert_eq!(PLAN_POLICY.id().as_str(), "postgres");
+        assert_eq!(PROFILE.id, &ID);
+        assert!(std::ptr::eq(PLAN_POLICY.products(), PROFILE.products()));
+        assert!(std::ptr::eq(PLAN_POLICY.grammar(), PROFILE.grammar()));
+        assert_eq!(PLAN_POLICY.read_per_run_key(), PROFILE.reporting.statement_metrics.reads_label);
+        assert_eq!(
+            PLAN_POLICY.requires_docdb_sharding_for_index_catalog(),
+            PROFILE.requires_docdb_sharding_for_index_catalog()
+        );
+    }
+
+    #[test]
+    fn postgres_identifier_vocabulary_is_sorted_and_has_its_own_keywords() {
+        assert!(RESERVED_IDENTIFIERS.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(Postgres.quote("system_user"), "\"system_user\"");
+        assert_eq!(Postgres.quote("nonconcurrently"), "nonconcurrently");
+        assert_eq!(Postgres.quote("Mixed\"Case"), "\"Mixed\"\"Case\"");
+    }
+
+    #[test]
+    fn timescale_product_and_option_belong_to_postgres() {
+        let product = PROFILE.product("TimescaleDB 2.31.0 (PostgreSQL 17.11)").unwrap();
+        assert_eq!((product.id, product.label), ("timescale", "TimescaleDB"));
+        assert_eq!(PROFILE.product("Other TimescaleDB").unwrap().id, "postgres");
+        assert_eq!(PROFILE.connection_option("culpritaggregatefreshness"), Some(TIMESCALE_FRESHNESS_OPTION));
+    }
+}

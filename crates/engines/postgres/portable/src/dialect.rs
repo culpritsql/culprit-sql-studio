@@ -1,0 +1,149 @@
+//! Pure PostgreSQL SQL dialect and own reserved identifier vocabulary.
+
+use culprit_model::dialect::{Dialect, IndexKeys, NewIndex, included, unique};
+use culprit_postgres_family_portable as family;
+
+// PostgreSQL 15–18, Appendix C, PostgreSQL column (union across supported majors).
+// https://www.postgresql.org/docs/18/sql-keywords-appendix.html
+pub const RESERVED_IDENTIFIERS: &[&str] = &[
+    "all",
+    "analyse",
+    "analyze",
+    "and",
+    "any",
+    "array",
+    "as",
+    "asc",
+    "asymmetric",
+    "authorization",
+    "binary",
+    "both",
+    "case",
+    "cast",
+    "check",
+    "collate",
+    "collation",
+    "column",
+    "concurrently",
+    "constraint",
+    "create",
+    "cross",
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_schema",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "default",
+    "deferrable",
+    "desc",
+    "distinct",
+    "do",
+    "else",
+    "end",
+    "except",
+    "false",
+    "fetch",
+    "for",
+    "foreign",
+    "freeze",
+    "from",
+    "full",
+    "grant",
+    "group",
+    "having",
+    "ilike",
+    "in",
+    "initially",
+    "inner",
+    "intersect",
+    "into",
+    "is",
+    "isnull",
+    "join",
+    "lateral",
+    "leading",
+    "left",
+    "like",
+    "limit",
+    "localtime",
+    "localtimestamp",
+    "natural",
+    "not",
+    "notnull",
+    "null",
+    "offset",
+    "on",
+    "only",
+    "or",
+    "order",
+    "outer",
+    "overlaps",
+    "placing",
+    "primary",
+    "references",
+    "returning",
+    "right",
+    "select",
+    "session_user",
+    "similar",
+    "some",
+    "symmetric",
+    "system_user",
+    "table",
+    "tablesample",
+    "then",
+    "to",
+    "trailing",
+    "true",
+    "union",
+    "unique",
+    "user",
+    "using",
+    "variadic",
+    "verbose",
+    "when",
+    "where",
+    "window",
+    "with",
+];
+
+pub struct Postgres;
+
+impl Dialect for Postgres {
+    fn quote(&self, ident: &str) -> String {
+        family::quote(ident, RESERVED_IDENTIFIERS)
+    }
+
+    fn create_index_with_keys(&self, index: &NewIndex, key_source: IndexKeys<'_>) -> Option<String> {
+        let mut sql = format!(
+            "CREATE {}INDEX CONCURRENTLY {}\n    ON {} ({})",
+            unique(index),
+            self.quote(index.name),
+            index.target,
+            key_source.render(self, index, false)
+        );
+        let include = included(self, index);
+        if !include.is_empty() {
+            sql.push_str(&format!("\n    INCLUDE ({})", include.join(", ")));
+        }
+        if let Some(filter) = index.filter {
+            sql.push_str(&format!("\n    WHERE {filter}"));
+        }
+        sql.push(';');
+        Some(sql)
+    }
+
+    fn drop_index(&self, schema: &str, _table: &str, index: &str) -> String {
+        format!("DROP INDEX CONCURRENTLY {};", self.qualified(&[schema, index]))
+    }
+
+    fn refresh_statistics(&self, target: &str) -> Option<String> {
+        Some(format!("ANALYZE {target};"))
+    }
+
+    fn end_session(&self, session: &str) -> Option<String> {
+        Some(format!("SELECT pg_terminate_backend({session});"))
+    }
+}

@@ -1,0 +1,539 @@
+//! Portable YugabyteDB profile and plan policy.
+
+use crate::dialect::{RESERVED_IDENTIFIERS, Yugabyte};
+use culprit_model::{
+    Ability, CapabilityProfile, CatalogProfile, CheckSupport, CleanupEvidence, ConnectValues, ConnectionChurnDetail,
+    ConnectionChurnFix, ConnectionChurnSpec, ConnectionProfile, ConstraintValidation, CounterResetBasis,
+    DateCastIndexUse, Dialect, EngineAbilities, EvidenceValues, Fix, GrammarProfile, IndexWriteAccounting, LockCapture,
+    LockHistory, OnlineIndexDdlKind, PartitionTail, PlanCatalogNumbers, PlanCostInput, PlanCoverageWording, PlanPolicy,
+    PlanProfile, PlanningStep, ProductDescriptor, Profile, QueryFamilyGrouping, ReadSafetyProfile, ReadUnit,
+    ReferencedKeyLockKind, RefusalKeys, ReplicaLagKind, ReportingProfile, ServerPolicyInput, SessionAction,
+    SessionIdFormat, SettingChange, StatementMetricValues, StatisticsFreshness, StorageFileGrouping,
+    StorageWaitComparison, TextSpec, UnstableQueryGuidance, UuidStorage, WaitSampling, WriteLog, WriteRows,
+    catalog_key,
+    dialect::{
+        Backslash::{Escapes, Literal},
+        DashCommentRule,
+        DoubleQuote::Identifier,
+        IdentifierQuote, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode,
+    },
+    key, profile, t,
+};
+#[cfg(feature = "native-profile")]
+use culprit_model::{CreateIndexGrammar, MaintenanceGrammar, WaitPolicyPeriod};
+use culprit_postgres_family_portable as family;
+
+pub(crate) static PRODUCTS: &[ProductDescriptor] = &[ProductDescriptor {
+    id: "yugabyte",
+    label: "YugabyteDB",
+    plan_format: key!("core.engines.yugabyte.plan_format"),
+    prefix: None,
+    wait_history_override: None,
+    index_visibility: None,
+    allows_set_persist: false,
+    sequence_advice: None,
+    histogram: None,
+    slow_log_table_lock_time_counts_run: false,
+    has_userstat_index_counters: false,
+}];
+
+const SYSTEM_DATABASES: &[&str] = &[];
+const READ_UNIT: ReadUnit = ReadUnit::Pages;
+const READ_PER_RUN_KEY: &str = key!("common.metric.pages_read_per_run");
+const PRESERVES_INDEX_NAME_CASE: bool = false;
+const REQUIRES_SHARDING_FOR_INDEX_CATALOG: bool = true;
+
+pub(crate) static CONNECTION: ConnectionProfile = ConnectionProfile {
+    connection_options: &[],
+    default_database: "yugabyte",
+    system_databases: SYSTEM_DATABASES,
+    default_port: Some(5433),
+    connection_security: Some(family::TLS),
+    session_advice: family::session_reset_advice,
+    connect: ConnectValues {
+        choice: "YugabyteDB",
+        file: false,
+        ssh: true,
+        example: "yugabyte://yugabyte@db.example.com:5433/yugabyte",
+        accepts: key!("core.engines.yugabyte.accepts"),
+    },
+    session_actions: &[SessionAction::Cancel, SessionAction::Terminate],
+    session_id_format: SessionIdFormat::NativeIdAndGeneration,
+    #[cfg(feature = "native-profile")]
+    live_session_id: SessionIdFormat::display,
+    validate_session_id,
+    waiting_state: "active",
+    validates_statements_on_server: false,
+    server_read_statements: &["SELECT"],
+    entra_allowed_host_suffixes: &[],
+    azure_database_label: "YugabyteDB on Azure",
+    azure_resource_type: None,
+    read_safety: &READ_SAFETY,
+};
+
+pub(crate) static PLAN: PlanProfile = PlanProfile {
+    catalog_numbers: PlanCatalogNumbers { logical_table_row_estimates: true, parallel_settings: None },
+    plan_work_threshold,
+    infer_unqualified_catalog_objects: false,
+    date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
+    parallel_worker_rows: None,
+    plan_export_flavor_labels: &[],
+    coverage_wording: PlanCoverageWording {
+        generic_override: None,
+        regular: Some(|input| {
+            Some(if input.observed_actuals {
+                catalog_key!("insight.note.yugabyte_actual")
+            } else {
+                catalog_key!("insight.note.yugabyte_estimated")
+            })
+        }),
+    },
+    deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
+    deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.yugabyte.deadlocks"), args: &[] }),
+    dialect: &Yugabyte,
+    table_dialects: &[],
+    native_plan_extension: None,
+    native_plan_save_label: key!("ui.plans.share.save_native"),
+    native_plan_save_hint: key!("ui.plans.share.save_native_hint"),
+    at_prefixed_compiled_parameters: false,
+    primary_key_size_note: Some(key!("ui.indexes.yugabyte_pk_size")),
+    distributed_query_workers: false,
+    plans_may_be_generic: false,
+    plan_omits_filter_predicates: false,
+    supports_plan_trigger_timings: false,
+    deadlock_key_lookup_uses_rcsi: false,
+    deadlock_write_lock_hint_sql: "SELECT … FROM … WHERE … FOR UPDATE;",
+    has_uncosted_plan_sort_and_temp_steps: false,
+    supports_memory_grant_feedback: false,
+    nested_loop_conditions_support_cross_join_inference: true,
+    redact_database_qualifiers: false,
+    preserve_subplan_references: true,
+    redact_function_to_two_parts: false,
+    redact_parameter_type_schema: false,
+    redact_xml_plan: false,
+};
+
+pub(crate) static GRAMMAR: GrammarProfile = GrammarProfile {
+    strict_identifier_quote: IdentifierQuote::DoubleQuoteDoubling,
+    modes: &[
+        SqlMode { backslash: Escapes, double_quote: Identifier },
+        SqlMode { backslash: Literal, double_quote: Identifier },
+    ],
+    default_double_quote: Identifier,
+    default_string_backslash_escapes: false,
+    ansi_quotes_sql_mode: false,
+    accept_bracket_identifiers: false,
+    accept_backtick_identifiers: false,
+    unambiguous_double_quoted_identifiers: true,
+    backtick_identifier_backslash_escapes: false,
+    double_quoted_identifier_backslash_escapes: false,
+    reject_identifier_backslashes_for_catalog_lookup: false,
+    lowercase_bare_catalog_identifiers: true,
+    catalog_identifier_case_may_be_ambiguous: false,
+    statement_word_extra_continue: b"",
+    predicate_case: PredicateCase::FoldAll,
+    bare_predicate_keywords: &[],
+    reserved_identifiers: RESERVED_IDENTIFIERS,
+    dollar_quote: culprit_model::dialect::DollarQuote::IdentifierTag,
+    unicode_quotes: None,
+    parenthesized_parameter_prefixes: b"",
+    e_prefixed_string_escapes: true,
+    escape_string_continuation_space: b" \t\x0c",
+    hash_line_comment: culprit_model::dialect::HashLineComment::Disabled,
+    slash_line_comments: false,
+    line_comment_end: culprit_model::dialect::LineCommentEnd::CrOrLf,
+    read_dash_comment: DashCommentRule::Always,
+    span_dash_comment: DashCommentRule::Always,
+    nested_block_comments: true,
+    executable_comments: false,
+    unclosed_quote_after_separator_is_error: false,
+    fingerprint_named_parameters: b"",
+    fingerprint_dollar_number_parameters: true,
+    fingerprint_fold_unary_sign: true,
+    fingerprint_interval_unit_prefix: None,
+    insert_format_has_raw_payload: false,
+    setting_text_literal: SettingTextLiteral::EscapePrefixRejectNul,
+    preview_limit: PreviewLimit::TrailingLimit,
+    limit_offset_comma: false,
+    counter_update_last_insert_id: false,
+    implicit_statement_boundary: None,
+    #[cfg(feature = "native-profile")]
+    maintenance: MaintenanceGrammar {
+        classify_non_create: family::classify_maintenance,
+        create_index: Some(CreateIndexGrammar {
+            modifiers: &["UNIQUE"],
+            or_replace: false,
+            concurrently: true,
+            if_not_exists: true,
+            omitted_name: true,
+            using_before_on: false,
+            only_after_on: true,
+        }),
+    },
+};
+
+pub(crate) static READ_SAFETY: ReadSafetyProfile = ReadSafetyProfile {
+    mutating_function,
+    read_starts: family::READ_STARTS,
+    side_effect_functions: family::SIDE_EFFECT_FUNCTIONS,
+    side_effect_family: family::side_effect_family,
+    deny_advisory_function_names: true,
+    deny_explain_pragma: false,
+    deny_next_value_for: false,
+};
+
+pub(crate) static CATALOG: CatalogProfile = CatalogProfile {
+    tables_dataset_proves_statistics_coverage: true,
+    inactive_index_state: family::inactive_index_state,
+    hide_index: family::hide_index,
+    unused_index_advice,
+    change_setting,
+    default_setting_values: &[],
+    database_setting,
+    supports_online_rebuild: family::supports_online_rebuild,
+    refresh_statistics,
+    index_advice_sources,
+    metadata_only_type_widening: family::metadata_only_type_widening,
+    force_plan_sql: family::force_plan_sql,
+    is_large_value_column_type: family::is_large_value_column_type,
+    #[cfg(feature = "native-profile")]
+    table_ddl_generated_column_clauses,
+    #[cfg(feature = "native-profile")]
+    index_clustering_keywords: ["", ""],
+    fk_type_affinity: family::fk_type_affinity,
+};
+
+pub(crate) static CAPABILITIES: CapabilityProfile = CapabilityProfile {
+    index_write_accounting: IndexWriteAccounting::Changes,
+    uuid_storage: Some(UuidStorage { data_type: "uuid", cost_context: "yugabyte" }),
+    evidence_presentation: EvidenceValues {
+        storage_about: key!("ui.beyond_time.storage.about"),
+        storage_untimed: key!("ui.beyond_time.storage.untimed"),
+        health_empty: key!("ui.health.empty_hint"),
+        generic_plan_context: key!("ui.plan_surface.generic_settings"),
+        statistics_freshness: StatisticsFreshness::Unavailable,
+        statistics_absence_known: false,
+        workload_windowed_by_default: false,
+        deadlock_source: key!("ui.deadlocks.source.yugabyte"),
+        wait_history: key!("ui.waits_panel.no_history.yugabyte"),
+        deadlock_time_window: false,
+        retained_actual_plans: false,
+    },
+    partition_tail: PartitionTail::FromCatalog,
+    constraint_validation: ConstraintValidation::Deferred,
+    cleanup_evidence: CleanupEvidence::Unavailable,
+    abilities: EngineAbilities {
+        sessions: true,
+        wait_sample: true,
+        deadlocks: false,
+        measures_runs: true,
+        plan_estimates: true,
+        writes: true,
+        periods: true,
+        last_actual_plan: false,
+        operator_progress: false,
+        sign_in: true,
+    },
+    capability_labels: family::CAPABILITY_LABELS,
+    estimated_plans_label: catalog_key!("core.engines.estimated_plans.explain"),
+    advisor_strips_database_prefix: false,
+    foreign_key_requires_backing_index: false,
+    requires_native_index_definition: true,
+    online_index_ddl: OnlineIndexDdlKind::None,
+    supports_vacuum_and_not_valid_constraints: false,
+    refusals: &[
+        (
+            Ability::Deadlocks,
+            RefusalKeys {
+                message: catalog_key!("core.engines.yugabyte.deadlocks"),
+                hint: Some(catalog_key!("core.engines.yugabyte.refusal.deadlocks_hint")),
+            },
+        ),
+        (
+            Ability::LastActualPlan,
+            RefusalKeys {
+                message: catalog_key!("core.engines.yugabyte.refusal.last_actual_plan"),
+                hint: Some(catalog_key!("core.engines.yugabyte.refusal.last_actual_plan_hint")),
+            },
+        ),
+        (
+            Ability::OperatorProgress,
+            RefusalKeys {
+                message: catalog_key!("core.engines.yugabyte.refusal.operator_progress"),
+                hint: Some(catalog_key!("core.engines.yugabyte.refusal.operator_progress_hint")),
+            },
+        ),
+    ],
+    refusal_fallback: RefusalKeys { message: catalog_key!("core.engines.yugabyte.refusal.other"), hint: None },
+    check_support: CheckSupport {
+        deadlocks: false,
+        over_indexed: false,
+        index_usage_or_filtered: true,
+        scan_heavy: false,
+        btree_duplicate_or_fk: true,
+        stale_stats: false,
+        config: false,
+        server_posture: false,
+        network_and_backup_posture: true,
+        operational_signals: false,
+        chatty_query: true,
+        query_plans_or_regression: true,
+        failing_query: false,
+        large_rows_or_log_or_planning: false,
+        untrusted_or_query_family: true,
+    },
+    preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
+    requires_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
+    counts_per_index_writes: false,
+    foreign_keys_opt_in_per_connection: false,
+    enforces_integer_column_bounds: true,
+    tracks_heap_hot_updates: false,
+    compresses_large_values_out_of_line: false,
+    character_types_share_fk_text_family: true,
+};
+
+pub(crate) static REPORTING: ReportingProfile = ReportingProfile {
+    unavailable_wait_categories: None,
+    query_family_grouping: Some(QueryFamilyGrouping::NormalizedValueLists),
+    lock_history,
+    integrity_history_note: None,
+    statement_metrics: StatementMetricValues {
+        planning: PlanningStep::Planning,
+        planning_label: key!("core.engines.planning.planning"),
+        planning_setting: Some("pg_stat_statements.track_planning"),
+        compilation_history: false,
+        reads: READ_UNIT,
+        reads_label: READ_PER_RUN_KEY,
+        write_rows: Some(WriteRows::Changed),
+        write_rows_label: Some(TextSpec { key: catalog_key!("core.engines.write_rows.changed"), args: &[] }),
+        lock_time: false,
+        log: WriteLog::TransactionLog,
+        log_name: key!("core.engines.log.transaction_log"),
+        log_label: key!("core.engines.log_written.transaction_log"),
+        missing_costs_note: Some(key!("core.engines.pg_stat_statements.missing_costs_note")),
+        errors_note: None,
+        runtime_note: key!("core.engines.yugabyte.runtime_note"),
+        runtime_histogram_note: None,
+        runtime_cache_note: None,
+    },
+    wait_sampling: Some(WaitSampling::Sessions),
+    signal_scope,
+    #[cfg(feature = "native-profile")]
+    scoped_signal_label: family::scoped_signal_label,
+    page_size_kb: None,
+    limitation_keys: &[
+        catalog_key!("core.engines.yugabyte.limitation.storage"),
+        catalog_key!("core.engines.yugabyte.limitation.nodes"),
+        catalog_key!("core.engines.yugabyte.limitation.generic_plans"),
+        catalog_key!("core.engines.yugabyte.limitation.sharding"),
+    ],
+    wait_not_per_statement,
+    #[cfg(feature = "native-profile")]
+    storage_file_label: profile::storage_file_name,
+    missing_storage_latency_reason: profile::no_storage_latency_samples,
+    missing_connection_signal_reason: profile::default_missing_connection_signal_reason,
+    missing_unfinished_runs_reason: profile::default_missing_unfinished_runs_reason,
+    workload_window_start_is_exact_reset: false,
+    #[cfg(feature = "native-profile")]
+    wait_report_scope_and_source,
+    strips_bracketed_database_prefix: false,
+    rounds_windowed_workload_to_intervals: false,
+    statement_digests_reset_with_table_counters: false,
+    per_node_index_usage_resets: true,
+    counter_reset_basis: CounterResetBasis::AlwaysResetTimestamp,
+    unknown_counter_start_key,
+    many_keys_phrase: family::many_keys_phrase,
+    bulk_insert_phrase: family::BULK_INSERT_PHRASE,
+    sequence_allocation_advice: family::sequence_allocation_advice,
+    deadlocks_keep_latest_only: false,
+    unstable_query_guidance: UnstableQueryGuidance {
+        verify_log_key: key!("check.unstable_query.verify.server_log"),
+        storage_wait_key: key!("check.unstable_query.wait.storage_commit"),
+        referenced_lock: ReferencedKeyLockKind::KeyShare,
+        query_store_waits_only: false,
+        can_log_slow_waits: true,
+        storage_comparison: StorageWaitComparison::LogAndStorage,
+    },
+    connection_churn_spec,
+    failing_query_windowed_aborts_without_codes: false,
+    replica_lag_kind: ReplicaLagKind::TransactionLogRedo,
+    replica_table_write_counters_unavailable: false,
+    storage_file_grouping: StorageFileGrouping::NamedFiles,
+    connection_slot_uses_processes: None,
+    session_wait_reports_lock_type: true,
+    idle_in_transaction_prevention_advice: family::IDLE_IN_TRANSACTION_ADVICE,
+    reader_lock_rcsi_advice: None,
+    numbers_query_store_plans: false,
+    wait_log_category_meaning: TextSpec { key: catalog_key!("core.waits.category.log.meaning.yugabyte"), args: &[] },
+    wait_log_category_gist: TextSpec { key: catalog_key!("core.waits.category.log.gist.yugabyte"), args: &[] },
+    explain_aggregate_run_variation: true,
+    compilation_recheck_directive: None,
+    retains_statement_family_entries: true,
+    unqualified_monitoring_relations: family::MONITORING_RELATIONS,
+};
+
+pub static PROFILE: Profile = Profile {
+    id: &crate::ID,
+    debug_name: "Yugabyte",
+    products: PRODUCTS,
+    connection: &CONNECTION,
+    plan: &PLAN,
+    grammar: &GRAMMAR,
+    wire_sql_syntax: "postgres",
+    catalog: &CATALOG,
+    capabilities: &CAPABILITIES,
+    reporting: &REPORTING,
+};
+
+pub static PLAN_POLICY: PlanPolicy = PlanPolicy {
+    id: &crate::ID,
+    plan: &PLAN,
+    label: PRODUCTS[0].label,
+    native_plan_extension: PLAN.native_plan_extension,
+    preserves_generated_index_name_case: PRESERVES_INDEX_NAME_CASE,
+    requires_docdb_sharding_for_index_catalog: REQUIRES_SHARDING_FOR_INDEX_CATALOG,
+    grammar: &GRAMMAR,
+    system_databases: SYSTEM_DATABASES,
+    products: PRODUCTS,
+    read_unit: READ_UNIT,
+    read_per_run_key: READ_PER_RUN_KEY,
+    monitoring_relations: family::MONITORING_RELATIONS,
+};
+
+fn plan_work_threshold(_: PlanCostInput<'_>) -> Option<f64> {
+    None
+}
+
+fn unused_index_advice(_: ServerPolicyInput<'_>, _: Option<&str>) -> String {
+    t!("core.engines.yugabyte.unused_index")
+}
+
+fn signal_scope(_: ServerPolicyInput<'_>, key: &str) -> culprit_model::MeasurementScope {
+    if key == "oldest-transaction" {
+        culprit_model::MeasurementScope::Database
+    } else {
+        culprit_model::MeasurementScope::Server
+    }
+}
+
+fn lock_history(_: ServerPolicyInput<'_>) -> LockHistory {
+    LockHistory {
+        capture: LockCapture::Existing(key!("support.lock_holder.yugabyte")),
+        label: key!("support.lock_holder.log.yugabyte"),
+    }
+}
+
+fn wait_not_per_statement(_: ServerPolicyInput<'_>, _: &str) -> String {
+    t!("core.engines.yugabyte.wait_not_per_statement")
+}
+
+fn index_advice_sources(_: ServerPolicyInput<'_>, has_workload: bool) -> Option<String> {
+    Some(if has_workload {
+        t!("core.engines.yugabyte.index_advice_sources.workload")
+    } else {
+        t!("core.engines.yugabyte.index_advice_sources.no_workload")
+    })
+}
+
+fn connection_churn_spec(_: ServerPolicyInput<'_>) -> Option<ConnectionChurnSpec> {
+    Some(ConnectionChurnSpec {
+        min_per_second: 10.0,
+        check_long_session_length: false,
+        check_high_pooled_reuse: false,
+        check_thread_cache: false,
+        detail: ConnectionChurnDetail::Static(key!("check.connection_churn.detail.yugabyte")),
+        fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.yugabyte")),
+    })
+}
+
+fn change_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> SettingChange {
+    database_setting(server, name, value)
+        .unwrap_or_else(|| SettingChange { how: t!("core.engines.yugabyte.change_setting", name = name), sql: None })
+}
+
+fn database_setting(server: ServerPolicyInput<'_>, name: &str, value: &str) -> Option<SettingChange> {
+    let name = [
+        "work_mem",
+        "statement_timeout",
+        "lock_timeout",
+        "idle_in_transaction_session_timeout",
+        "default_statistics_target",
+    ]
+    .into_iter()
+    .find(|n| n.eq_ignore_ascii_case(name))?;
+    Some(SettingChange {
+        how: t!("core.engines.yugabyte.database_setting", name = name),
+        sql: Some(format!(
+            "ALTER DATABASE {} SET {name} = '{}';",
+            Yugabyte.quote(server.database),
+            value.replace('\'', "''")
+        )),
+    })
+}
+
+fn refresh_statistics(dialect: &dyn Dialect, target: &str) -> Fix {
+    Fix {
+        summary: t!("core.engines.yugabyte.refresh_statistics.summary"),
+        sql: dialect.refresh_statistics(target),
+        cost: Some(t!("core.engines.yugabyte.refresh_statistics.cost")),
+    }
+}
+
+#[cfg(feature = "native-profile")]
+fn wait_report_scope_and_source(_: WaitPolicyPeriod<'_>, _: bool) -> (culprit_model::WaitScope, String) {
+    (culprit_model::WaitScope::Statements, t!("view.waits.source.yugabyte"))
+}
+
+#[cfg(feature = "native-profile")]
+fn table_ddl_generated_column_clauses(_: &str, _: Option<&str>) -> Option<Vec<String>> {
+    None
+}
+
+fn mutating_function(name: &str) -> bool {
+    name.starts_with("yb_")
+        && !matches!(
+            name,
+            "yb_servers"
+                | "yb_servers_metrics"
+                | "yb_lock_status"
+                | "yb_table_properties"
+                | "yb_is_local_table"
+                | "yb_get_local_tserver_uuid"
+                | "yb_server_region"
+                | "yb_server_cloud"
+                | "yb_server_zone"
+                | "yb_hash_code"
+                | "yb_is_database_colocated"
+        )
+}
+
+fn unknown_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
+    Some(key!("support.since.cluster_nodes"))
+}
+
+/// Parse the node, physical backend and start time that together identify a direct YSQL session. The same parser
+/// guards Workspace routing, provider operations and suggested SQL; a plain PID never identifies a cluster session.
+pub fn session_target(session: &str) -> culprit_model::Result<(String, i32, String)> {
+    let invalid = || culprit_model::Error::invalid(t!("core.engines.yugabyte.session_target"));
+    if session.len() > 160 {
+        return Err(invalid());
+    }
+    let mut parts = session.split('/');
+    let node = parts.next().ok_or_else(invalid)?.replace('-', "").to_ascii_lowercase();
+    let pid = parts.next().and_then(|p| p.parse::<i32>().ok()).filter(|p| *p > 0).ok_or_else(invalid)?;
+    let started = parts.next().ok_or_else(invalid)?;
+    if parts.next().is_some()
+        || node.len() != 32
+        || !node.bytes().all(|b| b.is_ascii_hexdigit())
+        || chrono::DateTime::parse_from_rfc3339(started)
+            .or_else(|_| chrono::DateTime::parse_from_str(started, "%Y-%m-%d %H:%M:%S%.f%#z"))
+            .is_err()
+    {
+        return Err(invalid());
+    }
+    Ok((node, pid, started.to_string()))
+}
+
+fn validate_session_id(session: &str) -> culprit_model::Result<()> {
+    session_target(session).map(|_| ())
+}
