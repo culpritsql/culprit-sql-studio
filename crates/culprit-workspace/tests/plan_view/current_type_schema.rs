@@ -4,7 +4,7 @@ use culprit_core::{Plan, t, telemetry::MssqlCurrentTypeSchemaStatus};
 fn plan_type_schema_in(
     view: culprit_core::engines::PlanView<'_>,
 ) -> Option<culprit_core::plan_view::PlanCurrentTypeSchemaView> {
-    culprit_checks::plan_presentation::plan_view_resolved(view).ok()?.current_type_schema
+    culprit_core::analysis::plan_presentation::plan_view_resolved(view).ok()?.current_type_schema
 }
 
 use crate::fixture_admission::admit_plan;
@@ -37,9 +37,11 @@ fn schema() -> MssqlCurrentTypeSchema {
 fn current_type_context_has_its_own_clock_without_changing_native_plan_advice() {
     let mut plan = plan();
     let before = serde_json::to_value(
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-            crate::fixture_admission::admit_plan(&plan),
-        ))
+        culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                &plan,
+            )),
+        )
         .unwrap()
         .items,
     )
@@ -50,9 +52,11 @@ fn current_type_context_has_its_own_clock_without_changing_native_plan_advice() 
     assert_eq!(view.limitations, [t!("view.plan_type_schema.limit.current")]);
     assert_eq!(
         serde_json::to_value(
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-                crate::fixture_admission::admit_plan(&plan)
-            ))
+            culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                    &plan
+                ))
+            )
             .unwrap()
             .items
         )

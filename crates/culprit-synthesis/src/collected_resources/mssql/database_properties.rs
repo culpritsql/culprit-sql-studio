@@ -22,7 +22,7 @@ fn database_properties_with(
     let read = DatabasePropertiesRead::from_source(capture.source(), rows, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let engine = culprit_core::EngineAccess::admitted(roster.require(&capture.source().target.engine())?);
-    let report = culprit_checks::database_properties::explain_in(&read, engine)
+    let report = culprit_core::analysis::database_properties::explain_in(&read, engine)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedDatabasePropertiesAnalysis {
         context: crate::collected_context::from_capture(capture),

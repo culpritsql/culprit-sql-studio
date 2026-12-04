@@ -25,7 +25,7 @@ fn report(rows: &[TaskSpaceObservation], state: SourceState) -> TaskSpaceReport 
         state,
         reason: None,
     };
-    culprit_checks::task_space::explain(
+    culprit_core::analysis::task_space::explain(
         &rows.iter().collect::<Vec<_>>(),
         Some(&source),
         culprit_core::EngineAccess::admitted(

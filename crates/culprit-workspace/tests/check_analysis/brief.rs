@@ -16,7 +16,7 @@ fn report(name: &str) -> Report {
         let snapshot = snapshot(name);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
 }
 
@@ -39,7 +39,7 @@ fn postgres_with_jit_role_advice() -> Report {
     {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
 }
 
@@ -93,7 +93,7 @@ fn no_brief_promises_that_its_finding_disappears() {
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-                culprit_checks::agent_brief_in(&admitted, f).unwrap()
+                culprit_core::analysis::agent_brief_in(&admitted, f).unwrap()
             });
             assert!(!section.contains("no longer appears"), "{name} {}: {section}", f.id);
             assert!(section.contains("culprit scan"), "{name} {}: {section}", f.id);
@@ -120,7 +120,7 @@ fn a_setting_is_changed_where_the_server_is_managed_not_found_in_the_code() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
         });
         assert!(section.contains("The fix is a setting of the database server"), "{section}");
         assert!(section.contains("the platform's parameter group"), "{section}");
@@ -145,7 +145,7 @@ fn a_log_throughput_brief_keeps_batching_before_capacity_changes() {
         let snapshot = saved.snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let finding = finding(&report, "tier-limit:log-write");
     let section = codebase(&{
@@ -153,7 +153,7 @@ fn a_log_throughput_brief_keeps_batching_before_capacity_changes() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, finding).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, finding).unwrap()
     });
     let batch = section.find("batch small writes into fewer transactions").expect("application batching");
     let capacity = section.find("change the service tier or capacity").expect("capacity fallback");
@@ -177,7 +177,7 @@ fn a_measurement_only_fix_gathers_evidence_before_prescribing_code_changes() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
         });
         assert!(section.contains("Gather the runtime evidence the fix asks for first"), "{section}");
         assert!(section.contains("before choosing a change"), "{section}");
@@ -207,7 +207,7 @@ fn a_scan_heavy_diagnostic_gathers_measurements_before_choosing_a_change() {
     {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
-        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let diagnostic = finding(&report, "scan-heavy:");
         let fix = diagnostic.fix.as_ref().unwrap();
         assert!(fix.sql.is_none() && fix.summary.contains("capture an actual plan with representative values"));
@@ -219,7 +219,7 @@ fn a_scan_heavy_diagnostic_gathers_measurements_before_choosing_a_change() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, diagnostic).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, diagnostic).unwrap()
         });
         assert!(section.contains("Gather the runtime evidence the fix asks for first"), "{section}");
         assert!(section.contains("before choosing a change"), "{section}");
@@ -239,7 +239,7 @@ fn a_role_only_query_fix_leaves_calling_code_alone_but_keeps_local_options() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, query).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, query).unwrap()
     });
     assert!(section.contains("The role setting in the fix's SQL"), "{section}");
     assert!(!section.contains("apply the fix in that calling code"), "{section}");
@@ -254,7 +254,7 @@ fn a_role_only_query_fix_leaves_calling_code_alone_but_keeps_local_options() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &local).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &local).unwrap()
     });
     assert!(section.contains("The role setting in the fix's SQL"), "{section}");
     assert!(section.contains("apply the fix in that calling code"), "{section}");
@@ -271,7 +271,7 @@ fn temporary_resource_observations_request_no_setting_or_guessed_operator_change
         let snapshot = saved.snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     for report in [&mysql, &mariadb] {
         let spill = finding(report, "temp-spill:");
@@ -285,7 +285,7 @@ fn temporary_resource_observations_request_no_setting_or_guessed_operator_change
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, spill).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, spill).unwrap()
         });
         assert!(section.contains("This observation requests no immediate database change"), "{section}");
         assert!(section.contains("follow its verification guidance"), "{section}");
@@ -299,7 +299,7 @@ fn temporary_resource_observations_request_no_setting_or_guessed_operator_change
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-                culprit_checks::agent_brief_in(&admitted, spill).unwrap()
+                culprit_core::analysis::agent_brief_in(&admitted, spill).unwrap()
             }
             .lines()
             .any(|line| line.starts_with("Plan:"))
@@ -322,7 +322,7 @@ fn explicit_query_and_index_alternatives_keep_their_separate_ownership() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &alternative).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &alternative).unwrap()
     });
     assert!(section.contains("Ship the fix's index change"), "{section}");
     assert!(section.contains("schema changes (a migration)"), "{section}");
@@ -353,7 +353,7 @@ fn a_database_or_role_setting_is_sql_run_against_the_database() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
         });
         assert!(section.contains("The fix is a setting kept in this database alone"), "{sql}: {section}");
         assert!(section.contains("run its SQL once against the database as its owner"), "{sql}: {section}");
@@ -375,7 +375,7 @@ fn a_database_or_role_setting_is_sql_run_against_the_database() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &local).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &local).unwrap()
     });
     assert!(section.contains("The role setting in the fix's SQL (`ALTER ROLE … SET`)"), "{section}");
     assert!(section.contains("in place of `<app_role>`"), "{section}");
@@ -403,7 +403,7 @@ fn a_setting_the_fix_calls_a_fallback_comes_after_the_application_change() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(section.trim_start().starts_with("The change the fix prefers is in the application's code"), "{section}");
     assert!(section.contains("only the fallback it names"), "{section}");
@@ -431,7 +431,7 @@ fn upkeep_the_fix_calls_optional_or_follows_with_a_code_change_is_briefed_as_suc
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &optional).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &optional).unwrap()
     });
     assert!(section.trim_start().starts_with("The fix's upkeep is optional, as it says"), "{section}");
     assert!(!section.contains("The fix is upkeep of the database"), "{section}");
@@ -448,7 +448,7 @@ fn upkeep_the_fix_calls_optional_or_follows_with_a_code_change_is_briefed_as_suc
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &hinted).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &hinted).unwrap()
     });
     assert!(
         !section.contains("The fix is upkeep of the database, not a change to the application's code"),
@@ -474,7 +474,7 @@ fn statements_a_pool_sends_are_not_looked_for_in_the_code() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(section.contains("the driver or the connection pool"), "{section}");
     assert!(!section.contains("search for their table"), "{section}");
@@ -489,7 +489,7 @@ fn statements_that_stopped_running_may_need_nothing() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(running.contains("Find where the application sends the statements above"), "{running}");
     assert!(
@@ -498,7 +498,7 @@ fn statements_that_stopped_running_may_need_nothing() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
         }
         .contains("it no longer runs")
     );
@@ -509,7 +509,7 @@ fn statements_that_stopped_running_may_need_nothing() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     };
     assert!(brief.contains(" average (it no longer runs):"), "{brief}");
     let stopped = codebase(&brief);
@@ -537,7 +537,7 @@ fn statements_that_stopped_running_may_need_nothing() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(!stopped.to_lowercase().contains("nothing to check"), "{stopped}");
     assert!(stopped.trim_end().ends_with("there is nothing to do."), "{stopped}");
@@ -567,7 +567,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(
         section.contains("haven't run since Culprit's first scan, and may have stopped long before it"),
@@ -583,7 +583,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(section.contains("stopped running before the scan's data ends"), "{section}");
 
@@ -594,7 +594,7 @@ fn statements_unchanged_since_the_first_scan_may_have_stopped_long_before_it() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::dashboard_in(
+            culprit_core::analysis::dashboard_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -625,7 +625,7 @@ fn an_index_ships_as_a_migration_and_upkeep_runs_on_the_database() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, finding(&mssql, "duplicate-index:")).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, finding(&mssql, "duplicate-index:")).unwrap()
     });
     assert!(section.contains("the way this project ships schema changes (a migration)"), "{section}");
     assert!(section.contains("keeping the options the fix's SQL already has"), "{section}");
@@ -646,7 +646,7 @@ fn an_index_ships_as_a_migration_and_upkeep_runs_on_the_database() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, upkeep).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, upkeep).unwrap()
     });
     assert!(section.contains("upkeep of the database"), "{section}");
     assert!(!section.contains("migration"), "{section}");
@@ -662,7 +662,7 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &about(&mysql, "04cd7be9c366fadc", Some(2))).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &about(&mysql, "04cd7be9c366fadc", Some(2))).unwrap()
     });
     assert!(!grouped.contains("of estimated cost"), "{grouped}");
     assert!(!grouped.contains("most expensive"), "{grouped}");
@@ -677,7 +677,7 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &unnamed).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &unnamed).unwrap()
     };
     assert!(!brief.lines().any(|l| l.starts_with("Plan:")), "{brief}");
     let scan = plan_line(&{
@@ -685,7 +685,7 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &about(&mysql, "19bd4ff468839ea3", Some(2))).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &about(&mysql, "19bd4ff468839ea3", Some(2))).unwrap()
     });
     assert!(scan.contains("the step this finding is about is `Table scan` on `shop.orders`"), "{scan}");
     assert!(scan.contains("The database leaves some of this plan's work without a cost estimate"), "{scan}");
@@ -698,7 +698,7 @@ fn a_step_the_plan_puts_no_cost_on_leaves_the_share_out() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &about(&postgres, "5308963031944094559", Some(3))).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &about(&postgres, "5308963031944094559", Some(3))).unwrap()
     });
     assert!(costed.contains("the most expensive step ("), "{costed}");
     assert!(costed.contains("of estimated cost) is `Seq Scan` on `public.orders`"), "{costed}");
@@ -714,7 +714,7 @@ fn a_sqlite_step_says_what_it_does() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &about(&sqlite, "500217f7b40055be", Some(22))).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &about(&sqlite, "500217f7b40055be", Some(22))).unwrap()
     });
     assert!(line.contains("the step to look at is `Search` on `orders`"), "{line}");
     assert!(line.contains("USING AUTOMATIC COVERING INDEX"), "{line}");
@@ -734,7 +734,7 @@ fn a_share_resting_on_a_default_guess_is_left_out() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &sort).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &sort).unwrap()
     });
     assert!(guessed.contains("the step this finding is about is `Sort`"), "{guessed}");
     assert!(!guessed.contains("of estimated cost"), "{guessed}");
@@ -752,7 +752,7 @@ fn a_share_resting_on_a_default_guess_is_left_out() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &sort).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &sort).unwrap()
     });
     assert!(measured.contains("the step this finding is about (23% of estimated cost) is `Sort`"), "{measured}");
 }
@@ -770,7 +770,7 @@ fn a_finding_about_no_step_names_none() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &result).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &result).unwrap()
     };
     assert!(!big.lines().any(|l| l.starts_with("Plan:")), "{big}");
 
@@ -789,7 +789,7 @@ fn a_finding_about_no_step_names_none() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &whole).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &whole).unwrap()
     };
     assert!(!brief.lines().any(|l| l.starts_with("Plan:")), "{brief}");
 }
@@ -807,7 +807,7 @@ fn a_cheap_plan_puts_no_share_on_its_step() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &cheap).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &cheap).unwrap()
     });
     assert!(line.contains("the step this finding is about is `Index Scan` on `public.events`"), "{line}");
     assert!(!line.contains("of estimated cost"), "{line}");
@@ -836,7 +836,7 @@ fn a_findings_whole_table_read_is_said_whatever_the_tables_size() {
     let postgres = {
         let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let mut f = about(&postgres, "2885972271926804069", Some(2));
     f.check = "heavy-query".into();
@@ -845,7 +845,7 @@ fn a_findings_whole_table_read_is_said_whatever_the_tables_size() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(line.contains("but `Seq Scan` reads all 3.9K rows of public.events on every run."), "{line}");
     let q =
@@ -868,7 +868,7 @@ fn recurring_upkeep_runs_where_it_fits() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &histogram).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &histogram).unwrap()
     });
     assert!(section.contains("outside busy hours"), "{section}");
     assert!(section.contains("its recurring database work (a scheduled job)."), "{section}");
@@ -886,7 +886,7 @@ fn recurring_upkeep_runs_where_it_fits() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, f).unwrap()
     });
     assert!(section.contains("where the application opens and closes its connections"), "{section}");
 }
@@ -903,7 +903,7 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &rows).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &rows).unwrap()
     });
     assert!(!section.contains("upkeep"), "{section}");
     assert!(section.contains("search the code for the statements that touch it"), "{section}");
@@ -914,7 +914,7 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &rows).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &rows).unwrap()
     });
     assert!(section.contains("reads or writes `app.job_runs`, search the code"), "{section}");
     assert!(!section.contains("pk_job_runs"), "{section}");
@@ -930,7 +930,7 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &stats).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &stats).unwrap()
     });
     assert!(section.contains("The fix is upkeep of the database"), "{section}");
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
@@ -947,7 +947,7 @@ fn upkeep_is_said_only_for_a_fix_that_runs_it() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &stats).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &stats).unwrap()
     });
     assert!(section.contains("The fix is upkeep of the database"), "{section}");
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
@@ -970,7 +970,7 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &low).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &low).unwrap()
     });
     assert!(section.contains("The fix doesn't recommend this change as things stand"), "{section}");
     assert!(!section.contains("Ship the fix's index change"), "{section}");
@@ -986,7 +986,7 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &nothing).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &nothing).unwrap()
     });
     assert!(section.contains("there is nothing to do in the codebase"), "{section}");
     assert!(!section.contains("After any change is live"), "{section}");
@@ -997,7 +997,7 @@ fn a_fix_that_advises_against_itself_ships_nothing() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &nothing).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &nothing).unwrap()
     });
     assert!(section.contains(&format!("shows whether `{}` still applies", nothing.id)), "{section}");
 }
@@ -1016,7 +1016,7 @@ fn a_setting_in_a_statement_fix_is_applied_where_the_server_is_managed() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &setting).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &setting).unwrap()
     });
     assert!(section.contains("The setting in the fix's SQL belongs to the database server"), "{section}");
     assert!(
@@ -1038,7 +1038,7 @@ fn an_index_change_keeps_what_its_engine_needs() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, finding(&postgres, "duplicate-index:")).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, finding(&postgres, "duplicate-index:")).unwrap()
     });
     assert!(section.contains("keeping the options the fix's SQL already has"), "{section}");
     assert!(section.contains("`CONCURRENTLY` can't run inside a transaction"), "{section}");
@@ -1052,7 +1052,7 @@ fn an_index_change_keeps_what_its_engine_needs() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, finding(&sqlite, "unindexed-fk:")).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, finding(&sqlite, "unindexed-fk:")).unwrap()
     });
     assert!(section.contains("run it when writes are quiet"), "{section}");
     assert!(!section.contains("CONCURRENTLY"), "{section}");
@@ -1071,7 +1071,7 @@ fn a_statement_that_ran_once_is_scanned_again_only_if_it_runs_again() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(section.contains("Change nothing unless it keeps running."), "{section}");
     assert!(section.contains("If it runs again, run `culprit scan"), "{section}");
@@ -1089,7 +1089,7 @@ fn without_a_verify_step_the_brief_says_what_a_later_scan_shows() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &dropped).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &dropped).unwrap()
     });
     assert!(section.contains(&format!("`{}` should be gone", dropped.id)), "{section}");
     assert!(!section.contains("with this scan"), "{section}");
@@ -1105,7 +1105,7 @@ fn without_a_verify_step_the_brief_says_what_a_later_scan_shows() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &chatty).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &chatty).unwrap()
     });
     assert!(
         section.contains(&format!("compare `{}`'s numbers under *Evidence* with this scan's", chatty.id)),
@@ -1130,7 +1130,7 @@ fn a_verify_step_on_totals_since_a_reset_says_they_keep_the_old_runs() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, chatty).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, chatty).unwrap()
     };
     let section = codebase(&brief);
     assert!(section.trim_end().ends_with("the way *How to verify* says."), "{section}");
@@ -1144,7 +1144,7 @@ fn a_verify_step_on_totals_since_a_reset_says_they_keep_the_old_runs() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &quiet).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &quiet).unwrap()
     });
     assert!(
         section.contains("the way *How to verify* says: performance_schema keeps running totals, so the runs from before the change stay in them"),
@@ -1159,7 +1159,7 @@ fn a_verify_step_on_totals_since_a_reset_says_they_keep_the_old_runs() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, heavy).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, heavy).unwrap()
     });
     assert!(!section.contains("since its last reset"), "{section}");
 }
@@ -1188,7 +1188,7 @@ fn slow_runs_that_waited_change_no_statement() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &waited).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &waited).unwrap()
     });
     assert!(section.contains("The fix changes no statement"), "{section}");
     // The summary offers the wait as a possibility; the brief doesn't settle it.
@@ -1215,7 +1215,7 @@ fn slow_runs_that_waited_change_no_statement() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &waited).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &waited).unwrap()
     });
     assert!(section.contains("There is nothing to check unless it runs again"), "{section}");
     assert!(section.contains("even then a later `culprit scan pg-demo` can't show a change"), "{section}");
@@ -1231,7 +1231,7 @@ fn slow_runs_that_waited_change_no_statement() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &waited).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &waited).unwrap()
     });
     assert!(!section.to_lowercase().contains("nothing to check"), "{section}");
     assert!(section.contains("If it runs again, even a later `culprit scan pg-demo` can't show a change"), "{section}");
@@ -1259,7 +1259,7 @@ fn a_statement_that_waited_is_not_rewritten() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &about_query(&postgres, "sleep")).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &about_query(&postgres, "sleep")).unwrap()
     });
     assert!(section.contains("Its time is a pause the statement asks for"), "{section}");
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
@@ -1268,7 +1268,7 @@ fn a_statement_that_waited_is_not_rewritten() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &about_query(&postgres, "lock")).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &about_query(&postgres, "lock")).unwrap()
     });
     assert!(section.contains("waiting for an application lock another session holds"), "{section}");
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
@@ -1295,7 +1295,7 @@ fn a_statement_that_waited_is_not_rewritten() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &about_query(&mysql, "update")).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &about_query(&mysql, "update")).unwrap()
     });
     assert!(section.contains("Find where the application sends the statements above"), "{section}");
     assert!(!section.contains("so no rewrite or index of it shortens it"), "{section}");
@@ -1309,7 +1309,7 @@ fn a_statement_that_waited_is_not_rewritten() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &about_query(&mysql, "update")).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &about_query(&mysql, "update")).unwrap()
     });
     assert!(section.contains("records lock waiting without identifying its resource or holder"), "{section}");
     assert!(section.contains("Keep investigating the waiting query's own work"), "{section}");
@@ -1321,8 +1321,11 @@ fn a_statement_that_waited_is_not_rewritten() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &with_fix(finding(&mysql, "heavy-query:"), "Read less.", None))
-            .unwrap()
+        culprit_core::analysis::agent_brief_in(
+            &admitted,
+            &with_fix(finding(&mysql, "heavy-query:"), "Read less.", None),
+        )
+        .unwrap()
     });
     assert!(section.contains("Find where the application sends the statements above"), "{section}");
 
@@ -1334,7 +1337,7 @@ fn a_statement_that_waited_is_not_rewritten() {
         let snapshot = serde_json::from_str::<Report>(&saved).expect("report").snapshot;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     for f in demo.findings.iter().filter(|f| f.check == "lock-time") {
         let section = codebase(&{
@@ -1342,7 +1345,7 @@ fn a_statement_that_waited_is_not_rewritten() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, f).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, f).unwrap()
         });
         assert!(!section.contains("an ORM change or a query rewrite"), "{}: {section}", f.id);
         assert!(section.contains("Capture the native lock resource"), "{}: {section}", f.id);
@@ -1358,7 +1361,7 @@ fn a_statement_that_waited_is_not_rewritten() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
         });
         assert!(section.contains("Capture the native lock resource"), "{section}");
         assert!(!section.contains("an ORM change or a query rewrite"), "{section}");
@@ -1405,9 +1408,9 @@ fn workload_share_note(snapshot: &Snapshot, query: &culprit_core::model::QuerySt
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
     let snapshot = culprit_core::ResolvedSnapshot::resolve(snapshot, &roster).unwrap();
     let view = culprit_core::engines::PlanView::resolve(query.plan.as_ref().unwrap(), &roster).unwrap();
-    let row = culprit_checks::plan_runs::WorkloadPlan::open(view, snapshot, query).unwrap();
+    let row = culprit_core::analysis::plan_runs::WorkloadPlan::open(view, snapshot, query).unwrap();
     culprit_plans::export::shares_note_in(
-        culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
         Some(row.context()),
     )
     .unwrap()
@@ -1435,7 +1438,7 @@ fn statements_listed_for_reference_or_caught_by_a_diagnostic_are_not_rewritten()
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
     assert!(section.contains("starts an event session on the database"), "{section}");
@@ -1453,7 +1456,7 @@ fn statements_listed_for_reference_or_caught_by_a_diagnostic_are_not_rewritten()
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(section.contains("The fix's SQL starts an event session on the database: run it there"), "{section}");
     assert!(section.contains("remove it with the DROP in the SQL's last line"), "{section}");
@@ -1471,7 +1474,7 @@ fn statements_listed_for_reference_or_caught_by_a_diagnostic_are_not_rewritten()
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &index).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &index).unwrap()
     });
     assert!(!section.contains("Find where the application sends the statements above"), "{section}");
     assert!(section.contains("Ship the fix's index change"), "{section}");
@@ -1498,7 +1501,7 @@ fn an_option_in_the_application_is_kept_beside_the_query_store_one() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     assert!(section.contains("The fix's Query Store procedure runs against the database"), "{section}");
     assert!(section.contains("The fix's other option is a change in the application's code"), "{section}");
@@ -1515,7 +1518,7 @@ fn the_brief_preserves_advice_text_verbatim() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
         }
         .contains(text)
     );
@@ -1536,7 +1539,7 @@ fn a_total_wait_in_the_evidence_reads_as_its_title_says_it() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     };
     assert!(brief.contains("- Time waiting since start: 2 min 32 s"), "{brief}");
     assert!(brief.contains("- Time waiting: 1 min 29 s"), "{brief}");
@@ -1563,7 +1566,7 @@ fn a_statement_quoted_in_a_caveat_is_the_one_to_look_for() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &family).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &family).unwrap()
     });
     assert!(section.contains("The statement to look for is quoted under *Caveats*, as recorded"), "{section}");
     assert!(!section.contains("No statement"), "{section}");
@@ -1582,7 +1585,7 @@ fn a_statement_quoted_in_a_caveat_is_the_one_to_look_for() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &fallback).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &fallback).unwrap()
     });
     assert!(
         section.contains(
@@ -1612,7 +1615,7 @@ fn a_heavy_query_line_states_the_share_its_finding_states() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, &heavy).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, &heavy).unwrap()
         };
         let line = brief.lines().find(|l| l.starts_with("Query `")).expect("a query line");
         assert!(line.contains(&said) && !line.contains(" — 42% of DB time, "), "{line}");
@@ -1636,7 +1639,7 @@ fn codebase_routing_is_independent_of_translated_words_and_sql_comments() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
         });
         f.summary = "Descripción independiente".into();
         f.fix.as_mut().unwrap().summary = "Conseil traduit sans mots anglais".into();
@@ -1647,7 +1650,7 @@ fn codebase_routing_is_independent_of_translated_words_and_sql_comments() {
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-                culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+                culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
             }),
             expected
         );
@@ -1666,7 +1669,7 @@ ALTER DATABASE [shop] SET PARAMETERIZATION FORCED;",
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
     });
     f.fix.as_mut().unwrap().sql = Some(
         "-- commentaire traduit
@@ -1679,7 +1682,7 @@ ALTER DATABASE [shop] SET PARAMETERIZATION FORCED;"
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-            culprit_checks::agent_brief_in(&admitted, &f).unwrap()
+            culprit_core::analysis::agent_brief_in(&admitted, &f).unwrap()
         }),
         expected
     );

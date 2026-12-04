@@ -2,7 +2,7 @@
 use super::*;
 use culprit_core::query_wait_report::QueryWaitFragmentReport;
 pub fn query_wait_fragments(capture: &EvidenceCapture) -> Result<QueryWaitFragmentReport> {
-    culprit_checks::query_wait_fragments::explain(&super::query_history_fragments::original(
+    culprit_core::analysis::query_wait_fragments::explain(&super::query_history_fragments::original(
         capture,
         TelemetryStream::QueryWaits,
     )?)

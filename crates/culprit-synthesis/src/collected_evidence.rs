@@ -59,7 +59,7 @@ pub fn analyze(
 pub fn analyze_in(
     capture: &EvidenceCapture,
     population: Option<&culprit_core::telemetry::NativeIdentity>,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     roster: &Roster,
 ) -> Result<CollectedQueryAnalysis> {
     analyze_with_limit_in(capture, population, MAX_RETAINED_ANALYSIS_BYTES, pipeline, roster)
@@ -72,14 +72,14 @@ pub fn analyze_with_limit(
     limit: usize,
 ) -> Result<CollectedQueryAnalysis> {
     let roster = culprit_portable_roster::builtin_roster();
-    analyze_with_limit_in(capture, population, limit, &culprit_checks::Pipeline::builtin(), &roster)
+    analyze_with_limit_in(capture, population, limit, &culprit_core::analysis::Pipeline::builtin(), &roster)
 }
 
 pub fn analyze_with_limit_in(
     capture: &EvidenceCapture,
     population: Option<&culprit_core::telemetry::NativeIdentity>,
     limit: usize,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     roster: &Roster,
 ) -> Result<CollectedQueryAnalysis> {
     validation::warehouse_capture(capture)?;
@@ -110,7 +110,7 @@ pub fn analyze_with_limit_in(
 pub fn analyze_original_with_catalogs(
     capture: &dyn OriginalProjection,
     analysis_key: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
     analyze_original_with_catalogs_impl(
@@ -126,7 +126,7 @@ pub fn analyze_original_with_catalogs(
 pub fn analyze_original_with_catalogs_in(
     capture: &dyn OriginalProjection,
     analysis_key: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
 ) -> Result<Vec<CollectedQueryAnalysisResult>> {
@@ -137,7 +137,7 @@ pub fn analyze_original_with_catalogs_in(
 pub fn analyze_original_for_findings(
     capture: &dyn OriginalProjection,
     analysis_key: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
     inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
@@ -148,7 +148,7 @@ pub fn analyze_original_for_findings(
 fn analyze_original_with_catalogs_impl(
     capture: &dyn OriginalProjection,
     analysis_key: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
     inspect: &mut dyn FnMut(&culprit_core::Report) -> Result<()>,
@@ -168,7 +168,7 @@ pub fn settings_snapshot(
     original: &dyn OriginalProjection,
     settings: Vec<culprit_core::Setting>,
     taken_at: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
 ) -> Result<Snapshot> {
     settings_snapshot_with(original, settings, taken_at, pipeline, &culprit_portable_roster::builtin_roster())
 }
@@ -177,7 +177,7 @@ pub(crate) fn settings_snapshot_with(
     original: &dyn OriginalProjection,
     settings: Vec<culprit_core::Setting>,
     taken_at: &str,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     roster: &Roster,
 ) -> Result<Snapshot> {
     let database = original.source().target.database().ok_or_else(|| locate_error!(invalid()))?.clone();
@@ -545,7 +545,7 @@ pub fn original_query<'a>(
 
 struct AnalysisPolicy<'a> {
     analysis_key: &'a str,
-    pipeline: &'a culprit_checks::Pipeline,
+    pipeline: &'a culprit_core::analysis::Pipeline,
     origin: culprit_core::AnalysisOrigin,
     catalogs: &'a catalogs::CatalogContext,
 }

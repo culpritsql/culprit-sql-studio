@@ -19,7 +19,7 @@ pub fn append(
     let coverage = source(&read, &read.description.source)?;
     let engine =
         EngineAccess::admitted(roster.ok_or(EngineRefusal::InvalidSource)?.require(&read.description.target.engine())?);
-    let report = culprit_checks::output_grant_retention::explain(answer, &read, Some(&coverage), engine)?;
+    let report = culprit_core::analysis::output_grant_retention::explain(answer, &read, Some(&coverage), engine)?;
     explanation.mechanism = Some(report.summary);
     explanation.action = Some(report.investigation);
     explanation.verify = Some(report.verify);

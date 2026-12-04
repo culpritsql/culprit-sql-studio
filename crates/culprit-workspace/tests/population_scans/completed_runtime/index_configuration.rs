@@ -93,7 +93,7 @@ async fn sharing_withdraws_each_original_catalog_proof_while_scan_configuration_
         culprit_core::facts::mssql::index_configurations(&snapshot).as_slice(),
         [RecordedOperationalRead::Unavailable { .. }]
     ));
-    let replay = culprit_checks::analyze_admitted(
+    let replay = culprit_core::analysis::analyze_admitted(
         serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
         &[],
         roster,

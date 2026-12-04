@@ -31,7 +31,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect::<culprit_core::Result<Vec<_>>>()?;
         let read = InstanceResourceRead::from_source(&source, &rows, true)?;
-        let report = culprit_checks::instance_resources::explain(&read)?;
+        let report = culprit_core::analysis::instance_resources::explain(&read)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
     for (name, case) in [
@@ -50,7 +50,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect::<culprit_core::Result<Vec<_>>>()?;
         let read = InstanceResourceRead::from_source(&source, &rows, true)?;
-        let report = culprit_checks::instance_resources::explain_source(&source, &rows, true)?;
+        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
     for (name, case) in [
@@ -76,7 +76,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect::<culprit_core::Result<Vec<_>>>()?;
         let read = InstanceResourceRead::from_source(&source, &rows, true)?;
-        let report = culprit_checks::instance_resources::explain_source(&source, &rows, true)?;
+        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"read":read,"report":report}));
     }
     for (name, case) in [
@@ -97,18 +97,18 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 _ => Err(DeliveryProblem::Integrity.error()),
             })
             .collect::<culprit_core::Result<Vec<_>>>()?;
-        let report = culprit_checks::instance_resources::explain_source(&source, &rows, true)?;
+        let report = culprit_core::analysis::instance_resources::explain_source(&source, &rows, true)?;
         cases.insert(name.into(), serde_json::json!({"source":source,"report":report}));
     }
     for case in culprit_evidence::analytical::test_support::ProcessCpuIntervalCase::ALL {
         let [first, second] = culprit_evidence::analytical::test_support::process_cpu_interval_originals(case);
-        let mut report = culprit_checks::instance_resources::explain_captured(&second)?;
+        let mut report = culprit_core::analysis::instance_resources::explain_captured(&second)?;
         report.process_cpu_originals = Some(vec![
-            *culprit_checks::instance_resources::explain_captured(&first)?.process_cpu.unwrap(),
+            *culprit_core::analysis::instance_resources::explain_captured(&first)?.process_cpu.unwrap(),
             *report.process_cpu.take().unwrap(),
         ]);
         report.process_cpu_interval =
-            Some(Box::new(culprit_checks::instance_resources::compare_cpu_originals(&first, &second)?));
+            Some(Box::new(culprit_core::analysis::instance_resources::compare_cpu_originals(&first, &second)?));
         cases.insert(format!("cpu_profile_{case:?}").to_lowercase(), serde_json::json!({"read":null,"report":report}));
     }
     let path = std::env::args_os().nth(1).map(PathBuf::from).unwrap_or_else(|| {

@@ -30,7 +30,7 @@ pub(crate) fn admit_plan(plan: &Plan) -> PlanView<'_> {
 pub(crate) fn analyze_fixture(snapshot: Snapshot) -> Report {
     let roster = fixture_roster();
     let owner = roster.require(&snapshot.server.engine).unwrap();
-    culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap()
+    culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap()
 }
 
 pub(crate) fn fixture_plan_diff(

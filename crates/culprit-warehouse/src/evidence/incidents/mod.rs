@@ -1,6 +1,6 @@
 //! Database/time is candidate discovery only. Every relationship comes from an authenticated immutable receipt.
 use super::{EvidenceService, EvidenceSession};
-use culprit_checks::incident_history::{HistoryRevision, explain};
+use culprit_core::analysis::incident_history::{HistoryRevision, explain};
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::delivery::contract::Contract;

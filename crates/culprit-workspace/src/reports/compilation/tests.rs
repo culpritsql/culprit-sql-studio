@@ -43,7 +43,7 @@ fn snapshot(point: usize) -> Snapshot {
 
 fn comparison(snapshot: Snapshot, roster: &Roster) -> culprit_core::CompilationComparisonReport {
     let owner = roster.require(&engine_ids::MSSQL).unwrap();
-    culprit_checks::analyze_admitted(snapshot, &[], roster, owner)
+    culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner)
         .unwrap()
         .operational
         .query_compilation
@@ -59,8 +59,13 @@ fn history_uses_one_original_default_read_without_summing_runtime_population_cop
     let previous = snapshot(0);
     save(
         directory.path(),
-        &culprit_checks::analyze_admitted(previous.clone(), &[], &roster, roster.require(&engine_ids::MSSQL).unwrap())
-            .unwrap(),
+        &culprit_core::analysis::analyze_admitted(
+            previous.clone(),
+            &[],
+            &roster,
+            roster.require(&engine_ids::MSSQL).unwrap(),
+        )
+        .unwrap(),
     )
     .unwrap();
     let mut selected = previous.clone();
@@ -69,8 +74,13 @@ fn history_uses_one_original_default_read_without_summing_runtime_population_cop
     selected.options.as_mut().unwrap().workload_population = Some(NativeIdentity::new("native-runtime-group"));
     save(
         directory.path(),
-        &culprit_checks::analyze_admitted(selected.clone(), &[], &roster, roster.require(&engine_ids::MSSQL).unwrap())
-            .unwrap(),
+        &culprit_core::analysis::analyze_admitted(
+            selected.clone(),
+            &[],
+            &roster,
+            roster.require(&engine_ids::MSSQL).unwrap(),
+        )
+        .unwrap(),
     )
     .unwrap();
     let mut current = snapshot(1);
@@ -103,8 +113,13 @@ fn a_compact_scan_time_baseline_and_its_provenance_survive_report_pruning() {
     let expected = current.compilations_before.clone().unwrap();
     save(
         directory.path(),
-        &culprit_checks::analyze_admitted(current.clone(), &[], &roster, roster.require(&engine_ids::MSSQL).unwrap())
-            .unwrap(),
+        &culprit_core::analysis::analyze_admitted(
+            current.clone(),
+            &[],
+            &roster,
+            roster.require(&engine_ids::MSSQL).unwrap(),
+        )
+        .unwrap(),
     )
     .unwrap();
     let path = directory.path().join(format!("{}.json", current.id));

@@ -7,7 +7,7 @@ use tiberius::QueryItem;
 use crate::conn::{MsClient, execute, map_error};
 use crate::statement_origin::OWN_QUERY_MARKER;
 use crate::value::to_json;
-use culprit_checks::mssql_plan_capture as mssql;
+use culprit_core::analysis::mssql_plan_capture as mssql;
 
 /// Column name SQL Server gives the XML plan returned by SET SHOWPLAN_XML / SET STATISTICS XML.
 const SHOWPLAN_COLUMN_MARKER: &str = "Showplan";

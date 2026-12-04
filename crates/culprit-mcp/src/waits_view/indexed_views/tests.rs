@@ -13,7 +13,7 @@ fn report(case: IndexedViewsCase) -> IndexedViewsReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_checks::indexed_views::explain(culprit_checks::table_catalog::MssqlCatalogEvidence {
+    culprit_core::analysis::indexed_views::explain(culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
         description: &description,
         observations: &rows,
         source: &source,

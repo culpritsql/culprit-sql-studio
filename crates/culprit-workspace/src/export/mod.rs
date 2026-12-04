@@ -111,9 +111,9 @@ fn finding_no_share_reason(
 ) -> Option<String> {
     let snapshot = export.snapshot;
     let view = PlanView::resolve(query.plan.as_ref()?, snapshot.roster()).ok()?;
-    let runs = culprit_checks::plan_runs::WorkloadPlan::open(view, snapshot, query)?;
+    let runs = culprit_core::analysis::plan_runs::WorkloadPlan::open(view, snapshot, query)?;
     culprit_plans::export::workload_finding_no_share_reason_in(
-        culprit_checks::plan_presentation::PlanInput::from_view(runs.view()).portable(),
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(runs.view()).portable(),
         runs.context(),
         node.id,
         export.options.redact,

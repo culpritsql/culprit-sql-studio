@@ -622,7 +622,7 @@ impl AgentRead<'_> {
             self.report(None, None)?.ok_or_else(|| crate::reporting::no_saved_report(&self.admission.route().name))?;
         let roster = self.workspace.roster();
         let (engine, plans) = crate::reporting::scope(roster.require(&report.snapshot.server.engine)?, roster);
-        culprit_checks::index_advice_in(&report, engine, plans)
+        culprit_core::analysis::index_advice_in(&report, engine, plans)
     }
 
     pub fn export_finding(

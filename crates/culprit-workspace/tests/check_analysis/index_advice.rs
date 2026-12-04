@@ -36,12 +36,12 @@ fn unavailable_index_usage_never_claims_a_counter_period() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::index_advice_in(
+            culprit_core::analysis::index_advice_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -57,7 +57,7 @@ fn ids(s: Snapshot) -> Vec<String> {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
     .findings
     .into_iter()
@@ -78,7 +78,7 @@ fn postgres_tables_read_in_full_are_flagged_and_advised() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let finding = report
         .findings
@@ -91,7 +91,7 @@ fn postgres_tables_read_in_full_are_flagged_and_advised() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::index_advice_in(
+        culprit_core::analysis::index_advice_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -138,7 +138,7 @@ fn the_advisor_lists_a_table_read_in_full_only_with_its_finding() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
     };
     let report = planted(true);
@@ -148,7 +148,7 @@ fn the_advisor_lists_a_table_read_in_full_only_with_its_finding() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::index_advice_in(
+        culprit_core::analysis::index_advice_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -176,7 +176,7 @@ fn the_advisor_lists_a_table_read_in_full_only_with_its_finding() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::index_advice_in(
+            culprit_core::analysis::index_advice_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -204,7 +204,7 @@ fn mysql_rows_read_without_an_index_count_as_full_reads() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(report.findings.iter().any(|f| f.id.ends_with("events") && f.id.starts_with("scan-heavy:")));
 }
@@ -257,7 +257,7 @@ fn overlapping_and_over_indexed_tables_on_every_engine() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let found: Vec<&str> = report.findings.iter().map(|f| f.id.as_str()).collect();
         assert!(
@@ -274,7 +274,7 @@ fn overlapping_and_over_indexed_tables_on_every_engine() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::index_advice_in(
+            culprit_core::analysis::index_advice_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -324,7 +324,7 @@ fn a_plan_forced_by_hand_says_what_automatic_plan_correction_does() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .into_iter()
@@ -383,7 +383,7 @@ fn sql_server_tuning_advice_and_forced_plan_failures() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let titles: Vec<&str> =
         report.findings.iter().filter(|f| f.check == "tuning-advice").map(|f| f.title.as_str()).collect();
@@ -434,7 +434,7 @@ fn forced_plans_are_listed_and_one_that_scans_past_a_newer_index_stands_out() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .into_iter()
@@ -579,7 +579,7 @@ fn a_scan_of_a_small_filtered_index_is_not_a_read_of_the_whole_table() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .into_iter()
@@ -633,7 +633,7 @@ fn azure_index_recommendations_are_findings_unless_another_finding_has_them() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let ids: Vec<&str> = report.findings.iter().filter(|f| f.check == "tuning-advice").map(|f| f.id.as_str()).collect();
 
@@ -692,7 +692,7 @@ fn literal_families_and_single_use_plans() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let family =
         report.findings.iter().find(|f| f.check == "query-family" && f.id != "query-family:plan-cache").unwrap();
@@ -715,7 +715,7 @@ fn literal_families_and_single_use_plans() {
         let snapshot = pg;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let family = report.findings.iter().find(|f| f.check == "query-family").unwrap();
     assert!(family.title.contains("tracked as 37 separate statements"), "{}", family.title);
@@ -826,7 +826,7 @@ fn a_missing_index_names_the_query_that_asked_for_it() {
         let snapshot = asked(&["customer_id", "is_deleted"], &[], &["status"], "[is_deleted] = @par1", None);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == ASKED).expect("the request");
     assert_eq!(f.queries.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(), ["4242"]);
@@ -836,7 +836,7 @@ fn a_missing_index_names_the_query_that_asked_for_it() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::index_advice_in(
+        culprit_core::analysis::index_advice_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -853,7 +853,7 @@ fn a_missing_index_names_the_query_that_asked_for_it() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == ASKED).expect("the request");
     assert!(f.queries.is_empty());
@@ -873,7 +873,7 @@ fn a_filtered_index_missed_through_a_parameter_is_a_rewrite_not_a_new_index() {
         let snapshot = asked_by_a_query(true, "[is_deleted] = @par1");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == ASKED).expect("the request");
     assert_eq!(
@@ -902,7 +902,7 @@ fn a_filtered_index_missed_through_a_parameter_is_a_rewrite_not_a_new_index() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::index_advice_in(
+        culprit_core::analysis::index_advice_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -916,7 +916,7 @@ fn a_filtered_index_missed_through_a_parameter_is_a_rewrite_not_a_new_index() {
         let snapshot = asked_by_a_query(true, "@par1 = [support_tickets].[is_deleted]");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(report.findings.iter().find(|f| f.id == ASKED).unwrap().fix.as_ref().unwrap().sql.is_none());
     // A literal already matches the index: whatever asked, it isn't the parameter, so the request stands.
@@ -924,7 +924,7 @@ fn a_filtered_index_missed_through_a_parameter_is_a_rewrite_not_a_new_index() {
         let snapshot = asked_by_a_query(true, "[is_deleted] = 0");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(report.findings.iter().find(|f| f.id == ASKED).unwrap().fix.as_ref().unwrap().sql.is_some());
 
@@ -934,7 +934,7 @@ fn a_filtered_index_missed_through_a_parameter_is_a_rewrite_not_a_new_index() {
         let snapshot = asked(&["customer_id", "is_deleted"], &[], &["status"], "[is_deleted] = @par1", Some(index));
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let fix = report.findings.iter().find(|f| f.id == ASKED).unwrap().fix.clone().unwrap();
     assert!(fix.summary.contains("If reading status from the table for each row still costs too much after that, include it in ix_support_tickets_open"), "{}", fix.summary);
@@ -958,7 +958,7 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let id = "missing-index:shop.support_tickets(customer_id,priority,is_deleted,due_at)";
     let f = report.findings.iter().find(|f| f.id == id).expect("the request");
@@ -1001,7 +1001,7 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::index_advice_in(
+        culprit_core::analysis::index_advice_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -1017,7 +1017,7 @@ fn a_filtered_index_that_only_partly_serves_the_request_leaves_a_filtered_index_
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::digest_in(
+        culprit_core::analysis::digest_in(
             report,
             None,
             10,
@@ -1048,7 +1048,7 @@ fn a_filtered_index_is_widened_only_for_queries_that_fit_its_filter() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .into_iter()
@@ -1093,7 +1093,7 @@ fn a_filtered_index_is_widened_only_for_queries_that_fit_its_filter() {
         let snapshot = asked(&["customer_id"], &[], &["status"], "[priority] = @par1", None);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let sql = report.findings.iter().find(|f| f.id == id).expect("the request").fix.clone().unwrap().sql.unwrap();
     assert!(sql.starts_with("CREATE NONCLUSTERED INDEX [ix_support_tickets_customer_id]"), "{sql}");
@@ -1106,7 +1106,7 @@ fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
         let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
+        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
     }
 }
 
@@ -1153,7 +1153,7 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .into_iter()
@@ -1168,7 +1168,7 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let widen = report.findings.iter().find(|f| f.id == id).expect("the request").fix.clone().unwrap();
     assert!(
@@ -1191,7 +1191,7 @@ fn a_request_one_column_past_an_existing_index_widens_it() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::index_advice_in(
+        culprit_core::analysis::index_advice_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -1241,7 +1241,7 @@ fn a_missing_index_is_as_confident_as_what_its_runs_read() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .into_iter()
@@ -1262,7 +1262,7 @@ fn a_missing_index_is_as_confident_as_what_its_runs_read() {
         let snapshot = snapshot("mssql-demo.json");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == "missing-index:shop.order_items(order_id)").expect("the request");
     assert_eq!(f.confidence, culprit_core::Confidence::High);
@@ -1283,7 +1283,7 @@ fn a_table_too_small_for_an_index_gets_none() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
     };
     let report = small(160.0);
@@ -1304,7 +1304,7 @@ fn a_table_too_small_for_an_index_gets_none() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::index_advice_in(
+            culprit_core::analysis::index_advice_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -1326,7 +1326,7 @@ fn a_table_too_small_for_an_index_gets_none() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report
         .findings
@@ -1362,7 +1362,7 @@ fn an_index_that_lacks_only_the_range_is_named() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let fix = report.findings.iter().find(|f| f.id == RANGED).expect("the request").fix.clone().unwrap();
     assert!(fix.sql.is_none());
@@ -1377,7 +1377,7 @@ fn a_widen_is_verified_on_the_index_it_rebuilds() {
         let snapshot = asked(&["customer_id", "is_deleted"], &[], &["status"], "[is_deleted] = 0", Some(index));
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == ASKED).expect("the request");
     assert!(f.fix.as_ref().unwrap().sql.as_deref().unwrap().contains("DROP_EXISTING"), "{:?}", f.fix);
@@ -1393,7 +1393,7 @@ fn a_widen_is_verified_on_the_index_it_rebuilds() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::index_advice_in(
+        culprit_core::analysis::index_advice_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -1426,7 +1426,7 @@ fn large_values_are_said_only_where_the_table_keeps_them() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let f = report.findings.iter().find(|f| f.id == ASKED).expect("the request");
         f.caveats.iter().find(|c| c.starts_with("Left subject out of INCLUDE")).cloned().expect("the caveat")
@@ -1608,7 +1608,7 @@ fn a_low_score_on_a_bit_key_beside_fast_statements_is_nothing_to_create() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
     .findings
     .into_iter()
@@ -1657,7 +1657,7 @@ fn a_low_azure_score_gives_way_to_a_heavy_statement_on_its_keys() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         report.findings.into_iter().find(|f| f.id == ID).expect("the recommendation")
     };
@@ -1710,7 +1710,7 @@ fn a_low_azure_score_gives_way_to_a_heavy_statement_on_its_keys() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
     .findings
     .into_iter()
@@ -1764,7 +1764,7 @@ fn a_heavy_statement_names_the_index_its_plan_reads_through() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .into_iter()
@@ -1868,7 +1868,7 @@ fn a_recommendation_counts_the_statements_on_its_own_columns() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
     .findings
     .into_iter()
@@ -1900,7 +1900,7 @@ fn nothing_to_create_has_nothing_to_verify() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
     .findings
     .into_iter()

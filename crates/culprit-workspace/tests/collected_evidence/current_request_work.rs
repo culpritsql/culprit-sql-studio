@@ -31,7 +31,7 @@ async fn captured_native_work_reuses_the_same_pure_report_and_retains_raw_contex
     let cases = current_request_work_evidence_cases();
     assert_eq!(cases.len(), 13);
     for (source, records) in cases.into_iter().take(12) {
-        let expected = culprit_checks::current_request_work::explain(&raw(&source, &records), true).unwrap();
+        let expected = culprit_core::analysis::current_request_work::explain(&raw(&source, &records), true).unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opens = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;
@@ -117,7 +117,7 @@ async fn preview_only_current_sql_is_a_read_gap_until_explicit_authenticated_hyd
     assert_eq!(fixture.recovery_object_reads(), opens);
     let hydrated = fixture.read_families_with_recovery(FAMILY, RecoveryPayloadBudget::default()).await;
     let analysis = collected_resources::current_request_work(&hydrated).unwrap();
-    let expected = culprit_checks::current_request_work::explain(&raw(&source, &records), true).unwrap();
+    let expected = culprit_core::analysis::current_request_work::explain(&raw(&source, &records), true).unwrap();
     assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
     assert_eq!(analysis.context.source, source);
     assert_eq!(hydrated.metrics().recovery_objects, 1);
@@ -179,7 +179,7 @@ async fn postgres_copy_replays_the_shared_native_view_with_exact_counts_and_inde
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opens = fixture.recovery_object_reads();
         let preview = fixture.read_families(FAMILY).await;
-        let expected = culprit_checks::current_request_work::explain(&raw(&source, &records), true).unwrap();
+        let expected = culprit_core::analysis::current_request_work::explain(&raw(&source, &records), true).unwrap();
         let long = records.iter().any(|row| {
             row.definition_payloads()
                 .any(|field| matches!(field.payload,DefinitionPayload::Available{text,..}if text.len()>1024))
@@ -237,7 +237,7 @@ async fn missing_archived_copy_point_cannot_become_a_complete_empty_or_request_c
 #[tokio::test]
 async fn mssql_request_work_replays_its_own_counter_population_and_independent_cache_endpoints() {
     for (source, records) in culprit_evidence::analytical::test_support::mssql_current_work_evidence_cases() {
-        let expected = culprit_checks::current_request_work::explain(&raw(&source, &records), true).unwrap();
+        let expected = culprit_core::analysis::current_request_work::explain(&raw(&source, &records), true).unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let capture = fixture.read_families(FAMILY).await;
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());

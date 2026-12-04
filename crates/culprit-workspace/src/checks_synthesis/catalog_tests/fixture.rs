@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "retained-catalog-policy-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )

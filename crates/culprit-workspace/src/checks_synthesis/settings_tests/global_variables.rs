@@ -112,7 +112,7 @@ struct GlobalWitness {
     format: NativeSettingsFormat,
     entered: Arc<AtomicBool>,
 }
-impl culprit_checks::pipeline::Prepare for GlobalWitness {
+impl culprit_core::analysis::pipeline::Prepare for GlobalWitness {
     fn name(&self) -> &str {
         "native global settings original witness"
     }
@@ -139,7 +139,7 @@ async fn shared_prepare_pipeline_and_plugin_remain_the_only_settings_analysis_ow
     for format in FORMATS {
         let capture = global(format, GlobalCase::Disabled).await;
         let entered = Arc::new(AtomicBool::new(false));
-        let pipeline = culprit_checks::Pipeline::builtin()
+        let pipeline = culprit_core::analysis::Pipeline::builtin()
             .with_prepare(Arc::new(GlobalWitness { format, entered: entered.clone() }))
             .with_check_in(
                 Arc::new(super::super::test_support::CaptureFinding { many: false }),

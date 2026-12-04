@@ -23,7 +23,7 @@ async fn authenticated_distributions_reuse_the_pure_view_with_exact_native_popul
                 row
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::runtime_distributions::explain(&observations, &outcomes).unwrap();
+        let expected = culprit_core::analysis::runtime_distributions::explain(&observations, &outcomes).unwrap();
         let fixture = Fixture::new(source.clone(), rows.clone()).await;
         let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
         assert!(capture.is_read_complete(), "{:?}", capture.gaps());

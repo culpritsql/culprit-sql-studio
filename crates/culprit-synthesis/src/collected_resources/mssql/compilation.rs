@@ -2,7 +2,7 @@
 use crate::collected_resources::query_store_definitions::QueryStoreDefinitionCapture;
 use crate::collected_resources::*;
 use crate::remap_integrity;
-use culprit_checks::compilation::{CompilationEvidence, check_definition_binding};
+use culprit_core::analysis::compilation::{CompilationEvidence, check_definition_binding};
 use culprit_core::collected_resource_analysis::CollectedCompilationAnalysis;
 use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
@@ -60,7 +60,7 @@ fn compilation_impl(
     let mut report = qualified.explain();
     if let Some(previous) = selected_baseline {
         report.comparison = Some(
-            culprit_checks::compilation::compare(evidence, &previous)
+            culprit_core::analysis::compilation::compare(evidence, &previous)
                 .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
         );
     }

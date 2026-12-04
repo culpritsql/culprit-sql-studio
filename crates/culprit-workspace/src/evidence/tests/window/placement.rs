@@ -17,7 +17,7 @@ async fn two_original_diagnosis() -> (Fixture, WarehouseWindowQuery, DerivedDiag
     let first = session.read(&fixture.request.range_id, &families).await.unwrap();
     let second = session.read(&other.manifest().range_id, &families).await.unwrap();
     let synth = crate::ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         crate::checks_synthesis::BUILTIN_RULES_VERSION,
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )

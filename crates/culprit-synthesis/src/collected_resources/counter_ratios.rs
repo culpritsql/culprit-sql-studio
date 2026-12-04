@@ -25,7 +25,7 @@ pub fn counter_ratios(capture: &EvidenceCapture) -> Result<CollectedCounterRatio
         })
         .collect::<Result<Vec<_>>>()?;
     let outcome = input.outcome(rows.len())?;
-    let report = culprit_checks::counter_ratios::explain(&samples, Some(&outcome), capture.is_read_complete())
+    let report = culprit_core::analysis::counter_ratios::explain(&samples, Some(&outcome), capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedCounterRatioAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

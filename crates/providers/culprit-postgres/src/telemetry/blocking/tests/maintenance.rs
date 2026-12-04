@@ -301,7 +301,7 @@ async fn a_fresh_native_blocker_different_from_the_historical_locker_does_not_re
     let frame = ActivityFrameEvidence::new(&current.source, &rows, true).unwrap();
     assert!(result.accepts_frame(&frame));
     assert!(result.has_complete_owner_context(&frame), "the original native acquisition already qualified its owner");
-    let report = culprit_checks::focused_blocking::explain_in_roster(
+    let report = culprit_core::analysis::focused_blocking::explain_in_roster(
         &current.source,
         &rows,
         true,

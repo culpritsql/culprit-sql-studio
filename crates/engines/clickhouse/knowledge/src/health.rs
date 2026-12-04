@@ -1,4 +1,6 @@
 //! Health verdicts and native dashboard contributions shared by capture and replay.
+pub mod check;
+
 use culprit_model::{Severity, SourceOutcome, SourceState, format, t, workload::Workload};
 
 use crate::{
@@ -48,8 +50,12 @@ impl Case<'_> {
 }
 
 pub fn cases(points: &[ClickHouseObservation]) -> Vec<Case<'_>> {
+    group_incidents(points.iter())
+}
+
+fn group_incidents<'a>(points: impl Iterator<Item = &'a ClickHouseObservation> + Clone) -> Vec<Case<'a>> {
     let mut cases = std::collections::BTreeMap::new();
-    let inserts = ClickHouseInsertFailures::from_capture(points.iter());
+    let inserts = ClickHouseInsertFailures::from_capture(points.clone());
     for point in points {
         if inserts.is_represented(point) {
             continue;

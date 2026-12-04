@@ -1,6 +1,6 @@
 //! Optional definitions share no execution population with the original counters; every receipt stays separate.
 use super::super::*;
-use culprit_checks::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
+use culprit_core::analysis::completed_spills::{CompletedSpillEvidence, CompletedSpillRecord};
 use culprit_core::collected_resource_analysis::CollectedCompletedSpillAnalysis;
 use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
@@ -39,7 +39,7 @@ pub fn completed_spills(
         .transpose()?;
     let runtime_rows = runtime.rows()?;
     let definition_rows = definitions.as_ref().map(CapturedSpills::rows).transpose()?;
-    let report = culprit_checks::completed_spills::explain(
+    let report = culprit_core::analysis::completed_spills::explain(
         runtime.evidence(&runtime_rows),
         definitions.as_ref().zip(definition_rows.as_ref()).map(|(input, rows)| input.evidence(rows)),
     )?;

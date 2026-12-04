@@ -7,7 +7,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, boolean, integer, invalid_data, optional_text, text},
     value::Rec,
 };
-use culprit_checks::mssql_plan_capture as mssql;
+use culprit_core::analysis::mssql_plan_capture as mssql;
 use culprit_core::engine_ids;
 use culprit_core::{
     QueryProgress, Result, session_number, t,

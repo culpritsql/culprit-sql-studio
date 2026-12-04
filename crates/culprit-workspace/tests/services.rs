@@ -410,7 +410,7 @@ fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_l
         let engine = snapshot.server.engine.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
-        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         assert!(report.check_absence_problem(check).is_some(), "{check} cannot claim a clean result");
     }
 }

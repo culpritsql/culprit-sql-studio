@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_checks::tempdb_metadata_memory::{TempdbMetadataMemoryEvidence, explain};
+use culprit_core::analysis::tempdb_metadata_memory::{TempdbMetadataMemoryEvidence, explain};
 use culprit_core::{SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::test_support::TempdbMetadataMemoryCase;

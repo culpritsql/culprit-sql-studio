@@ -13,7 +13,7 @@ fn report(case: TableTemporalCase) -> TableTemporalReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_checks::table_temporal::explain(culprit_checks::table_catalog::MssqlCatalogEvidence {
+    culprit_core::analysis::table_temporal::explain(culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
         description: &description,
         observations: &observations,
         source: &source,

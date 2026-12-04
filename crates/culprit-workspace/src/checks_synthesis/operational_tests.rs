@@ -25,7 +25,7 @@ fn display() -> DerivedDisplayContext {
 
 fn policy() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "controlled-operational-rules-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )

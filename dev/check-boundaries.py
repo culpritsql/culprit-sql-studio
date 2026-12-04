@@ -169,7 +169,11 @@ def default_rules():
     rules.update({package: FLEET | CLOUD | SOURCES | PGWIRE_SHARED | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis for package in AUTHENTICATION})
     rules.update({package: FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
                   for package in ["culprit-read", "culprit-core"]})
-    rules["culprit-checks"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
+    rules["culprit-checks"] = (
+        FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | lower_than_synthesis
+        | {"culprit-core", "culprit-mssql"}
+        | {f"culprit-{owner}-knowledge" for owner in (*ENGINE_DIRS, "postgres-family")}
+    )
     rules["culprit-auth"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | CLOUD | NOTIFICATIONS | {"roxmltree"} | lower_than_synthesis
     rules["culprit-collector"] = STORES | RECOVERY | CLOUD | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
     rules["culprit-cloud"] = FLEET | SOURCES | PGWIRE_SHARED | AUTHENTICATION | NOTIFICATIONS | lower_than_synthesis
@@ -854,15 +858,15 @@ CHECK_INVOCATION = re.compile(r"\bcheck\s*!\s*")
 CHECK_REGISTRATION = re.compile(r"\s*\w+\s*:\s*(\w+)\s*,")
 MACRO_DELIMITERS = {"(": PARENTHESES, "[": BRACKETS, "{": BRACES}
 CHECK_INFO_FUNCTION = re.compile(
-    r"\bfn\s+(\w+)\s*\(\s*(?:engines\s*:\s*culprit_core::CheckEngines\s*<\s*'_\s*>\s*)?\)"
+    r"\bfn\s+(\w+)\s*\(\s*(?:engines\s*:\s*(?:culprit_core|crate)::CheckEngines\s*<\s*'_\s*>\s*)?\)"
     r"\s*->\s*(?:\w+::)*CheckInfo\s*\{"
 )
 CHECK_INFO_ID = re.compile(
-    r'\bCheckInfo\s*\{[^{}]*?\bid\s*:\s*(?:(?:culprit_core::|culprit_model::)?CheckId::parse\(\s*)?"([a-z0-9_-]+)"'
+    r'\bCheckInfo\s*\{[^{}]*?\bid\s*:\s*(?:(?:(?:culprit_core|culprit_model|crate)::)?CheckId::parse\(\s*)?"([a-z0-9_-]+)"'
 )
 
 
-CHECK_ID_CONSTANT = re.compile(r'\bid\s*:\s*(?:(?:culprit_core|culprit_model)::)?CheckId::parse\(\s*(\w+)\s*\)')
+CHECK_ID_CONSTANT = re.compile(r'\bid\s*:\s*(?:(?:culprit_core|culprit_model|crate)::)?CheckId::parse\(\s*(\w+)\s*\)')
 CHECK_DECLARATION_ID = re.compile(r'\bid\s*:\s*(\w+)\.id\.clone\(\)')
 CHECK_DECLARATION = re.compile(r"\bstatic\s+(\w+)\s*:\s*LazyLock\s*<\s*CheckDecl\s*>")
 
@@ -910,10 +914,18 @@ def location(path, body, offset, description):
     return f"{path.as_posix()}:{line} {description}"
 
 
+def analysis_sources(crates):
+    assembled = crates / "culprit-core/src/analysis"
+    return assembled if assembled.is_dir() else crates / "culprit-checks/src"
+
+
 def check_registrations(path, syntax):
     registered = {}
     internal_macro = None
-    if path.parts[-5:] == ("crates", "culprit-checks", "src", "checks", "mod.rs"):
+    if path.parts[-5:] in {
+        ("crates", "culprit-checks", "src", "checks", "mod.rs"),
+        ("culprit-core", "src", "analysis", "checks", "mod.rs"),
+    }:
         declarations = list(re.finditer(r"\bmacro_rules\s*!\s*check\s*\{", module_surface(syntax)))
         if len(declarations) == 1:
             declaration = declarations[0]
@@ -943,7 +955,7 @@ def check_registrations(path, syntax):
 
 def check_owners(crates, rust):
     owners = {}
-    for path, body in rust.under(crates / "culprit-checks/src/checks"):
+    for path, body in rust.under(analysis_sources(crates) / "checks"):
         syntax = mask_tokens(body, literals=True)
         registered = check_registrations(path, syntax)
         missing = set(registered)
@@ -1108,7 +1120,7 @@ def check_id_operations(body, owners, path):
 def legacy_switch_sites(root, rust):
     # The original switch rule scans literal-visible text; examples belong in a line comment.
     for directory in ("refine", "views"):
-        for path in legacy_rust_files(root / "crates/culprit-checks/src" / directory):
+        for path in legacy_rust_files(analysis_sources(root / "crates") / directory):
             body = rust_line_source(rust, path)
             for match in LEGACY_CHECK_SWITCH.finditer(body):
                 yield location(path.relative_to(root), body, match.start(), match[0])
@@ -1120,7 +1132,8 @@ def check_id_ceilings(root, rust):
     owners = check_owners(crates, rust)
     for scope, (comparison_ceiling, operation_ceiling) in CHECK_ID_CEILINGS.items():
         comparisons, operations = [], []
-        for path, body in rust.under(crates / scope):
+        directory = analysis_sources(crates) if scope == "culprit-checks" else crates / scope
+        for path, body in rust.under(directory):
             for field, offset, excerpt in check_id_operations(body, owners, path):
                 site = location(path.relative_to(root), body, offset, excerpt)
                 if field == "comparison":
@@ -1183,12 +1196,13 @@ def model_wire_capability_spans(path, code):
 
 def foundation_engine_sites(root, directory, rust, *, owner=None):
     # The production walk leaves comments, docs and test-only modules outside the boundary.
+    owners = {"postgres", "yugabyte"} if owner == "postgres-family" else {owner}
     for path, body in rust.under(directory):
         relative = path.relative_to(root)
         code = without_doc_attributes(body)
         wire_names = model_wire_capability_spans(relative, code)
         for match in ENGINE_NAME.finditer(code):
-            if match[0].lower() != owner and not any(start <= match.start() < end for start, end in wire_names):
+            if match[0].lower() not in owners and not any(start <= match.start() < end for start, end in wire_names):
                 yield location(relative, body, match.start(), match[0])
 
 
@@ -2349,6 +2363,13 @@ def architecture_ceilings(root, rust=None):
         scope, owner = (MSSQL_KNOWLEDGE_SCOPE, "mssql") if package == "culprit-mssql" else (package, None)
         sites = foundation_engine_sites(root, crates / scope, rust, owner=owner)
         yield "engine name", scope, 0, list(sites)
+    if (crates / "culprit-core/src/analysis").is_dir():
+        scope = "culprit-checks/src"
+        yield "engine name", scope, 0, list(foundation_engine_sites(root, crates / scope, rust))
+        for knowledge in sorted((crates / "engines").glob("*/knowledge/src")):
+            scope = knowledge.relative_to(crates).as_posix()
+            owner = knowledge.parent.parent.name
+            yield "foreign engine name", scope, 0, list(foundation_engine_sites(root, knowledge, rust, owner=owner))
     yield from core_model_ceilings(root, rust)
     yield "direct concrete store", "culprit-cli", CLI_DIRECT_STORE_CEILING, cli_store_sites(root)
     yield from secret_access_ceilings(root, rust, location)
@@ -2872,7 +2893,8 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_ceilings(root, rust=rust)
 
     # 2. Forbid raw provider source-ID literals in core diagnostics, dashboard views, and UI views/components.
-    for rel_dir in ("crates/culprit-core/src/telemetry/diagnostics", "crates/culprit-checks/src/views/dashboard"):
+    for rel_dir in ("crates/culprit-core/src/telemetry/diagnostics",
+                    (analysis_sources(root / "crates") / "views/dashboard").relative_to(root)):
         for path in legacy_rust_files(root / rel_dir):
             for lineno, code in enumerate(rust_line_source(rust, path).splitlines(), 1):
                 for literal in FORBIDDEN_SOURCE_LITERALS:
@@ -2927,7 +2949,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         )
         for owner in ENGINE_DIRS
     }
-    checks_src = root / "crates/culprit-checks/src"
+    checks_src = analysis_sources(root / "crates")
     for path in legacy_rust_files(checks_src):
         body = rust_line_source(rust, path)
         rel_checks = path.relative_to(checks_src)

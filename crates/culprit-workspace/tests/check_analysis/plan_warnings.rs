@@ -10,7 +10,7 @@ fn conversion_findings(snapshot: Snapshot) -> Vec<String> {
     {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     }
     .findings
     .into_iter()
@@ -76,7 +76,7 @@ fn a_mismatch_sql_server_says_stops_a_seek_is_titled_as_a_seek_not_any_use() {
         let snapshot = snapshot();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report
         .findings
@@ -116,7 +116,7 @@ fn a_saved_statistics_warning_keeps_current_catalog_facts_separate() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == "plan-warnings:10:missing-statistics").expect("the warning");
     assert_eq!(f.actionability, culprit_core::Actionability::Information);
@@ -684,9 +684,11 @@ fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_ver
         let plan: &culprit_core::Plan = plan;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(view))
-            .unwrap()
-            .items
+        culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
+        )
+        .unwrap()
+        .items
     }
     .into_iter()
     .find(|insight| insight.rule == culprit_mssql_portable::plan::MssqlPlanRule::ImplicitConversion.id())
@@ -694,7 +696,7 @@ fn a_native_tvp_conversion_finding_reuses_the_plans_type_contract_advice_and_ver
     let report = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let finding = report
         .findings
@@ -736,7 +738,7 @@ fn a_local_or_unresolved_input_conversion_keeps_existing_scalar_conversion_engli
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let finding =
             report.findings.iter().find(|finding| finding.id == "plan-warnings:implicit-conversion:r.email").unwrap();
@@ -773,7 +775,7 @@ fn tvp_conversion_findings_do_not_merge_different_query_or_input_contracts() {
         let report = {
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let findings: Vec<_> = report
             .findings
@@ -898,7 +900,7 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
             culprit_plans::insights::conversion_evidence_in(
-                culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
             )
         };
         let expected = evidence
@@ -908,7 +910,7 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
         let report = {
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let findings: Vec<_> = report
             .findings
@@ -979,7 +981,7 @@ fn merging_neutral_and_lost_seek_warnings_keeps_one_consistent_representative_in
             let report = {
                 let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
             let findings: Vec<_> = report
                 .findings
@@ -1073,7 +1075,7 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
                 let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
                 culprit_plans::insights::conversion_evidence_in(
-                    culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+                    culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
                 )
             }
             .unwrap();
@@ -1088,7 +1090,7 @@ fn counterpart_finding_reuses_core_guidance_and_keeps_both_native_column_roles()
         let report = {
             let roster = culprit_portable_roster::builtin_subset(&[snapshot.server.engine.clone()]).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let finding = report
             .findings
@@ -1139,7 +1141,7 @@ fn counterpart_identity_preserves_roles_across_native_alias_format_and_equality_
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let finding = report
             .findings
@@ -1159,7 +1161,7 @@ fn counterpart_identity_preserves_roles_across_native_alias_format_and_equality_
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let finding = report
             .findings
@@ -1188,7 +1190,7 @@ fn counterpart_findings_do_not_merge_different_input_contracts_or_borrow_native_
     let report = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let findings: Vec<_> = report
         .findings
@@ -1212,7 +1214,7 @@ fn counterpart_findings_do_not_merge_different_input_contracts_or_borrow_native_
         let snapshot = counterpart_conversion_snapshot("CONVERT_IMPLICIT(nvarchar(64),[i].[email],0)=[@needle]");
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(
         !report

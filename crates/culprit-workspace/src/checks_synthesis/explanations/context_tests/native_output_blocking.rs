@@ -322,7 +322,7 @@ async fn gold(input: &SynthesisInput, revision: &DiagnosticRevision, sequence: u
         .chain(native.iter().map(|capture| capture as &dyn OriginalProjection))
         .collect::<Vec<_>>();
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "native-output-retention-acceptance-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )

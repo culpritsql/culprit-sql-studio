@@ -11,9 +11,16 @@ default = ["locales", "telemetry"]
 locales = ["culprit-model/locales"]
 telemetry = [
     "dep:culprit-read",
+    "dep:culprit-checks",
+    "dep:culprit-check-kit",
+    "dep:culprit-plans",
+    "culprit-portable-roster/plan-codecs",
+    "culprit-mssql-portable/plan-codecs",
     "dep:culprit-mssql",
     "dep:culprit-mysql-knowledge",
+    "dep:culprit-postgres-knowledge",
     "dep:culprit-sqlite-knowledge",
+    "dep:culprit-yugabyte-knowledge",
     "culprit-model/native-profile",
     "culprit-mssql-portable/native-profile",
     "culprit-postgres-portable/native-profile",
@@ -25,6 +32,9 @@ telemetry = [
 test-support = ["culprit-model/test-support"]
 
 [dependencies]
+culprit-checks = { workspace = true, optional = true }
+culprit-check-kit = { workspace = true, optional = true }
+culprit-plans = { workspace = true, optional = true }
 async-trait.workspace = true
 chrono.workspace = true
 culprit-model = { path = "../culprit-model", default-features = false }
@@ -33,7 +43,9 @@ culprit-read = { path = "../culprit-read", default-features = false, optional = 
 culprit-mssql = { path = "../engines/mssql/knowledge", optional = true }
 culprit-clickhouse-knowledge.workspace = true
 culprit-mysql-knowledge = { workspace = true, optional = true }
+culprit-postgres-knowledge = { workspace = true, optional = true }
 culprit-sqlite-knowledge = { workspace = true, optional = true }
+culprit-yugabyte-knowledge = { workspace = true, optional = true }
 culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
 culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false }

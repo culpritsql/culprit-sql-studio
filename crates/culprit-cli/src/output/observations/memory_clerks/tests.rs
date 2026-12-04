@@ -1,5 +1,5 @@
 use super::*;
-use culprit_checks::memory_clerks::MemoryClerkEvidence;
+use culprit_core::analysis::memory_clerks::MemoryClerkEvidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::MemoryClerkCase;
 use culprit_evidence::analytical::test_support::memory_clerk_evidence;
@@ -15,7 +15,7 @@ fn report(case: MemoryClerkCase, missing: bool) -> MemoryClerkReport {
             (!missing && row.source == culprit_core::source_id::MEMORY_CLERKS).then_some(row)
         })
         .collect::<Vec<_>>();
-    culprit_checks::memory_clerks::explain(MemoryClerkEvidence::Captured {
+    culprit_core::analysis::memory_clerks::explain(MemoryClerkEvidence::Captured {
         context: &context,
         coverage,
         observations: &rows,
@@ -87,7 +87,7 @@ fn printed_detail_cap_never_changes_original_observed_or_backend_presentation_co
     snapshot.sources = vec![StateSourceCoverage::collected(culprit_core::source_id::MEMORY_CLERKS.into(), 300)];
     let context = NativeReadContext::from_snapshot(&source).unwrap();
     let rows = observations.iter().collect::<Vec<_>>();
-    let report = culprit_checks::memory_clerks::explain(MemoryClerkEvidence::Captured {
+    let report = culprit_core::analysis::memory_clerks::explain(MemoryClerkEvidence::Captured {
         context: &context,
         coverage: &source.observation.snapshot().unwrap().sources[0],
         observations: &rows,

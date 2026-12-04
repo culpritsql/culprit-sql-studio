@@ -334,7 +334,7 @@ fn verify_original(fixture: &MaintenanceFixture, baseline: &DiagnosticInput, cur
             ActivityFrameRow { observation: activity, reference: Some(&row.reference) }
         })
         .collect::<Vec<_>>();
-    let report = culprit_checks::focused_blocking::explain_in_roster(
+    let report = culprit_core::analysis::focused_blocking::explain_in_roster(
         &current.source,
         &rows,
         true,

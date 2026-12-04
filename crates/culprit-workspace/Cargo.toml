@@ -77,7 +77,6 @@ culprit-store-adx = { workspace = true, optional = true, default-features = fals
 culprit-blob-azure = { workspace = true, optional = true, default-features = false }
 culprit-blob-s3 = { workspace = true, optional = true, default-features = false }
 culprit-store-clickhouse = { workspace = true, optional = true, default-features = false }
-culprit-checks.workspace = true
 culprit-mssql-provider = { workspace = true, optional = true }
 culprit-postgres-provider = { workspace = true, optional = true }
 culprit-clickhouse-provider = { workspace = true, optional = true }

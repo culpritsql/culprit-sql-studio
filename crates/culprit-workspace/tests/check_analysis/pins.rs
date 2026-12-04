@@ -30,7 +30,7 @@ pub fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
         let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a built-in check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
+        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a built-in check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
     }
 }
 
@@ -38,7 +38,7 @@ pub fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
 pub fn info(check: &str) -> String {
     let info = {
         let roster = culprit_portable_roster::builtin_roster();
-        culprit_checks::all()
+        culprit_core::analysis::all()
             .into_iter()
             .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))
             .collect::<Vec<_>>()

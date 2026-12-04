@@ -82,7 +82,8 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CollectionCan
 
     // 1. Non-conflicting secondary reader control -> zero culprits, CandidatesOnly.
     let (no_redo_ans, no_redo_obs, _) = build_recovery_answer(r_basis, r_no_redo, &focus, &reader_id)?;
-    let no_redo_report = culprit_checks::readable_secondary_recovery::explain(&no_redo_ans, Some(&no_redo_obs))?;
+    let no_redo_report =
+        culprit_core::analysis::readable_secondary_recovery::explain(&no_redo_ans, Some(&no_redo_obs))?;
     assert!(no_redo_report.readers.is_empty());
     let no_redo_ep = episode
         .clone()
@@ -103,7 +104,8 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CollectionCan
 
     // 2. Blocked AG redo positive -> NativeRedoBlocker culprit (`!sql.is_available()`), Established.
     let (blocked_ans, blocked_obs, _) = build_recovery_answer(r_basis, r_blocked, &focus, &reader_id)?;
-    let blocked_report = culprit_checks::readable_secondary_recovery::explain(&blocked_ans, Some(&blocked_obs))?;
+    let blocked_report =
+        culprit_core::analysis::readable_secondary_recovery::explain(&blocked_ans, Some(&blocked_obs))?;
     assert_eq!(blocked_report.readers.len(), 1);
     assert_eq!(blocked_report.readers[0].role, RecoveryReaderRole::NativeRedoBlocker);
     assert_eq!(blocked_report.readers[0].session, reader_id);
@@ -140,7 +142,7 @@ async fn prove(fixture: &mut AgRedoBlockingFixture, cancellation: &CollectionCan
     // 3. Ended ReadableSecondaryRecovery + Resolved Gold after drain & redo completion.
     let (ended_ans, ended_obs, ended_pt) = build_recovery_answer(r_basis, r_ended, &focus, &reader_id)?;
     assert_eq!(ended_pt.membership, FocusedRequestMembership::NotObserved);
-    let ended_report = culprit_checks::readable_secondary_recovery::explain(&ended_ans, Some(&ended_obs))?;
+    let ended_report = culprit_core::analysis::readable_secondary_recovery::explain(&ended_ans, Some(&ended_obs))?;
     assert!(ended_report.readers.is_empty());
 
     let resolved_rev = resolve_episode(r_recovered, &answered_ep, &policy)?;
@@ -183,7 +185,7 @@ fn synthesize(
     originals.extend(hist_origs.iter().map(|o| o as &dyn OriginalProjection));
     originals.extend(cap_origs.iter().map(|o| o as &dyn OriginalProjection));
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "native-mssql-ag-secondary-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )?

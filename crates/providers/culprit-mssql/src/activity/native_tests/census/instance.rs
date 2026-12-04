@@ -228,7 +228,7 @@ fn validate_original(
                 return Err(invalid_data());
             }
         }
-        let report = culprit_checks::session_census::explain_frame(frame)?;
+        let report = culprit_core::analysis::session_census::explain_frame(frame)?;
         if report.recent_clients.coverage != culprit_core::RecentClientPopulationCoverage::CompleteOriginalCensus
             || report.recent_clients.groups.grouped_sessions < identities.len() as u32
         {

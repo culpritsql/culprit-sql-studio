@@ -3,7 +3,7 @@ use culprit_core::engines::ids;
 use culprit_core::{Error, ErrorCode, Plan, PlanKind};
 use culprit_workspace::plan_io;
 
-fn scope() -> culprit_checks::plan_presentation::PlanScope<'static> {
+fn scope() -> culprit_core::analysis::plan_presentation::PlanScope<'static> {
     plan_io::scope(crate::fixture_admission::fixture_roster())
 }
 

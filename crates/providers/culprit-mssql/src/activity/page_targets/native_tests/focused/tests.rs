@@ -50,7 +50,7 @@ fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later
         ),
         unavailable @ DefinitionPayload::Unavailable { .. } => unavailable.clone(),
     };
-    let mut report = culprit_checks::page_waits::explain(
+    let mut report = culprit_core::analysis::page_waits::explain(
         &[],
         None,
         None,

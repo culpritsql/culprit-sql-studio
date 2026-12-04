@@ -110,7 +110,7 @@ pub(crate) fn validate_recorded_changes(snapshot: &Snapshot, changes: &[ChangeEv
         return Err(EngineRefusal::InvalidSource.into());
     }
     let jobs: Vec<_> = changes.iter().filter(|change| requires_native_job_receipt(change)).collect();
-    if !culprit_checks::jobs::recorded_executions_match(snapshot, &jobs).unwrap_or(false) {
+    if !culprit_core::analysis::jobs::recorded_executions_match(snapshot, &jobs).unwrap_or(false) {
         return Err(EngineRefusal::InvalidSource.into());
     }
     Ok(())
@@ -266,7 +266,7 @@ pub(crate) fn admitted(
 ) -> culprit_core::Result<Report> {
     input.validate_retained_binding()?;
     input.retained.admit(roster, engine)?;
-    run_with(input, |snapshot| culprit_checks::analyze_admitted(snapshot, extra, roster, engine), |_, _| Ok(()))
+    run_with(input, |snapshot| culprit_core::analysis::analyze_admitted(snapshot, extra, roster, engine), |_, _| Ok(()))
         .map(|(report, ())| report)
 }
 
@@ -279,7 +279,7 @@ pub(crate) fn admitted_selection<T>(
 ) -> culprit_core::Result<(Report, T)> {
     run_with(
         input,
-        |snapshot| culprit_checks::analyze_admitted(snapshot, extra, roster, engine),
+        |snapshot| culprit_core::analysis::analyze_admitted(snapshot, extra, roster, engine),
         |report, retained| {
             // A missing selection wins over retained evidence that cannot affect which finding or query is selected.
             let selected = select(crate::ReportSelection::new(report))?;

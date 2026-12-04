@@ -2,7 +2,7 @@
 //! don't reach. Their words come from the language catalog (locales/en.json); these tests hold the English to what the
 //! tiles said when they wrote it in code.
 
-use culprit_checks::dashboard::{refresh, with_now};
+use culprit_core::analysis::dashboard::{refresh, with_now};
 use culprit_core::{
     Dashboard, DeadlockReport, LiveState, Report, Session, Signal, SignalStatus, SnapshotDraft as Snapshot, Tile,
     TileKey, Timeline,
@@ -48,12 +48,12 @@ fn said(s: Snapshot, key: TileKey) -> String {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::dashboard_in(
+            culprit_core::analysis::dashboard_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -75,7 +75,7 @@ fn as_saved(name: &str, s: Snapshot, key: TileKey) -> String {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::dashboard_in(
+            culprit_core::analysis::dashboard_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -350,7 +350,7 @@ fn findings_say_what_they_said() {
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                culprit_checks::dashboard_in(
+                culprit_core::analysis::dashboard_in(
                     report,
                     culprit_core::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -661,14 +661,14 @@ fn indexes_and_plans_say_what_they_said() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let advice = {
             let report: &culprit_core::Report = &r;
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::index_advice_in(
+            culprit_core::analysis::index_advice_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -691,7 +691,7 @@ fn indexes_and_plans_say_what_they_said() {
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                culprit_checks::dashboard_in(
+                culprit_core::analysis::dashboard_in(
                     report,
                     culprit_core::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -1022,7 +1022,7 @@ fn sessions_and_the_headline_say_what_they_said() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::dashboard_in(
+        culprit_core::analysis::dashboard_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -1266,7 +1266,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                culprit_checks::dashboard_in(
+                culprit_core::analysis::dashboard_in(
                     report,
                     culprit_core::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -1341,7 +1341,7 @@ fn storage_connections_replication_failures_and_statistics_say_what_they_said() 
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                culprit_checks::dashboard_in(
+                culprit_core::analysis::dashboard_in(
                     report,
                     culprit_core::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -1694,8 +1694,8 @@ fn every_engine_says_what_it_lacks() {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap();
         let owner = roster.require(&engine).unwrap();
         assert_eq!(ResolvedSnapshot::resolve(&s, &roster).unwrap().engine(), owner);
-        let report = culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap();
-        let d = culprit_checks::dashboard_in(
+        let report = culprit_core::analysis::analyze_admitted(s, &[], &roster, owner).unwrap();
+        let d = culprit_core::analysis::dashboard_in(
             &report,
             EngineAccess::admitted(owner),
             CheckEngines::Admitted(&roster).plans(),

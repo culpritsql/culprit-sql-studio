@@ -94,7 +94,7 @@ impl<'a> ComparisonPlan<'a> {
     pub(super) fn project_in(
         &self,
         description: &DerivedDiagnosisDescription,
-        pipeline: &culprit_checks::Pipeline,
+        pipeline: &culprit_core::analysis::Pipeline,
         engine: RetainedAccess<'_>,
         budget: &mut OutputBudget,
     ) -> Result<Vec<DerivedChange>> {
@@ -123,7 +123,7 @@ impl<'a> ComparisonPlan<'a> {
         let access = EngineAccess::admitted(owner);
         access.require_owner(previous.server.engine.clone())?;
         access.require_owner(current.server.engine.clone())?;
-        let changes = culprit_checks::history_diff::diff_in(Some(&previous), &current, vec![], access);
+        let changes = culprit_core::analysis::history_diff::diff_in(Some(&previous), &current, vec![], access);
         for change in changes {
             let inputs = references(comparison, change.object.as_deref())?;
             let mut row = DerivedChange {

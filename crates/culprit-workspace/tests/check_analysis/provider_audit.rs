@@ -38,7 +38,7 @@ fn ysql_foreign_keys_normalize_compatible_text_aliases() {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(!report.findings.iter().any(|f| f.id == id));
     s.columns
@@ -52,7 +52,7 @@ fn ysql_foreign_keys_normalize_compatible_text_aliases() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .iter()
@@ -74,7 +74,7 @@ fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(!r.findings.iter().any(|f| f.check == "unindexed-fk"));
     assert_eq!(r.assessments.iter().find(|c| c.check == "unindexed-fk").unwrap().status, CheckStatus::Unavailable);
@@ -84,7 +84,7 @@ fn unavailable_indexes_do_not_prove_missing_foreign_key_indexes() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::index_advice_in(
+            culprit_core::analysis::index_advice_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -105,7 +105,7 @@ fn missing_query_data_is_not_assessed_healthy() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(r.assessments.iter().find(|c| c.check == "regression").unwrap().status, CheckStatus::Unavailable);
 }
@@ -116,14 +116,14 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
         let snapshot = snapshot(culprit_core::engine_ids::YUGABYTE);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let dashboard = {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::dashboard_in(
+        culprit_core::analysis::dashboard_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -146,12 +146,12 @@ fn native_deadlock_history_is_unavailable_without_promising_a_rescan_or_reportin
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::dashboard_in(
+        culprit_core::analysis::dashboard_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -181,7 +181,7 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "storage-capacity").unwrap().actionability,
@@ -192,7 +192,7 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "storage-capacity").unwrap().actionability,
@@ -203,7 +203,7 @@ fn file_capacity_separates_growth_room_hard_limits_and_shared_context() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "storage-capacity").unwrap().actionability,
@@ -232,7 +232,7 @@ fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .iter()
@@ -246,7 +246,7 @@ fn bigint_limits_are_exact_and_cycling_is_not_called_exhaustion() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .iter()
@@ -265,7 +265,7 @@ fn multixact_age_is_independent_of_ordinary_xid_age() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(r.findings.iter().any(|f| f.check == "multixact-age"));
 }
@@ -291,7 +291,7 @@ fn retained_errors_and_shared_redo_waits_are_information() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let f = r.findings.iter().find(|f| f.check == "operational-errors").unwrap();
         assert_eq!(f.actionability, Actionability::Information);
@@ -343,7 +343,7 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "cluster-health").unwrap().actionability,
@@ -354,7 +354,7 @@ fn galera_donor_and_historical_flow_control_do_not_become_outages() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "cluster-health").unwrap().actionability,
@@ -373,7 +373,7 @@ fn a_large_wal_is_not_proof_of_a_blocked_checkpoint() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = r.findings.iter().find(|f| f.check == "sqlite-wal").unwrap();
     assert_eq!(f.actionability, Actionability::Information);
@@ -400,7 +400,7 @@ fn a_young_small_integer_range_is_not_near_exhaustion() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .iter()
@@ -413,7 +413,7 @@ fn a_young_small_integer_range_is_not_near_exhaustion() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
         .findings
         .iter()
@@ -438,14 +438,14 @@ fn dashboard_health_cannot_call_a_nearly_exhausted_identity_healthy() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let d = {
         let report: &culprit_core::Report = &r;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::dashboard_in(
+        culprit_core::analysis::dashboard_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -491,14 +491,14 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let dashboard = {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::dashboard_in(
+        culprit_core::analysis::dashboard_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -516,12 +516,12 @@ fn shared_node_cpu_and_memory_do_not_become_database_pressure() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::dashboard_in(
+        culprit_core::analysis::dashboard_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -562,14 +562,14 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let dashboard = {
         let report: &culprit_core::Report = &report;
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::dashboard_in(
+        culprit_core::analysis::dashboard_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -588,12 +588,12 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::dashboard_in(
+        culprit_core::analysis::dashboard_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -617,12 +617,12 @@ fn native_terminations_keep_their_own_dates_and_never_become_workload_failure_ra
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let owner = roster.require(&report.snapshot.server.engine).unwrap();
-        culprit_checks::dashboard_in(
+        culprit_core::analysis::dashboard_in(
             report,
             culprit_core::EngineAccess::admitted(owner),
             culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -655,7 +655,7 @@ fn logs_with_observations_are_not_disabled_by_their_success_note() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = r.findings.iter().find(|f| f.check == "logged-errors").unwrap();
     assert_eq!(f.actionability, Actionability::Information);
@@ -688,7 +688,7 @@ fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = r.findings.iter().find(|f| f.check == "logged-errors").unwrap();
     assert_eq!(f.actionability, Actionability::NeedsAttention);
@@ -699,7 +699,7 @@ fn a_new_untimed_storage_error_cannot_inherit_an_old_successful_runs_history() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::dashboard_in(
+            culprit_core::analysis::dashboard_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -738,7 +738,7 @@ fn logged_errors_say_what_each_code_means_in_english() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         crate::check_analysis::words(r.findings.iter().find(|f| f.check == "logged-errors").expect("a logged error"))
     };
@@ -855,7 +855,7 @@ fn catalog_only_holds_do_not_explain_application_dead_rows() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = r.findings.iter().find(|f| f.check == "held-cleanup").unwrap();
     assert!(f.title.contains("system-catalog cleanup"));
@@ -882,7 +882,7 @@ fn new_errors_need_a_comparison_within_the_selected_window() {
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "operational-errors").unwrap().actionability,
@@ -893,7 +893,7 @@ fn new_errors_need_a_comparison_within_the_selected_window() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(
         r.findings.iter().find(|f| f.check == "operational-errors").unwrap().actionability,

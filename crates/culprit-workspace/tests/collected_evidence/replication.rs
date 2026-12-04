@@ -24,7 +24,7 @@ fn snapshot(source: &CollectionDescription, records: &[TelemetryRecord]) -> Repl
 #[tokio::test]
 async fn all_native_replication_cases_reuse_the_pure_report_and_exact_verified_source_without_recovery_reads() {
     for (source, records) in replication_evidence_cases() {
-        let expected = culprit_checks::replication::explain(&snapshot(&source, &records), true).unwrap();
+        let expected = culprit_core::analysis::replication::explain(&snapshot(&source, &records), true).unwrap();
         let fixture = Fixture::new(source.clone(), records.clone()).await;
         let opened = fixture.recovery_object_reads();
         let capture = fixture.read_families(FAMILY).await;

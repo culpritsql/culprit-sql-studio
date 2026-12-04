@@ -98,11 +98,13 @@ fn report_from_capture(captured: &Captured) -> Result<FullTextPopulationReport> 
             Ok(row)
         })
         .collect::<Result<Vec<_>>>()?;
-    culprit_checks::full_text_populations::explain(culprit_checks::full_text_populations::FullTextPopulationEvidence {
-        source: captured.source()?,
-        observations: &rows,
-        read_complete: true,
-    })
+    culprit_core::analysis::full_text_populations::explain(
+        culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
+            source: captured.source()?,
+            observations: &rows,
+            read_complete: true,
+        },
+    )
 }
 fn report(captured: &Captured) -> Result<FullTextPopulationReport> {
     let report = report_from_capture(captured)?;
@@ -148,8 +150,8 @@ mod tests {
                     row
                 })
                 .collect::<Vec<_>>();
-            let report = culprit_checks::full_text_populations::explain(
-                culprit_checks::full_text_populations::FullTextPopulationEvidence {
+            let report = culprit_core::analysis::full_text_populations::explain(
+                culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
                     source: &source,
                     observations: &rows,
                     read_complete: true,

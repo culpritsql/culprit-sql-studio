@@ -419,7 +419,7 @@ mod tests {
         .await;
         let reader = EvidenceReader::new(fixture.store.clone(), Arc::new(ProjectionIndexes::new(fixture.transport())));
         let service = EvidenceService {
-            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
+            pipeline: Arc::new(culprit_core::analysis::Pipeline::builtin()),
             roster: Arc::new(culprit_portable_roster::builtin_roster()),
             recovery: fixture.transport(),
             contract: fixture.contract.clone(),

@@ -95,7 +95,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     let restored = serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let roster = workspace.roster();
     let owner = roster.require(&culprit_core::engine_ids::MSSQL).unwrap();
-    let replay = culprit_checks::analyze_admitted(restored, &[], roster, owner).unwrap();
+    let replay = culprit_core::analysis::analyze_admitted(restored, &[], roster, owner).unwrap();
     assert_eq!(replay.full_text_populations.as_ref().unwrap().len(), 1);
     assert_eq!(
         culprit_core::facts::mssql::full_text_populations(&replay.snapshot).len(),
@@ -113,7 +113,7 @@ async fn imported_exact_repeats_and_late_same_identity_conflicts_follow_the_sing
     populations.push(RecordedOperationalRead::Captured { read: Box::new(contradictory) });
     culprit_core::facts::mssql::set_full_text_populations(&mut snapshot, populations);
     let before = serde_json::to_value(culprit_core::facts::mssql::full_text_populations(&snapshot)).unwrap();
-    let replay = culprit_checks::analyze_admitted(
+    let replay = culprit_core::analysis::analyze_admitted(
         serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
         &[],
         roster,
@@ -158,7 +158,7 @@ async fn sharing_and_wrong_connection_keep_explicit_original_withdrawal_without_
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )
     .unwrap();
-    let replay = culprit_checks::analyze_admitted(
+    let replay = culprit_core::analysis::analyze_admitted(
         serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap(),
         &[],
         roster,

@@ -45,7 +45,7 @@ pub fn managed_instance_resources(capture: &EvidenceCapture) -> Result<Collected
         observations,
         read_complete,
     )?;
-    let report = culprit_checks::managed_instance_resources::explain_captured(&read)?;
+    let report = culprit_core::analysis::managed_instance_resources::explain_captured(&read)?;
     Ok(CollectedManagedInstanceResourceAnalysis {
         context: crate::collected_context::from_capture(capture),
         report: Box::new(report),

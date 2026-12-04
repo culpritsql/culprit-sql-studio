@@ -1,0 +1,12 @@
+use super::*;
+pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::HyperscaleLogComponentReport>> {
+    match crate::analysis::hyperscale_log_components::explain_snapshot(snapshot) {
+        Ok(report) => report.map(Box::new),
+        Err(error) => admit_explanation(
+            snapshot,
+            crate::telemetry::HYPERSCALE_LOG_COMPONENTS_SOURCE.into(),
+            crate::message!("view.hyperscale_log_components.invalid"),
+            Err(error),
+        ),
+    }
+}

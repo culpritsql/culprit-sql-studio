@@ -14,14 +14,14 @@ fn a_late_native_job_record_keeps_its_original_time_and_completion_in_retained_s
         })
         .collect();
     let read = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
-    let expected = culprit_checks::jobs::execution_projection(&read).unwrap().events.remove(0);
+    let expected = culprit_core::analysis::jobs::execution_projection(&read).unwrap().events.remove(0);
     let ended = chrono::DateTime::parse_from_rfc3339(expected.until.as_deref().unwrap()).unwrap();
     let mut current = demo();
     current.identity = source.target.database().cloned();
     current.server.engine = source.target.engine();
     current.server.database = source.target.database().unwrap().database.clone();
     current.set_jobs_fact(Some(read));
-    assert_eq!(culprit_checks::jobs::execution_events_snapshot(&current).unwrap(), vec![expected.clone()]);
+    assert_eq!(culprit_core::analysis::jobs::execution_events_snapshot(&current).unwrap(), vec![expected.clone()]);
     current.taken_at = (ended + chrono::Duration::hours(2)).to_rfc3339();
     let mut previous = current.clone();
     previous.set_jobs_fact(None);
@@ -60,7 +60,7 @@ fn history_checks_the_native_run_receipt_in_the_report_and_cached_sidecar() {
     scan.set_jobs_fact(Some(read));
     scan.id = "20261115T120100.000Z".into();
     scan.taken_at = "2026-11-15T12:01:00Z".into();
-    let job = culprit_checks::jobs::execution_events_snapshot(&scan).unwrap().remove(0);
+    let job = culprit_core::analysis::jobs::execution_events_snapshot(&scan).unwrap().remove(0);
     let read_timeline = |dir: &Path| {
         let end = epoch(&scan.taken_at).unwrap();
         events(dir, end - 7200.0, end + 1.0, crate::fixture_admission::fixture_roster())

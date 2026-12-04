@@ -33,7 +33,7 @@ fn report() -> QueryWaitFragmentReport {
         true,
     )
     .unwrap();
-    culprit_checks::query_wait_fragments::explain(&original).unwrap()
+    culprit_core::analysis::query_wait_fragments::explain(&original).unwrap()
 }
 #[test]
 fn human_wait_output_keeps_each_native_fragment_and_every_scope_distribution_and_history_qualification() {
@@ -66,7 +66,7 @@ fn native_labels_are_bounded_escaped_and_unavailable_history_is_not_zero_measure
     assert!(!text.contains('\u{1b}'));
     assert!(!text.contains("native\nlabel"));
     assert!(text.contains(&statement::preview(report.entries[0].category_description.as_deref().unwrap())));
-    let unavailable = culprit_checks::query_wait_fragments::unavailable(&culprit_core::message!(
+    let unavailable = culprit_core::analysis::query_wait_fragments::unavailable(&culprit_core::message!(
         "view.query_wait_fragments.sharing_withheld"
     ));
     let text = query_wait_fragments(&unavailable);

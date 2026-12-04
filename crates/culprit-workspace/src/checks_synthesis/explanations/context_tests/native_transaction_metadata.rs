@@ -535,20 +535,21 @@ async fn evaluate_with_prior_slru(
         panic!()
     };
     let slru_originals = [
-        culprit_checks::transaction_metadata::SlruOriginal {
+        culprit_core::analysis::transaction_metadata::SlruOriginal {
             source: before.source(),
             reference: before_orig.reference(0).unwrap(),
             record: &before.records()[0].row().record,
             read_complete: before.is_read_complete(),
         },
-        culprit_checks::transaction_metadata::SlruOriginal {
+        culprit_core::analysis::transaction_metadata::SlruOriginal {
             source: after.source(),
             reference: after_ref.clone(),
             record: &after.records()[0].row().record,
             read_complete: after.is_read_complete(),
         },
     ];
-    let report = culprit_checks::transaction_metadata::explain(&answer, Some(after_point), &slru_originals).unwrap();
+    let report =
+        culprit_core::analysis::transaction_metadata::explain(&answer, Some(after_point), &slru_originals).unwrap();
     let answered = episode
         .enroll_source_read(focus.clone())
         .unwrap()

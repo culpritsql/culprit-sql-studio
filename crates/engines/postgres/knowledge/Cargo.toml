@@ -10,6 +10,7 @@ publish.workspace = true
 doctest = false
 
 [dependencies]
+culprit-check-kit.workspace = true
 culprit-model = { path = "../../../culprit-model", default-features = false }
 culprit-protocol = { path = "../../../culprit-protocol" }
 culprit-postgres-portable = { path = "../portable", default-features = false }

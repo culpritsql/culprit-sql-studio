@@ -10,8 +10,8 @@ fn report(case: ManagedInstanceResourceCase) -> ManagedInstanceResourceReport {
             _ => panic!(),
         })
         .collect::<Vec<_>>();
-    culprit_checks::managed_instance_resources::explain(
-        culprit_checks::managed_instance_resources::ManagedInstanceResourceEvidence {
+    culprit_core::analysis::managed_instance_resources::explain(
+        culprit_core::analysis::managed_instance_resources::ManagedInstanceResourceEvidence {
             source: &source,
             observations: &rows,
             read_complete: true,
@@ -57,7 +57,7 @@ fn compact_history_bounds_unicode_and_whole_withdrawal_without_known_zero_or_a_s
     assert!(!value.to_string().contains('�'));
     report.source_state = SourceState::Unavailable;
     assert!(super::value(&report)["intervals"].as_array().unwrap().is_empty());
-    let report = culprit_checks::managed_instance_resources::unavailable(&culprit_core::message!(
+    let report = culprit_core::analysis::managed_instance_resources::unavailable(&culprit_core::message!(
         "view.mi_resources.sharing_withheld"
     ));
     let value = super::value(&report);

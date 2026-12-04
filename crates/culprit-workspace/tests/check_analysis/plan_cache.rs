@@ -28,7 +28,7 @@ fn fix(platform: Option<Platform>) -> (String, Option<String>) {
         let snapshot = snapshot(platform);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == "query-family:plan-cache").expect("the plan-cache finding");
     let fix = f.fix.clone().expect("a fix");
@@ -82,7 +82,7 @@ fn a_plan_cached_for_a_month_claims_what_it_costs_an_hour() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let share = |id: &str| {
         report
@@ -121,7 +121,7 @@ fn a_family_fix_points_at_the_statement_it_quotes() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.check == "query-family").expect("the family");
     let fix = &f.fix.as_ref().unwrap().summary;

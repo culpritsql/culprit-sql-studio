@@ -6,7 +6,7 @@ use std::path::Path;
 
 fn check_name(line: &str) -> Option<&str> {
     let (name, signature) = line.strip_prefix("pub fn ")?.split_once('(')?;
-    if !matches!(signature, ") -> CheckInfo {" | "engines: culprit_core::CheckEngines<'_>) -> CheckInfo {") {
+    if !matches!(signature, ") -> CheckInfo {" | "engines: crate::CheckEngines<'_>) -> CheckInfo {") {
         return None;
     }
     name.strip_suffix("_info")
@@ -31,8 +31,8 @@ fn written_checks(dir: &Path, out: &mut Vec<String>) {
 #[test]
 fn every_check_written_is_registered_once() {
     let mut written = Vec::new();
-    written_checks(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../culprit-checks/src/checks"), &mut written);
-    let checks = culprit_checks::all();
+    written_checks(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../culprit-core/src/analysis/checks"), &mut written);
+    let checks = culprit_core::analysis::all();
     assert_eq!(
         checks.len(),
         written.len(),
@@ -70,11 +70,11 @@ fn sources(dir: &Path, out: &mut Vec<(String, String)>) {
 #[test]
 fn every_built_in_check_decides_before_it_words() {
     let mut files = Vec::new();
-    sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../culprit-checks/src/checks"), &mut files);
+    sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../culprit-core/src/analysis/checks"), &mut files);
     for (path, text) in &files {
         for line in text.lines().map(str::trim_start) {
             assert!(
-                !(line.starts_with("impl Check for") || line.starts_with("impl culprit_core::Check for")),
+                !(line.starts_with("impl Check for") || line.starts_with("impl crate::Check for")),
                 "{path} implements Check by hand: declare it with check!(.., decide = .., render = .., case<'s> = ..)"
             );
         }

@@ -22,7 +22,7 @@ pub fn append(
     else {
         return Err(locate_error!(invalid()));
     };
-    let report = culprit_checks::current_execution_profile::explain(answer, point)?;
+    let report = culprit_core::analysis::current_execution_profile::explain(answer, point)?;
     explanation.mechanism =
         Some(std::iter::once(report.summary).chain(report.mechanisms).collect::<Vec<_>>().join(" "));
     explanation.action = Some(report.investigation);

@@ -1,5 +1,5 @@
 //! Pure canonical source/row binding for authenticated diagnostic revision captures.
-use culprit_checks::incident_history::{HistoryRevision, explain};
+use culprit_core::analysis::incident_history::{HistoryRevision, explain};
 use culprit_core::{IncidentHistoryProvenance, IncidentHistoryReport, Result, locate_error, telemetry::*};
 
 pub fn revision(row: &ExportedRecord) -> Result<&DiagnosticRevision> {

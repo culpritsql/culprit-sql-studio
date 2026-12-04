@@ -67,7 +67,7 @@ RETIRED_PLAN_PROBE = Probe(
 # artifacts. Each marked argument is replaced separately so a failure in one
 # validation cannot hide the loss of another.
 PLAN_OPERATIONS = """
-    use culprit_checks::plan_runs::WorkloadPlan;
+    use culprit_core::analysis::plan_runs::WorkloadPlan;
     use culprit_core::{Plan, PortablePlan, QueryStat, Snapshot, ResolvedSnapshot, engines::PlanView};
     use culprit_model::plan::{ExportFormat, ExportOptions, PlanRunContext};
     use culprit_plans::{CompareCatalogs, PlanDiff, export::export_diff_in};
@@ -75,12 +75,12 @@ PLAN_OPERATIONS = """
                     checked: &Plan, portable: &PortablePlan, saved_snapshot: &Snapshot,
                     runs: &PlanRunContext, catalogs: CompareCatalogs<'_>, diff: &PlanDiff,
                     options: &ExportOptions, roster: &culprit_core::Roster) {
-        let scope = culprit_checks::plan_presentation::scope(roster);
+        let scope = culprit_core::analysis::plan_presentation::scope(roster);
         let _ = scope.open(OPEN);
         let _ = scope.open_pair(LEFT, RIGHT);
         let _ = WorkloadPlan::open(VIEW, SNAPSHOT, ROW);
         let _ = export_diff_in((checked, "A"), (checked, "B"), CATALOGS, ExportFormat::Html, options, "sample", scope);
-        let _ = culprit_checks::plan_catalog::compare_catalog_in(CATALOG_PLAN, CATALOG_SNAPSHOT);
+        let _ = culprit_core::analysis::plan_catalog::compare_catalog_in(CATALOG_PLAN, CATALOG_SNAPSHOT);
         let _ = culprit_plans::export::shares_note_in(
             scope.open(checked).unwrap(), Some(MEASUREMENT));
     }
@@ -346,9 +346,8 @@ class SignatureProbeTests(unittest.TestCase):
 
     def test_plans_external_signatures(self):
         with current_check_dependencies(
-            "crates/culprit-checks/Cargo.toml", "culprit_checks", set(),
+            "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales", "telemetry"},
             additional=(
-                ("culprit_core", "crates/culprit-core/Cargo.toml"),
                 ("culprit_plans", "crates/culprit-plans/Cargo.toml"),
                 MODEL_ARTIFACT,
             ),

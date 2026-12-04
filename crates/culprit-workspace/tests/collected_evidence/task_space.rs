@@ -66,7 +66,7 @@ async fn ordinary_user_allocation_without_current_context_cannot_borrow_a_peer_s
 async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_original_rows_once() {
     for (source, rows) in task_space_evidence_cases() {
         let coverage = &source.observation.snapshot().unwrap().sources[0];
-        let expected = culprit_checks::task_space::explain(
+        let expected = culprit_core::analysis::task_space::explain(
             &observations(&rows),
             Some(&SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None }),
             culprit_core::EngineAccess::admitted(
@@ -96,7 +96,7 @@ async fn authenticated_task_investigation_reuses_pure_explanations_and_keeps_ori
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
             .operational
             .task_space

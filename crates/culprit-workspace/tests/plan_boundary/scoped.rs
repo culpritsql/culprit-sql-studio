@@ -8,9 +8,9 @@ use culprit_core::{
 use culprit_portable_roster::builtin_roster;
 use serde::Serialize;
 
-use culprit_checks::plan_catalog as insights;
-use culprit_checks::plan_presentation::{self as presentation, PlanInput};
-use culprit_checks::plan_runs::WorkloadPlan;
+use culprit_core::analysis::plan_catalog as insights;
+use culprit_core::analysis::plan_presentation::{self as presentation, PlanInput};
+use culprit_core::analysis::plan_runs::WorkloadPlan;
 use culprit_plans::view::StepShare;
 
 const MSSQL: &str = include_str!("../../../../fixtures/mssql-demo.json");

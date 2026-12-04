@@ -25,7 +25,7 @@ fn unused_index_fix(s: Snapshot) -> (String, String) {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id.starts_with("unused-index:")).expect("unused index finding");
     let fix = f.fix.as_ref().expect("fix");

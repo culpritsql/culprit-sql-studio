@@ -22,7 +22,7 @@ pub fn storage(capture: &EvidenceCapture) -> Result<CollectedStorageAnalysis> {
     Ok(CollectedStorageAnalysis {
         context: crate::collected_context::from_capture(capture),
         report: Box::new(
-            culprit_checks::storage::explain(&read)
+            culprit_core::analysis::storage::explain(&read)
                 .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
         ),
     })

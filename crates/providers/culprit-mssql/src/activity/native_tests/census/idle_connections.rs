@@ -129,7 +129,7 @@ async fn run(directory: &Path, cancellation: &CollectionCancellation) -> Result<
             Box::pin(captures.capture_with_cancellation(CollectionSelection::plain_activity(), cancellation)).await?;
         if !(7..=8).contains(&captured.manifest.source_queries) { return Err(invalid_data()) }
         captured.with_activity_frame(|frame| {
-            let report = culprit_checks::session_census::explain_frame(frame)?;
+            let report = culprit_core::analysis::session_census::explain_frame(frame)?;
             let entry = report.entries.iter().find(|entry| entry.activity.session == identity.mars).ok_or_else(invalid_data)?;
             let id = entry.fields.iter().find(|field| field.key == "idle_connection_id").and_then(|field| field.value.as_deref());
             if id != Some(root) || !entry.idle || entry.activity.request.is_some() || entry.reference.is_none() { return Err(invalid_data()) }

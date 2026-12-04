@@ -65,8 +65,10 @@ async fn selected_table_original_reopens_all_native_outcomes_without_new_source_
         assert_eq!(analysis.original().read().description, source);
         assert_eq!(
             serde_json::to_value(report).unwrap(),
-            serde_json::to_value(culprit_checks::table_memory::explain_captured(analysis.original().read()).unwrap())
-                .unwrap()
+            serde_json::to_value(
+                culprit_core::analysis::table_memory::explain_captured(analysis.original().read()).unwrap()
+            )
+            .unwrap()
         );
         assert_eq!(report.source.state, source.observation.snapshot().unwrap().sources[0].state);
         assert_eq!(fixture.manifest.source_queries, 0);

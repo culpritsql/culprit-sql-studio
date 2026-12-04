@@ -314,7 +314,9 @@ fn query_with(
 fn plan_summary_in(view: PlanView<'_>) -> Value {
     plan_summary_with(
         view.wire(),
-        culprit_plans::view::hottest_step_in(culprit_checks::plan_presentation::PlanInput::from_view(view).portable()),
+        culprit_plans::view::hottest_step_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
+        ),
     )
 }
 
@@ -352,11 +354,11 @@ fn node_label(node: &PlanNode) -> String {
 }
 
 fn plan_tree_in(view: PlanView<'_>) -> String {
-    culprit_plans::format_plan_tree_in(culprit_checks::plan_presentation::PlanInput::from_view(view).portable())
+    culprit_plans::format_plan_tree_in(culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable())
 }
 
 pub fn plan_insights_in(view: PlanView<'_>) -> culprit_core::Result<Value> {
-    let admitted = culprit_checks::plan_presentation::insight_set_in(view)?;
+    let admitted = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
     Ok(plan_insights_with(view, admitted.insights(), |insight| admitted.stated_share(insight)))
 }
 
@@ -392,7 +394,7 @@ fn plan_insights_with(
 }
 
 pub fn plan_in(view: PlanView<'_>) -> culprit_core::Result<Value> {
-    let admitted = culprit_checks::plan_presentation::insight_set_in(view)?;
+    let admitted = culprit_core::analysis::plan_presentation::insight_set_in(view)?;
     Ok(plan_with_insights(view, admitted.insights()))
 }
 

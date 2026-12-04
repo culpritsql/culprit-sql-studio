@@ -8,12 +8,13 @@ pub fn group_replication(capture: &EvidenceCapture) -> Result<CollectedGroupRepl
     for input in inputs {
         rows.extend(input.rows()?);
     }
-    let report =
-        culprit_checks::group_replication::explain(culprit_checks::group_replication::GroupReplicationEvidence {
+    let report = culprit_core::analysis::group_replication::explain(
+        culprit_core::analysis::group_replication::GroupReplicationEvidence {
             source: capture.source(),
             observations: &rows,
             read_complete: capture.is_read_complete(),
-        })?;
+        },
+    )?;
     Ok(CollectedGroupReplicationAnalysis {
         context: crate::collected_context::from_capture(capture),
         report: Box::new(report),

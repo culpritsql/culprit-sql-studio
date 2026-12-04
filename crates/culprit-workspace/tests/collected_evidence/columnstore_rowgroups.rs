@@ -20,8 +20,8 @@ async fn selected_rowgroups_replay_original_owner_exact_quantities_and_one_canon
                 row
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::columnstore_rowgroups::explain(
-            culprit_checks::columnstore_rowgroups::ColumnstoreRowgroupEvidence {
+        let expected = culprit_core::analysis::columnstore_rowgroups::explain(
+            culprit_core::analysis::columnstore_rowgroups::ColumnstoreRowgroupEvidence {
                 source: &source,
                 observations: &rows,
                 read_complete: true,

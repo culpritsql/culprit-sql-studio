@@ -162,7 +162,7 @@ fn compact_common_counters_include_the_canonical_fraction_without_raw_native_lab
                 (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
             })
             .collect::<Vec<_>>();
-        let report = culprit_checks::performance_counters::explain_source_in(
+        let report = culprit_core::analysis::performance_counters::explain_source_in(
             &source,
             coverage,
             &rows,

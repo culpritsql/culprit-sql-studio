@@ -890,7 +890,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
         .transpose()?;
     let hot = view.and_then(|view| {
         use culprit_plans::view::{StepShare, hottest_step_in};
-        let (n, share) = hottest_step_in(culprit_checks::plan_presentation::PlanInput::from_view(view).portable())?;
+        let (n, share) = hottest_step_in(culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable())?;
         let mut operator = json!({
             "op": n.op,
             "object": n.object,
@@ -898,7 +898,7 @@ fn query_json_in(admitted: &culprit_core::ResolvedReport<'_>, q: &QueryStat) -> 
             "predicate": n.predicate,
             "cost_share": match share {
                 StepShare::EstimatedCost(cost) => Some(cost),
-                StepShare::MeasuredTime { .. } => culprit_checks::plan_presentation::PlanInput::from_view(view).step_share(n),
+                StepShare::MeasuredTime { .. } => culprit_core::analysis::plan_presentation::PlanInput::from_view(view).step_share(n),
             },
             "warnings": n.warnings,
         });

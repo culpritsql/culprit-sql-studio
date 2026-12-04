@@ -235,12 +235,13 @@ mod tests {
         assert_eq!(plan.root.table_rows, Some(2_000_000.0));
         assert_eq!(plan.root.rows_read, Some(2_000_000.0));
         // And the plan's insights now see a scan that throws almost everything away.
-        let found =
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+        let found = culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ))
-            .unwrap()
-            .items;
+            ),
+        )
+        .unwrap()
+        .items;
         assert!(
             found.iter().any(|i| i.rule.as_str() == "scan-filter"),
             "{:?}",
@@ -271,12 +272,13 @@ mod tests {
             assert_eq!(scan.rows_read, None);
             assert!(scan.props.contains_key("Partition Pruning"));
         }
-        let found =
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+        let found = culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ))
-            .unwrap()
-            .items;
+            ),
+        )
+        .unwrap()
+        .items;
         assert!(
             !found.iter().any(|i| i.rule.as_str() == "scan-filter"),
             "{:?}",
@@ -353,7 +355,7 @@ mod tests {
         assert!(plan.root.facts().selectivity_guess.is_some());
         let roster = culprit_portable_roster::builtin_roster();
         let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
-        let admitted = culprit_checks::plan_presentation::PlanInput::from_view(view);
+        let admitted = culprit_core::analysis::plan_presentation::PlanInput::from_view(view);
         assert_eq!(admitted.step_share(index_scan), None);
         assert_eq!(admitted.step_share(&plan.root), None);
         // An equality on a parameter is estimated from statistics: no mark.
@@ -425,9 +427,11 @@ mod tests {
                "Total Cost": 30000.0, "Filter": "(orders.created_at > (now() - $1))"}]}]}}]"#;
         let mut plan = crate::native_plan::parse(json, PlanKind::Generic, Some("SELECT 1")).unwrap();
         let rules = |plan: &culprit_core::Plan| {
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-                culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
-            ))
+            culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                    culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
+                ),
+            )
             .unwrap()
             .items
             .into_iter()

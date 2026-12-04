@@ -11,11 +11,13 @@ pub(super) fn populate_backup_history(
         let TelemetryRecord::Operational(obs) = &row.row().record else { return Err(locate_error!(invalid())) };
         observations.push(obs);
     }
-    let report = culprit_checks::backup_history::explain(culprit_checks::backup_history::BackupHistoryEvidence {
-        source: original.source(),
-        observations: &observations,
-        read_complete: original.is_read_complete(),
-    })?;
+    let report = culprit_core::analysis::backup_history::explain(
+        culprit_core::analysis::backup_history::BackupHistoryEvidence {
+            source: original.source(),
+            observations: &observations,
+            read_complete: original.is_read_complete(),
+        },
+    )?;
     set_source_state(snapshot, MSSQL_BACKUP_HISTORY_SOURCE, report.source_state, original.is_read_complete());
     if !original.is_read_complete()
         || report.source_state == SourceState::Unavailable

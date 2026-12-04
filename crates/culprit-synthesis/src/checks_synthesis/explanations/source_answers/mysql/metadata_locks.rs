@@ -23,7 +23,7 @@ pub fn append(
         })
         .collect::<Result<Vec<_>>>()?;
     let roster = roster.ok_or(EngineRefusal::InvalidSource)?;
-    let report = culprit_checks::focused_blocking::explain_in_roster(
+    let report = culprit_core::analysis::focused_blocking::explain_in_roster(
         original.source(),
         &rows,
         original.is_read_complete(),

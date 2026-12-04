@@ -1,5 +1,5 @@
 //! Source-free revision intake. Authentication belongs to the original archive/Outbox reader; JSONL is unverified.
-use culprit_checks::incident_history::{HistoryRevision, explain};
+use culprit_core::analysis::incident_history::{HistoryRevision, explain};
 use culprit_core::{IncidentHistoryProvenance, IncidentHistoryReport, Result, limits::OperationHandle, telemetry::*};
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;

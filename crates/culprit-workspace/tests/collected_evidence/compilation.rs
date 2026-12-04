@@ -101,16 +101,17 @@ async fn archived_compilations_reuse_the_scan_explanation_and_retain_exact_nativ
     assert!(snapshot.is_valid(), "native compilation history precedes the independent point read");
     let source_outcome = SourceOutcome { source: snapshot.source.clone(), state: SourceState::Collected, reason: None };
     let rows = snapshot.observations.iter().collect::<Vec<_>>();
-    let expected = culprit_checks::compilation::explain(culprit_checks::compilation::CompilationEvidence {
-        engine: culprit_core::EngineAccess::admitted(
-            culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
-        ),
-        context: snapshot.context.as_ref(),
-        observations: &rows,
-        source: Some(&source_outcome),
-        definitions: None,
-    })
-    .unwrap();
+    let expected =
+        culprit_core::analysis::compilation::explain(culprit_core::analysis::compilation::CompilationEvidence {
+            engine: culprit_core::EngineAccess::admitted(
+                culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),
+            ),
+            context: snapshot.context.as_ref(),
+            observations: &rows,
+            source: Some(&source_outcome),
+            definitions: None,
+        })
+        .unwrap();
     let fixture = Fixture::new(source.clone(), records.clone()).await;
     let reads_before = fixture.recovery_object_reads();
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;

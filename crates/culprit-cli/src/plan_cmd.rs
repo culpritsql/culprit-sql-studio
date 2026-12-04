@@ -309,7 +309,7 @@ mod tests {
         let roster = plan_io::scope(ws.roster());
         let (loaded, _) = load(&ws, roster, "saved:provider-query:retained-plan", false).await.unwrap();
         let LoadedPlan::Prepared(plan) = loaded else { panic!("retained lookup must carry its preparation") };
-        let standalone = culprit_checks::plan_presentation::insight_set_in(plan.view()).unwrap();
+        let standalone = culprit_core::analysis::plan_presentation::insight_set_in(plan.view()).unwrap();
         assert!(
             standalone
                 .insights()

@@ -115,7 +115,7 @@ fn invalid_scope_cannot_enter_database_findings_or_cumulative_trends() {
     assert_eq!(current.workload_measurement().unwrap().scope, MeasurementScope::Unknown);
     build(&mut current, &[Counters::from_snapshot(&old).unwrap()]);
     assert!(current.workload.as_ref().unwrap().timeline.is_none());
-    let report = culprit_checks::analyze_admitted(current, &[], &roster, engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(current, &[], &roster, engine).unwrap();
     assert!(report.snapshot.workload.is_none());
     assert!(report.findings.iter().all(|f| f.queries.is_empty()));
     assert!(report.snapshot.notes.iter().any(|n| n.message.text().contains("does not isolate this database")));
@@ -154,14 +154,14 @@ fn every_counter_baseline_checks_database_identity_itself() {
 fn verification_and_digest_do_not_call_another_database_a_fix() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let engine = roster.require(&engine_ids::POSTGRES).unwrap();
-    let before = culprit_checks::analyze_admitted(
+    let before = culprit_core::analysis::analyze_admitted(
         snapshot("first.example", "2026-10-10T00:00:00Z", 1_000_000.0, 1_000.0),
         &[],
         &roster,
         engine,
     )
     .unwrap();
-    let mut after = culprit_checks::analyze_admitted(
+    let mut after = culprit_core::analysis::analyze_admitted(
         snapshot("second.example", "2026-10-11T00:00:00Z", 1_000_000.0, 1_000.0),
         &[],
         &roster,
@@ -179,17 +179,17 @@ fn verification_and_digest_do_not_call_another_database_a_fix() {
     assert!(verification.new_findings.is_empty());
     let access = culprit_core::EngineAccess::admitted(engine);
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-    let baseline = culprit_checks::digest_in(&before, None, 5, 5, access, plans).unwrap();
-    let digest = culprit_checks::digest_since_in(&after, &baseline, 5, 5, access, plans).unwrap();
+    let baseline = culprit_core::analysis::digest_in(&before, None, 5, 5, access, plans).unwrap();
+    let digest = culprit_core::analysis::digest_since_in(&after, &baseline, 5, 5, access, plans).unwrap();
     assert!(digest.since.is_none());
-    assert!(culprit_checks::digest_in(&after, Some(&before), 5, 5, access, plans).unwrap().since.is_none());
+    assert!(culprit_core::analysis::digest_in(&after, Some(&before), 5, 5, access, plans).unwrap().since.is_none());
 }
 
 #[test]
 fn different_selected_windows_do_not_verify_query_findings_as_fixed() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let engine = roster.require(&engine_ids::POSTGRES).unwrap();
-    let before = culprit_checks::analyze_admitted(
+    let before = culprit_core::analysis::analyze_admitted(
         snapshot("first.example", "2026-10-10T00:00:00Z", 1_000_000.0, 1_000.0),
         &[],
         &roster,
@@ -278,8 +278,11 @@ fn persisted_growth_and_reread_baselines_skip_another_endpoint() {
     old.indexes.truncate(1);
     old.indexes[0].contention = Some(native_contention());
     let indexes = old.indexes.clone();
-    culprit_workspace::reports::save(&dir, &culprit_checks::analyze_admitted(old, &[], &roster, engine).unwrap())
-        .unwrap();
+    culprit_workspace::reports::save(
+        &dir,
+        &culprit_core::analysis::analyze_admitted(old, &[], &roster, engine).unwrap(),
+    )
+    .unwrap();
     let mut current = snapshot("second.example", "2026-10-11T00:00:00Z", 200.0, 20.0);
     current.indexes = indexes;
     assert!(history::growth_baseline(&dir, &current).is_none());
@@ -307,10 +310,10 @@ fn public_comparisons_reject_a_scan_whose_identity_names_another_database() {
         culprit_core::ResolvedSnapshot::resolve(&after, &roster).err(),
         Some(culprit_core::EngineRefusal::InvalidSource)
     );
-    let report = culprit_checks::analyze_admitted(before, &[], &roster, engine).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(before, &[], &roster, engine).unwrap();
     let access = culprit_core::EngineAccess::admitted(engine);
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-    let digest = culprit_checks::digest_in(&report, None, 5, 5, access, plans).unwrap();
+    let digest = culprit_core::analysis::digest_in(&report, None, 5, 5, access, plans).unwrap();
     assert!(!digest.comparison(&after).allows_comparison());
 }
 

@@ -1115,7 +1115,8 @@ mod tests {
         let query_id = query.id.clone();
         query.plan.as_mut().unwrap().facts_mut().sample_source = Some(PlanSampleSource::Digest);
         scope("fr", || {
-            save(&dir, &culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap()).unwrap()
+            save(&dir, &culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap())
+                .unwrap()
         });
         let path = dir.join(format!("{}.json", snapshot.id));
         for language in ["en", "fr", "de", "es"] {
@@ -1192,7 +1193,8 @@ mod tests {
         resources.source.set(resources_source.clone());
         resources.nodes[0].process_memory.as_mut().unwrap().name.set(tracker_name.clone());
         scope("fr", || {
-            save(&dir, &culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap()).unwrap()
+            save(&dir, &culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap())
+                .unwrap()
         });
         let stored: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join(format!("{}.json", snapshot.id))).unwrap()).unwrap();
@@ -1254,7 +1256,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let snapshot: culprit_core::SnapshotDraft =
             serde_json::from_str(include_str!("../../../fixtures/mssql-demo.json")).unwrap();
-        let french = scope("fr", || culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap());
+        let french =
+            scope("fr", || culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap());
         save(&dir, &french).unwrap();
         let stored: serde_json::Value = serde_json::from_slice(&fs::read(summary_path(&dir, None)).unwrap()).unwrap();
         assert_eq!(stored["headline"], "");
@@ -1262,7 +1265,7 @@ mod tests {
         for language in ["en", "de", "fr", "es"] {
             scope(language, || {
                 let expected =
-                    culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap().summary;
+                    culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap().summary;
                 let summary = latest_summary(&dir, None).unwrap();
                 assert_eq!(summary.headline, expected.headline);
                 assert_eq!(summary.takeaway, expected.takeaway);
@@ -1303,7 +1306,8 @@ mod tests {
                 .with_fix(culprit_core::message!("provider.postgres.capability.statements.create", sql = sql))
                 .with_action(sql, Some(culprit_core::message!("provider.postgres.capability.statements.preloaded"))),
             );
-            save(&dir, &culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap()).unwrap();
+            save(&dir, &culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap())
+                .unwrap();
         });
         for language in ["en", "fr", "de"] {
             scope(language, || {
@@ -1459,7 +1463,7 @@ mod tests {
             )],
             observations: vec![],
         }));
-        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         let explanation = report.replication.as_ref().expect("native source unavailability remains visible");
         assert!(explanation.entries.is_empty());
         assert_eq!(explanation.sources[0].state, culprit_core::SourceState::Unavailable);

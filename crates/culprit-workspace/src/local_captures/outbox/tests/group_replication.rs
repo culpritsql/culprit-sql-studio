@@ -51,7 +51,7 @@ async fn original_group_members_and_statistics_are_reanalysed_locally_without_na
         assert_eq!(
             serde_json::to_value(report).unwrap(),
             serde_json::to_value(
-                culprit_checks::group_replication::explain_captured(analysis.original().read()).unwrap()
+                culprit_core::analysis::group_replication::explain_captured(analysis.original().read()).unwrap()
             )
             .unwrap()
         );

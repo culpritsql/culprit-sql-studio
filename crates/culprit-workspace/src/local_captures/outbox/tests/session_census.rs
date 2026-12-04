@@ -38,7 +38,7 @@ async fn canonical_single_activity_owner_preserves_every_native_census_case_and_
         assert_eq!(result.report().native_source, frame.native().coverage);
         assert_eq!(
             serde_json::to_value(result.report()).unwrap(),
-            serde_json::to_value(culprit_checks::session_census::explain_frame(&frame).unwrap()).unwrap()
+            serde_json::to_value(culprit_core::analysis::session_census::explain_frame(&frame).unwrap()).unwrap()
         );
         for entry in &result.report().entries {
             assert_eq!(entry.reference.as_ref().unwrap().capture_ref(), *result.original().capture());

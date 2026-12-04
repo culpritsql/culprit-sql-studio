@@ -48,8 +48,11 @@ async fn archived_native_entries_reuse_the_scan_view_with_exact_capture_context_
         test_support::assert_statement_grant_capture(&capture, &source, &records);
         let analysis = collected_resources::statement_grants(&capture).unwrap();
         let original = original_wrapper(&capture);
-        let pure = culprit_checks::statement_grants::explain(std::slice::from_ref(&original), &analysis.report.sources)
-            .unwrap();
+        let pure = culprit_core::analysis::statement_grants::explain(
+            std::slice::from_ref(&original),
+            &analysis.report.sources,
+        )
+        .unwrap();
         assert_eq!(serde_json::to_value(&pure).unwrap(), serde_json::to_value(&analysis.report).unwrap());
         assert_eq!(analysis.context.records.len(), records.len());
         assert_eq!(analysis.report.entries.len(), records.len());

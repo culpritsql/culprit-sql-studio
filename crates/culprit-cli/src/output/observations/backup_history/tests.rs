@@ -11,7 +11,7 @@ fn report(case: BackupHistoryCase) -> BackupHistoryReport {
             _ => unreachable!(),
         })
         .collect::<Vec<_>>();
-    culprit_checks::backup_history::explain(culprit_checks::backup_history::BackupHistoryEvidence {
+    culprit_core::analysis::backup_history::explain(culprit_core::analysis::backup_history::BackupHistoryEvidence {
         source: &source,
         observations: &rows,
         read_complete: true,

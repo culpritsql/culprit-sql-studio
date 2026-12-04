@@ -44,13 +44,13 @@ fn parse(sql: &str, xml: &str, read: Option<&NativeReadContext>) -> Plan {
         sql_handle: statement.identity.sql_handle.clone(),
         table_parameters: [("@Rows".into(), vec!["dbo".into(), "RowsType".into()])].into(),
     };
-    culprit_checks::mssql_plan_capture::parse_cached_statement(
+    culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
         xml,
-        culprit_checks::mssql_plan_capture::CachedInputContext {
+        culprit_core::analysis::mssql_plan_capture::CachedInputContext {
             statement: &statement,
             module_parameters: Some(&parameters),
             text: Some(sql),
-            origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read },
+            origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative { read },
         },
     )
     .unwrap()
@@ -76,12 +76,13 @@ fn original_module_and_captured_database_bind_a_tvp_beside_an_exact_named_join_i
     assert_eq!(input.facts.access_rows.unwrap().actual_total, Some(20000.0));
     assert_eq!(input.act_rows, Some(10000.0));
     assert!(input.facts.scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
-    let insights =
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+    let insights = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ))
-        .unwrap()
-        .items;
+        ),
+    )
+    .unwrap()
+    .items;
     assert!(insights.iter().any(|insight| insight.rule.as_str() == "misestimate"));
     assert!(
         insights.iter().all(|insight| !insight.detail.contains(&culprit_core::t!(
@@ -167,9 +168,11 @@ fn healthy_cardinality_and_competing_native_tvf_keep_their_own_evidence() {
     let plan = parse(SQL, &healthy, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
     assert!(
-        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
-        ))
+        !culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+            )
+        )
         .unwrap()
         .items
         .iter()
@@ -193,12 +196,13 @@ fn a_proven_tvp_does_not_suppress_native_cartesian_evidence_or_establish_full_in
     let plan = parse(sql, &xml, Some(&read));
     assert_eq!(kinds(&plan), vec![Kind::TableValuedParameter]);
     assert!(plan.root.warnings.contains(&culprit_core::PlanWarning::NoJoinPredicate));
-    let insights =
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+    let insights = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ))
-        .unwrap()
-        .items;
+        ),
+    )
+    .unwrap()
+    .items;
     assert!(insights.iter().any(|insight| insight.rule.as_str() == "no-join-predicate"));
     let full_input =
         culprit_core::t!("insight.relational_input.completed_input_counts", estimated = "100", actual = "20K");
@@ -240,19 +244,29 @@ fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_curren
                 let native = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
                 let proof =
                     native.relational_input_proof.clone().expect("original namespace is retained before redaction");
-                let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap();
+                let plan =
+                    culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap();
                 let mut missing = native.clone();
                 missing.relational_input_proof = None;
-                (plan, proof, culprit_checks::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap())
+                (
+                    plan,
+                    proof,
+                    culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap(),
+                )
             } else {
                 let limits = crate::cached_definitions::Limits::from_budget(&CollectionBudget::default()).unwrap();
                 let native = crate::cached_definitions::decode(&row, &limits, Some(&source)).unwrap();
                 let proof =
                     native.relational_input_proof.clone().expect("original namespace is retained before redaction");
-                let plan = culprit_checks::mssql_plan_capture::parse_cached_definition(&native, &source).unwrap();
+                let plan =
+                    culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&native, &source).unwrap();
                 let mut missing = native.clone();
                 missing.relational_input_proof = None;
-                (plan, proof, culprit_checks::mssql_plan_capture::parse_cached_definition(&missing, &source).unwrap())
+                (
+                    plan,
+                    proof,
+                    culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&missing, &source).unwrap(),
+                )
             };
             assert_eq!(proof.bindings.len(), 1);
             assert_eq!(proof.bindings[0].node_id, 1);
@@ -262,8 +276,8 @@ fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_curren
                 plan.kind,
                 if retained { culprit_core::PlanKind::Actual } else { culprit_core::PlanKind::Estimated }
             );
-            let insights = culprit_checks::plan_presentation::insights_in(
-                culprit_checks::plan_presentation::PlanInput::from_view(
+            let insights = culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(
                     culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
                 ),
             )
@@ -312,7 +326,7 @@ fn present_binding_for_a_different_source_or_native_node_is_an_integrity_failure
                 );
                 assert!(value.is_valid(), "the native parser must reject a self-consistent but false NodeId claim");
             }
-            let error = culprit_checks::mssql_plan_capture::parse_cached_definition(&value, scope).unwrap_err();
+            let error = culprit_core::analysis::mssql_plan_capture::parse_cached_definition(&value, scope).unwrap_err();
             assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
         }
     }
@@ -372,15 +386,16 @@ fn native_conversion_of_a_bound_tvp_column_uses_its_structured_type_contract() {
     assert_eq!(input.facts().relational_input.unwrap().qualified_kind(), Kind::TableValuedParameter);
     assert_eq!(input.facts().access_rows.unwrap().actual_total, Some(20_000.0));
     assert_eq!(plan.facts().conversions[0].expression, expression);
-    let insight =
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+    let insight = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-        ))
-        .unwrap()
-        .items
-        .into_iter()
-        .find(|insight| insight.rule.as_str() == "implicit-conversion")
-        .expect("the native input column is converted");
+        ),
+    )
+    .unwrap()
+    .items
+    .into_iter()
+    .find(|insight| insight.rule.as_str() == "implicit-conversion")
+    .expect("the native input column is converted");
     assert_eq!(insight.fix, culprit_core::t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "r.id"));
     assert_eq!(insight.verify, culprit_core::t!("insight.implicit_conversion.verify_tvp"));
     assert!(insight.fix_sql.is_none());
@@ -393,24 +408,27 @@ fn native_missing_or_foreign_input_proof_keeps_generic_conversion_advice() {
     for read in [None, Some(crate::plan_fixture::test_read_context("other"))] {
         let plan = parse(SQL, &native_conversion_join(expression), read.as_ref());
         assert_eq!(plan.root.children[0].facts().relational_input.unwrap().qualified_kind(), Kind::Unknown);
-        let insight =
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+        let insight = culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ))
-            .unwrap()
-            .items
-            .into_iter()
-            .find(|insight| insight.rule.as_str() == "implicit-conversion")
-            .unwrap();
+            ),
+        )
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|insight| insight.rule.as_str() == "implicit-conversion")
+        .unwrap();
         assert_eq!(insight.fix, culprit_plans::insights::mismatch_fix(Some("r.id"), Some("nvarchar(64)")));
     }
     let read = crate::plan_fixture::test_read_context("app");
     let healthy = "[r].[id]=CONVERT_IMPLICIT(nvarchar(64),[@needle],0)";
     let plan = parse(SQL, &native_conversion_join(healthy), Some(&read));
     assert!(
-        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
-        ))
+        !culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+            )
+        )
         .unwrap()
         .items
         .iter()
@@ -434,15 +452,16 @@ fn native_tvp_conversion_as_format_keeps_only_a_complete_plain_same_input_refere
             plan.root.children[0].facts().relational_input.unwrap().qualified_kind(),
             Kind::TableValuedParameter
         );
-        let insight =
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+        let insight = culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
-            ))
-            .unwrap()
-            .items
-            .into_iter()
-            .find(|insight| insight.rule.as_str() == "implicit-conversion")
-            .unwrap();
+            ),
+        )
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|insight| insight.rule.as_str() == "implicit-conversion")
+        .unwrap();
         let expected = if qualified {
             culprit_core::t!("insight.implicit_conversion.fix_tvp", input = "@Rows", column = "@Rows.id")
         } else {
@@ -475,7 +494,7 @@ fn native_named_column_conversion_uses_only_the_originally_bound_tvp_counterpart
             Kind::TableValuedParameter
         );
         let evidence = culprit_plans::insights::conversion_evidence_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
             )
             .portable(),
@@ -507,7 +526,7 @@ fn native_counterpart_missing_foreign_or_scalar_proof_cannot_select_structured_t
     for read in [None, Some(crate::plan_fixture::test_read_context("other"))] {
         let plan = parse(SQL, &native_counterpart_join(comparison, comparison), read.as_ref());
         let evidence = culprit_plans::insights::conversion_evidence_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
                 culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
             )
             .portable(),
@@ -522,7 +541,7 @@ fn native_counterpart_missing_foreign_or_scalar_proof_cannot_select_structured_t
     let scalar = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[@needle]";
     let plan = parse(SQL, &native_counterpart_join(scalar, scalar), Some(&read));
     let evidence = culprit_plans::insights::conversion_evidence_in(
-        culprit_checks::plan_presentation::PlanInput::from_view(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap(),
         )
         .portable(),

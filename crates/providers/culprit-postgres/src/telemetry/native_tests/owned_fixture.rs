@@ -126,7 +126,7 @@ impl Captured {
             .map(|(observation, reference)| ActivityFrameRow { observation, reference: Some(reference) })
             .collect::<Vec<_>>();
         let frame = ActivityFrameEvidence::new(self.source(), &rows, true).unwrap();
-        culprit_checks::session_census::explain_frame(&frame).unwrap()
+        culprit_core::analysis::session_census::explain_frame(&frame).unwrap()
     }
 
     pub(super) async fn verify_original(&mut self) {

@@ -11,7 +11,7 @@ fn report(case: CdcCase) -> CdcReport {
             _ => unreachable!(),
         })
         .collect::<Vec<_>>();
-    culprit_checks::cdc::explain(culprit_checks::cdc::CdcEvidence {
+    culprit_core::analysis::cdc::explain(culprit_core::analysis::cdc::CdcEvidence {
         source: &source,
         observations: &rows,
         read_complete: true,
@@ -57,7 +57,9 @@ fn cdc_human_native_values_are_escaped_and_entry_display_remains_bounded() {
 
 #[test]
 fn withdrawn_cdc_has_no_fabricated_read_window_or_healthy_empty() {
-    let r = culprit_checks::cdc::unavailable(&culprit_core::message!("view.change_capture.history.sharing_withheld"));
+    let r = culprit_core::analysis::cdc::unavailable(&culprit_core::message!(
+        "view.change_capture.history.sharing_withheld"
+    ));
     assert!(r.context.is_none());
     let text = cdc(&r);
     assert!(text.contains(&r.summary));

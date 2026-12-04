@@ -97,7 +97,7 @@ async fn service_for(fixture: ReadOnlyFixture) -> (EvidenceService, RangeManifes
     let store = Arc::new(PublishedFixture { originals: fixture.store.clone(), publication });
     let transport = fixture.transport();
     let service = EvidenceService {
-        pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
+        pipeline: Arc::new(culprit_core::analysis::Pipeline::builtin()),
         roster: Arc::new(culprit_portable_roster::builtin_roster()),
         recovery: transport.clone(),
         contract: fixture.contract,
@@ -202,7 +202,7 @@ async fn excluded_sql_server_plan_is_refused_by_both_readers() {
 #[tokio::test]
 async fn malformed_excluded_plan_is_refused_before_it_can_become_a_limitation() {
     let detection_roster = culprit_portable_roster::builtin_roster();
-    let scope = culprit_checks::plan_presentation::scope(&detection_roster);
+    let scope = culprit_core::analysis::plan_presentation::scope(&detection_roster);
     let detection = culprit_plans::detect_in(MALFORMED_SHOWPLAN, culprit_plans::PlanSource::Detect, true, scope);
     assert_eq!(detection.unwrap().unwrap().tag, "showplan-xml");
     assert!(fixture_native_plan(MALFORMED_SHOWPLAN, culprit_core::engine_ids::MSSQL).is_err());
@@ -375,15 +375,15 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
             let full = culprit_portable_roster::builtin_roster();
             let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
             for roster in [&full, &narrow] {
-                let error =
-                    culprit_checks::focused_blocking::explain_in_roster(&source, &frame, true, roster).unwrap_err();
+                let error = culprit_core::analysis::focused_blocking::explain_in_roster(&source, &frame, true, roster)
+                    .unwrap_err();
                 assert_eq!(error.code, CollectionStop::InvalidPage.error().code);
                 assert_eq!(error.detail, CollectionStop::InvalidPage.error().detail);
             }
         } else {
             let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
-            let error =
-                culprit_checks::focused_blocking::explain_in_roster(&source, &frame, true, &roster).unwrap_err();
+            let error = culprit_core::analysis::focused_blocking::explain_in_roster(&source, &frame, true, &roster)
+                .unwrap_err();
             assert_eq!(
                 serde_json::to_value(error).unwrap(),
                 serde_json::to_value(roster.require(&culprit_core::engine_ids::POSTGRES).unwrap_err()).unwrap()
@@ -590,7 +590,7 @@ fn fixture_native_plan(text: &str, engine: culprit_core::EngineId) -> culprit_co
         text,
         culprit_plans::PlanSource::Retained(&(roster.require(&engine)?).id()),
         false,
-        culprit_checks::plan_presentation::scope(&roster),
+        culprit_core::analysis::plan_presentation::scope(&roster),
         |_, _| {},
     )
     .map_err(culprit_plans::PlanReadError::into_error)

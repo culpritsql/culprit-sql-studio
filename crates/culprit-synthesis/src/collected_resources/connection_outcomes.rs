@@ -18,7 +18,7 @@ pub fn connection_outcomes(capture: &EvidenceCapture) -> Result<CollectedConnect
     }
     let native = ConnectionOutcomeSnapshot::from_source(capture.source(), rows)
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let report = culprit_checks::connection_outcomes::explain(&native, capture.is_read_complete())
+    let report = culprit_core::analysis::connection_outcomes::explain(&native, capture.is_read_complete())
         .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     Ok(CollectedConnectionOutcomeAnalysis {
         context: crate::collected_context::from_capture(capture),

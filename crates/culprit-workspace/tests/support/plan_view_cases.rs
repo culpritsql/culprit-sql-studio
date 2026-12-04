@@ -88,7 +88,10 @@ fn variant(id: &str, mean: f64, reads: f64) -> PlanVariant {
 pub fn with_plan<R>(
     plan: &Plan,
     query: Option<&QueryStat>,
-    project: impl FnOnce(culprit_core::engines::PlanView<'_>, Option<&culprit_checks::plan_runs::WorkloadPlan<'_>>) -> R,
+    project: impl FnOnce(
+        culprit_core::engines::PlanView<'_>,
+        Option<&culprit_core::analysis::plan_runs::WorkloadPlan<'_>>,
+    ) -> R,
 ) -> R {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&plan.engine).unwrap();
@@ -104,7 +107,7 @@ pub fn with_plan<R>(
     let snapshot = culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap();
     let row = &snapshot.wire().queries()[0];
     let view = culprit_core::engines::PlanView::resolve(row.plan.as_ref().unwrap(), &roster).unwrap();
-    let workload = culprit_checks::plan_runs::WorkloadPlan::open(view, snapshot, row).unwrap();
+    let workload = culprit_core::analysis::plan_runs::WorkloadPlan::open(view, snapshot, row).unwrap();
     project(view, Some(&workload))
 }
 
@@ -112,8 +115,8 @@ pub fn with_plan<R>(
 pub fn cheap_plan_runs(plan: &Plan, query: Option<&QueryStat>) -> culprit_plans::insights::CheapPlanRuns {
     with_plan(plan, query, |view, workload| {
         culprit_plans::insights::cheap_plan_runs_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
-            workload.map(culprit_checks::plan_runs::WorkloadPlan::context),
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
+            workload.map(culprit_core::analysis::plan_runs::WorkloadPlan::context),
         )
     })
 }
@@ -122,8 +125,8 @@ pub fn cheap_plan_runs(plan: &Plan, query: Option<&QueryStat>) -> culprit_plans:
 pub fn shares_note(plan: &Plan, query: Option<&QueryStat>) -> Option<String> {
     with_plan(plan, query, |view, workload| {
         culprit_plans::export::shares_note_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
-            workload.map(culprit_checks::plan_runs::WorkloadPlan::context),
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
+            workload.map(culprit_core::analysis::plan_runs::WorkloadPlan::context),
         )
     })
 }
@@ -131,16 +134,16 @@ pub fn shares_note(plan: &Plan, query: Option<&QueryStat>) -> Option<String> {
 pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> culprit_core::plan_view::PlanView {
     with_plan(plan, query, |view, workload| {
         if let Some(workload) = workload {
-            culprit_checks::plan_presentation::with_insights_in(view, workload).unwrap().unwrap()
+            culprit_core::analysis::plan_presentation::with_insights_in(view, workload).unwrap().unwrap()
         } else {
-            culprit_checks::plan_presentation::plan_view_resolved(view).unwrap()
+            culprit_core::analysis::plan_presentation::plan_view_resolved(view).unwrap()
         }
     })
 }
 
 fn finish(name: &str, mut plan: Plan, query: Option<QueryStat>) -> Case {
     let insights = with_plan(&plan, None, |view, _| {
-        culprit_checks::plan_presentation::insight_set_in(view).unwrap().insights().clone()
+        culprit_core::analysis::plan_presentation::insight_set_in(view).unwrap().insights().clone()
     });
     plan.edit_portable(|plan| {
         plan.insights = Some(insights);
@@ -306,7 +309,7 @@ pub fn cases() -> Vec<Case> {
     cases.push(finish("partial-times", partial.clone(), None));
     let view = with_plan(&partial, None, |view, _| {
         culprit_plans::view::present_progress_plan_in(
-            culprit_checks::plan_presentation::PlanInput::from_view(view).portable(),
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(view).portable(),
         )
     });
     partial

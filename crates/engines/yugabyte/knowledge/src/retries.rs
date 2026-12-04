@@ -45,53 +45,85 @@ impl RetryCounts {
         })
     }
 
+    pub fn checked_total(&self) -> Option<Counter> {
+        let total = self.total?;
+        let known = self.conflicts.map_or(0, Counter::get).checked_add(self.read_restarts.map_or(0, Counter::get))?;
+        (known <= total.get()).then_some(total)
+    }
+
     /// All four operands come from the same admitted statement row and counter population.
     pub fn decide<'a>(&self, calls: Counter, node: &'a NodeId, stopped: bool) -> Option<RetryCase<'a>> {
-        let total = self.total?;
-        (calls.get() >= MIN_CALLS && total.get() >= MIN_RETRIES && total.get() >= calls.get().div_ceil(CALLS_PER_RETRY))
-            .then_some(RetryCase {
-                calls,
-                total,
-                conflicts: self.conflicts,
-                read_restarts: self.read_restarts,
-                node,
-                stopped,
-            })
+        let total = self.checked_total()?;
+        frequent(calls.get(), total).then_some(RetryCase {
+            calls,
+            total,
+            conflicts: self.conflicts,
+            read_restarts: self.read_restarts,
+            node,
+            stopped,
+        })
     }
+}
+
+pub fn frequent(calls: u64, total: Counter) -> bool {
+    calls >= MIN_CALLS && total.get() >= MIN_RETRIES && total.get() >= calls.div_ceil(CALLS_PER_RETRY)
+}
+
+pub fn exact_calls(executions: f64) -> Option<u64> {
+    (executions.fract() == 0.0 && (MIN_CALLS as f64..(1u64 << 53) as f64).contains(&executions))
+        .then_some(executions as u64)
 }
 
 impl RetryCase<'_> {
     pub fn verdict(&self) -> (Severity, Confidence, Actionability) {
-        (
-            Severity::Low,
-            Confidence::High,
-            if self.stopped { Actionability::History } else { Actionability::Information },
-        )
+        retry_verdict(self.stopped)
     }
 
     pub fn title(&self, query: &str) -> String {
-        t!("check.internal_retries.title", query = query)
+        retry_title(query)
     }
 
     pub fn summary(&self) -> String {
-        let mut summary = vec![t!(
-            "check.internal_retries.summary",
-            retries = digits(self.total),
-            calls = digits(self.calls),
-            node = self.node.as_str()
-        )];
-        if let Some(count) = self.conflicts {
-            summary.push(t!("check.internal_retries.reasons.conflict", count = digits(count)));
-        }
-        if let Some(count) = self.read_restarts {
-            summary.push(t!("check.internal_retries.reasons.restart", count = digits(count)));
-        }
-        summary.join(" ")
+        retry_summary(self.calls.get(), self.total, self.conflicts, self.read_restarts, self.node.as_str())
     }
 
     pub fn recommendation(&self) -> (String, String) {
-        (t!("check.internal_retries.fix"), t!("check.internal_retries.verify"))
+        retry_recommendation()
     }
+}
+
+pub fn retry_verdict(stopped: bool) -> (Severity, Confidence, Actionability) {
+    (Severity::Low, Confidence::High, if stopped { Actionability::History } else { Actionability::Information })
+}
+
+pub fn retry_title(query: &str) -> String {
+    t!("check.internal_retries.title", query = query)
+}
+
+pub fn retry_summary(
+    calls: u64,
+    total: Counter,
+    conflicts: Option<Counter>,
+    read_restarts: Option<Counter>,
+    node: &str,
+) -> String {
+    let mut summary = vec![t!(
+        "check.internal_retries.summary",
+        retries = digits(total),
+        calls = digits(Counter::new(calls)),
+        node = node
+    )];
+    if let Some(count) = conflicts {
+        summary.push(t!("check.internal_retries.reasons.conflict", count = digits(count)));
+    }
+    if let Some(count) = read_restarts {
+        summary.push(t!("check.internal_retries.reasons.restart", count = digits(count)));
+    }
+    summary.join(" ")
+}
+
+pub fn retry_recommendation() -> (String, String) {
+    (t!("check.internal_retries.fix"), t!("check.internal_retries.verify"))
 }
 
 fn digits(count: Counter) -> String {
@@ -131,5 +163,31 @@ mod tests {
                 assert_eq!(case.verdict(), (Severity::Low, Confidence::High, Actionability::History));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod exact_retry_counts {
+    use super::*;
+
+    #[test]
+    fn reasons_are_exact_and_missing_totals_do_not_become_zero() {
+        let checked_total =
+            |total, conflicts, read_restarts| RetryCounts { total, conflicts, read_restarts }.checked_total();
+        let measured_total = Counter::new(9_007_199_254_740_993);
+        let measured_reason = Counter::new(9_007_199_254_740_992);
+        assert_eq!(
+            checked_total(Some(measured_total), Some(measured_reason), Some(Counter::new(1))),
+            Some(measured_total)
+        );
+        assert_eq!(checked_total(Some(measured_reason), Some(measured_total), None), None);
+        assert_eq!(
+            checked_total(Some(Counter::new(u64::MAX)), Some(Counter::new(u64::MAX)), Some(Counter::new(1))),
+            None
+        );
+        assert_eq!(checked_total(None, Some(Counter::new(0)), None), None);
+        assert_eq!(checked_total(Some(Counter::new(0)), None, None), Some(Counter::new(0)));
+        assert!(frequent(20, measured_total));
+        assert!(!frequent(20, Counter::new(0)));
     }
 }

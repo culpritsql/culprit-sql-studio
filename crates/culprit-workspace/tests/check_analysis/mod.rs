@@ -25,25 +25,25 @@ mod one_off;
 mod partitions;
 mod pins;
 mod plan_cache;
-#[path = "../../../culprit-checks/src/plan_fixture.rs"]
+#[path = "../../../culprit-core/src/analysis/plan_fixture.rs"]
 mod plan_fixture;
 mod plan_insights;
 mod plan_warnings;
 mod plugin;
 mod portable_scan;
-#[path = "../../../culprit-checks/src/test_fixtures/postgres_settings_fixture.rs"]
+#[path = "../../../culprit-core/src/analysis/test_fixtures/postgres_settings_fixture.rs"]
 mod postgres_settings_fixture;
 mod pressure_config_maintenance;
 mod provider_audit;
 mod query_checks;
 mod registry;
-#[path = "../../../culprit-checks/src/test_fixtures/retention_fixture.rs"]
+#[path = "../../../culprit-core/src/analysis/test_fixtures/retention_fixture.rs"]
 mod retention_fixture;
 mod signal_false_flags;
 mod signal_words;
 mod sql_lint_words;
 mod sqlite;
-#[path = "../../../culprit-checks/src/test_fixtures/statement_grant_fixture.rs"]
+#[path = "../../../culprit-core/src/analysis/test_fixtures/statement_grant_fixture.rs"]
 mod statement_grant_fixture;
 mod tuning_words;
 mod view_words;
@@ -99,18 +99,18 @@ pub fn run(id: &str, s: &culprit_core::SnapshotDraft) -> Vec<culprit_core::Findi
     let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
     let owner = roster.require(&s.server.engine).unwrap();
     let engines = culprit_core::CheckEngines::Admitted(&roster);
-    culprit_checks::all().into_iter().find(|check| check.info_in(engines).id == id).expect("a built-in check").run_in(
-        s,
-        culprit_core::EngineAccess::admitted(owner),
-        engines.plans(),
-    )
+    culprit_core::analysis::all()
+        .into_iter()
+        .find(|check| check.info_in(engines).id == id)
+        .expect("a built-in check")
+        .run_in(s, culprit_core::EngineAccess::admitted(owner), engines.plans())
 }
 
 /// A check's title and description, as `culprit checks` lists them.
 pub fn info(check: &str) -> String {
     let roster = culprit_portable_roster::builtin_roster();
     let engines = culprit_core::CheckEngines::Admitted(&roster);
-    let info = culprit_checks::all()
+    let info = culprit_core::analysis::all()
         .into_iter()
         .map(|check| check.info_in(engines))
         .find(|info| info.id == check)

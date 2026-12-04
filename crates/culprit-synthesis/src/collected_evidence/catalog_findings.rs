@@ -43,7 +43,7 @@ pub fn supports_catalog_findings(original: &dyn OriginalProjection) -> bool {
 pub fn analyze_catalog_originals(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
 ) -> Result<RetainedCatalogAnalysis> {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&primary.source().target.engine())?;
@@ -53,7 +53,7 @@ pub fn analyze_catalog_originals(
 pub fn analyze_catalog_originals_in(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     roster: &Roster,
     owner: culprit_core::ResolvedEngine,
 ) -> Result<RetainedCatalogAnalysis> {
@@ -63,7 +63,7 @@ pub fn analyze_catalog_originals_in(
 fn analyze_catalog_originals_impl(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     admitted: Option<(&Roster, culprit_core::ResolvedEngine)>,
 ) -> Result<RetainedCatalogAnalysis> {
     let source = primary.source();

@@ -43,6 +43,7 @@ pub fn page_wait_writers(
         .transpose()?;
     let source = input.outcome(usize::from(row.is_some()))?;
     let owner = roster.require(&context.target.engine())?;
-    let report = culprit_checks::page_waits::explain_writers(focus, &context, observation, Some(&source), owner)?;
+    let report =
+        culprit_core::analysis::page_waits::explain_writers(focus, &context, observation, Some(&source), owner)?;
     Ok(CollectedPageWaitWriterAnalysis { context: crate::collected_context::from_capture(capture), report })
 }

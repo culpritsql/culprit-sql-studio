@@ -15,7 +15,7 @@ async fn replayed_database_waits_keep_their_native_categories_and_mechanisms() {
     let analysis = culprit_workspace::collected_evidence::analyze_operational_original(
         &capture.verified_original().unwrap(),
         &Default::default(),
-        &culprit_checks::Pipeline::builtin(),
+        &culprit_core::analysis::Pipeline::builtin(),
     )
     .unwrap();
     let waits = &analysis.report.snapshot.waits;
@@ -55,7 +55,7 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
             })
             .collect();
         let read = WaitCounterSnapshot::from_source(&source, rows, true).unwrap();
-        let expected = culprit_checks::wait_counters::explain(&read, source.target.engine()).unwrap();
+        let expected = culprit_core::analysis::wait_counters::explain(&read, source.target.engine()).unwrap();
         assert_eq!(serde_json::to_value(&analysis.report).unwrap(), serde_json::to_value(&expected).unwrap());
         for (actual, original) in capture.records().iter().zip(&records) {
             assert_eq!(actual.row(), &ExportedRecord::new(&source, capture.capture(), original.clone()).unwrap());
@@ -69,7 +69,7 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
         });
         scan.pressure.get_or_insert_with(Default::default).wait_counters = Some(Box::new(scan_read));
         scan.format = culprit_core::SNAPSHOT_FORMAT;
-        let saved = culprit_checks::analyze_admitted(scan, &[], &roster, owner).unwrap();
+        let saved = culprit_core::analysis::analyze_admitted(scan, &[], &roster, owner).unwrap();
         let report = saved.wait_counters.as_ref().unwrap();
         assert_eq!(
             serde_json::to_value(&report.entries).unwrap(),
@@ -146,7 +146,7 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
             Some(culprit_core::EngineRefusal::InvalidSource),
         );
         snapshot.identity.as_mut().unwrap().database = "different-current-database".into();
-        let saved = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let saved = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let expected = saved.wait_counters.as_ref().unwrap();
         assert_eq!(serde_json::to_value(expected).unwrap(), serde_json::to_value(&analysis.report).unwrap());
         assert!(expected.entries.iter().all(|entry| entry.observation.scope == culprit_core::MeasurementScope::Pool

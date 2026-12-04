@@ -22,8 +22,8 @@ async fn original_mi_history_reuses_one_report_without_current_member_or_operati
                 _ => panic!(),
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::managed_instance_resources::explain(
-            culprit_checks::managed_instance_resources::ManagedInstanceResourceEvidence {
+        let expected = culprit_core::analysis::managed_instance_resources::explain(
+            culprit_core::analysis::managed_instance_resources::ManagedInstanceResourceEvidence {
                 source: &source,
                 observations: &observations,
                 read_complete: true,

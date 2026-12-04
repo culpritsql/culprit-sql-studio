@@ -134,8 +134,11 @@ fn original_entry_references(
             grant.as_ref()
         })
         .collect::<Vec<_>>();
-    let report = culprit_checks::request_memory::explain_in(
-        culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &observations },
+    let report = culprit_core::analysis::request_memory::explain_in(
+        culprit_core::analysis::request_memory::RequestMemoryEvidence {
+            context: &context,
+            observations: &observations,
+        },
         None,
         culprit_core::EngineAccess::admitted(
             culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap(),

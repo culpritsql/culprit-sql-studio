@@ -1,6 +1,6 @@
 //! Compose native and saved plan reads for upper workspace callers.
 
-pub use culprit_checks::plan_presentation::{PlanScope, scope};
+pub use culprit_core::analysis::plan_presentation::{PlanScope, scope};
 use culprit_core::engines::PlanView;
 use culprit_core::{Plan, Result, Roster};
 use culprit_plans::{CompareCatalogs, PlanDiff, PlanReadError, PlanSource};

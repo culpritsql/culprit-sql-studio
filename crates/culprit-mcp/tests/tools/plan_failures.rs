@@ -732,7 +732,7 @@ impl Provider for DeadlockDocument {
     ) -> Result<culprit_core::DeadlockReport> {
         Ok(culprit_core::DeadlockReport {
             since_hours,
-            deadlocks: culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_xml(
+            deadlocks: culprit_core::analysis::mssql_plan_capture::deadlocks::parse_deadlock_xml(
                 MALFORMED_DEADLOCK,
                 "fixture",
             )?,

@@ -17,7 +17,7 @@ fn evidence() -> SourceOverheadEvidence {
     }
 }
 fn report() -> SourceOverheadReport {
-    culprit_checks::source_overhead::explain(&evidence()).unwrap()
+    culprit_core::analysis::source_overhead::explain(&evidence()).unwrap()
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn missing_recording_and_unfinished_local_state_never_become_zero_cost_or_succes
     evidence.finished_at = None;
     evidence.source_queries = None;
     evidence.read_metrics = None;
-    let report = culprit_checks::source_overhead::explain(&evidence).unwrap();
+    let report = culprit_core::analysis::source_overhead::explain(&evidence).unwrap();
     let text = source_overhead(&report);
     assert!(text.contains(&t!("view.source_overhead.summary.not_recorded")));
     assert!(text.contains(&t!("view.source_overhead.limit.incomplete")));
@@ -73,7 +73,7 @@ fn native_source_session_output_keeps_boundary_limits_and_never_renders_private_
     input.engine = None;
     let metrics = culprit_evidence::analytical::test_support::native_source_overhead_read_metrics();
     input.read_metrics = Some(metrics.clone());
-    let report = culprit_checks::source_overhead::explain(&input).unwrap();
+    let report = culprit_core::analysis::source_overhead::explain(&input).unwrap();
     let text = source_overhead(&report);
     let native = report.native_interval.as_ref().unwrap();
     assert!(text.contains(&native.summary));
@@ -100,7 +100,7 @@ fn source_acquisition_text_and_json_keep_login_failure_reuse_and_query_failure_a
     evidence.source = None;
     evidence.engine = None;
     evidence.read_metrics = Some(culprit_evidence::analytical::test_support::connection_source_overhead_read_metrics());
-    let report = culprit_checks::source_overhead::explain(&evidence).unwrap();
+    let report = culprit_core::analysis::source_overhead::explain(&evidence).unwrap();
     let text = source_overhead(&report);
     let view = report.connection_work.as_ref().unwrap();
     assert!(text.contains(&view.summary));

@@ -47,7 +47,7 @@ impl<'a> RetainedAccess<'a> {
 
     pub(crate) fn require_parser(self, tag: &str) -> Result<()> {
         let Self::Admitted { roster, owner } = self;
-        culprit_checks::plan_presentation::scope(roster)
+        culprit_core::analysis::plan_presentation::scope(roster)
             .require_codec(&owner.id(), tag)
             .map_err(|refusal| PlanReadError::from(refusal).into_error())
     }
@@ -58,7 +58,7 @@ impl<'a> RetainedAccess<'a> {
             text,
             PlanSource::Retained(&owner.id()),
             false,
-            culprit_checks::plan_presentation::scope(roster),
+            culprit_core::analysis::plan_presentation::scope(roster),
         ) {
             Ok(format) => Ok(format),
             Err(PlanReadError::Invalid(_)) => Ok(None),
@@ -80,7 +80,7 @@ impl<'a> RetainedAccess<'a> {
             text,
             PlanSource::Retained(&owner.id()),
             false,
-            culprit_checks::plan_presentation::scope(roster),
+            culprit_core::analysis::plan_presentation::scope(roster),
             observe,
         ) {
             Ok(plan) => Ok(Some(plan)),
@@ -89,7 +89,11 @@ impl<'a> RetainedAccess<'a> {
         }
     }
 
-    pub(crate) fn run(self, pipeline: &culprit_checks::Pipeline, snapshot: Snapshot) -> Result<culprit_core::Report> {
+    pub(crate) fn run(
+        self,
+        pipeline: &culprit_core::analysis::Pipeline,
+        snapshot: Snapshot,
+    ) -> Result<culprit_core::Report> {
         let Self::Admitted { roster, owner } = self;
         pipeline.run_admitted(snapshot, roster, owner)
     }

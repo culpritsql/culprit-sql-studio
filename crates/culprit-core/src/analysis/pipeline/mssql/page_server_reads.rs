@@ -1,0 +1,12 @@
+use super::*;
+
+pub(crate) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::page_server_read_report::PageServerReadReport>> {
+    let result = crate::analysis::page_server_reads::explain_snapshot(snapshot).map(|report| report.map(Box::new));
+    admit_explanation(
+        snapshot,
+        crate::source_id::QUERY_STORE.into(),
+        crate::message!("view.page_server_reads.invalid"),
+        result,
+    )
+    .flatten()
+}

@@ -21,7 +21,7 @@ pub fn append(
             .limitations
             .push(t!("view.transaction_metadata.continuation.original", at = point.observed_at.as_str()));
     }
-    let report = culprit_checks::transaction_metadata::explain(answer, point, &inputs)?;
+    let report = culprit_core::analysis::transaction_metadata::explain(answer, point, &inputs)?;
     for change in &report.slru_changes {
         let PostgresSlruChange::Observed { before, after, .. } = change else { continue };
         for reference in [before.as_ref(), after.as_ref()] {
@@ -119,7 +119,7 @@ fn comparison_inputs<'a>(
     originals: &[&'a dyn OriginalProjection],
     episode: &DiagnosticEpisode,
     initial: &TransactionMetadataAnswer,
-) -> Result<Vec<culprit_checks::transaction_metadata::SlruOriginal<'a>>> {
+) -> Result<Vec<culprit_core::analysis::transaction_metadata::SlruOriginal<'a>>> {
     let inputs = slru_inputs(originals)?;
     let Some(later) = continuation_answer(originals, episode)? else {
         return Ok(if continuation_stage(episode).is_some() { Vec::new() } else { inputs });

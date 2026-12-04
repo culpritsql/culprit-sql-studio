@@ -37,10 +37,10 @@ fn explain(label: String, capture: Option<InspectedCaptureManifest>) -> Result<L
     let connection = capture.connection().to_owned();
     let evidence = SourceOverheadEvidence::from_manifest(capture.manifest());
     // Validate raw authority/metrics once before retaining only the curated, display-only allowlist.
-    culprit_checks::source_overhead::explain(&evidence)?;
+    culprit_core::analysis::source_overhead::explain(&evidence)?;
     let seal = if capture.is_sealed() { SourceAcquisitionSeal::Sealed } else { SourceAcquisitionSeal::Provisional };
     let original = Box::new(CapturedSourceAcquisition::captured(capture.sha256().into(), seal, evidence.summary()?)?);
-    let report = Box::new(culprit_checks::source_overhead::explain_recorded(&original)?);
+    let report = Box::new(culprit_core::analysis::source_overhead::explain_recorded(&original)?);
     Ok(LocalSourceOverhead {
         connection,
         bytes_read: capture.bytes_read(),

@@ -42,7 +42,7 @@ async fn actual_local_replication_mcp_keeps_original_role_topology_and_caveats_w
                 .collect(),
         )
         .unwrap();
-        let expected = culprit_checks::replication::explain(&snapshot, true).unwrap();
+        let expected = culprit_core::analysis::replication::explain(&snapshot, true).unwrap();
         for (entry, expected) in view["entries"].as_array().unwrap().iter().zip(&expected.entries) {
             assert_eq!(entry["reference"].as_str().unwrap().len(), 64);
             assert_eq!(entry["title"], expected.title);

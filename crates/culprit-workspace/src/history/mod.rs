@@ -19,8 +19,8 @@ use crate::{private_fs, reports};
 pub(crate) use self::provenance::{date_new_indexes_admitted, set_aside_replica_usage_in};
 pub use self::provenance::{growth_baseline, set_aside_replica_usage};
 #[cfg(test)]
-pub(super) use culprit_checks::history_diff::setting_text;
-pub use culprit_checks::history_diff::{SAME_TIME, USAGE, same_database};
+pub(super) use culprit_core::analysis::history_diff::setting_text;
+pub use culprit_core::analysis::history_diff::{SAME_TIME, USAGE, same_database};
 
 pub const EVENTS_SUFFIX: &str = ".events.json";
 /// Full reports read per call for backfill and native job receipt verification.
@@ -155,7 +155,7 @@ pub(super) fn events_traced(
             previous = None;
             continue;
         };
-        let events = culprit_checks::history_diff::diff_in(
+        let events = culprit_core::analysis::history_diff::diff_in(
             before.as_ref(),
             &scan,
             recorded,

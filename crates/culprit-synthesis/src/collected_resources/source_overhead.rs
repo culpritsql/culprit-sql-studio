@@ -30,7 +30,7 @@ fn source_overhead_impl(
         source_queries: Some(metadata.source_queries()),
         read_metrics: metadata.source_read_metrics().cloned(),
     };
-    let mut report = culprit_checks::source_overhead::explain(&evidence)?;
+    let mut report = culprit_core::analysis::source_overhead::explain(&evidence)?;
     report.limitations.push(t!("view.source_overhead.limit.archive"));
     Ok(CollectedSourceOverheadAnalysis {
         range_id: metadata.range_id().into(),

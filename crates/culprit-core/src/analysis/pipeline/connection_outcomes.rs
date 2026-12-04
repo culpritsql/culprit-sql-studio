@@ -1,0 +1,17 @@
+use super::*;
+
+pub(super) fn explain(snapshot: &mut Snapshot) -> Option<Box<crate::ConnectionOutcomeReport>> {
+    snapshot.pressure.as_ref()?.connection_outcomes.as_ref()?;
+    let result = crate::analysis::connection_outcomes::explain_snapshot(snapshot).and_then(|report| {
+        report.map(Box::new).ok_or_else(|| crate::Error::invalid(t!("view.connection_outcomes.invalid")))
+    });
+    admit_explanation(
+        snapshot,
+        crate::source_id::SESSIONS.into(),
+        crate::message!("view.connection_outcomes.invalid"),
+        result,
+    )
+}
+
+#[cfg(test)]
+mod tests;

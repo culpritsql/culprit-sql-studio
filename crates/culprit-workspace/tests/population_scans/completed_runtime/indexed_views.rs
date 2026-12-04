@@ -83,7 +83,7 @@ async fn sharing_withdraws_original_view_proof_without_rebinding_it_to_the_curre
         culprit_core::facts::mssql::indexed_view_originals(&snapshot).as_slice(),
         [RecordedOperationalRead::Unavailable { .. }]
     ));
-    let replay = culprit_checks::analyze_admitted(
+    let replay = culprit_core::analysis::analyze_admitted(
         serde_json::from_slice(&serde_json::to_vec(&snapshot).unwrap()).unwrap(),
         &[],
         roster,

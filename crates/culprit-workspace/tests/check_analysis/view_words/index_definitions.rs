@@ -71,14 +71,14 @@ fn index_changes(before: &Snapshot, after: &Snapshot) -> (Vec<DriftItem>, Vec<Ch
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let current: &culprit_core::Report = &{
             let snapshot = after.clone();
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let previous_roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&previous.snapshot.server.engine)).unwrap();
@@ -86,7 +86,7 @@ fn index_changes(before: &Snapshot, after: &Snapshot) -> (Vec<DriftItem>, Vec<Ch
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),
@@ -97,7 +97,7 @@ fn index_changes(before: &Snapshot, after: &Snapshot) -> (Vec<DriftItem>, Vec<Ch
         let snapshot: &culprit_core::SnapshotDraft = after;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::history_diff::diff_in(
+        culprit_core::analysis::history_diff::diff_in(
             Some(before),
             snapshot,
             vec![],

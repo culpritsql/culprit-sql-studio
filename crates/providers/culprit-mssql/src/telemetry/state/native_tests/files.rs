@@ -122,7 +122,7 @@ async fn capture_native_file_census() {
         rows.push(row.clone());
     }
     let read = StorageRead::from_source(source, rows, true).unwrap();
-    let report = culprit_checks::storage::explain(&read).unwrap();
+    let report = culprit_core::analysis::storage::explain(&read).unwrap();
     assert_eq!(
         report.source_state,
         SourceState::Collected,

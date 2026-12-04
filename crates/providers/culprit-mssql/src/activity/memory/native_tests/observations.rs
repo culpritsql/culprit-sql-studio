@@ -202,8 +202,8 @@ pub(super) async fn capture(
     let source = description.observation.snapshot().ok_or_else(invalid_data)?.sources[0].clone();
     let outcome = SourceOutcome { source: source.source.clone(), state: source.state, reason: None };
     let rows = observations.iter().collect::<Vec<_>>();
-    let report = culprit_checks::request_memory::explain_in(
-        culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &rows },
+    let report = culprit_core::analysis::request_memory::explain_in(
+        culprit_core::analysis::request_memory::RequestMemoryEvidence { context: &context, observations: &rows },
         Some(&outcome),
         culprit_core::EngineAccess::admitted(crate::native_owner()),
     )?;

@@ -49,7 +49,7 @@ impl EvidenceRequest {
 }
 
 pub struct EvidenceService {
-    pipeline: Arc<culprit_checks::Pipeline>,
+    pipeline: Arc<culprit_core::analysis::Pipeline>,
     roster: Arc<culprit_core::Roster>,
     recovery: Arc<dyn ObjectReadTransport>,
     contract: Contract,
@@ -57,7 +57,7 @@ pub struct EvidenceService {
 }
 /// Source-free warehouse/recovery composition. It has no source inventory, Outbox, scheduler or write owner.
 pub struct EvidenceRuntime {
-    pipeline: Arc<culprit_checks::Pipeline>,
+    pipeline: Arc<culprit_core::analysis::Pipeline>,
     roster: Arc<culprit_core::Roster>,
     recovery: recovery::RecoveryRegistry,
     evidence_stores: stores::StoreRegistry,
@@ -67,7 +67,7 @@ pub struct EvidenceRuntime {
 impl EvidenceRuntime {
     pub fn new(roster: Arc<culprit_core::Roster>) -> Self {
         Self {
-            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
+            pipeline: Arc::new(culprit_core::analysis::Pipeline::builtin()),
             roster,
             recovery: recovery::RecoveryRegistry::builtins(),
             evidence_stores: stores::StoreRegistry::builtins(),
@@ -78,7 +78,7 @@ impl EvidenceRuntime {
 
     pub fn empty(roster: Arc<culprit_core::Roster>) -> Self {
         Self {
-            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
+            pipeline: Arc::new(culprit_core::analysis::Pipeline::builtin()),
             roster,
             recovery: Default::default(),
             evidence_stores: Default::default(),
@@ -135,7 +135,7 @@ impl EvidenceService {
         &self.roster
     }
 
-    pub fn pipeline(&self) -> &culprit_checks::Pipeline {
+    pub fn pipeline(&self) -> &culprit_core::analysis::Pipeline {
         &self.pipeline
     }
 

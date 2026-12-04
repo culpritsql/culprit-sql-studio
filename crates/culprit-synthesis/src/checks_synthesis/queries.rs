@@ -12,7 +12,7 @@ pub(super) struct FindingProjection {
 pub(super) fn findings(
     original: &dyn OriginalProjection,
     description: &DerivedDiagnosisDescription,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &crate::collected_evidence::catalogs::CatalogContext,
     engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,

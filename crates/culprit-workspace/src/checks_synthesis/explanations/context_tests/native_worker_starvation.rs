@@ -101,7 +101,7 @@ async fn prove(fixture: &mut WorkerStarvationFixture<'_>, cancellation: &Collect
     else {
         panic!()
     };
-    let report = culprit_checks::worker_starvation::explain(&answer, point)?;
+    let report = culprit_core::analysis::worker_starvation::explain(&answer, point)?;
     assert!(
         answer.evidence.assigned_workers >= 3,
         "waiter + parallel contributors must be observed: {:?}",
@@ -200,7 +200,7 @@ fn synthesize(
     originals.extend(hist_origs.iter().map(|o| o as &dyn OriginalProjection));
     originals.extend(cap_origs.iter().map(|o| o as &dyn OriginalProjection));
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "native-worker-starvation-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )?

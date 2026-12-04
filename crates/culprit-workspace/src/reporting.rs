@@ -430,7 +430,7 @@ impl Reports<'_> {
             // A digest has no per-index native owner/reset proof and must not borrow a saved scan's baseline.
             current.snapshot.escalations_before = None;
             let current = recheck((current, current_engine))?;
-            let digest = culprit_checks::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
+            let digest = culprit_core::analysis::digest_since_in(&current, &previous, top, top_queries, engine, plans)?;
             return with_details_in(&current, digest, self.roster, current_engine);
         }
         let previous = previous_file
@@ -456,7 +456,7 @@ impl Reports<'_> {
             }
         }
         let current = recheck((current, current_engine))?;
-        let digest = culprit_checks::digest_in(&current, previous.as_ref(), top, top_queries, engine, plans)?;
+        let digest = culprit_core::analysis::digest_in(&current, previous.as_ref(), top, top_queries, engine, plans)?;
         with_details_in(&current, digest, self.roster, current_engine)
     }
 
@@ -465,7 +465,7 @@ impl Reports<'_> {
     pub(crate) fn index_advice(&self, name: &str) -> Result<culprit_core::IndexAdvice> {
         let report = self.latest_report(name, None)?.ok_or_else(|| no_saved_report(name))?;
         let (engine, plans) = self.view_scope(&report)?;
-        culprit_checks::index_advice_in(&report, engine, plans)
+        culprit_core::analysis::index_advice_in(&report, engine, plans)
     }
 
     /// The index advisor's plan for a report already in hand (a saved file, a fixture).
@@ -475,7 +475,7 @@ impl Reports<'_> {
         let engine = self.roster.require(&input.snapshot.server.engine)?;
         let report = analysis::admitted(input, self.checks, self.roster, engine)?;
         let (engine, plans) = scope(engine, self.roster);
-        culprit_checks::index_advice_in(&report, engine, plans)
+        culprit_core::analysis::index_advice_in(&report, engine, plans)
     }
 
     /// Advice for the exact scan displayed by a client, including its workload window. Never falls back to a
@@ -483,7 +483,7 @@ impl Reports<'_> {
     pub(crate) fn index_advice_at(&self, name: &str, report_id: &str) -> Result<culprit_core::IndexAdvice> {
         let report = self.report_at(name, report_id)?;
         let (engine, plans) = self.view_scope(&report)?;
-        culprit_checks::index_advice_in(&report, engine, plans)
+        culprit_core::analysis::index_advice_in(&report, engine, plans)
     }
 
     pub(crate) fn report_at(&self, name: &str, report_id: &str) -> Result<Report> {
@@ -505,7 +505,7 @@ impl Reports<'_> {
         let (a_engine, _) = self.view_scope(&a)?;
         let (b_engine, _) = self.view_scope(&b)?;
         require_same_drift_engine(&a, &b, || (a_engine.profile().label(), b_engine.profile().label()))?;
-        Ok(culprit_checks::drift_in(&a, &b, a_engine, b_engine))
+        Ok(culprit_core::analysis::drift_in(&a, &b, a_engine, b_engine))
     }
 
     pub(crate) fn plan_report_on(
@@ -542,7 +542,7 @@ impl Reports<'_> {
             })?,
         };
         let (engine, _) = self.view_scope(&report)?;
-        Ok(culprit_checks::waits::explain_in(&report.snapshot, engine))
+        Ok(culprit_core::analysis::waits::explain_in(&report.snapshot, engine))
     }
 }
 
@@ -674,7 +674,12 @@ pub(crate) fn drift_reports_in(a: &ResolvedReport<'_>, b: &ResolvedReport<'_>) -
     let a_engine = a.snapshot().engine();
     let b_engine = b.snapshot().engine();
     require_same_drift_engine(a.wire(), b.wire(), || (a_engine.label(), b_engine.label()))?;
-    Ok(culprit_checks::drift_in(a.wire(), b.wire(), EngineAccess::admitted(a_engine), EngineAccess::admitted(b_engine)))
+    Ok(culprit_core::analysis::drift_in(
+        a.wire(),
+        b.wire(),
+        EngineAccess::admitted(a_engine),
+        EngineAccess::admitted(b_engine),
+    ))
 }
 
 fn require_same_drift_engine(

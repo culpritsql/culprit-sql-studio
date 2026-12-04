@@ -1,13 +1,13 @@
 //! Only an explicitly installed Outbox owner can supply fresh local originals to the optional host capability.
 use super::*;
 use crate::collected_resources::{page_server_reads::original_rows, references::analysis_reference};
-use culprit_checks::{
-    page_server_reads::PageServerReadEvidence,
-    query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord},
-};
 use culprit_collector::outbox::{
     CaptureLookup, CaptureRoute, CompletedCaptureBudget, CompletedCaptureLookup, CompletedQueryHistory,
     CompletedSnapshot, Outbox, OutboxDelivery, ScopedCaptureLookup,
+};
+use culprit_core::analysis::{
+    page_server_reads::PageServerReadEvidence,
+    query_store_definitions::{QueryStoreDefinitionEvidence, QueryStoreDefinitionRecord},
 };
 use culprit_core::telemetry::*;
 use std::{path::PathBuf, sync::Arc};
@@ -294,7 +294,8 @@ impl OutboxCaptureReader {
                 delivery
                     .with_completed_activity(lookup, self.budget, operation, permit, move |capture| {
                         let original = blocking::local_read(capture)?;
-                        let report = Box::new(culprit_checks::session_census::explain_frame(&original.frame()?)?);
+                        let report =
+                            Box::new(culprit_core::analysis::session_census::explain_frame(&original.frame()?)?);
                         #[cfg(test)]
                         if let Some(boundary) = boundary {
                             boundary()?;
@@ -429,7 +430,7 @@ fn explain_query_waits(capture: CompletedQueryHistory) -> Result<LocalQueryWaitF
     let connection = capture.connection().into();
     let bytes_read = capture.bytes_read();
     let read = Box::new(capture.into_fragment_read(TelemetryStream::QueryWaits)?);
-    let report = Box::new(culprit_checks::query_wait_fragments::explain(&read)?);
+    let report = Box::new(culprit_core::analysis::query_wait_fragments::explain(&read)?);
     Ok(LocalQueryWaitFragments { connection, read, report, bytes_read })
 }
 
@@ -446,7 +447,7 @@ fn explain_history(
             let connection = capture.connection().into();
             let bytes_read = capture.bytes_read();
             let read = Box::new(capture.into_fragment_read(TelemetryStream::QueryRuntime)?);
-            let report = Box::new(culprit_checks::query_runtime_fragments::explain(&read)?);
+            let report = Box::new(culprit_core::analysis::query_runtime_fragments::explain(&read)?);
             Ok(LocalCapturedAnalysis::RuntimeFragments(Box::new(LocalRuntimeFragments {
                 connection,
                 read,

@@ -11,11 +11,13 @@ fn report(case: FullTextPopulationCase) -> FullTextPopulationReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_checks::full_text_populations::explain(culprit_checks::full_text_populations::FullTextPopulationEvidence {
-        source: &source,
-        observations: &rows,
-        read_complete: true,
-    })
+    culprit_core::analysis::full_text_populations::explain(
+        culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
+            source: &source,
+            observations: &rows,
+            read_complete: true,
+        },
+    )
     .unwrap()
 }
 #[test]
@@ -30,7 +32,7 @@ fn original_runtime_summary_keeps_native_state_local_time_qualifications_and_no_
         }
         for entry in &report.entries {
             for metric in &entry.metrics {
-                assert!(text.contains(&culprit_checks::metric_text(metric)));
+                assert!(text.contains(&culprit_core::analysis::metric_text(metric)));
             }
         }
         for private in [

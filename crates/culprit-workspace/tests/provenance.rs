@@ -29,7 +29,7 @@ fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the
     let ws = Workspace::open_in(&home, roster.clone());
     let collected = snapshot();
     let expected_tables = collected.tables.len();
-    let mut report = culprit_checks::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
+    let mut report = culprit_core::analysis::analyze_admitted(collected.clone(), &[], &roster, engine).unwrap();
     report.evidence.as_mut().unwrap().collected = Some(Box::new(collected.clone()));
     let provenance = report.provenance.as_mut().unwrap();
     provenance.collection = Some(CollectionProvenance {
@@ -56,7 +56,7 @@ fn saved_readers_replay_original_input_and_keep_collection_without_rewriting_the
     );
     assert_eq!(ws.latest_report(&collected.connection, None).unwrap().unwrap().snapshot.tables.len(), expected_tables);
     assert_eq!(reading::open_in(&path, ws.roster()).unwrap().snapshot.tables.len(), expected_tables);
-    let fresh = culprit_checks::analyze_admitted(collected, &[], &roster, engine).unwrap();
+    let fresh = culprit_core::analysis::analyze_admitted(collected, &[], &roster, engine).unwrap();
     let admitted = culprit_workspace::resolve_report(&fresh, &roster).unwrap();
     let expected = culprit_workspace::index_advice_in(&admitted).unwrap();
     assert_eq!(
@@ -75,7 +75,7 @@ fn snapshot_consumers_skip_replay_metadata_and_replay_skips_obsolete_views() {
     let ws = Workspace::open_in(&home, roster.clone());
     let snapshot = snapshot();
     let table_count = snapshot.tables.len();
-    let mut report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
+    let mut report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
     report.snapshot.tables.truncate(1);
     let name = &report.snapshot.connection;
     let dir = ws.paths().reports_dir(name);
@@ -107,7 +107,7 @@ fn repeated_replay_is_stable_and_does_not_nest_or_accumulate_evidence() {
     let ws = Workspace::open_in(&home, roster.clone());
     let path = home.join("report.json");
     std::fs::create_dir_all(&home).unwrap();
-    let mut report = culprit_checks::analyze_admitted(snapshot(), &[], &roster, engine).unwrap();
+    let mut report = culprit_core::analysis::analyze_admitted(snapshot(), &[], &roster, engine).unwrap();
     report.provenance.as_mut().unwrap().analyzer = ComponentVersion::package("older-analyzer", "0.1", None);
     std::fs::write(&path, serde_json::to_vec(&report).unwrap()).unwrap();
     let first = ws.analyze_file(&path).unwrap();
@@ -127,7 +127,7 @@ fn legacy_report_and_bare_snapshot_have_explicit_origins_without_invented_collec
     std::fs::create_dir_all(&home).unwrap();
     let snapshot = snapshot();
     let mut report =
-        serde_json::to_value(culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap())
+        serde_json::to_value(culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, engine).unwrap())
             .unwrap();
     report.as_object_mut().unwrap().remove("evidence");
     report.as_object_mut().unwrap().remove("provenance");
@@ -308,7 +308,8 @@ fn replay_builds_an_initial_scan_timeline_and_replaces_only_the_history_it_used(
     let home = home("initial-timeline");
     let old = point("first.invalid", "2026-10-10T00:00:00Z", "20261010T000000.000Z", 10.0);
     let mut current = point("first.invalid", "2026-10-11T00:00:00Z", "20261011T000000.000Z", 20.0);
-    reports::save(&home, &culprit_checks::analyze_admitted(old.clone(), &[], &roster, engine).unwrap()).unwrap();
+    reports::save(&home, &culprit_core::analysis::analyze_admitted(old.clone(), &[], &roster, engine).unwrap())
+        .unwrap();
     assert!(current.workload.as_ref().unwrap().timeline.is_none());
     reports::rebuild_timeline(&home, &mut current);
     let w = current.workload.as_ref().unwrap();
@@ -413,7 +414,7 @@ fn digest_replays_retained_input_and_leaves_archived_private_evidence_out() {
     std::fs::create_dir_all(&home).unwrap();
     let mut source = snapshot();
     source.workload.as_mut().unwrap().queries[0].text.push_str(" /* ARCHIVED_PRIVATE_SQL */");
-    let mut report = culprit_checks::analyze_admitted(source.clone(), &[], &roster, engine).unwrap();
+    let mut report = culprit_core::analysis::analyze_admitted(source.clone(), &[], &roster, engine).unwrap();
     report.evidence.as_mut().unwrap().collected = Some(Box::new(source));
     report.evidence.as_mut().unwrap().recorded_changes.push(culprit_core::ChangeEvent::new(
         culprit_core::EventKind::Table,

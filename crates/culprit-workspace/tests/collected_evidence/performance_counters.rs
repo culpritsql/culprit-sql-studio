@@ -1,5 +1,5 @@
 use super::fixture::Fixture;
-use culprit_checks::performance_counters::PerformanceCounterEvidence;
+use culprit_core::analysis::performance_counters::PerformanceCounterEvidence;
 use culprit_core::{MeasurementScope, SourceState, telemetry::*};
 use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceGapReason;
@@ -98,7 +98,7 @@ async fn authentic_shared_counter_captures_use_the_pure_report_with_exact_native
                 (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::performance_counters::explain_in(
+        let expected = culprit_core::analysis::performance_counters::explain_in(
             PerformanceCounterEvidence::Captured {
                 context: &context,
                 coverage,
@@ -244,7 +244,7 @@ async fn public_report_display_keeps_a_counter_collection_and_present_exact_text
     let mut report = {
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert_eq!(
         serde_json::to_value(culprit_workspace::reports::display(&report)).unwrap()["performance_counters"],

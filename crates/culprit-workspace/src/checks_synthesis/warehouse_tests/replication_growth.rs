@@ -214,8 +214,8 @@ async fn a_stopped_receiver_replays_its_sources_gtid_refusal_and_recovery_option
 
     let payload = serde_json::to_vec(revision).unwrap();
     let restored: DiagnosticRevision = serde_json::from_slice(&payload).unwrap();
-    let history = culprit_checks::incident_history::explain(
-        &[culprit_checks::incident_history::HistoryRevision { revision: &restored, original: None }],
+    let history = culprit_core::analysis::incident_history::explain(
+        &[culprit_core::analysis::incident_history::HistoryRevision { revision: &restored, original: None }],
         culprit_core::IncidentHistoryProvenance::ImportedArtifact,
         false,
     )

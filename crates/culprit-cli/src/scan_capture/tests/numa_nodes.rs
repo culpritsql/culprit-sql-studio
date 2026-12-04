@@ -46,7 +46,7 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     let roster = culprit_portable_roster::builtin_roster();
     let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&snapshot).unwrap();
-    let shared = culprit_checks::analyze_admitted(shared, &[], &roster, snapshot.engine()).unwrap();
+    let shared = culprit_core::analysis::analyze_admitted(shared, &[], &roster, snapshot.engine()).unwrap();
     let withdrawn = shared.numa_nodes.as_ref().unwrap()[0].numa_nodes.as_ref().unwrap();
     assert!(withdrawn.context.is_none() && withdrawn.populations.is_empty());
     assert!(!withdrawn.read_complete);

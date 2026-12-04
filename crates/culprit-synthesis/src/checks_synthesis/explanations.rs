@@ -113,7 +113,7 @@ impl<'a> IncidentExplanations<'a> {
                     return Err(locate_error!(invalid()));
                 }
                 match report {
-                    DiagnosticReport::Blocking { .. } => culprit_checks::focused_blocking::validate(
+                    DiagnosticReport::Blocking { .. } => culprit_core::analysis::focused_blocking::validate(
                         original.source(),
                         &blocking_rows(original),
                         original.is_read_complete(),
@@ -271,7 +271,7 @@ fn blocking_impl(original: &dyn OriginalProjection, engine: RetainedAccess<'_>) 
     let source = original.source();
     let complete = original.is_read_complete();
     let report = match engine.roster() {
-        Some(roster) => culprit_checks::focused_blocking::explain_in_roster(source, &rows, complete, roster)?,
+        Some(roster) => culprit_core::analysis::focused_blocking::explain_in_roster(source, &rows, complete, roster)?,
         None => return Err(EngineRefusal::InvalidSource.into()),
     };
     let actors = super::causal_actors::blocking(original, &report)?;

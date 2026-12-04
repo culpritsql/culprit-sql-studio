@@ -32,9 +32,9 @@ fn estimated_desired_memory_stays_informational_even_for_an_expensive_high_share
     });
     let roster = culprit_portable_roster::builtin_roster();
     let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-    let input = culprit_checks::plan_presentation::PlanInput::from_view(view);
+    let input = culprit_core::analysis::plan_presentation::PlanInput::from_view(view);
     assert!(input.portable().does_real_work());
-    let context = culprit_checks::plan_presentation::insights_in(input)
+    let context = culprit_core::analysis::plan_presentation::insights_in(input)
         .unwrap()
         .items
         .into_iter()

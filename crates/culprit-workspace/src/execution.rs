@@ -184,7 +184,7 @@ impl Execution<'_> {
         }
         let live = self.live_on(route).await;
         self.connections.require_current_route(route)?;
-        Ok(culprit_checks::dashboard::refresh(dashboard, live))
+        Ok(culprit_core::analysis::dashboard::refresh(dashboard, live))
     }
 
     /// Explain without running the statement, or measure it with Analyze. Production measurements only run proven reads.
@@ -372,7 +372,7 @@ impl Execution<'_> {
             }
             let (mut plan, policy) = self.bind_plan(route, retained.plan)?;
             // Exact current statement identity is not a proof of the earlier execution's population or schema.
-            culprit_checks::present_retained_plan_in(
+            culprit_core::analysis::present_retained_plan_in(
                 &mut plan,
                 &t!("engine.execution.retained.actual_independent"),
                 policy,
@@ -578,7 +578,7 @@ impl Execution<'_> {
         CONTEXTUAL_PLAN_ENTERED.set(true);
         if let Some(execution) = &plan.facts.recorded_execution {
             let note = t!("engine.execution.retained.sample", start = &execution.start, end = &execution.end);
-            culprit_checks::present_retained_plan_in(&mut plan, &note, policy)?;
+            culprit_core::analysis::present_retained_plan_in(&mut plan, &note, policy)?;
             return Ok((plan, true));
         }
         if let Some(snapshot) = snapshot
@@ -589,7 +589,7 @@ impl Execution<'_> {
                     && plan_id.is_some()
                     && h.captured_plan_id.as_deref() == plan_id
             }) {
-                culprit_checks::present_retained_plan_in(&mut plan, history.note.text(), policy)?;
+                culprit_core::analysis::present_retained_plan_in(&mut plan, history.note.text(), policy)?;
                 return Ok((plan, true));
             }
             // Catalog context belongs to the selected query; its workload timings belong to an exact plan.
@@ -597,8 +597,8 @@ impl Execution<'_> {
             let admitted = ResolvedSnapshot::open(snapshot, self.reports.roster, engine)?;
             let view = PlanView::open(&plan, policy)?;
             if view.id() == engine.id() {
-                plan = culprit_checks::plan_catalog::mark_report_plan_in(view, admitted, q)?;
-                culprit_checks::plan_catalog::mark_query_in(&mut plan, &q.text, policy)?;
+                plan = culprit_core::analysis::plan_catalog::mark_report_plan_in(view, admitted, q)?;
+                culprit_core::analysis::plan_catalog::mark_query_in(&mut plan, &q.text, policy)?;
                 if plan_id.is_none_or(|id| {
                     q.plan_history_matches_workload()
                         && (q.plan_id.as_deref() == Some(id) || q.plans.iter().any(|p| p.id == id))
@@ -607,7 +607,7 @@ impl Execution<'_> {
                     if let Some(id) = plan_id {
                         measured.plan_id = Some(id.into());
                     }
-                    let insights = culprit_checks::query_plan_insights_in(
+                    let insights = culprit_core::analysis::query_plan_insights_in(
                         snapshot,
                         &measured,
                         plan_input(&plan, policy)?,
@@ -621,10 +621,10 @@ impl Execution<'_> {
                     return Ok((plan, false));
                 }
             } else {
-                plan = culprit_checks::plan_catalog::mark_plan_in(view, admitted)?;
+                plan = culprit_core::analysis::plan_catalog::mark_plan_in(view, admitted)?;
             }
         }
-        let mut items = culprit_checks::plan_presentation::insights_in(plan_input(&plan, policy)?)?.items;
+        let mut items = culprit_core::analysis::plan_presentation::insights_in(plan_input(&plan, policy)?)?.items;
         for i in &mut items {
             i.severity = culprit_core::Severity::Low;
             i.fix_sql = None;
@@ -810,7 +810,7 @@ impl Execution<'_> {
                     .map(|frame| {
                         #[cfg(test)]
                         CENSUS_PRESENTATIONS.with(|count| count.set(count.get() + 1));
-                        culprit_checks::session_census::explain_frame(frame).map(Box::new)
+                        culprit_core::analysis::session_census::explain_frame(frame).map(Box::new)
                     })
                     .transpose()?;
                 crate::progress_presentation::qualify_live_in(&mut live.sessions, frame.as_ref(), engine);
@@ -1183,7 +1183,7 @@ fn saved_dashboard(
         None => crate::reporting::no_saved_report(&route.name),
     })?;
     let engine = reports.roster.require(&route.stored.engine)?;
-    let mut dashboard = culprit_checks::dashboard_in(
+    let mut dashboard = culprit_core::analysis::dashboard_in(
         &report,
         EngineAccess::admitted(engine),
         CheckEngines::Admitted(reports.roster).plans(),
@@ -1218,7 +1218,7 @@ fn present_explained_plan(plan: &mut Plan, policy: PlanPolicy) -> Result<()> {
     let input = plan_input(plan, policy)?;
     let insights = culprit_plans::insights::PlanInsights {
         scan_context: Some(false),
-        items: culprit_checks::plan_presentation::insights_in(input)?.items,
+        items: culprit_core::analysis::plan_presentation::insights_in(input)?.items,
         note: culprit_plans::insights::coverage_note_in(input.portable()),
     };
     plan.edit_portable(|plan| {
@@ -1228,8 +1228,8 @@ fn present_explained_plan(plan: &mut Plan, policy: PlanPolicy) -> Result<()> {
     present_plan_in(plan, policy, None)
 }
 
-fn plan_input(plan: &Plan, policy: PlanPolicy) -> Result<culprit_checks::plan_presentation::PlanInput<'_>> {
-    Ok(culprit_checks::plan_presentation::PlanInput::from_view(PlanView::open(plan, policy)?))
+fn plan_input(plan: &Plan, policy: PlanPolicy) -> Result<culprit_core::analysis::plan_presentation::PlanInput<'_>> {
+    Ok(culprit_core::analysis::plan_presentation::PlanInput::from_view(PlanView::open(plan, policy)?))
 }
 
 #[cfg(all(test, feature = "collector"))]
@@ -1242,7 +1242,11 @@ fn present_plan_in(
     policy: PlanPolicy,
     query: Option<(&culprit_core::QueryStat, culprit_core::engines::ReadUnit)>,
 ) -> Result<()> {
-    let view = culprit_checks::plan_presentation::project_in(plan_input(plan, policy)?, query, plan.insights.as_ref())?;
+    let view = culprit_core::analysis::plan_presentation::project_in(
+        plan_input(plan, policy)?,
+        query,
+        plan.insights.as_ref(),
+    )?;
     plan.edit_portable(|plan| {
         plan.view = Some(view);
         Ok(())

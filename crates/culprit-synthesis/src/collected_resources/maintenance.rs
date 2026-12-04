@@ -5,7 +5,7 @@ use culprit_core::collected_resource_analysis::CollectedMaintenanceAnalysis;
 pub fn maintenance(capture: &EvidenceCapture, roster: &culprit_core::Roster) -> Result<CollectedMaintenanceAnalysis> {
     let activity = super::activity::CapturedActivity::new(capture)?;
     let owner = roster.require(&capture.source().target.engine())?;
-    let report = culprit_checks::maintenance::explain_in(
+    let report = culprit_core::analysis::maintenance::explain_in(
         capture.source(),
         &activity.rows()?,
         capture.is_read_complete(),

@@ -178,7 +178,7 @@ async fn boxed_and_managed_instance_files_keep_local_only_owner_and_one_existing
                 exported
             );
         }
-        let report = culprit_checks::storage::explain(&storage(&description, &rows)).unwrap();
+        let report = culprit_core::analysis::storage::explain(&storage(&description, &rows)).unwrap();
         let summary = report.file_summary.as_ref().unwrap();
         assert_eq!(
             (summary.data_file_count, summary.log_file_count, summary.other_file_count),
@@ -312,7 +312,7 @@ async fn native_permission_gap_and_null_quantities_do_not_become_complete_zero_c
     );
     let rows = drain(&mut source).await;
     assert!(rows.is_empty());
-    let report = culprit_checks::storage::explain(&storage(&description, &rows)).unwrap();
+    let report = culprit_core::analysis::storage::explain(&storage(&description, &rows)).unwrap();
     assert_eq!(report.file_summary.unwrap().data_file_count, None);
     assert_eq!(source.finish().await.unwrap(), SourceCompletion::Verified, "held permission gap is not transport loss");
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
@@ -324,7 +324,7 @@ async fn native_permission_gap_and_null_quantities_do_not_become_complete_zero_c
     let mut source = file_source(rows, &request());
     let description = source.describe().await.unwrap();
     let rows = drain(&mut source).await;
-    let report = culprit_checks::storage::explain(&storage(&description, &rows)).unwrap();
+    let report = culprit_core::analysis::storage::explain(&storage(&description, &rows)).unwrap();
     let summary = report.file_summary.unwrap();
     assert_eq!(summary.data_file_count, Some(1));
     assert_eq!(summary.data_allocated_bytes, None, "unknown snapshot basis cannot establish allocated bytes");

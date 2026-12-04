@@ -36,7 +36,7 @@ fn supplied_native_records_use_the_same_pure_view_and_omit_private_values_withou
     assert_eq!(pg(&analysis).observations.len(), 2);
     assert_eq!(
         analysis.report,
-        culprit_checks::native_failures::explain(&analysis.evidence, Some(&analysis.source)).unwrap()
+        culprit_core::analysis::native_failures::explain(&analysis.evidence, Some(&analysis.source)).unwrap()
     );
     let row = &pg(&analysis).observations[0];
     assert_eq!(row.database.as_deref(), Some("foreign-db"));

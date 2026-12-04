@@ -103,8 +103,8 @@ use culprit_core::{
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
 /// The extensions a SQLite database file usually has (the app's file picker filters on them).
 pub use connection::{ConnectionRemoval, DATABASE_FILE_EXTENSIONS};
-pub use culprit_checks::{query_runtime_fragments, query_wait_fragments, source_overhead};
 pub use culprit_core::SshConfig;
+pub use culprit_core::analysis::{query_runtime_fragments, query_wait_fragments, source_overhead};
 
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
 pub use import::{ImportCandidate, ImportRequest, ImportSelection, ImportSource};
@@ -402,11 +402,11 @@ impl Workspace {
     }
 
     pub fn checks(&self) -> Vec<CheckInfo> {
-        culprit_checks::infos_in(&self.extra_checks, &self.roster)
+        culprit_core::analysis::infos_in(&self.extra_checks, &self.roster)
     }
 
     pub fn locked_checks(&self, server: &ServerInfo) -> Vec<LockedCheck> {
-        culprit_checks::locked_in(server, &self.extra_checks, &self.roster)
+        culprit_core::analysis::locked_in(server, &self.extra_checks, &self.roster)
     }
 
     /// Re-run the checks on a snapshot or report file, so improved checks apply to old scans and shared snapshots.
@@ -1199,23 +1199,23 @@ pub fn drift_reports_in(a: &Report, b: &Report, roster: &culprit_core::Roster) -
 /// The dashboard of an admitted report, without a live read.
 pub fn dashboard_report_in(report: &culprit_core::ResolvedReport<'_>) -> Result<culprit_core::Dashboard> {
     let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
-    culprit_checks::dashboard_in(report.wire(), engine, plans)
+    culprit_core::analysis::dashboard_in(report.wire(), engine, plans)
 }
 
 /// Explain waits with the snapshot's admitted policy.
 pub fn explain_waits_in(snapshot: &culprit_core::ResolvedSnapshot<'_>) -> Option<culprit_core::WaitsReport> {
-    culprit_checks::waits::explain_in(snapshot.wire(), culprit_core::EngineAccess::admitted(snapshot.engine()))
+    culprit_core::analysis::waits::explain_in(snapshot.wire(), culprit_core::EngineAccess::admitted(snapshot.engine()))
 }
 
 /// A finding brief with the report's policy and each captured plan's own policy.
 pub fn agent_brief_in(report: &culprit_core::ResolvedReport<'_>, finding: &culprit_core::Finding) -> Result<String> {
-    culprit_checks::agent_brief_in(report, finding)
+    culprit_core::analysis::agent_brief_in(report, finding)
 }
 
 /// Index advice for a report that has already been checked.
 pub fn index_advice_in(report: &culprit_core::ResolvedReport<'_>) -> Result<culprit_core::IndexAdvice> {
     let (engine, plans) = reporting::scope(report.snapshot().engine(), report.snapshot().roster());
-    culprit_checks::index_advice_in(report.wire(), engine, plans)
+    culprit_core::analysis::index_advice_in(report.wire(), engine, plans)
 }
 
 /// Native replication facts are explained without I/O; the limit bounds presentation, not evidence examination.
@@ -1224,40 +1224,43 @@ pub fn explain_replication(
     read_complete: bool,
     max_entries: usize,
 ) -> culprit_core::Result<culprit_core::ReplicationReport> {
-    culprit_checks::replication::explain_bounded(snapshot, read_complete, max_entries)
+    culprit_core::analysis::replication::explain_bounded(snapshot, read_complete, max_entries)
 }
 
 /// Explain original job observations under the same scan namespace policy as the dashboard.
 pub fn explain_jobs(snapshot: &culprit_core::ResolvedSnapshot<'_>) -> Result<Option<culprit_core::JobsReport>> {
-    culprit_checks::jobs::explain_snapshot(snapshot.wire(), culprit_core::EngineAccess::admitted(snapshot.engine()))
+    culprit_core::analysis::jobs::explain_snapshot(
+        snapshot.wire(),
+        culprit_core::EngineAccess::admitted(snapshot.engine()),
+    )
 }
 
 /// Explain retained cache entries under the same namespace policy as snapshot analysis, without native I/O.
 pub fn explain_completed_spills(
     snapshot: &culprit_core::SnapshotDraft,
 ) -> Result<Option<culprit_core::CompletedSpillReport>> {
-    culprit_checks::completed_spills::explain_snapshot(snapshot)
+    culprit_core::analysis::completed_spills::explain_snapshot(snapshot)
 }
 
 /// Reword original connection/session counter evidence from a snapshot without credentials, source or archive I/O.
 pub fn explain_connection_outcomes(
     snapshot: &culprit_core::SnapshotDraft,
 ) -> Result<Option<culprit_core::ConnectionOutcomeReport>> {
-    culprit_checks::connection_outcomes::explain_snapshot(snapshot)
+    culprit_core::analysis::connection_outcomes::explain_snapshot(snapshot)
 }
 
 /// Reword retained configuration points under the same namespace policy without source or archive I/O.
 pub fn explain_configured_log_rates(
     snapshot: &culprit_core::SnapshotDraft,
 ) -> Result<Option<culprit_core::ConfiguredLogRateReport>> {
-    culprit_checks::configured_log_rates::explain_snapshot(snapshot)
+    culprit_core::analysis::configured_log_rates::explain_snapshot(snapshot)
 }
 
 /// Reword retained page-server runtime facts without provider, credential, archive or definition reads.
 pub fn explain_page_server_reads(
     snapshot: &culprit_core::SnapshotDraft,
 ) -> Result<Option<culprit_core::page_server_read_report::PageServerReadReport>> {
-    culprit_checks::page_server_reads::explain_snapshot(snapshot)
+    culprit_core::analysis::page_server_reads::explain_snapshot(snapshot)
 }
 
 /// Explain a supplied focused Activity frame without I/O. Receipt consistency is checked here; the caller owns
@@ -1268,19 +1271,19 @@ pub fn explain_blocking(
     read_complete: bool,
     roster: &culprit_core::Roster,
 ) -> Result<culprit_core::BlockingReport> {
-    culprit_checks::focused_blocking::explain_in_roster(source, rows, read_complete, roster)
+    culprit_core::analysis::focused_blocking::explain_in_roster(source, rows, read_complete, roster)
 }
 
 /// Lint SQL against a snapshot whose engine was admitted by the caller.
 pub fn lint_sql_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &str) -> Result<Vec<culprit_core::Finding>> {
     let (engine, plans) = reporting::scope(snapshot.engine(), snapshot.roster());
-    culprit_checks::lint_sql_in(snapshot.wire(), sql, engine, plans)
+    culprit_core::analysis::lint_sql_in(snapshot.wire(), sql, engine, plans)
 }
 
 /// Apply the safe DDL fixes for an admitted snapshot.
 pub fn apply_sql_fixes_in(snapshot: &culprit_core::ResolvedSnapshot<'_>, sql: &str) -> Result<(String, usize)> {
     let (engine, plans) = reporting::scope(snapshot.engine(), snapshot.roster());
-    culprit_checks::apply_sql_fixes_in(snapshot.wire(), sql, engine, plans)
+    culprit_core::analysis::apply_sql_fixes_in(snapshot.wire(), sql, engine, plans)
 }
 
 #[cfg(test)]
@@ -1302,7 +1305,7 @@ pub fn explain_table_temporal(
     snapshot: &culprit_core::SnapshotDraft,
     table: &culprit_core::TableStat,
 ) -> culprit_core::Result<Option<culprit_core::TableTemporalReport>> {
-    culprit_checks::table_temporal::explain_table(snapshot, table)
+    culprit_core::analysis::table_temporal::explain_table(snapshot, table)
 }
 
 /// One selected scan table's informational native full-text catalog details.
@@ -1310,7 +1313,7 @@ pub fn explain_table_full_text(
     snapshot: &culprit_core::SnapshotDraft,
     table: &culprit_core::TableStat,
 ) -> culprit_core::Result<Option<culprit_core::TableFullTextReport>> {
-    culprit_checks::table_full_text::explain_table(snapshot, table)
+    culprit_core::analysis::table_full_text::explain_table(snapshot, table)
 }
 
 pub use local_captures::LocalManagedInstanceResources;
@@ -1320,13 +1323,13 @@ pub fn explain_index_configuration(
     snapshot: &culprit_core::SnapshotDraft,
     index: &culprit_core::IndexStat,
 ) -> culprit_core::Result<Option<culprit_core::IndexConfigurationReport>> {
-    culprit_checks::index_configuration::explain_index(snapshot, index)
+    culprit_core::analysis::index_configuration::explain_index(snapshot, index)
 }
 pub fn explain_heap_configuration(
     snapshot: &culprit_core::SnapshotDraft,
     table: &culprit_core::TableStat,
 ) -> culprit_core::Result<Option<culprit_core::IndexConfigurationReport>> {
-    culprit_checks::index_configuration::explain_heap(snapshot, table)
+    culprit_core::analysis::index_configuration::explain_heap(snapshot, table)
 }
 
 pub use local_captures::LocalIncidentHistory;

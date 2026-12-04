@@ -225,8 +225,8 @@ mod tests {
         assert_eq!(reader.close().await, SourceShutdown::Quiescent);
         let waiter = observations.iter().find(|row| row.state == ExecutionGrantState::Waiting).unwrap();
         let rows = observations.iter().collect::<Vec<_>>();
-        let report = culprit_checks::request_memory::explain_in(
-            culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &rows },
+        let report = culprit_core::analysis::request_memory::explain_in(
+            culprit_core::analysis::request_memory::RequestMemoryEvidence { context: &context, observations: &rows },
             Some(&SourceOutcome { source: waiter.source.clone(), state: SourceState::Collected, reason: None }),
             culprit_core::EngineAccess::admitted(crate::native_owner()),
         )

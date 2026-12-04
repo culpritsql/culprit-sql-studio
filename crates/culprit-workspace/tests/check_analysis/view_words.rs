@@ -22,14 +22,14 @@ fn drift_and_history_detect_a_changed_index_operator_class() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let current: &culprit_core::Report = &{
             let snapshot = after.clone();
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         };
         let previous_roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&previous.snapshot.server.engine)).unwrap();
@@ -37,7 +37,7 @@ fn drift_and_history_detect_a_changed_index_operator_class() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),
@@ -53,7 +53,7 @@ fn drift_and_history_detect_a_changed_index_operator_class() {
         let snapshot: &culprit_core::SnapshotDraft = &after;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::history_diff::diff_in(
+        culprit_core::analysis::history_diff::diff_in(
             Some(&before),
             snapshot,
             vec![],
@@ -176,13 +176,13 @@ fn optimizer_requests_say_what_they_said() {
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
-                    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                    culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
                 };
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                culprit_checks::index_advice_in(
+                culprit_core::analysis::index_advice_in(
                     report,
                     culprit_core::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -354,13 +354,13 @@ fn cleanups_and_tables_say_what_they_said() {
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
-                    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                    culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
                 };
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                culprit_checks::index_advice_in(
+                culprit_core::analysis::index_advice_in(
                     report,
                     culprit_core::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -465,12 +465,12 @@ fn tables_read_in_full_and_engine_built_indexes_say_what_they_said() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::index_advice_in(
+            culprit_core::analysis::index_advice_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -500,12 +500,12 @@ fn tables_read_in_full_and_engine_built_indexes_say_what_they_said() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             };
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
             let owner = roster.require(&report.snapshot.server.engine).unwrap();
-            culprit_checks::index_advice_in(
+            culprit_core::analysis::index_advice_in(
                 report,
                 culprit_core::EngineAccess::admitted(owner),
                 culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -576,13 +576,13 @@ fn advisor_notes_say_what_they_said() {
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
-                    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                    culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
                 };
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine))
                         .unwrap();
                 let owner = roster.require(&report.snapshot.server.engine).unwrap();
-                culprit_checks::index_advice_in(
+                culprit_core::analysis::index_advice_in(
                     report,
                     culprit_core::EngineAccess::admitted(owner),
                     culprit_core::CheckEngines::Admitted(&roster).plans(),
@@ -634,7 +634,7 @@ fn drift_says_what_it_said() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),
@@ -650,7 +650,7 @@ fn drift_says_what_it_said() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),
@@ -717,7 +717,7 @@ fn drift_says_what_it_said() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),
@@ -733,7 +733,7 @@ fn drift_says_what_it_said() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),
@@ -754,7 +754,7 @@ fn drift_says_what_it_said() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),
@@ -773,7 +773,7 @@ fn drift_says_what_it_said() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),
@@ -790,7 +790,7 @@ fn drift_says_what_it_said() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),
@@ -809,7 +809,7 @@ fn drift_says_what_it_said() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),
@@ -825,7 +825,7 @@ fn drift_says_what_it_said() {
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&current.snapshot.server.engine)).unwrap();
         let previous_owner = previous_roster.require(&previous.snapshot.server.engine).unwrap();
         let current_owner = current_roster.require(&current.snapshot.server.engine).unwrap();
-        culprit_checks::drift_in(
+        culprit_core::analysis::drift_in(
             previous,
             current,
             culprit_core::EngineAccess::admitted(previous_owner),

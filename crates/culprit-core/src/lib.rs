@@ -125,6 +125,8 @@ pub use window::{MAX_WINDOW_MINUTES, MINUTES_PER_DAY, parse_window, window_label
 #[cfg(feature = "telemetry")]
 pub mod advice;
 #[cfg(feature = "telemetry")]
+pub mod analysis;
+#[cfg(feature = "telemetry")]
 pub mod blocking;
 #[cfg(feature = "telemetry")]
 pub mod catalog_projection;

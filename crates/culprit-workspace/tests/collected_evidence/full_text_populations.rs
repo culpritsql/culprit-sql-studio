@@ -21,8 +21,8 @@ async fn selected_runtime_populations_replay_the_same_original_rows_and_gaps_wit
                 row
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::full_text_populations::explain(
-            culprit_checks::full_text_populations::FullTextPopulationEvidence {
+        let expected = culprit_core::analysis::full_text_populations::explain(
+            culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
                 source: &source,
                 observations: &observations,
                 read_complete: true,

@@ -11,7 +11,7 @@ pub(super) fn supports(original: &dyn OriginalProjection) -> bool {
 pub(super) fn findings(
     primary: &dyn OriginalProjection,
     description: &DerivedDiagnosisDescription,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &CatalogContext,
     engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,

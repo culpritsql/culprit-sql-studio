@@ -122,7 +122,7 @@ fn quiet_report(original: &super::super::durable_capture::Captured) -> Result<cu
         return Err(invalid("the mapping control cannot manufacture a page waiter or healthy complete population"));
     }
     let source = &snapshot.sources[0];
-    culprit_checks::page_waits::explain(
+    culprit_core::analysis::page_waits::explain(
         &[],
         Some(&SourceOutcome { source: source.source.clone(), state: source.state, reason: None }),
         None,

@@ -16,9 +16,11 @@ fn loop_xml() -> String {
 
 fn concern(plan: &Plan) -> Option<culprit_plans::insights::PlanInsight> {
     let roster = culprit_portable_roster::builtin_roster();
-    culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-        culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
-    ))
+    culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(
+            culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
+        ),
+    )
     .unwrap()
     .items
     .into_iter()
@@ -125,12 +127,14 @@ fn the_same_wrapped_loop_requires_original_native_module_and_retained_binding_pr
     };
     let original = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
     assert!(
-        concern(&culprit_checks::mssql_plan_capture::parse_retained_definition(&original, &source).unwrap()).is_some()
+        concern(&culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&original, &source).unwrap())
+            .is_some()
     );
     let mut missing = original;
     missing.relational_input_proof = None;
     assert!(
-        concern(&culprit_checks::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap()).is_none()
+        concern(&culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap())
+            .is_none()
     );
 }
 
@@ -221,13 +225,13 @@ fn retained_native_module_proof_survives_redaction_without_borrowing_todays_modu
     };
     let native = crate::retained_definitions::decode(&row, &layout, Some(&source)).unwrap();
     assert!(native.relational_input_proof.is_some());
-    let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap();
+    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&native, &source).unwrap();
     assert!(concern(&plan).is_some());
     let mut missing = native.clone();
     missing.relational_input_proof = None;
-    let plan = culprit_checks::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap();
+    let plan = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&missing, &source).unwrap();
     assert!(concern(&plan).is_none());
     let mut changed = native;
     changed.module_parameters.as_mut().unwrap().sql_handle.replace_range(2..4, "99");
-    assert!(culprit_checks::mssql_plan_capture::parse_retained_definition(&changed, &source).is_err());
+    assert!(culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&changed, &source).is_err());
 }

@@ -24,7 +24,7 @@ async fn original_job_capabilities_outcomes_counts_and_receipts_reuse_the_same_p
             })
             .collect();
         let snapshot = culprit_core::facts::EngineFact::jobs_from_source(&source, rows, true).unwrap();
-        let expected = culprit_checks::jobs::explain(
+        let expected = culprit_core::analysis::jobs::explain(
             &snapshot,
             culprit_core::EngineAccess::admitted(roster.require(&source.target.engine()).unwrap()),
         )

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_checks::performance_counters::PerformanceCounterEvidence;
+use culprit_core::analysis::performance_counters::PerformanceCounterEvidence;
 use culprit_core::telemetry::*;
 use culprit_evidence::analytical::test_support::DatabasePerformanceCounterCase;
 use culprit_evidence::analytical::test_support::PerformanceCounterCase;
@@ -21,7 +21,7 @@ fn original_governor_output_keeps_native_ids_local_clock_and_partial_unknown_val
                 (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
             })
             .collect::<Vec<_>>();
-        let report = culprit_checks::performance_counters::explain_source_in(
+        let report = culprit_core::analysis::performance_counters::explain_source_in(
             &source,
             coverage,
             &rows,
@@ -78,7 +78,7 @@ fn report(case: PerformanceCounterCase, missing: bool) -> PerformanceCounterRepo
             (!missing && row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
         })
         .collect::<Vec<_>>();
-    culprit_checks::performance_counters::explain_in(
+    culprit_core::analysis::performance_counters::explain_in(
         PerformanceCounterEvidence::Captured {
             context: &context,
             coverage,
@@ -102,7 +102,7 @@ fn database_report(case: DatabasePerformanceCounterCase) -> PerformanceCounterRe
             row
         })
         .collect::<Vec<_>>();
-    culprit_checks::performance_counters::explain_source_in(
+    culprit_core::analysis::performance_counters::explain_source_in(
         &source,
         coverage,
         &observations,
@@ -263,8 +263,10 @@ fn saved_report_populations_keep_each_native_scope_counts_bounds_and_detail_limi
 #[test]
 fn withdrawn_selected_population_has_explicit_scope_and_unknown_original_counts() {
     let reason = culprit_core::message!("view.performance_counters.sharing_withheld");
-    let selected =
-        culprit_checks::performance_counters::unavailable(PerformanceCounterPopulation::SelectedDatabase, &reason);
+    let selected = culprit_core::analysis::performance_counters::unavailable(
+        PerformanceCounterPopulation::SelectedDatabase,
+        &reason,
+    );
     let text = populations(&[selected]);
     assert!(text.contains(&t!("view.performance_counters.selected_scope")));
     assert!(text.contains(&reason.render()));
@@ -286,7 +288,7 @@ fn common_report(
             (row.source == culprit_core::source_id::PERFORMANCE_COUNTERS).then_some(row)
         })
         .collect::<Vec<_>>();
-    culprit_checks::performance_counters::explain_source_in(
+    culprit_core::analysis::performance_counters::explain_source_in(
         &source,
         coverage,
         &rows,
@@ -350,7 +352,8 @@ fn common_fraction_native_labels_use_the_existing_bounded_terminal_escape_withou
 #[test]
 fn unavailable_pool_output_retains_scope_and_unknowns_without_fabricating_a_database() {
     let reason = culprit_core::message!("view.pool_operational.limit.epoch");
-    let report = culprit_checks::performance_counters::unavailable(PerformanceCounterPopulation::SharedPool, &reason);
+    let report =
+        culprit_core::analysis::performance_counters::unavailable(PerformanceCounterPopulation::SharedPool, &reason);
     let before = serde_json::to_value(&report).unwrap();
     let text = performance_counters(&report);
     assert!(text.contains(&t!("view.performance_counters.pool_scope")));

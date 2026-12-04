@@ -208,7 +208,7 @@ fn native_failures_from_original_impl(
         &observations,
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
-    let mut report = culprit_checks::native_failures::explain(&evidence, Some(&source_outcome))?;
+    let mut report = culprit_core::analysis::native_failures::explain(&evidence, Some(&source_outcome))?;
     report.qualify_incident_input(source);
     Ok(report)
 }

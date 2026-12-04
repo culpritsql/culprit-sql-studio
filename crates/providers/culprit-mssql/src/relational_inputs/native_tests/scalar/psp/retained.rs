@@ -93,8 +93,8 @@ impl SavedVariants {
             assert_eq!(super::identity::variant_id(xml), Some(original.variant));
             assert!(plan.facts().parameter_context.as_ref().is_some_and(|context| context.is_valid()));
             assert!(
-                culprit_checks::plan_presentation::insights_in(
-                    culprit_checks::plan_presentation::PlanInput::from_view(
+                culprit_core::analysis::plan_presentation::insights_in(
+                    culprit_core::analysis::plan_presentation::PlanInput::from_view(
                         culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
                     )
                 )

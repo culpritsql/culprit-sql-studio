@@ -238,8 +238,12 @@ fn decode_with_parser(
                 .descendants()
                 .filter(|node| node.has_tag_name("deadlock"))
                 .map(|node| {
-                    culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_node(node, &label, Some(at.clone()))
-                        .ok_or_else(invalid_data)
+                    culprit_core::analysis::mssql_plan_capture::deadlocks::parse_deadlock_node(
+                        node,
+                        &label,
+                        Some(at.clone()),
+                    )
+                    .ok_or_else(invalid_data)
                 })
                 .collect::<Result<Vec<_>>>()?;
             if graphs.is_empty() {

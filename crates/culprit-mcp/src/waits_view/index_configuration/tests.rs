@@ -13,7 +13,7 @@ fn report() -> IndexConfigurationReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_checks::index_configuration::explain(culprit_checks::table_catalog::MssqlCatalogEvidence {
+    culprit_core::analysis::index_configuration::explain(culprit_core::analysis::table_catalog::MssqlCatalogEvidence {
         description: &description,
         observations: &observations,
         source: &source,

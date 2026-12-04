@@ -16,14 +16,14 @@ pub fn analyze_window(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
 ) -> Result<CollectedQueryWindowAnalysis> {
-    analyze_window_with(captures, window, &culprit_checks::Pipeline::builtin(), &|| Ok(()))
+    analyze_window_with(captures, window, &culprit_core::analysis::Pipeline::builtin(), &|| Ok(()))
 }
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn analyze_window_with(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
     analyze_window_impl(captures, window, pipeline, &culprit_portable_roster::builtin_roster(), check)
@@ -32,7 +32,7 @@ pub fn analyze_window_with(
 pub fn analyze_window_with_in(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     roster: &Roster,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
@@ -42,7 +42,7 @@ pub fn analyze_window_with_in(
 fn analyze_window_impl(
     captures: &[&EvidenceCapture],
     window: &PublishedResourceWindow,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     roster: &Roster,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
@@ -78,7 +78,7 @@ fn analyze_window_impl(
 fn analyze_originals(
     originals: &[&dyn OriginalProjection],
     window: &PublishedResourceWindow,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     roster: &Roster,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedQueryWindowAnalysis> {
@@ -172,7 +172,7 @@ struct Part<'a> {
 }
 fn section(
     parts: Vec<Part<'_>>,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     roster: &Roster,
     check: &dyn Fn() -> Result<()>,
 ) -> Result<CollectedWindowSection> {

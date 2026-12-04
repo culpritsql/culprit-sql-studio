@@ -22,7 +22,7 @@ pub(crate) fn bind_probe_owner(
 }
 
 pub fn explain_provider_acquisition(summary: &ProviderAcquisitionSummary) -> ProviderAcquisitionReport {
-    culprit_checks::provider_acquisition::explain(summary)
+    culprit_core::analysis::provider_acquisition::explain(summary)
 }
 pub fn project_probe_attempt(attempt: ProviderAttempt<ServerInfo>) -> culprit_core::Result<ObservedProbeAttempt> {
     let (original, finalization, summary) = attempt.into_parts()?;

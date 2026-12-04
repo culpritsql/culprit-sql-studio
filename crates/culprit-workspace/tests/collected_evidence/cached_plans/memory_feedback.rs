@@ -60,14 +60,14 @@ async fn native_feedback_states_and_exact_prior_grant_replay_through_the_same_se
             panic!()
         };
         assert!(native.module_parameters.is_none());
-        let direct = culprit_checks::mssql_plan_capture::parse_retained_definition(native, &source).unwrap();
+        let direct = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &source).unwrap();
         let direct_insights = {
             let plan: &culprit_core::Plan = &direct;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-                view,
-            ))
+            culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
+            )
             .unwrap()
             .items
         };

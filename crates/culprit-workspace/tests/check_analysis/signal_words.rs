@@ -10,7 +10,7 @@ fn fixture(name: &str) -> Snapshot {
 
 /// What one check finds on `s`, on its own.
 fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
-    let c = culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check");
+    let c = culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check");
     {
         let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
@@ -97,7 +97,7 @@ fn every_signal_check_describes_itself() {
     ];
     let infos = {
         let roster = culprit_portable_roster::builtin_roster();
-        culprit_checks::all()
+        culprit_core::analysis::all()
             .into_iter()
             .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))
             .collect::<Vec<_>>()

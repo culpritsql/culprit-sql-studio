@@ -3,6 +3,7 @@
 pub mod checks;
 pub mod hypopg;
 pub mod maintenance;
+pub mod multixact;
 pub mod replication;
 pub mod timescale;
 

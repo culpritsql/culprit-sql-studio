@@ -11,7 +11,7 @@ fn automatic() -> AutomaticSynthesis {
     AutomaticSynthesis::new(
         Arc::new(
             ChecksSynthesizer::new_in(
-                Arc::new(culprit_checks::Pipeline::builtin()),
+                Arc::new(culprit_core::analysis::Pipeline::builtin()),
                 "automatic-resource-context-1",
                 std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
             )
@@ -200,7 +200,7 @@ async fn automatic_output_lock_gold_follows_exact_focused_ancestry_and_never_bla
                 ActivityFrameRow { observation, reference: None }
             })
             .collect::<Vec<_>>();
-        let report = culprit_checks::focused_blocking::explain_in_roster(
+        let report = culprit_core::analysis::focused_blocking::explain_in_roster(
             &scenario.source,
             &rows,
             true,

@@ -100,8 +100,8 @@ fn report_words(
         LocalCaptureAnalysisKind::Mssql(
             culprit_core::local_capture_analysis::MssqlCaptureAnalysis::ColumnstoreRowgroups,
         ) => {
-            let report = culprit_checks::columnstore_rowgroups::explain(
-                culprit_checks::columnstore_rowgroups::ColumnstoreRowgroupEvidence {
+            let report = culprit_core::analysis::columnstore_rowgroups::explain(
+                culprit_core::analysis::columnstore_rowgroups::ColumnstoreRowgroupEvidence {
                     source,
                     observations: &observations,
                     read_complete: true,
@@ -111,13 +111,14 @@ fn report_words(
             (report.summary, report.limitations)
         }
         LocalCaptureAnalysisKind::Mssql(culprit_core::local_capture_analysis::MssqlCaptureAnalysis::BackupHistory) => {
-            let report =
-                culprit_checks::backup_history::explain(culprit_checks::backup_history::BackupHistoryEvidence {
+            let report = culprit_core::analysis::backup_history::explain(
+                culprit_core::analysis::backup_history::BackupHistoryEvidence {
                     source,
                     observations: &observations,
                     read_complete: true,
-                })
-                .unwrap();
+                },
+            )
+            .unwrap();
             (report.summary, report.limitations)
         }
         _ => unreachable!(),

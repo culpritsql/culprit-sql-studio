@@ -1,7 +1,7 @@
 //! Plan definitions are analyzed inside their authenticated capture, without live metadata or counter joins.
 use super::super::*;
 use crate::retained_access::RetainedAccess;
-use culprit_checks::plan_presentation::PlanInput;
+use culprit_core::analysis::plan_presentation::PlanInput;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{
     CachedPlanEntry, CachedPlanIdentity, CachedPlanLimit, CachedPlanLimitation, CachedPlanPayload, CachedPlanReport,
@@ -155,7 +155,7 @@ fn explain_definition(
             if payload_available(&native.estimated_plan.payload, CachedPlanPayload::EstimatedPlan, &mut entry) {
                 engine.require_parser("showplan-xml")?;
                 attach_mssql(&mut entry, || {
-                    culprit_checks::mssql_plan_capture::parse_cached_definition(native, source)
+                    culprit_core::analysis::mssql_plan_capture::parse_cached_definition(native, source)
                 })?;
             }
         }
@@ -170,7 +170,7 @@ fn explain_definition(
             if payload_available(&native.batch_plan.payload, CachedPlanPayload::RetainedPlan, &mut entry) {
                 engine.require_parser("showplan-xml")?;
                 attach_mssql(&mut entry, || {
-                    culprit_checks::mssql_plan_capture::parse_retained_definition(native, source)
+                    culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, source)
                 })?;
             }
         }
@@ -192,7 +192,7 @@ fn explain_definition(
         let input = PlanInput::from_view(PlanView::open(plan, policy)?);
         let insights = PlanInsights {
             scan_context: Some(false),
-            items: culprit_checks::plan_presentation::insights_in(input)?.items,
+            items: culprit_core::analysis::plan_presentation::insights_in(input)?.items,
             note: coverage_note_in(input.portable()),
         };
         plan.edit_portable(|plan| {
@@ -201,7 +201,7 @@ fn explain_definition(
         })?;
         // A captured definition has no current schema, indexes or settings. Withhold executable changes.
         crate::archived_advice::withhold_plan_sql(plan);
-        let view = culprit_checks::plan_presentation::plan_view_resolved(PlanView::open(plan, policy)?)?;
+        let view = culprit_core::analysis::plan_presentation::plan_view_resolved(PlanView::open(plan, policy)?)?;
         plan.edit_portable(|plan| {
             plan.view = Some(view);
             plan.raw = None;

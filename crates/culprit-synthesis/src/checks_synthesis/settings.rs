@@ -32,7 +32,7 @@ pub(super) fn role_limitation(original: &dyn OriginalProjection) -> Option<Deriv
 pub(super) fn findings(
     original: &dyn OriginalProjection,
     description: &DerivedDiagnosisDescription,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     engine: RetainedAccess<'_>,
     budget: &mut OutputBudget,
 ) -> Result<queries::FindingProjection> {

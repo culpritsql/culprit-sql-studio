@@ -409,7 +409,7 @@ impl CollectedScan {
         }
         // This scan's changes come before the checks: an index the scans saw appear this week isn't unused yet, nor
         // one whose usage counters started over.
-        let changes = culprit_checks::history_diff::diff_in(
+        let changes = culprit_core::analysis::history_diff::diff_in(
             previous.as_ref(),
             &snapshot,
             recorded,

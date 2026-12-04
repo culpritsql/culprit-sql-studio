@@ -91,7 +91,7 @@ fn plugged_in_checks_run_rank_and_lock_like_built_ins() {
         let snapshot = demo_snapshot();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
     };
 
     let first = &report.findings[0];
@@ -131,7 +131,7 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
         let snapshot = demo_snapshot();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
     };
     assert!(report.findings.iter().all(|f| f.title != "Impostor"));
     assert_eq!(
@@ -142,7 +142,7 @@ fn a_plugged_in_check_cannot_replace_a_built_in_id() {
 
 #[test]
 fn existing_refinement_extensions_keep_their_behavior_and_record_their_boundary() {
-    use culprit_checks::pipeline::{Pipeline, Refine};
+    use culprit_core::analysis::pipeline::{Pipeline, Refine};
     use std::sync::atomic::{AtomicUsize, Ordering};
     struct TeamRule(Arc<AtomicUsize>);
     impl Refine for TeamRule {
@@ -257,7 +257,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
         let snapshot = s.clone();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let heavy_ids: Vec<String> =
         baseline.findings.iter().filter(|f| f.check == "heavy-query").map(|f| f.id.clone()).collect();
@@ -268,7 +268,7 @@ fn plugin_checks_preserve_version_and_do_not_suppress_heavy_query_without_explic
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &extra, &roster, owner).unwrap()
     };
     let after_heavy_ids: Vec<String> =
         with_plugin.findings.iter().filter(|f| f.check == "heavy-query").map(|f| f.id.clone()).collect();

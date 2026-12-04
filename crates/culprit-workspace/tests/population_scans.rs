@@ -127,7 +127,7 @@ impl Check for OwnerCheck {
             .unwrap()
             .push(snapshot.workload.as_ref().and_then(|workload| workload.population.clone()));
         let owner = engine.resolved().expect("population analysis holds the admitted scan owner");
-        let report = culprit_checks::analyze_admitted(snapshot.clone(), &[], &self.roster, owner).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &self.roster, owner).unwrap();
         let mut finding = report.findings.into_iter().next().unwrap();
         finding.id = "fixture.owner:shared-id".into();
         finding.check = "fixture.owner".into();

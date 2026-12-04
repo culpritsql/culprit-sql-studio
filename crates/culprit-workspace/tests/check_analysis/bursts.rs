@@ -71,7 +71,7 @@ fn the_n_plus_one_in_four_two_hour_bursts_is_busy_at_the_pace_it_ran() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == "chatty-query:6").expect("the N+1 is found");
     assert!(f.title.contains("ran 120K times on Oct 11 and Oct 17"), "{}", f.title);
@@ -83,7 +83,7 @@ fn the_n_plus_one_in_four_two_hour_bursts_is_busy_at_the_pace_it_ran() {
         let roster =
             culprit_portable_roster::builtin_subset(std::slice::from_ref(&report.snapshot.server.engine)).unwrap();
         let admitted = culprit_core::ResolvedReport::resolve(report, &roster).unwrap();
-        culprit_checks::agent_brief_in(&admitted, f).unwrap()
+        culprit_core::analysis::agent_brief_in(&admitted, f).unwrap()
     };
     let line = brief.lines().find(|l| l.starts_with("Query `6`")).expect("its line");
     assert!(line.contains(" of DB time, 120K runs on Oct 11 and Oct 17, "), "{line}");
@@ -93,7 +93,7 @@ fn the_n_plus_one_in_four_two_hour_bursts_is_busy_at_the_pace_it_ran() {
         let snapshot = six_days("6", &steady);
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     assert!(!report.findings.iter().any(|f| f.id == "chatty-query:6"), "steady 19.4K a day is under the bar");
 }
@@ -123,7 +123,7 @@ fn a_burst_in_two_hours_of_counters_is_graded_on_its_total() {
         let snapshot = a_minute_in_two_hours();
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let by_check = |check: &'static str| report.findings.iter().filter(move |f| f.check == check);
     let spills: Vec<_> = by_check("temp-spill").collect();
@@ -174,7 +174,7 @@ fn reads_that_waited_one_afternoon_and_stopped_are_said_by_when() {
         let snapshot = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+        culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
     };
     let f = report.findings.iter().find(|f| f.id == "config:read-committed-snapshot").expect("RCSI");
     assert_eq!(f.severity, Severity::Low, "{}", f.summary);

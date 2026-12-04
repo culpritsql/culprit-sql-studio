@@ -512,7 +512,7 @@ async fn canonical_file_census_summary_reaches_bounded_local_mcp_with_no_native_
             true,
         )
         .unwrap();
-        let expected = culprit_checks::storage::explain(&read).unwrap();
+        let expected = culprit_core::analysis::storage::explain(&read).unwrap();
         let mut fixture = LocalCaptureFixture::snapshot(source, rows).await;
         drop(fixture.outbox.take());
         let calls = Arc::new(AtomicUsize::new(0));

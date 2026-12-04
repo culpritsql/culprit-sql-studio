@@ -1,6 +1,6 @@
 //! Authenticated original selections own independent native cache points and their shared comparison.
 use super::super::*;
-use culprit_checks::cache_entry_memory::CacheEntryMemoryEvidence;
+use culprit_core::analysis::cache_entry_memory::CacheEntryMemoryEvidence;
 use culprit_core::collected_resource_analysis::CollectedCacheEntryMemoryAnalysis;
 use culprit_core::locate_error;
 use culprit_core::telemetry::MssqlDataset;
@@ -15,9 +15,13 @@ pub fn cache_entry_memory(
     let current = CapturedEntries::new(capture)?;
     let report = if let Some(baseline) = baseline {
         let previous = CapturedEntries::new(baseline)?;
-        culprit_checks::cache_entry_memory::compare(previous.evidence(), current.evidence())?
+        culprit_core::analysis::cache_entry_memory::compare(previous.evidence(), current.evidence())?
     } else {
-        culprit_checks::cache_entry_memory::explain(&current.context, &current.observations, Some(&current.source))?
+        culprit_core::analysis::cache_entry_memory::explain(
+            &current.context,
+            &current.observations,
+            Some(&current.source),
+        )?
     };
     Ok(CollectedCacheEntryMemoryAnalysis {
         context: crate::collected_context::from_capture(capture),

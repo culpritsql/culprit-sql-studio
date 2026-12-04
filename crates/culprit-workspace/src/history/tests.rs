@@ -1,7 +1,7 @@
 use super::provenance::latest_creation;
 use super::setting_text;
 use super::*;
-use culprit_checks::history_diff::diff_in;
+use culprit_core::analysis::history_diff::diff_in;
 #[cfg(test)]
 use culprit_core::engine_ids;
 use culprit_core::{Capability, EventAction, EventKind, EventSource, Report, SnapshotDraft as Snapshot};
@@ -46,7 +46,7 @@ fn warm_jobless_history_keeps_the_timeline_and_index_ages_without_full_decodes()
             added_at.clone_from(&snapshot.taken_at);
             snapshot.indexes.push(index.clone());
         }
-        let changes = culprit_checks::history_diff::diff_in(
+        let changes = culprit_core::analysis::history_diff::diff_in(
             previous.as_ref(),
             &snapshot,
             Vec::new(),
@@ -139,7 +139,8 @@ fn a_scan_dates_the_index_it_saw_appear() {
     before.id = "20261010T080000.000Z".into();
     before.taken_at = "2026-10-10T08:00:00Z".into();
     let added = before.indexes.remove(before.indexes.iter().position(|i| !i.is_primary_key).unwrap()).name;
-    reports::save(&dir, &culprit_checks::analyze_admitted(before.clone(), &[], &roster, owner).unwrap()).unwrap();
+    reports::save(&dir, &culprit_core::analysis::analyze_admitted(before.clone(), &[], &roster, owner).unwrap())
+        .unwrap();
 
     let access = culprit_core::EngineAccess::admitted(owner);
     let changes = diff_in(Some(&before), &after, Vec::new(), access);
@@ -190,7 +191,7 @@ fn userstat_counters_count_from_the_scans_that_saw_them() {
     let mut first = s.clone();
     first.id = "20261003T080000.000Z".into();
     first.taken_at = "2026-10-03T08:00:00Z".into();
-    reports::save(&dir, &culprit_checks::analyze_admitted(first, &[], &roster, owner).unwrap()).unwrap();
+    reports::save(&dir, &culprit_core::analysis::analyze_admitted(first, &[], &roster, owner).unwrap()).unwrap();
     // The next scan's own collect, dated afresh.
     s.indexes.iter_mut().for_each(|i| (i.counters_since, i.created_at_latest) = (None, None));
     date_new_indexes_admitted(&dir, &mut s, &[], owner, &roster).unwrap();
@@ -226,7 +227,7 @@ fn index_age_uses_its_database_and_past_scans() {
     let mut own = current.clone();
     own.id = "20261010T080000.000Z".into();
     own.taken_at = "2026-10-10T08:00:00Z".into();
-    reports::save(&dir, &culprit_checks::analyze_admitted(own.clone(), &[], &roster, owner).unwrap()).unwrap();
+    reports::save(&dir, &culprit_core::analysis::analyze_admitted(own.clone(), &[], &roster, owner).unwrap()).unwrap();
     // The scan kept a creation the database dated.
     let mut dated_creation = created("2026-10-09T08:00:00Z");
     dated_creation.source = EventSource::Database;
@@ -235,12 +236,14 @@ fn index_age_uses_its_database_and_past_scans() {
     bind(&mut foreign, "foreign.invalid");
     foreign.id = "20261011T080000.000Z".into();
     foreign.taken_at = "2026-10-11T08:00:00Z".into();
-    reports::save(&dir, &culprit_checks::analyze_admitted(foreign.clone(), &[], &roster, owner).unwrap()).unwrap();
+    reports::save(&dir, &culprit_core::analysis::analyze_admitted(foreign.clone(), &[], &roster, owner).unwrap())
+        .unwrap();
     keep_scan(&dir, &foreign, None, &[created(&foreign.taken_at)]);
     let mut future = current.clone();
     future.id = "20261013T080000.000Z".into();
     future.taken_at = "2026-10-13T08:00:00Z".into();
-    reports::save(&dir, &culprit_checks::analyze_admitted(future.clone(), &[], &roster, owner).unwrap()).unwrap();
+    reports::save(&dir, &culprit_core::analysis::analyze_admitted(future.clone(), &[], &roster, owner).unwrap())
+        .unwrap();
     keep_scan(&dir, &future, Some(&own), &[created(&future.taken_at).between(&own.taken_at)]);
     let references = date_new_indexes_admitted(&dir, &mut current, &[], owner, &roster).unwrap();
     assert_eq!(current.indexes[0].created_at_latest.as_deref(), Some("2026-10-09T08:00:00Z"));
@@ -251,7 +254,7 @@ fn index_age_uses_its_database_and_past_scans() {
     // A much older scan of another endpoint must not make that evidence disappear.
     foreign.id = "20261001T080000.000Z".into();
     foreign.taken_at = "2026-10-01T08:00:00Z".into();
-    reports::save(&dir, &culprit_checks::analyze_admitted(foreign, &[], &roster, owner).unwrap()).unwrap();
+    reports::save(&dir, &culprit_core::analysis::analyze_admitted(foreign, &[], &roster, owner).unwrap()).unwrap();
     let alteration =
         ChangeEvent::new(EventKind::Table, EventSource::Database, "table", "2026-10-09T12:00:00Z", "altered")
             .table(current.indexes[0].qualified_table())
@@ -269,7 +272,7 @@ fn missing_event_sidecar_recovers_database_recorded_changes_from_the_report() {
     let mut current = demo();
     current.id = "20261012T080000.000Z".into();
     current.taken_at = "2026-10-12T08:00:00Z".into();
-    let mut report = culprit_checks::analyze_admitted(current.clone(), &[], &roster, owner).unwrap();
+    let mut report = culprit_core::analysis::analyze_admitted(current.clone(), &[], &roster, owner).unwrap();
     let event = ChangeEvent::new(
         EventKind::Table,
         EventSource::Database,
@@ -319,7 +322,7 @@ fn userstat_history_stops_at_a_different_database() {
     let mut old = current.clone();
     old.id = "20261010T080000.000Z".into();
     old.taken_at = "2026-10-10T08:00:00Z".into();
-    reports::save(&dir, &culprit_checks::analyze_admitted(old.clone(), &[], &roster, owner).unwrap()).unwrap();
+    reports::save(&dir, &culprit_core::analysis::analyze_admitted(old.clone(), &[], &roster, owner).unwrap()).unwrap();
     old.id = "20261011T080000.000Z".into();
     old.taken_at = "2026-10-11T08:00:00Z".into();
     old.bind_identity(culprit_core::DatabaseIdentity::server(
@@ -329,7 +332,7 @@ fn userstat_history_stops_at_a_different_database() {
         3306,
         None,
     ));
-    reports::save(&dir, &culprit_checks::analyze_admitted(old, &[], &roster, owner).unwrap()).unwrap();
+    reports::save(&dir, &culprit_core::analysis::analyze_admitted(old, &[], &roster, owner).unwrap()).unwrap();
     date_new_indexes_admitted(&dir, &mut current, &[], owner, &roster).unwrap();
     assert!(current.indexes.iter().all(|i| i.counters_since.as_deref() == Some(current.taken_at.as_str())));
     std::fs::remove_dir_all(dir).unwrap();
@@ -430,7 +433,7 @@ fn a_replicas_usage_counters_are_set_aside() {
     let missing = s.server.missing.iter().find(|m| m.capability == Capability::IndexUsage).unwrap();
     assert!(missing.reason.text().contains("readable secondary"), "{}", missing.reason);
     assert!(s.indexes.iter().all(|i| i.reads.is_none() && i.writes.is_none()));
-    let report = culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(s, &[], &roster, owner).unwrap();
     assert!(!report.findings.iter().any(|f| f.check == "unused-index"));
 }
 
@@ -615,7 +618,7 @@ fn compact_saved_reports_preserve_event_authority_and_raw_words_for_another_read
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let mut report = culprit_checks::analyze_admitted(demo(), &[], &roster, owner).unwrap();
+    let mut report = culprit_core::analysis::analyze_admitted(demo(), &[], &roster, owner).unwrap();
     let catalog = culprit_core::i18n::scope("en", || {
         ChangeEvent::new(
             EventKind::Restart,

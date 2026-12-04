@@ -1,0 +1,32 @@
+//! Current source families and authenticated originals remain independent; no join uses current labels.
+use super::*;
+pub(crate) fn explain(snapshot: &mut Snapshot) -> Vec<crate::IndexConfigurationReport> {
+    let mut reports = Vec::new();
+    for (dataset, source) in [
+        (crate::telemetry::SnapshotDataset::Indexes, crate::source_id::INDEXES),
+        (crate::telemetry::SnapshotDataset::Tables, crate::source_id::TABLES),
+    ] {
+        match crate::analysis::index_configuration::explain_snapshot(snapshot, dataset) {
+            Ok(Some(report)) => reports.push(report),
+            Ok(None) => {}
+            Err(error) => {
+                let _ = admit_explanation(
+                    snapshot,
+                    source.into(),
+                    crate::message!("view.index_configuration.invalid"),
+                    Err::<(), _>(error),
+                );
+            }
+        }
+    }
+    if let Some(originals) = super::recorded_operational::explain(
+        &crate::facts::mssql::index_configurations(snapshot),
+        crate::analysis::index_configuration::explain_recorded,
+        crate::analysis::index_configuration::unavailable,
+        crate::message!("view.index_configuration.invalid"),
+        |shown, total| crate::message!("view.index_configuration.presentation_limited", shown = shown, total = total),
+    ) {
+        reports.extend(originals);
+    }
+    reports
+}

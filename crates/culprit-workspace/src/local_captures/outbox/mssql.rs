@@ -14,7 +14,7 @@ pub(super) fn snapshot(
             .map(|read| LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::WaitCounters(Box::new(read)))),
         Analysis::MemoryClerks => {
             let original = operational_original(capture)?;
-            let report = Box::new(culprit_checks::memory_clerks::explain_captured(original.read())?);
+            let report = Box::new(culprit_core::analysis::memory_clerks::explain_captured(original.read())?);
             Ok(LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::MemoryClerks(LocalMemoryClerks {
                 original,
                 report,
@@ -22,7 +22,8 @@ pub(super) fn snapshot(
         }
         Analysis::HyperscaleLogComponents => {
             let original = operational_original(capture)?;
-            let report = Box::new(culprit_checks::hyperscale_log_components::explain_captured(original.read())?);
+            let report =
+                Box::new(culprit_core::analysis::hyperscale_log_components::explain_captured(original.read())?);
             Ok(LocalCapturedAnalysis::Mssql(MssqlCapturedAnalysis::HyperscaleLogComponents(
                 LocalHyperscaleLogComponents { original, report },
             )))
@@ -84,7 +85,7 @@ fn explain_page_server_reads(capture: CompletedQueryHistory) -> Result<LocalPage
             Ok(QueryStoreDefinitionRecord { reference: *reference, definition })
         })
         .collect::<Result<Vec<_>>>()?;
-    let report = culprit_checks::page_server_reads::explain_archive(PageServerReadEvidence {
+    let report = culprit_core::analysis::page_server_reads::explain_archive(PageServerReadEvidence {
         source: &source,
         read: &read,
         reference_coverage: &reference_coverage,
@@ -116,7 +117,7 @@ fn explain_pool_settings(capture: CompletedSnapshot) -> Result<LocalPoolSettings
     let collected_until = capture.collected_until().into();
     let bytes_read = capture.bytes_read();
     let read = Box::new(capture.into_pool_settings_read()?);
-    let report = Box::new(culprit_checks::pool_settings::explain_captured(&read)?);
+    let report = Box::new(culprit_core::analysis::pool_settings::explain_captured(&read)?);
     Ok(LocalPoolSettings { connection, read, report, collected_from, collected_until, bytes_read })
 }
 
@@ -132,7 +133,7 @@ fn explain_wait_counters(capture: CompletedSnapshot) -> Result<LocalWaitCounters
         .collect::<Result<Vec<_>>>()?;
     let (rows, references) = rows.into_iter().unzip();
     let read = Box::new(WaitCounterSnapshot::from_source(capture.source(), rows, capture.is_read_complete())?);
-    let report = Box::new(culprit_checks::wait_counters::explain(&read, capture.source().target.engine())?);
+    let report = Box::new(culprit_core::analysis::wait_counters::explain(&read, capture.source().target.engine())?);
     Ok(LocalWaitCounters {
         read,
         report,
@@ -151,7 +152,7 @@ fn explain_managed_instance_resources(
     let collected_until = captured.collected_until().to_owned();
     let bytes_read = captured.bytes_read();
     let read = Box::new(captured.into_managed_instance_read()?);
-    let report = Box::new(culprit_checks::managed_instance_resources::explain_captured(&read)?);
+    let report = Box::new(culprit_core::analysis::managed_instance_resources::explain_captured(&read)?);
     Ok(crate::LocalManagedInstanceResources { connection, read, report, collected_from, collected_until, bytes_read })
 }
 

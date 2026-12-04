@@ -78,7 +78,7 @@ async fn authentic_storage_capture_keeps_exact_quantities_populations_file_meani
             true,
         )
         .unwrap();
-        let expected = culprit_checks::storage::explain(&read).unwrap();
+        let expected = culprit_core::analysis::storage::explain(&read).unwrap();
         test_support::assert_storage_file_summary(&analysis.report, case);
         assert_eq!(serde_json::to_value(analysis.report).unwrap(), serde_json::to_value(expected).unwrap());
         assert_eq!(fixture.recovery_object_reads(), opened);
@@ -138,7 +138,7 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
         Some(culprit_core::EngineRefusal::InvalidSource),
     );
     restored.identity.as_mut().unwrap().database = "later-scan-database".into();
-    let report = culprit_checks::analyze_admitted(restored.clone(), &[], &roster, owner)
+    let report = culprit_core::analysis::analyze_admitted(restored.clone(), &[], &roster, owner)
         .unwrap()
         .operational
         .storage
@@ -150,7 +150,7 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
     )
     .unwrap();
     assert!(culprit_core::facts::mssql::storage_read(&shared).is_none());
-    assert!(culprit_checks::analyze_admitted(shared.clone(), &[], &roster, owner).unwrap().storage.is_none());
+    assert!(culprit_core::analysis::analyze_admitted(shared.clone(), &[], &roster, owner).unwrap().storage.is_none());
     assert!(
         shared.sources.iter().any(|source| source.source == culprit_core::source_id::FILE_CAPACITY
             && source.state == SourceState::Unavailable)

@@ -43,7 +43,8 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
     )
     .unwrap();
     let policy = crate::fixture_admission::admit_plan(&plan).policy();
-    culprit_checks::present_retained_plan_in(&mut plan, "Independent native plan-cache period", policy).unwrap();
+    culprit_core::analysis::present_retained_plan_in(&mut plan, "Independent native plan-cache period", policy)
+        .unwrap();
     let options = ExportOptions::default();
     let markdown = crate::fixture_admission::fixture_plan_file(
         &plan,
@@ -102,7 +103,8 @@ fn report_quoting_values() -> (Report, String) {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
     let mut report =
-        culprit_checks::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner).unwrap();
+        culprit_core::analysis::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner)
+            .unwrap();
     let f = report.findings.iter_mut().find(|f| !f.queries.is_empty()).expect("a query finding");
     f.summary = format!(
         "{} It was compiled for `@p0 = N'9b9143e3-90c5-f111-bf5b-000d3aacaa10', @p1 = N'secret-ish'`.",
@@ -244,7 +246,7 @@ fn report_with_planted_values() -> Report {
             p.compiled = Some("@p0 = N'x`y''z', @p1 = N'PLANTED-3', @p2 = (424242)".into());
         }
     }
-    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+    culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
 }
 
 #[test]
@@ -284,7 +286,8 @@ fn a_step_the_plan_puts_no_cost_on_gets_no_share_in_an_export() {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mysql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
     let report =
-        culprit_checks::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner).unwrap();
+        culprit_core::analysis::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner)
+            .unwrap();
     let finding = report.findings.iter().find(|f| f.id == "heavy-query:19bd4ff468839ea3").expect("the scan's finding");
     let options = ExportOptions { redact: false, ..Default::default() };
     let markdown =
@@ -319,7 +322,8 @@ fn a_total_wait_reads_to_the_second_as_its_title_says_it() {
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
     let report =
-        culprit_checks::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner).unwrap();
+        culprit_core::analysis::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner)
+            .unwrap();
     let mut finding = report.findings[0].clone();
     finding.id = "row-lock-waits:test".into();
     finding.metrics = vec![

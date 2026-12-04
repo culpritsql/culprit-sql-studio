@@ -78,18 +78,18 @@ async fn archived_tvp_loop_cases_share_the_selected_native_parser_and_never_prom
         if case == TvpLoopCase::WrongBinding {
             let error = collected_resources::cached_plans(&capture).unwrap_err();
             assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
-            assert!(culprit_checks::mssql_plan_capture::parse_retained_definition(native, &source).is_err());
+            assert!(culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &source).is_err());
             continue;
         }
-        let direct = culprit_checks::mssql_plan_capture::parse_retained_definition(native, &source)
+        let direct = culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &source)
             .unwrap_or_else(|error| panic!("direct retained parser failed for {case:?}: {error:?}"));
         let expected = {
             let plan: &culprit_core::Plan = &direct;
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
             let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-            culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-                view,
-            ))
+            culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(view),
+            )
             .unwrap()
             .items
         };
@@ -243,12 +243,14 @@ async fn original_tvp_scope_and_module_proof_cannot_move_to_a_different_namespac
     let SourcePartition::InstanceLocal { epoch, .. } = &mut other_epoch.partition else { panic!() };
     *epoch = Some("another-native-epoch".into());
     for shifted in [other_database, other_epoch] {
-        let error = culprit_checks::mssql_plan_capture::parse_retained_definition(native, &shifted).unwrap_err();
+        let error =
+            culprit_core::analysis::mssql_plan_capture::parse_retained_definition(native, &shifted).unwrap_err();
         assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     }
     let mut other_module = native.clone();
     other_module.module_parameters.as_mut().unwrap().object_id += 1;
-    let error = culprit_checks::mssql_plan_capture::parse_retained_definition(&other_module, &source).unwrap_err();
+    let error =
+        culprit_core::analysis::mssql_plan_capture::parse_retained_definition(&other_module, &source).unwrap_err();
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(fixture.recovery_object_reads(), opens, "scope validation performs no source I/O");
 }

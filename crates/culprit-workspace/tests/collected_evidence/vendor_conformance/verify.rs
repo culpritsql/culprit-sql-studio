@@ -1003,7 +1003,7 @@ async fn hub_13_sql_tables_169_fields_and_hub_postgres_boundaries_are_verified()
         })
         .collect();
     let frame = ActivityFrameEvidence::new(&client_src, &frame_rows, true).unwrap();
-    let census = culprit_checks::session_census::explain_frame(&frame).unwrap();
+    let census = culprit_core::analysis::session_census::explain_frame(&frame).unwrap();
     assert_eq!(census.recent_clients.groups.entries.len(), 1);
     table_wires.insert(
         "SqlServerClientConnections",

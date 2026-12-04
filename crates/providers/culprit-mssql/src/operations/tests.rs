@@ -129,7 +129,7 @@ async fn scan_retained_history(active: i64, retained: i64, at: &str) -> Snapshot
 #[tokio::test]
 async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_events_between_scans() {
     let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
-    let check = culprit_checks::all()
+    let check = culprit_core::analysis::all()
         .into_iter()
         .find(|check| check.info_in(culprit_core::check::CheckEngines::Admitted(&roster)).id == "operational-errors")
         .unwrap();
@@ -163,7 +163,7 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
                 )
                 .is_empty()
         );
-        let report = culprit_checks::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
+        let report = culprit_core::analysis::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
         assert_eq!(report.text("active_rows").map(ToString::to_string).as_deref(), Some(active.to_string().as_str()));
         assert_eq!(
             report.text("retained_rows").map(ToString::to_string).as_deref(),
@@ -208,7 +208,7 @@ async fn retained_history_unknown_identity_never_establishes_an_event_interval()
     assert!(!previous.same_database(&current));
     culprit_core::operations::compare(&previous, &mut current);
     assert!((current.counters().next().is_none()));
-    let report = culprit_checks::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
+    let report = culprit_core::analysis::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
     assert_eq!(report.text("active_rows").map(ToString::to_string).as_deref(), Some("20"));
     assert_eq!(report.text("retained_rows").map(ToString::to_string).as_deref(), Some("22"));
     assert!(

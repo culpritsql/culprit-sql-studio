@@ -32,7 +32,7 @@ fn run(check: &str, s: &Snapshot) -> Vec<Finding> {
         let snapshot: &culprit_core::SnapshotDraft = s;
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        culprit_checks::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
+        culprit_core::analysis::all().into_iter().find(|c| { let roster = culprit_portable_roster::builtin_roster(); c.info_in(culprit_core::CheckEngines::Admitted(&roster)) }.id == check).expect("a check").run_in(snapshot, culprit_core::EngineAccess::admitted(owner), culprit_core::CheckEngines::Admitted(&roster).plans())
     }
 }
 
@@ -150,7 +150,7 @@ fn edit_scan<R>(q: &mut QueryStat, edit: impl FnOnce(&mut PlanNode) -> R) -> Opt
 fn every_index_check_describes_itself() {
     let infos: Vec<String> = {
         let roster = culprit_portable_roster::builtin_roster();
-        culprit_checks::all()
+        culprit_core::analysis::all()
             .into_iter()
             .map(|check| check.info_in(culprit_core::CheckEngines::Admitted(&roster)))
             .collect::<Vec<_>>()
@@ -1289,14 +1289,14 @@ fn a_scan_on_yugabyte() {
     query.plans.clear();
     query.plan_id = None;
     query.plan_history = None;
-    let plan = culprit_plans::read_plan_in(r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Alias":"orders","Total Cost":43201.64,"Plan Rows":12,"Storage Filter":"(orders.customer_id = $1)"}}]"#, culprit_plans::PlanSource::Retained(&(owner).id()), false, culprit_checks::plan_presentation::scope(&roster), |_, _| {})
+    let plan = culprit_plans::read_plan_in(r#"[{"Plan":{"Node Type":"Seq Scan","Schema":"public","Relation Name":"orders","Alias":"orders","Total Cost":43201.64,"Plan Rows":12,"Storage Filter":"(orders.customer_id = $1)"}}]"#, culprit_plans::PlanSource::Retained(&(owner).id()), false, culprit_core::analysis::plan_presentation::scope(&roster), |_, _| {})
         .unwrap();
     assert_eq!(plan.engine, culprit_core::engine_ids::YUGABYTE);
     query.plan = Some(plan);
     workload.queries = vec![query];
     let admitted = ResolvedSnapshot::resolve(&s, &roster).unwrap();
     let engines = CheckEngines::Admitted(&roster);
-    let check = culprit_checks::all().into_iter().find(|c| c.info_in(engines).id == "filtered-scan").unwrap();
+    let check = culprit_core::analysis::all().into_iter().find(|c| c.info_in(engines).id == "filtered-scan").unwrap();
     let findings = check.run_in(admitted.wire(), EngineAccess::admitted(admitted.engine()), engines.plans());
     pin_finding(
         &findings,

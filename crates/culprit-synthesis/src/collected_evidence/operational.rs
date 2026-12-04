@@ -26,7 +26,7 @@ pub fn supports_operational(original: &dyn OriginalProjection) -> bool {
 pub fn analyze_operational_original(
     original: &dyn OriginalProjection,
     catalogs: &catalogs::CatalogContext,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
 ) -> Result<RetainedOperationalAnalysis> {
     let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&original.source().target.engine())?;
@@ -36,7 +36,7 @@ pub fn analyze_operational_original(
 pub fn analyze_operational_original_in(
     original: &dyn OriginalProjection,
     catalogs: &catalogs::CatalogContext,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     roster: &Roster,
     owner: culprit_core::ResolvedEngine,
 ) -> Result<RetainedOperationalAnalysis> {
@@ -46,7 +46,7 @@ pub fn analyze_operational_original_in(
 fn analyze_operational_original_impl(
     original: &dyn OriginalProjection,
     catalogs: &catalogs::CatalogContext,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     scoped: Option<(&Roster, culprit_core::ResolvedEngine)>,
 ) -> Result<RetainedOperationalAnalysis> {
     let source = original.source();

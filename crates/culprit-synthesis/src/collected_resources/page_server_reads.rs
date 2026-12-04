@@ -1,7 +1,7 @@
 //! Original runtime and optional definitions keep independent authenticated source/row/read contexts.
 use super::query_store_definitions::QueryStoreDefinitionCapture;
 use super::*;
-use culprit_checks::page_server_reads::{PageServerReadEvidence, RuntimeEvidence};
+use culprit_core::analysis::page_server_reads::{PageServerReadEvidence, RuntimeEvidence};
 use culprit_core::locate_error;
 use culprit_core::page_server_read_report::CollectedPageServerReadsAnalysis;
 
@@ -20,7 +20,7 @@ pub fn page_server_reads(
     let read = references::captured_read(capture)?;
     let rows = original_rows(capture.source(), &read, &context.records)?;
     let definition_capture = definitions.map(QueryStoreDefinitionCapture::new).transpose()?;
-    let report = culprit_checks::page_server_reads::explain_archive(PageServerReadEvidence {
+    let report = culprit_core::analysis::page_server_reads::explain_archive(PageServerReadEvidence {
         source: capture.source(),
         read: &read,
         reference_coverage: capture.reference_coverage(),

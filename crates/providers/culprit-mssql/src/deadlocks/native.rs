@@ -117,7 +117,7 @@ fn decode_with_parser(row: &Rec) -> EventRead<Event> {
     let position =
         digest(&serde_json::to_vec(&("xml_deadlock_report", &file, offset, &at, &xml)).map_err(|_| invalid_data())?);
     let mut parser = None;
-    let mut graphs = culprit_checks::mssql_plan_capture::deadlocks::parse_with_time_observed(
+    let mut graphs = culprit_core::analysis::mssql_plan_capture::deadlocks::parse_with_time_observed(
         &xml,
         "system_health",
         Some(&at),
@@ -181,9 +181,13 @@ mod tests {
         assert!(decode(&file_row(at, &valid)).is_ok());
         let prefixed = format!("\u{feff}\u{feff}{valid}");
         assert_eq!(
-            culprit_checks::mssql_plan_capture::deadlocks::parse_with_time(&prefixed, "system_health", Some(at))
-                .unwrap()
-                .len(),
+            culprit_core::analysis::mssql_plan_capture::deadlocks::parse_with_time(
+                &prefixed,
+                "system_health",
+                Some(at)
+            )
+            .unwrap()
+            .len(),
             1
         );
         let row = crate::resources::test_support::replace(
@@ -264,14 +268,17 @@ mod tests {
             assert_eq!(distinct.graphs, decode(row).unwrap().graphs, "an exact native row replays its original ID");
         }
         assert_eq!(first.graphs, decode(&original).unwrap().graphs);
-        let imported = culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap();
+        let imported =
+            culprit_core::analysis::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap();
         assert_eq!(
             imported,
-            culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap()
+            culprit_core::analysis::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap()
         );
         assert_eq!(
             imported[0].id,
-            culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "system_health").unwrap()[0].id
+            culprit_core::analysis::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "system_health").unwrap()
+                [0]
+            .id
         );
         assert_ne!(first.graphs[0].id, imported[0].id, "a source label cannot supply native position authority");
         assert_eq!(first.graphs[0].processes, imported[0].processes);
@@ -293,7 +300,8 @@ mod tests {
         let mut second = found.graphs[1].clone();
         second.id = found.graphs[0].id.clone();
         assert_eq!(found.graphs[0], second, "only the native occurrence ordinal separates identical graphs");
-        let imported = culprit_checks::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap();
+        let imported =
+            culprit_core::analysis::mssql_plan_capture::deadlocks::parse_deadlock_xml(&xml, "pasted").unwrap();
         assert_eq!(imported[0].id, imported[1].id, "imports keep their original content-ID contract");
     }
 

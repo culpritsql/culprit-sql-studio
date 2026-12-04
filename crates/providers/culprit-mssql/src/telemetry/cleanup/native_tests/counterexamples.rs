@@ -178,7 +178,7 @@ fn task_report(captured: &Captured, tasks: &[&TaskSpaceObservation]) -> culprit_
     let [coverage] = native.sources.as_slice() else { return Err(invalid_data()) };
     assert!(matches!(coverage.state, SourceState::Empty | SourceState::Partial | SourceState::Collected));
     let source = SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None };
-    culprit_checks::task_space::explain(
+    culprit_core::analysis::task_space::explain(
         tasks,
         Some(&source),
         culprit_core::EngineAccess::admitted(crate::native_owner()),

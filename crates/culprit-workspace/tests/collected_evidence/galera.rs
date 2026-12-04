@@ -19,7 +19,7 @@ async fn galera_native_member_roles_queues_and_unknown_totals_replay_one_canonic
                 row
             })
             .collect::<Vec<_>>();
-        let expected = culprit_checks::galera::explain(culprit_checks::galera::GaleraEvidence {
+        let expected = culprit_core::analysis::galera::explain(culprit_core::analysis::galera::GaleraEvidence {
             source: &source,
             observations: &rows,
             read_complete: true,

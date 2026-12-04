@@ -15,7 +15,8 @@ fn report_original(source: CollectionDescription, rows: Vec<TelemetryRecord>) ->
             _ => panic!(),
         })
         .collect();
-    culprit_checks::session_census::explain(&ActivityCensusRead::new(source, observations, true).unwrap()).unwrap()
+    culprit_core::analysis::session_census::explain(&ActivityCensusRead::new(source, observations, true).unwrap())
+        .unwrap()
 }
 
 #[test]

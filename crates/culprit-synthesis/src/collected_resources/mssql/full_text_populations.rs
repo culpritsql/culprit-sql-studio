@@ -6,8 +6,8 @@ use culprit_core::telemetry::MssqlDataset;
 pub fn full_text_populations(capture: &EvidenceCapture) -> Result<CollectedFullTextPopulationAnalysis> {
     let input = CapturedState::new(capture, SnapshotDataset::Mssql(MssqlDataset::FullTextPopulations))?;
     let rows = input.rows()?;
-    let report = culprit_checks::full_text_populations::explain(
-        culprit_checks::full_text_populations::FullTextPopulationEvidence {
+    let report = culprit_core::analysis::full_text_populations::explain(
+        culprit_core::analysis::full_text_populations::FullTextPopulationEvidence {
             source: capture.source(),
             observations: &rows,
             read_complete: capture.is_read_complete(),

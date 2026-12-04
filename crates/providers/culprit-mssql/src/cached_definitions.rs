@@ -75,13 +75,13 @@ pub(crate) fn decode_in(
     let (plan, plan_bytes) = cached_payload::read(row, "plan_bytes", "query_plan", limits.plan)?;
     let bindings = source.filter(|source| MssqlRelationalInputProof::supports_source(source)).and_then(|source| {
         plan.text().and_then(|xml| {
-            culprit_checks::mssql_plan_capture::original_statement_evidence(
+            culprit_core::analysis::mssql_plan_capture::original_statement_evidence(
                 xml,
-                culprit_checks::mssql_plan_capture::CachedInputContext {
+                culprit_core::analysis::mssql_plan_capture::CachedInputContext {
                     statement: &context,
                     module_parameters: module_parameters.as_ref(),
                     text: statement.text(),
-                    origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source },
+                    origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalCapture { source },
                 },
             )
             .and_then(|evidence| evidence.relational_inputs)

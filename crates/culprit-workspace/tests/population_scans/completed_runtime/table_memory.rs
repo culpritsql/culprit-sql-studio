@@ -226,7 +226,7 @@ async fn sharing_reanalysis_keeps_each_unavailable_original_status_without_nativ
         &culprit_core::ResolvedSnapshot::open(&report.snapshot, roster, owner).unwrap(),
     )
     .unwrap();
-    let replay = culprit_checks::analyze_admitted(
+    let replay = culprit_core::analysis::analyze_admitted(
         serde_json::from_slice(&serde_json::to_vec(&shared).unwrap()).unwrap(),
         &[],
         roster,

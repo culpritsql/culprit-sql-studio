@@ -246,7 +246,7 @@ async fn authentic_original_parent_exposes_every_mars_context_and_exact_receipt_
     };
     let source =
         SourceOutcome { source: snapshot.sources[0].source.clone(), state: SourceState::Partial, reason: None };
-    let pure = culprit_checks::page_waits::explain(
+    let pure = culprit_core::analysis::page_waits::explain(
         &observations(&investigation.page_rows),
         Some(&source),
         Some(PageWaitActivityEvidence::Focused {

@@ -11,11 +11,13 @@ fn report(case: ColumnstoreRowgroupCase) -> ColumnstoreRowgroupReport {
             _ => unreachable!(),
         })
         .collect::<Vec<_>>();
-    culprit_checks::columnstore_rowgroups::explain(culprit_checks::columnstore_rowgroups::ColumnstoreRowgroupEvidence {
-        source: &source,
-        observations: &rows,
-        read_complete: true,
-    })
+    culprit_core::analysis::columnstore_rowgroups::explain(
+        culprit_core::analysis::columnstore_rowgroups::ColumnstoreRowgroupEvidence {
+            source: &source,
+            observations: &rows,
+            read_complete: true,
+        },
+    )
     .unwrap()
 }
 #[test]
@@ -30,7 +32,7 @@ fn human_rowgroup_values_keep_exact_native_metrics_qualifications_and_bounded_fo
         for entry in report.entries.iter().take(crate::output::BRIEF_FINDING_LIMIT) {
             assert!(text.contains(&entry.title));
             for metric in &entry.metrics {
-                assert!(text.contains(&culprit_checks::metric_text(metric)));
+                assert!(text.contains(&culprit_core::analysis::metric_text(metric)));
             }
             assert!(text.contains(&report.investigation));
             assert!(text.contains(&report.verify));

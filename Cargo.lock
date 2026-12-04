@@ -1097,18 +1097,8 @@ dependencies = [
 name = "culprit-checks"
 version = "0.6.5"
 dependencies = [
- "chrono",
  "culprit-check-kit",
- "culprit-clickhouse-knowledge",
- "culprit-core",
- "culprit-evidence",
  "culprit-model",
- "culprit-mssql",
- "culprit-mssql-portable",
- "culprit-mysql-knowledge",
- "culprit-plans",
- "culprit-portable-roster",
- "serde_json",
 ]
 
 [[package]]
@@ -1122,7 +1112,6 @@ dependencies = [
  "culprit-admission",
  "culprit-auth",
  "culprit-auth-azure",
- "culprit-checks",
  "culprit-collector",
  "culprit-core",
  "culprit-evidence",
@@ -1149,6 +1138,7 @@ name = "culprit-clickhouse-knowledge"
 version = "0.6.5"
 dependencies = [
  "chrono",
+ "culprit-check-kit",
  "culprit-clickhouse-portable",
  "culprit-model",
  "culprit-protocol",
@@ -1232,6 +1222,8 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "chrono",
+ "culprit-check-kit",
+ "culprit-checks",
  "culprit-clickhouse-knowledge",
  "culprit-clickhouse-portable",
  "culprit-model",
@@ -1239,12 +1231,15 @@ dependencies = [
  "culprit-mssql-portable",
  "culprit-mysql-knowledge",
  "culprit-mysql-portable",
+ "culprit-plans",
  "culprit-portable-roster",
+ "culprit-postgres-knowledge",
  "culprit-postgres-portable",
  "culprit-protocol",
  "culprit-read",
  "culprit-sqlite-knowledge",
  "culprit-sqlite-portable",
+ "culprit-yugabyte-knowledge",
  "culprit-yugabyte-portable",
  "futures-util",
  "serde",
@@ -1286,7 +1281,6 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-admission",
- "culprit-checks",
  "culprit-cloud",
  "culprit-collector",
  "culprit-core",
@@ -1351,7 +1345,6 @@ dependencies = [
  "async-trait",
  "chrono",
  "culprit-admission",
- "culprit-checks",
  "culprit-collector",
  "culprit-core",
  "culprit-evidence",
@@ -1377,6 +1370,7 @@ dependencies = [
 name = "culprit-mysql-knowledge"
 version = "0.6.5"
 dependencies = [
+ "culprit-check-kit",
  "culprit-model",
  "culprit-mysql-portable",
  "culprit-protocol",
@@ -1579,6 +1573,7 @@ dependencies = [
 name = "culprit-postgres-knowledge"
 version = "0.6.5"
 dependencies = [
+ "culprit-check-kit",
  "culprit-model",
  "culprit-postgres-portable",
  "culprit-protocol",
@@ -1601,7 +1596,6 @@ version = "0.6.5"
 dependencies = [
  "async-trait",
  "culprit-admission",
- "culprit-checks",
  "culprit-collector",
  "culprit-core",
  "culprit-evidence",
@@ -1658,6 +1652,7 @@ dependencies = [
 name = "culprit-sqlite-knowledge"
 version = "0.6.5"
 dependencies = [
+ "culprit-check-kit",
  "culprit-model",
  "culprit-protocol",
  "culprit-sqlite-portable",
@@ -1738,7 +1733,6 @@ name = "culprit-synthesis"
 version = "0.6.5"
 dependencies = [
  "chrono",
- "culprit-checks",
  "culprit-core",
  "culprit-evidence",
  "culprit-plans",
@@ -1760,7 +1754,6 @@ dependencies = [
  "culprit-auth-azure",
  "culprit-blob-azure",
  "culprit-blob-s3",
- "culprit-checks",
  "culprit-core",
  "culprit-evidence",
  "culprit-plans",

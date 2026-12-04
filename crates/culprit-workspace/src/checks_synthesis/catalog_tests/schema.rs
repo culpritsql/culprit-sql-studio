@@ -19,7 +19,7 @@ fn project(primary: &dyn OriginalProjection, originals: &[&dyn OriginalProjectio
         primary,
         vec![],
         primary.collected_until(),
-        &culprit_checks::Pipeline::builtin(),
+        &culprit_core::analysis::Pipeline::builtin(),
     )
     .unwrap();
     context.apply(&mut snapshot);
@@ -74,7 +74,7 @@ async fn sealed_schema_relations_and_options_reach_existing_checks_without_modul
     let analyses = crate::collected_evidence::analyze_original_with_catalogs(
         &primary,
         &primary.original().key().unwrap(),
-        &culprit_checks::Pipeline::builtin(),
+        &culprit_core::analysis::Pipeline::builtin(),
         &context,
     )
     .unwrap();

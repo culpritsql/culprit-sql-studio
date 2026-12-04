@@ -55,8 +55,8 @@ class Workspace:
                 spec = parent
             merged[alias] = spec
         return merged
-    def closure(self, selected):
-        states = {"culprit-workspace": set(selected)}
+    def closure(self, selected, package="culprit-workspace"):
+        states = {package: set(selected)}
         changed = True
         while changed:
             changed = False
@@ -101,6 +101,22 @@ class Workspace:
                         states.setdefault(name, set()).update(wanted)
                         changed = True
         return states
+    def reject_dependencies(self, package, features, forbidden):
+        """Check a local manifest graph without starting a build."""
+        manifest = self.packages[package]
+        if features is None:
+            selected = ("default",)
+        elif features == "all":
+            selected = {*manifest.get("features", {})}
+            selected.update(alias for alias, spec in self.dependencies(package).items() if spec.get("optional"))
+        else:
+            selected = features
+        states = self.closure(selected, package)
+        unexpected = set(states) & forbidden
+        if unexpected:
+            raise AssertionError(f"{package} {features}: forbidden packages {sorted(unexpected)}")
+        return states
+
     def assert_reader(self, features):
         states = self.closure(features)
         unexpected = set(states) & FORBIDDEN

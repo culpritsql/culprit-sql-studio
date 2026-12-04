@@ -36,10 +36,15 @@ pub fn analyze(scan: &Scan<'_>, roster: &Roster, checks: &[&dyn Check]) -> Resul
 
 /// Order portable and concrete findings with the same stable comparison, after refinement.
 pub fn rank_findings<Facts>(findings: &mut [culprit_model::finding::Finding<Facts>]) {
-    findings.sort_by(compare_findings);
+    rank_by(findings, |finding| finding);
 }
 
-pub(crate) fn compare_findings<Facts>(
+/// Rank host records by the same portable evidence used by a standalone check.
+pub fn rank_by<T, Facts>(findings: &mut [T], portable: impl Fn(&T) -> &Finding<Facts>) {
+    findings.sort_by(|a, b| compare_findings(portable(a), portable(b)));
+}
+
+fn compare_findings<Facts>(
     a: &culprit_model::finding::Finding<Facts>,
     b: &culprit_model::finding::Finding<Facts>,
 ) -> std::cmp::Ordering {

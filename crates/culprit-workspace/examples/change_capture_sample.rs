@@ -36,7 +36,7 @@ fn generate() -> std::result::Result<(), Box<dyn std::error::Error>> {
         cases.insert(name, explain(family, change_capture_multiple_errors(family, 13))?);
     }
     let reason = culprit_core::message!("view.change_capture.history.sharing_withheld");
-    cases.insert("withdrawn",serde_json::json!({"marker":RecordedOperationalRead::Unavailable {reason:reason.clone()},"report":culprit_checks::cdc::unavailable(&reason)}));
+    cases.insert("withdrawn",serde_json::json!({"marker":RecordedOperationalRead::Unavailable {reason:reason.clone()},"report":culprit_core::analysis::cdc::unavailable(&reason)}));
     let path = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
@@ -57,14 +57,14 @@ fn explain(
         .collect::<Vec<_>>();
     let report = match family {
         MssqlChangeCaptureFamily::Cdc => {
-            serde_json::to_value(culprit_checks::cdc::explain(culprit_checks::cdc::CdcEvidence {
+            serde_json::to_value(culprit_core::analysis::cdc::explain(culprit_core::analysis::cdc::CdcEvidence {
                 source: &source,
                 observations: &rows,
                 read_complete: true,
             })?)
         }
-        MssqlChangeCaptureFamily::ChangeFeed => serde_json::to_value(culprit_checks::change_feed::explain(
-            culprit_checks::change_feed::ChangeFeedEvidence {
+        MssqlChangeCaptureFamily::ChangeFeed => serde_json::to_value(culprit_core::analysis::change_feed::explain(
+            culprit_core::analysis::change_feed::ChangeFeedEvidence {
                 source: &source,
                 observations: &rows,
                 read_complete: true,

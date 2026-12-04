@@ -72,7 +72,7 @@ fn sql_server_categories_say_what_their_queries_did() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+                culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
             .unwrap(),
         ),
@@ -110,7 +110,7 @@ fn sql_server_categories_say_what_else_their_numbers_show() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+                culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
             .unwrap(),
         ),
@@ -145,7 +145,7 @@ compilation: Inspect compilation counts, plan reuse and native cache evidence be
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+                culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
             .unwrap(),
         ),
@@ -170,7 +170,7 @@ fn sql_server_totals_say_why_they_are_not_per_query() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+                culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
             .unwrap(),
         )
@@ -236,7 +236,7 @@ fn sql_server_totals_report_unknown_query_store_state_without_enable_advice() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap();
         assert_eq!(
@@ -282,7 +282,7 @@ fn sql_server_totals_require_observed_capture_off_before_giving_configuration_ad
                     let roster =
                         culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                     let owner = roster.require(&snapshot.server.engine).unwrap();
-                    culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+                    culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
                 }
                 .unwrap()
                 .notes
@@ -316,7 +316,7 @@ fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap()
         .notes
@@ -346,7 +346,7 @@ fn sql_server_totals_require_query_wait_coverage_before_reporting_no_waits() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+                culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
             }
             .unwrap()
             .notes
@@ -370,7 +370,7 @@ fn postgres_says_where_its_timing_comes_from() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     )];
@@ -381,7 +381,7 @@ fn postgres_says_where_its_timing_comes_from() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     ));
@@ -397,7 +397,7 @@ fn postgres_says_where_its_timing_comes_from() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     ));
@@ -408,7 +408,7 @@ fn postgres_says_where_its_timing_comes_from() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     ));
@@ -449,7 +449,7 @@ fn mysql_says_what_performance_schema_counts() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     )];
@@ -460,7 +460,7 @@ fn mysql_says_what_performance_schema_counts() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     ));
@@ -471,7 +471,7 @@ fn mysql_says_what_performance_schema_counts() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     ));
@@ -507,7 +507,7 @@ fn yugabyte_and_sqlite_say_what_they_keep() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     )];
@@ -520,7 +520,7 @@ fn yugabyte_and_sqlite_say_what_they_keep() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     ));
@@ -574,7 +574,7 @@ fn sampled_activity_says_what_it_retained() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     )];
@@ -589,7 +589,7 @@ fn sampled_activity_says_what_it_retained() {
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
+            culprit_core::analysis::waits::explain_in(snapshot, culprit_core::EngineAccess::admitted(owner))
         }
         .unwrap(),
     ));

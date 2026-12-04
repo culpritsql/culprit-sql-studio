@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 fn synthesizer() -> ChecksSynthesizer {
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "controlled-rules-1",
         Arc::new(culprit_portable_roster::builtin_roster()),
     )
@@ -275,7 +275,7 @@ async fn injected_pipeline_rules_and_capture_wide_basis_are_preserved_and_output
     for many in [false, true] {
         let (source, records) = test_support::query_evidence();
         let fixture = LocalCaptureFixture::query_history(source, records).await;
-        let pipeline = Arc::new(culprit_checks::Pipeline::builtin().with_check_in(
+        let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin().with_check_in(
             Arc::new(CaptureFinding { many }),
             culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
         ));
@@ -466,7 +466,7 @@ fn assessment_and_lock_are_one_unavailable_check_while_repeated_or_contradictory
 #[tokio::test]
 async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preserves_full_roster_output() {
     struct MustNotPrepare;
-    impl culprit_checks::Prepare for MustNotPrepare {
+    impl culprit_core::analysis::Prepare for MustNotPrepare {
         fn name(&self) -> &str {
             "refused-original"
         }
@@ -485,14 +485,14 @@ async fn the_workspace_synthesis_adapter_admits_before_running_checks_and_preser
     let engine = source.target.engine();
     let fixture = LocalCaptureFixture::query_history(source, rows).await;
     let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
-    let pipeline = Arc::new(culprit_checks::Pipeline::builtin().with_prepare(Arc::new(MustNotPrepare)));
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin().with_prepare(Arc::new(MustNotPrepare)));
     let excluded = ChecksSynthesizer::new_in(pipeline, "controlled-rules-1", roster.clone()).unwrap();
     let error = run(&fixture, vec![], excluded).await.unwrap_err();
     let expected = roster.require(&engine).unwrap_err();
     assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
 
     let full = Arc::new(culprit_portable_roster::builtin_roster());
-    let pipeline = Arc::new(culprit_checks::Pipeline::builtin().with_check_in(
+    let pipeline = Arc::new(culprit_core::analysis::Pipeline::builtin().with_check_in(
         Arc::new(CaptureFinding { many: false }),
         culprit_core::CheckEngines::Admitted(crate::fixture_admission::fixture_roster()),
     ));

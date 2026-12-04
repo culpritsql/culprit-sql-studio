@@ -1120,7 +1120,7 @@ fn lint_cache_does_not_hide_disputed_report_ownership() {
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let roster = ws.roster();
     let owner = roster.require(&engine_ids::POSTGRES).unwrap();
-    let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
+    let report = culprit_core::analysis::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     let path = ws.paths().reports_dir("pilot");
     crate::reports::save(&path, &report).unwrap();
     ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap();

@@ -30,7 +30,8 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(row)
             })
             .collect::<culprit_core::Result<Vec<_>>>()?;
-        reports.insert(name, culprit_checks::storage::explain(&StorageRead::from_source(&source, rows, true)?)?);
+        reports
+            .insert(name, culprit_core::analysis::storage::explain(&StorageRead::from_source(&source, rows, true)?)?);
     }
     let path = std::env::args_os()
         .nth(1)

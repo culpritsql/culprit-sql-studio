@@ -224,7 +224,10 @@ async fn sharing_withholds_indivisible_original_receipts_and_preserves_a_repeata
         Some(culprit_core::message!("view.tempdb_metadata_memory.sharing_withheld"))
     );
     assert!(
-        culprit_checks::analyze_admitted(shared.clone(), &[], roster, owner).unwrap().tempdb_metadata_memory.is_none()
+        culprit_core::analysis::analyze_admitted(shared.clone(), &[], roster, owner)
+            .unwrap()
+            .tempdb_metadata_memory
+            .is_none()
     );
     let again = culprit_core::redact::redact_snapshot_in(
         &culprit_core::ResolvedSnapshot::open(&shared, roster, owner).unwrap(),

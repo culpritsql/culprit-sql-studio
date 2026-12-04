@@ -22,7 +22,7 @@ pub(super) fn project(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
     description: &DerivedDiagnosisDescription,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &CatalogContext,
     access: RetainedAccess<'_>,
     budget: &mut OutputBudget,

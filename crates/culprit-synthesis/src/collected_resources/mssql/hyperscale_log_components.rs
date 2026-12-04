@@ -12,7 +12,7 @@ pub fn hyperscale_log_components(capture: &EvidenceCapture) -> Result<CollectedH
     Ok(CollectedHyperscaleLogComponentAnalysis {
         context: crate::collected_context::from_capture(capture),
         report: Box::new(
-            culprit_checks::hyperscale_log_components::explain(&read)
+            culprit_core::analysis::hyperscale_log_components::explain(&read)
                 .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?,
         ),
     })

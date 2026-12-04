@@ -34,7 +34,7 @@ async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact
         let coverage = &native.sources[0];
         let outcome = SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None };
         // The SDK may add its source failure reason; the typed rows and all explanation values share one pure view.
-        let expected = culprit_checks::counter_ratios::explain(&samples, Some(&outcome), true).unwrap();
+        let expected = culprit_core::analysis::counter_ratios::explain(&samples, Some(&outcome), true).unwrap();
         assert_eq!(
             serde_json::to_value(&analysis.report.entries).unwrap(),
             serde_json::to_value(expected.entries).unwrap()
@@ -53,7 +53,7 @@ async fn captured_counter_ratios_reuse_the_scan_view_and_preserve_original_exact
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             }
             .operational
             .counter_ratios

@@ -30,7 +30,7 @@ pub struct StatementFindingEvidence {
 pub fn analyze_statement_counters(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &catalogs::CatalogContext,
 ) -> Result<StatementCounterOutcome> {
     analyze_statement_counters_impl(
@@ -45,7 +45,7 @@ pub fn analyze_statement_counters(
 pub fn analyze_statement_counters_in(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &catalogs::CatalogContext,
     roster: &Roster,
 ) -> Result<StatementCounterOutcome> {
@@ -55,7 +55,7 @@ pub fn analyze_statement_counters_in(
 fn analyze_statement_counters_impl(
     primary: &dyn OriginalProjection,
     originals: &[&dyn OriginalProjection],
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &catalogs::CatalogContext,
     roster: Option<&Roster>,
 ) -> Result<StatementCounterOutcome> {
@@ -67,7 +67,7 @@ fn analyze_statement_counters_impl(
         }
     }
     let engine = RetainedAccess::resolve(roster, primary.source().target.engine())?;
-    culprit_checks::statement_work::explain_in(
+    culprit_core::analysis::statement_work::explain_in(
         &primary_snapshot,
         primary.is_read_complete(),
         culprit_core::EngineAccess::admitted(engine.admitted_owner()?),
@@ -523,7 +523,7 @@ fn evaluate_population<'a>(
     defs: &dyn OriginalProjection,
     defs_map: &DefinitionMap<'a>,
     windows: StatementWindows,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     catalogs: &catalogs::CatalogContext,
     engine: RetainedAccess<'_>,
 ) -> Result<EvaluatedStatementCounters> {

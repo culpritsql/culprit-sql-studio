@@ -24,7 +24,7 @@ fn statement_work_with(
     )
     .map_err(|cause| remap_integrity(&cause, |error| locate_error!(error)))?;
     let engine = crate::retained_access::RetainedAccess::resolve(roster, capture.source().target.engine())?;
-    let report = culprit_checks::statement_work::explain_in(
+    let report = culprit_core::analysis::statement_work::explain_in(
         &snapshot,
         capture.is_read_complete(),
         culprit_core::EngineAccess::admitted(engine.admitted_owner()?),

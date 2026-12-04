@@ -18,7 +18,7 @@ fn explain(captures: &[EvidenceCapture]) -> CommitPipelineReport {
     let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
     let inputs = super::super::commit_pipeline::inputs(&borrowed, originals[0].original()).unwrap();
     let owner = crate::fixture_admission::fixture_engine(originals[0].source().target.engine());
-    culprit_checks::commit_pipeline::explain_in(
+    culprit_core::analysis::commit_pipeline::explain_in(
         &inputs,
         &originals[0].reference(0).unwrap(),
         culprit_core::EngineAccess::admitted(owner),
@@ -81,7 +81,7 @@ async fn exact_log_wait_keeps_independent_totals_and_producer_candidate_without_
         let original = capture.verified_original().unwrap();
         let raw = original.operational_read().unwrap();
         let read = StorageRead::from_source(original.source(), raw.observations, true).unwrap();
-        let summary = culprit_checks::storage::explain(&read).unwrap().file_summary.unwrap();
+        let summary = culprit_core::analysis::storage::explain(&read).unwrap().file_summary.unwrap();
         assert_eq!(summary.source_state, SourceState::Collected, "each original census is coherent before comparison");
         assert_eq!(summary.log_file_count, Some(1));
         let at = if index == 0 { "2020-01-01T12:00:00.5Z" } else { "2020-01-01T12:00:02.5Z" };
@@ -253,11 +253,11 @@ async fn missing_body_and_altered_exact_row_reference_cannot_supply_complete_con
     inputs[2].read_complete = false;
     let owner = crate::fixture_admission::fixture_engine(originals[0].source().target.engine());
     let access = culprit_core::EngineAccess::admitted(owner);
-    let report = culprit_checks::commit_pipeline::explain_in(&inputs, &reference, access).unwrap();
+    let report = culprit_core::analysis::commit_pipeline::explain_in(&inputs, &reference, access).unwrap();
     assert_eq!(transaction_count(&report), 0);
     assert_eq!(allocation_count(&report), 1);
     inputs[2].rows[0].reference.payload_sha256 = digest(b"different-original-body");
-    assert!(culprit_checks::commit_pipeline::explain_in(&inputs, &reference, access).is_err());
+    assert!(culprit_core::analysis::commit_pipeline::explain_in(&inputs, &reference, access).is_err());
 }
 
 #[tokio::test]

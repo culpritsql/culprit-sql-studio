@@ -10,7 +10,7 @@ fn report(case: PoolSettingsCase) -> PoolSettingsReport {
             row
         })
         .collect::<Vec<_>>();
-    culprit_checks::pool_settings::explain(culprit_checks::pool_settings::PoolSettingsEvidence {
+    culprit_core::analysis::pool_settings::explain(culprit_core::analysis::pool_settings::PoolSettingsEvidence {
         source: &source,
         observations: &rows,
         read_complete: true,
@@ -62,8 +62,9 @@ fn compact_pool_fields_text_and_limitations_are_bounded_even_for_extra_supplied_
 }
 #[test]
 fn withdrawn_original_does_not_publish_a_known_zero_native_population_or_recover_owner_clocks() {
-    let report =
-        culprit_checks::pool_settings::unavailable(&culprit_core::message!("view.pool_settings.sharing_withheld"));
+    let report = culprit_core::analysis::pool_settings::unavailable(&culprit_core::message!(
+        "view.pool_settings.sharing_withheld"
+    ));
     let value = value(&report);
     assert!(value["native_rows"].is_null() && value["pool"].is_null() && value["original_read_bounds"].is_null());
     assert!(value["fields"].as_array().unwrap().is_empty());

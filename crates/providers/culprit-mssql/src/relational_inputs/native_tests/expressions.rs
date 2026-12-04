@@ -181,12 +181,13 @@ fn assert_native_evidence(case: Probe, plan: &Plan) {
     assert_eq!(access.actual_total, Some(LARGE_INPUT as f64));
     assert!(input.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
     assert_eq!(input.facts().serial_execution_count.as_deref(), Some("1"));
-    let insights =
-        culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
+    let insights = culprit_core::analysis::plan_presentation::insights_in(
+        culprit_core::analysis::plan_presentation::PlanInput::from_view(
             culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
-        ))
-        .unwrap()
-        .items;
+        ),
+    )
+    .unwrap()
+    .items;
     if case.is_healthy() {
         assert_eq!(
             access.estimated_per_execution,
@@ -285,13 +286,13 @@ async fn capture_probe(application: &mut MsClient, pool: &Arc<Pool>, case: Probe
     );
     let selected = plans.iter().filter(|xml| has_statement(xml, &hash)).collect::<Vec<_>>();
     let [xml] = selected.as_slice() else { panic!("one original statement actual plan for {case:?}") };
-    let plan = culprit_checks::mssql_plan_capture::parse_cached_statement(
+    let plan = culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
         xml,
-        culprit_checks::mssql_plan_capture::CachedInputContext {
+        culprit_core::analysis::mssql_plan_capture::CachedInputContext {
             statement: &detail.context,
             module_parameters: detail.module_parameters.as_ref(),
             text: detail.statement.text(),
-            origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
+            origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
         },
     )
     .unwrap();

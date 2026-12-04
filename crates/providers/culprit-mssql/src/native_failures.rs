@@ -542,7 +542,7 @@ WHERE s.name=@P1 AND c.event_session_id=@P2 AND {generation_matches}
     if xml.len() > MAX_DATABASE_RING_BYTES as usize {
         return Err(CollectionStop::ByteLimit.error());
     }
-    let parsed = culprit_checks::mssql_plan_capture::events::parse_xml(
+    let parsed = culprit_core::analysis::mssql_plan_capture::events::parse_xml(
         xml.as_bytes(),
         NativeLogLimits {
             input_bytes: MAX_DATABASE_RING_BYTES as usize,
@@ -720,7 +720,7 @@ fn decode_single_event(
     fallback_timestamp_utc: Option<&str>,
     position: u32,
 ) -> Option<MssqlExtendedEventObservation> {
-    let parsed = culprit_checks::mssql_plan_capture::events::parse_xml(
+    let parsed = culprit_core::analysis::mssql_plan_capture::events::parse_xml(
         xml.as_bytes(),
         NativeLogLimits {
             input_bytes: MAX_EVENT_XML_BYTES as usize,

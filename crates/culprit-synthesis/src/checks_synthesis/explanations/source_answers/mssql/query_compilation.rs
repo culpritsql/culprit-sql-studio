@@ -2,7 +2,7 @@
 //! never a historical execution's caller, runtime inputs or a harmful plan-reuse verdict.
 use super::super::*;
 use crate::remap_integrity;
-use culprit_checks::compilation::CompilationEvidence;
+use culprit_core::analysis::compilation::CompilationEvidence;
 use culprit_core::locate_error;
 
 pub fn append(
@@ -29,7 +29,7 @@ pub fn append(
     let context = NativeReadContext::from_snapshot(result_original.source())?;
     let observations = read.observations.iter().collect::<Vec<_>>();
     let engine = EngineAccess::admitted(roster.ok_or(EngineRefusal::InvalidSource)?.require(&context.target.engine())?);
-    let report = culprit_checks::compilation::explain(CompilationEvidence {
+    let report = culprit_core::analysis::compilation::explain(CompilationEvidence {
         engine,
         context: Some(&context),
         observations: &observations,

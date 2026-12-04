@@ -45,7 +45,7 @@ fn generate() -> Result<(), Box<dyn std::error::Error>> {
             })
             .collect::<culprit_core::Result<Vec<_>>>()?;
         let read = ActivityCensusRead::new(source, observations, true)?;
-        let report = culprit_checks::session_census::explain(&read)?;
+        let report = culprit_core::analysis::session_census::explain(&read)?;
         cases.insert(name, serde_json::json!({ "read": read, "report": report }));
     }
     let path = std::env::args_os()

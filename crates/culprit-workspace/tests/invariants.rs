@@ -83,7 +83,7 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
         }
         let admitted = crate::fixture_admission::admit_snapshot(&report.snapshot);
         let engines = culprit_core::CheckEngines::Admitted(admitted.roster());
-        for check in culprit_checks::all() {
+        for check in culprit_core::analysis::all() {
             let info = check.info_in(engines);
             let ran = report.assessments.iter().any(|a| {
                 a.check == info.id && !matches!(a.status, CheckStatus::Unavailable | CheckStatus::NotApplicable)
@@ -122,7 +122,7 @@ fn browser_demo_outputs_match_current_analysis() {
     let mut activity_seen = 0;
     let refresh = "refresh the browser demo with `python3 dev/refresh-demo.py`";
     let roster = culprit_portable_roster::builtin_roster();
-    let checks = culprit_checks::Pipeline::builtin();
+    let checks = culprit_core::analysis::Pipeline::builtin();
     let infos: Vec<_> = checks.checks().iter().map(|check| check.info_in(CheckEngines::Admitted(&roster))).collect();
     assert_browser_json(&sample("checks.sample.json"), &serde_json::json!(infos), refresh);
     for (name, path) in crate::golden::demo_files().into_iter().filter(|(name, _)| name.ends_with(".report")) {
@@ -217,7 +217,7 @@ fn no_stopped_finding_promises_a_fix_when_only_its_table_grows() {
         }
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
+        let report = culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         for f in report.findings.iter().filter(|f| f.inactive) {
             seen += 1;
             assert!(
@@ -422,7 +422,7 @@ fn a_findings_share_counts_every_statement_it_lists() {
                 .queries
                 .iter()
                 .filter_map(|r| workload.query(&r.id))
-                .map(|q| culprit_checks::query_share(workload, f, q))
+                .map(|q| culprit_core::analysis::query_share(workload, f, q))
                 .sum();
             assert!(
                 listed <= share + 0.002,
@@ -528,7 +528,7 @@ fn verify_of_statements_that_stopped_is_nothing_to_check() {
                 f.verify
             );
             // Nothing ships for statements that stopped: no export promises a re-scan shows it gone.
-            assert!(!culprit_checks::gone_after_rescan(&report, f), "{name} {}", f.id);
+            assert!(!culprit_core::analysis::gone_after_rescan(&report, f), "{name} {}", f.id);
             let md = culprit_workspace::export::finding_markdown_in(
                 &crate::fixture_admission::admit_report(&report),
                 f,
@@ -667,7 +667,7 @@ fn demo_reports_quiet_for(hours: f64) -> Vec<(String, Report)> {
             quiet_for(&mut s, hours);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
-            (name, culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap())
+            (name, culprit_core::analysis::analyze_admitted(s, &[], &roster, owner).unwrap())
         })
         .collect()
 }
@@ -851,7 +851,7 @@ fn a_floor_is_said_as_one_and_a_scan_named_when_it_is_compared_with() {
         snapshot.deadlocks = Some(culprit_core::DeadlockReport { scope, recent_only: true, ..sample.clone() });
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
         let owner = roster.require(&snapshot.server.engine).unwrap();
-        let analyzed = culprit_checks::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
+        let analyzed = culprit_core::analysis::analyze_admitted(snapshot.clone(), &[], &roster, owner).unwrap();
         let deadlocks: Vec<_> = analyzed.findings.iter().filter(|finding| finding.check == "deadlocks").collect();
         if scope == Some(culprit_core::MeasurementScope::Database) {
             assert_eq!(deadlocks.len(), 1, "the explicitly scoped word case exercises the native count floor");
@@ -886,7 +886,7 @@ fn demo_reports_up_for(days: f64, digests_too: bool) -> Vec<(String, Report)> {
             let owner = roster.require(&s.server.engine).unwrap();
             Some((
                 format!("{name}, up {days} days, {label}"),
-                culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap(),
+                culprit_core::analysis::analyze_admitted(s, &[], &roster, owner).unwrap(),
             ))
         })
         .collect()
@@ -971,7 +971,7 @@ fn demo_reports_with_scans_stretched(factor: f64) -> Vec<(String, Report)> {
             let owner = roster.require(&s.server.engine).unwrap();
             Some((
                 format!("{name}, scans stretched"),
-                culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap(),
+                culprit_core::analysis::analyze_admitted(s, &[], &roster, owner).unwrap(),
             ))
         })
         .collect()
@@ -1049,7 +1049,7 @@ fn demo_reports_with_long_totals() -> Vec<(String, Report)> {
             let label = format!("{name}, long totals");
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
-            Some((label, culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap()))
+            Some((label, culprit_core::analysis::analyze_admitted(s, &[], &roster, owner).unwrap()))
         })
         .collect()
 }
@@ -1256,7 +1256,7 @@ fn demo_reports_in_a_burst(hours: f64) -> Vec<(String, Report)> {
             in_a_burst(&mut s, hours);
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
-            (name, culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap())
+            (name, culprit_core::analysis::analyze_admitted(s, &[], &roster, owner).unwrap())
         })
         .collect()
 }
@@ -1441,7 +1441,10 @@ fn demo_reports_without_index_requests() -> Vec<(String, Report)> {
             s.missing_indexes.clear();
             let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
             let owner = roster.require(&s.server.engine).unwrap();
-            (format!("{name}, no index requests"), culprit_checks::analyze_admitted(s, &[], &roster, owner).unwrap())
+            (
+                format!("{name}, no index requests"),
+                culprit_core::analysis::analyze_admitted(s, &[], &roster, owner).unwrap(),
+            )
         })
         .collect()
 }
@@ -1465,14 +1468,18 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
         read += 1;
         let guessed: Vec<u32> = plan.guesses().into_iter().map(|(id, _)| id).collect();
         for n in plan.nodes() {
-            if culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
-                .step_share(n)
-                .is_some()
+            if culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                plan,
+            ))
+            .step_share(n)
+            .is_some()
             {
                 assert!(
-                    culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
-                        .portable()
-                        .does_real_work()
+                    culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                        crate::fixture_admission::admit_plan(plan)
+                    )
+                    .portable()
+                    .does_real_work()
                         && !guessed.contains(&n.id),
                     "{name} {}: a share for step {}",
                     q.id,
@@ -1481,14 +1488,15 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
             }
         }
         let policy = crate::fixture_admission::admit_plan(plan);
-        let view = culprit_checks::plan_presentation::plan_view_resolved(policy).unwrap();
+        let view = culprit_core::analysis::plan_presentation::plan_view_resolved(policy).unwrap();
         for (index, i) in plan.insights.iter().flat_map(|i| &i.items).enumerate() {
             let says = format!("{} {}", i.title, i.detail).contains("of this plan's work");
-            let may =
-                culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
-                    .portable()
-                    .states_shares()
-                    && !i.nodes.iter().any(|id| guessed.contains(id));
+            let may = culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                crate::fixture_admission::admit_plan(plan),
+            )
+            .portable()
+            .states_shares()
+                && !i.nodes.iter().any(|id| guessed.contains(id));
             assert!(!says || may, "{name} {}: insight {} states a share it can't: {}", q.id, i.rule, i.detail);
             assert!(view.insights[index].share.is_none() || may, "{name} {} {}", q.id, i.rule);
         }
@@ -1507,7 +1515,7 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
         )
         .unwrap()
         .contents;
-        if !culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
+        if !culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
             .portable()
             .states_shares()
         {
@@ -1529,16 +1537,18 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
             let Some(q) = w.query(&r.id) else { continue };
             let Some(plan) = &q.plan else { continue };
             let view = crate::fixture_admission::admit_plan(plan);
-            let Some(node) = culprit_checks::finding_step_in(f, r, view) else { continue };
+            let Some(node) = culprit_core::analysis::finding_step_in(f, r, view) else { continue };
             let Some(at) = brief.find(&format!("Query `{}`", q.id)) else { continue };
             let rest = &brief[at..];
             let rest = &rest[..rest[1..].find("Query `").map_or(rest.len(), |i| i + 1)];
             let Some(line) = rest.lines().find(|l| l.starts_with("Plan:")) else { continue };
             if line.contains("of estimated cost)") {
                 assert!(
-                    culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
-                        .portable()
-                        .does_real_work()
+                    culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                        crate::fixture_admission::admit_plan(plan)
+                    )
+                    .portable()
+                    .does_real_work()
                         && plan.guess(node).is_none(),
                     "{name} {}: {line}",
                     f.id
@@ -1557,8 +1567,8 @@ fn plan_rule_holds(name: &str, report: &Report) -> usize {
         if md.contains("of the plan's cost") {
             let stated = f.queries.iter().filter_map(|r| Some((r, w.query(&r.id)?.plan.as_ref()?))).any(|(r, plan)| {
                 let view = crate::fixture_admission::admit_plan(plan);
-                culprit_checks::finding_step_in(f, r, view)
-                    .is_some_and(|node| culprit_checks::finding_step_share_in(view, node).is_some())
+                culprit_core::analysis::finding_step_in(f, r, view)
+                    .is_some_and(|node| culprit_core::analysis::finding_step_share_in(view, node).is_some())
             });
             assert!(stated, "{name} {}: the export states a share its plan can't", f.id);
         }
@@ -1587,14 +1597,16 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
         for q in &w.queries {
             let Some(plan) = &q.plan else { continue };
             let view = crate::fixture_admission::admit_plan(plan);
-            let workload = culprit_checks::plan_runs::WorkloadPlan::open(view, snapshot, q).unwrap();
+            let workload = culprit_core::analysis::plan_runs::WorkloadPlan::open(view, snapshot, q).unwrap();
             let input = crate::plan_boundary::portable_input(plan);
             let matters: Vec<&culprit_core::PlanNode> =
                 plan.nodes().into_iter().filter(|n| whole_read_matters_in(input, n)).collect();
             if plan.weighed()
-                && !culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan))
-                    .portable()
-                    .does_real_work()
+                && !culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                    crate::fixture_admission::admit_plan(plan),
+                )
+                .portable()
+                .does_real_work()
                 && matters.is_empty()
             {
                 trivial += plan.nodes().iter().any(|n| n.reads_table_whole()) as usize;
@@ -1604,7 +1616,7 @@ fn a_whole_table_read_is_said_only_where_it_can_matter() {
                 .filter_map(|runs| {
                     culprit_plans::export::shares_note_in(
                         input,
-                        runs.map(culprit_checks::plan_runs::WorkloadPlan::context),
+                        runs.map(culprit_core::analysis::plan_runs::WorkloadPlan::context),
                     )
                 })
                 .collect();
@@ -1928,8 +1940,10 @@ fn parallelism_notes_agree_with_the_cost_threshold_advice() {
         for q in &w.queries {
             let Some(plan) = &q.plan else { continue };
             seen += 1;
-            let blocked = culprit_checks::plan_presentation::insights_in(
-                culprit_checks::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(plan)),
+            let blocked = culprit_core::analysis::plan_presentation::insights_in(
+                culprit_core::analysis::plan_presentation::PlanInput::from_view(crate::fixture_admission::admit_plan(
+                    plan,
+                )),
             )
             .unwrap()
             .items
@@ -2210,7 +2224,7 @@ fn no_surface_contains_nan_inf_or_broken_placeholders() {
         check_text("dashboard", &dash_json);
         let access = EngineAccess::admitted(admitted.snapshot().engine());
         let plans = CheckEngines::Admitted(&roster).plans();
-        let digest = culprit_checks::digest_in(&report, None, 100, 10, access, plans).unwrap();
+        let digest = culprit_core::analysis::digest_in(&report, None, 100, 10, access, plans).unwrap();
         let digest_json = serde_json::to_string(&digest).unwrap();
         check_text("digest", &digest_json);
     }
@@ -2299,7 +2313,7 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&after.server.engine)).unwrap();
                 let owner = roster.require(&after.server.engine).unwrap();
-                let next = culprit_checks::analyze_admitted(after, &[], &roster, owner).unwrap();
+                let next = culprit_core::analysis::analyze_admitted(after, &[], &roster, owner).unwrap();
                 assert!(
                     !next.findings.iter().any(|g| g.id == f.id),
                     "{name}: adding recommended index {:?} did not resolve {}",
@@ -2318,7 +2332,7 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&after.server.engine)).unwrap();
                 let owner = roster.require(&after.server.engine).unwrap();
-                let next = culprit_checks::analyze_admitted(after, &[], &roster, owner).unwrap();
+                let next = culprit_core::analysis::analyze_admitted(after, &[], &roster, owner).unwrap();
                 assert!(!next.findings.iter().any(|g| g.id == f.id), "{name}: dropping index did not resolve {}", f.id);
                 let fk_after: Vec<String> =
                     next.findings.iter().filter(|g| g.check == "unindexed-fk").map(|g| g.id.clone()).collect();
@@ -2369,14 +2383,14 @@ fn adversarial_and_nan_mutated_snapshots_never_panic_or_emit_nan() {
         }
         let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&s.server.engine)).unwrap();
         let owner = roster.require(&s.server.engine).unwrap();
-        let analyzed = culprit_checks::analyze_admitted(s.clone(), &[], &roster, owner).unwrap();
+        let analyzed = culprit_core::analysis::analyze_admitted(s.clone(), &[], &roster, owner).unwrap();
         let admitted = resolve_report(&analyzed, &roster).unwrap();
         let json = serde_json::to_string(&analyzed).expect("valid JSON without NaN/Infinity");
         assert!(!json.contains("NaN") && !json.contains("Infinity"), "{name}: NaN/Infinity in JSON");
         let _ = culprit_workspace::index_advice_in(&admitted).unwrap();
         let access = EngineAccess::admitted(owner);
         let plans = CheckEngines::Admitted(&roster).plans();
-        let _ = culprit_checks::digest_in(&analyzed, Some(&report), 100, 10, access, plans).unwrap();
+        let _ = culprit_core::analysis::digest_in(&analyzed, Some(&report), 100, 10, access, plans).unwrap();
         let _ = culprit_workspace::dashboard_report_in(&admitted).unwrap();
         for f in &analyzed.findings {
             let brief = culprit_workspace::agent_brief_in(&admitted, f).unwrap();

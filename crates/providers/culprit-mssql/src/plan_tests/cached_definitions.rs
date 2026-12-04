@@ -1,4 +1,4 @@
-use culprit_checks::mssql_plan_capture::{parse_cached_definition, parse_retained_definition};
+use culprit_core::analysis::mssql_plan_capture::{parse_cached_definition, parse_retained_definition};
 use culprit_core::engine_ids;
 use culprit_core::telemetry::*;
 use culprit_core::{PlanKind, plan_facts::RelationalInputKind};
@@ -99,7 +99,7 @@ fn native_statement_selection_does_not_substitute_the_heaviest_plan() {
     assert_eq!(selected.total_cost, 1.0);
     assert_eq!(selected.facts().query_hash.as_deref(), Some(HASH));
     assert_eq!(
-        culprit_checks::mssql_plan_capture::parse(&xml).unwrap().total_cost,
+        culprit_core::analysis::mssql_plan_capture::parse(&xml).unwrap().total_cost,
         99.0,
         "pasted-plan behavior is independent"
     );
@@ -122,7 +122,7 @@ fn missing_and_duplicate_native_hash_matches_cannot_become_another_statement() {
             .is_err()
         );
         assert!(
-            culprit_checks::mssql_plan_capture::parse(&xml).is_ok(),
+            culprit_core::analysis::mssql_plan_capture::parse(&xml).is_ok(),
             "a pasted batch remains independently inspectable"
         );
     }
@@ -191,9 +191,11 @@ fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_proble
     assert_eq!(plan.root.est_rows, 100.0);
     assert_eq!(plan.root.act_rows, None);
     assert!(
-        !culprit_checks::plan_presentation::insights_in(culprit_checks::plan_presentation::PlanInput::from_view(
-            culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
-        ))
+        !culprit_core::analysis::plan_presentation::insights_in(
+            culprit_core::analysis::plan_presentation::PlanInput::from_view(
+                culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap()
+            )
+        )
         .unwrap()
         .items
         .iter()
@@ -300,7 +302,7 @@ fn unavailable_and_malformed_native_plans_remain_unusable() {
 
 #[test]
 fn cached_statement_parser_refuses_malformed_xml_independently_of_redaction() {
-    use culprit_checks::mssql_plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
+    use culprit_core::analysis::mssql_plan_capture::{CachedInputContext, PlanInputOrigin, parse_cached_statement};
     let good = document(&statement(HASH, 1, false));
     let definition = cached(&good);
     let inputs = || CachedInputContext {
@@ -335,13 +337,15 @@ fn raw_native_namespace_requires_valid_database_read_context() {
     let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else { panic!() };
     for read in [reversed, shared, foreign] {
         assert!(
-            culprit_checks::mssql_plan_capture::parse_cached_statement(
+            culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
                 text,
-                culprit_checks::mssql_plan_capture::CachedInputContext {
+                culprit_core::analysis::mssql_plan_capture::CachedInputContext {
                     statement: &definition.context,
                     module_parameters: definition.module_parameters.as_ref(),
                     text: Some(SQL),
-                    origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: Some(&read) },
+                    origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative {
+                        read: Some(&read)
+                    },
                 },
             )
             .is_err()

@@ -378,7 +378,7 @@ async fn gold(
         .chain(native.iter().map(|capture| capture as &dyn OriginalProjection))
         .collect::<Vec<_>>();
     ChecksSynthesizer::new_in(
-        Arc::new(culprit_checks::Pipeline::builtin()),
+        Arc::new(culprit_core::analysis::Pipeline::builtin()),
         "native-serial-tvp-acceptance-1",
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )?
@@ -425,7 +425,7 @@ fn verify_gold(
     else {
         return Err(invalid());
     };
-    let report = culprit_checks::current_execution_profile::explain(answer, point)?;
+    let report = culprit_core::analysis::current_execution_profile::explain(answer, point)?;
     if report.mechanisms.iter().any(|line| !incident.mechanism.as_ref().unwrap().contains(line))
         || !incident.developer_action.contains(&report.investigation)
         || !incident.verification.contains(&report.verify)

@@ -11,7 +11,7 @@ pub struct RetainedSettingsAnalysis {
 #[cfg(any(test, feature = "test-support"))]
 pub fn analyze_settings_original(
     original: &dyn OriginalProjection,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
 ) -> Result<RetainedSettingsAnalysis> {
     let fixture_roster = culprit_portable_roster::builtin_roster();
     analyze_settings_original_impl(
@@ -23,7 +23,7 @@ pub fn analyze_settings_original(
 
 pub(crate) fn analyze_settings_original_impl(
     original: &dyn OriginalProjection,
-    pipeline: &culprit_checks::Pipeline,
+    pipeline: &culprit_core::analysis::Pipeline,
     engine: RetainedAccess<'_>,
 ) -> Result<RetainedSettingsAnalysis> {
     let header = validate_original(original)?;

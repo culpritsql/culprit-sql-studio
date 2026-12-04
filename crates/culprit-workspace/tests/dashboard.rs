@@ -355,7 +355,7 @@ fn incomplete_lock_visibility_cannot_claim_zero_blocked_or_healthy_sessions() {
     live.sessions.clear();
     live.blocking = None;
     live.notes = vec!["Lock instrumentation unavailable".into()];
-    let result = culprit_checks::dashboard::refresh(dashboard(), Ok(live));
+    let result = culprit_core::analysis::dashboard::refresh(dashboard(), Ok(live));
     let now = result.dashboard.tile(TileKey::Now).unwrap();
     assert_eq!(now.status, TileStatus::Info);
     assert!(now.takeaway.contains("incomplete"));
@@ -426,8 +426,8 @@ fn browser_live_views_are_the_shared_backend_assessment_for_each_recorded_state(
             } else {
                 Ok(serde_json::from_value::<LiveState>(sample["live"].clone()).unwrap())
             };
-            let current = culprit_checks::dashboard::refresh(
-                culprit_checks::dashboard_in(admitted.wire(), access, plans).unwrap(),
+            let current = culprit_core::analysis::dashboard::refresh(
+                culprit_core::analysis::dashboard_in(admitted.wire(), access, plans).unwrap(),
                 result,
             );
             crate::invariants::assert_browser_json(

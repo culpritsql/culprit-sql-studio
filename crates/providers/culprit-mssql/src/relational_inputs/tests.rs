@@ -213,13 +213,13 @@ fn parsed_input(
     parameters: &MssqlModuleParameters,
     statement: &str,
 ) -> RelationalInputKind {
-    culprit_checks::mssql_plan_capture::parse_cached_statement(
+    culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
         xml,
-        culprit_checks::mssql_plan_capture::CachedInputContext {
+        culprit_core::analysis::mssql_plan_capture::CachedInputContext {
             statement: context,
             module_parameters: Some(parameters),
             text: Some(statement),
-            origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
+            origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
         },
     )
     .unwrap()
@@ -247,13 +247,13 @@ fn annotation_requires_the_selected_statement_hash_and_exact_native_parameter_sp
     let mut changed = context.clone();
     changed.query_hash = Some("0x0000000000000001".into());
     assert!(
-        culprit_checks::mssql_plan_capture::parse_cached_statement(
+        culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
             VARIABLE_PLAN,
-            culprit_checks::mssql_plan_capture::CachedInputContext {
+            culprit_core::analysis::mssql_plan_capture::CachedInputContext {
                 statement: &changed,
                 module_parameters: Some(&parameters),
                 text: Some("SELECT * FROM @rows"),
-                origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
+                origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
             }
         )
         .is_err(),
@@ -280,13 +280,13 @@ fn same_spelling_in_expanded_or_internal_scopes_does_not_borrow_the_outer_module
         "native inlining cannot be authorized by an outer token occurrence"
     );
     let nested=VARIABLE_PLAN.replace("</TableScan>",r#"<InternalInfo><RelOp NodeId="8" PhysicalOp="Table Scan" LogicalOp="Table Scan" EstimateRows="1" EstimatedTotalSubtreeCost="0"><TableScan><Object Table="[@rows]" /></TableScan></RelOp></InternalInfo></TableScan>"#);
-    let plan = culprit_checks::mssql_plan_capture::parse_cached_statement(
+    let plan = culprit_core::analysis::mssql_plan_capture::parse_cached_statement(
         &nested,
-        culprit_checks::mssql_plan_capture::CachedInputContext {
+        culprit_core::analysis::mssql_plan_capture::CachedInputContext {
             statement: &context,
             module_parameters: Some(&parameters),
             text: Some("SELECT * FROM @rows"),
-            origin: culprit_checks::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
+            origin: culprit_core::analysis::mssql_plan_capture::PlanInputOrigin::OriginalNative { read: None },
         },
     )
     .unwrap();

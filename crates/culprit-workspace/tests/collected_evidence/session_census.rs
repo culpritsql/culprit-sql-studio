@@ -25,7 +25,7 @@ async fn original_idle_dormant_mars_unknown_and_source_gaps_reuse_the_same_censu
             true,
         )
         .unwrap();
-        let expected = culprit_checks::session_census::explain(&original).unwrap();
+        let expected = culprit_core::analysis::session_census::explain(&original).unwrap();
         assert_eq!(analysis.context.source, source);
         assert_eq!(analysis.report.context, expected.context);
         assert_eq!(analysis.report.observed_at, expected.observed_at);
@@ -404,7 +404,7 @@ async fn recent_clients_reuse_the_authenticated_activity_original_and_native_pop
             true,
         )
         .unwrap();
-        let expected = culprit_checks::session_census::explain(&raw).unwrap();
+        let expected = culprit_core::analysis::session_census::explain(&raw).unwrap();
         assert_eq!(serde_json::to_value(recent).unwrap(), serde_json::to_value(expected.recent_clients).unwrap());
         assert!(
             analysis

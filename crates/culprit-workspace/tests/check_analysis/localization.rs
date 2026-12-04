@@ -43,7 +43,7 @@ fn changing_language_preserves_rank_evidence_and_executable_actions_for_every_pr
             let roster =
                 culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
             let owner = roster.require(&snapshot.server.engine).unwrap();
-            culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+            culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         });
         let expected = decisions(&en);
         for language in ["es", "fr", "de"] {
@@ -52,7 +52,7 @@ fn changing_language_preserves_rank_evidence_and_executable_actions_for_every_pr
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
                 let owner = roster.require(&snapshot.server.engine).unwrap();
-                culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
+                culprit_core::analysis::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
             });
             assert_eq!(decisions(&translated), expected, "{} in {language}", snapshot.server.engine);
             assert_ne!(translated.summary.headline, en.summary.headline, "the catalog was used");
