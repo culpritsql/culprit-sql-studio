@@ -1,5 +1,10 @@
 //! The `lock-escalations` check: Tables where one statement took so many row or page locks that SQL Server replaced them with a lock on the whole table (sys.dm_db_index_operational_stats). MySQL, MariaDB and PostgreSQL never escalate row locks.
 
+use std::sync::LazyLock;
+
+use super::kit;
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
 use crate::support::{check_monitoring_query, check_queries_touching};
@@ -14,9 +19,23 @@ pub(super) const ESCALATION_THRESHOLD: f64 = 5_000.0;
 pub(super) const ESCALATIONS_HIGH_PER_DAY: f64 = 1.0;
 const ESCALATIONS_MEDIUM_PER_DAY: f64 = 1.0 / 7.0;
 
+const ID: &str = "lock-escalations";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl =
+        kit::declaration(ID, Category::Indexes, &[], &[Requirement::Source(culprit_core::source_id::INDEX_CONTENTION)]);
+    decl.refine_role = Some(culprit_model::finding::FindingRole::LockEscalations);
+    decl
+});
+
+kit::native_diagnosis!(
+    LockEscalationsCheck, case<'native> = EscalatedTable<'native>, declaration = DECLARATION,
+    decide = |input| escalated_tables(input.snapshot, input.access, input.plans).into_iter().map(decision).collect(),
+    verdict = verdict, word = words,
+);
+
 pub fn lock_escalations_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("lock-escalations").expect("declared check ID"),
+        id: ID.into(),
         title: t!("check.lock_escalations.info.title"),
         category: Category::Indexes,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -135,6 +154,8 @@ pub enum CountedFor {
 
 /// A table whose row or page locks SQL Server escalated to a lock on the whole table, and what the counters establish.
 pub struct EscalatedTable<'s> {
+    server: &'s culprit_core::ServerInfo,
+    taken_at: &'s str,
     access: EngineAccess,
     schema: String,
     table: String,
@@ -337,6 +358,8 @@ fn escalated_tables<'s>(
                     }
                 });
             EscalatedTable {
+                server: &snapshot.server,
+                taken_at: &snapshot.taken_at,
                 access,
                 schema,
                 table,
@@ -370,23 +393,79 @@ fn rows_words(rows: f64) -> String {
     t!("check.lock_escalations.rows", n = n, count = format::count(n))
 }
 
-fn lock_escalations_finding(snapshot: &Snapshot, e: EscalatedTable<'_>) -> Finding {
-    let EscalatedTable { schema, table, counts: t, new, historical, .. } = e;
-    let name = format!("{schema}.{table}");
-    let mut f = finding("lock-escalations", &name, Category::Indexes, subject(SubjectKind::Table, &name));
-    f.facts.refine_role = Some(culprit_core::FindingRole::LockEscalations);
+fn verdict(case: &EscalatedTable<'_>) -> Verdict {
+    let actionability = if case.informational {
+        Actionability::Information
+    } else if case.historical {
+        Actionability::History
+    } else {
+        Default::default()
+    };
+    Verdict { actionability, ..kit::verdict(Category::Indexes, case.severity, Confidence::High) }
+}
+
+fn metrics(case: &EscalatedTable<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    let (t, new) = (&case.counts, case.new);
+    let mut metrics = vec![kit::metric(crate::checks::signals::ESCALATIONS_METRIC, t.escalations, Unit::Count)];
+    if let Some((_, n)) = new {
+        metrics.push(kit::metric(key!("check.lock_escalations.metric.since_previous"), n, Unit::Count));
+    }
+    if t.lock_waits >= 1.0 {
+        metrics.push(kit::metric(
+            culprit_core::key!("check.lock_escalations.metric.lock_waits"),
+            t.lock_waits,
+            Unit::Count,
+        ));
+        metrics.push(kit::metric(key!("check.lock_escalations.metric.time_waiting"), t.lock_wait_ms, Unit::Ms));
+    }
+    metrics
+}
+
+fn last_seen<'a>(case: &'a EscalatedTable<'_>) -> Option<&'a str> {
+    case.writes.first().or(case.reads.first().map(|(query, _)| query)).and_then(|query| query.last_seen.as_deref())
+}
+
+fn decision(case: EscalatedTable<'_>) -> Decision<EscalatedTable<'_>> {
+    let table = format!("{}.{}", case.schema, case.table);
+    let mut decided = kit::decision(case, &table, SubjectKind::Table, &table);
+    let case = &decided.case;
+    decided.facts.advice.diagnostic_cleanup = true;
+    decided.evidence.verification_basis = culprit_core::VerificationBasis::CounterChange;
+    decided.evidence.metrics = metrics(case);
+    decided.evidence.queries = case
+        .writes
+        .iter()
+        .copied()
+        .chain(case.reads.iter().map(|(query, _)| *query))
+        .chain(case.unindexed_fk.iter().flat_map(|fk| fk.parent_writes.iter().copied()))
+        .map(|query| QueryRef { id: query.id.clone(), plan_node: None, note: None })
+        .collect();
+    decided.evidence.last_seen = last_seen(case).and_then(|at| culprit_model::UtcInstant::parse(at).ok());
+    if case.historical {
+        decided.tense = culprit_check_kit::Tense::Historical;
+    }
+    decided
+}
+
+fn lock_escalations_finding(_: &Snapshot, case: EscalatedTable<'_>) -> Finding {
+    let words = words(&case);
+    let verdict = verdict(&case);
+    let last_seen = last_seen(&case).map(str::to_owned);
+    let mut finding = kit::legacy(&DECLARATION, decision(case), verdict, words);
+    finding.last_seen = last_seen;
+    finding
+}
+
+fn words(e: &EscalatedTable<'_>) -> Words {
+    let (schema, table, t, new, historical) = (&e.schema, &e.table, &e.counts, e.new, e.historical);
+    let mut f = Words { metric_labels: kit::metric_labels(&metrics(e)), ..Default::default() };
     let started = t.reset.as_ref().and_then(|reset| reset.at());
-    let azure = snapshot.server.on(culprit_core::Platform::AzureSqlDatabase);
+    let azure = e.server.on(culprit_core::Platform::AzureSqlDatabase);
     let since_start = match started {
-        Some(at) => t!("check.lock_escalations.since_started", date = format::friendly_date(at, &snapshot.taken_at)),
+        Some(at) => t!("check.lock_escalations.since_started", date = format::friendly_date(at, e.taken_at)),
         None => t!("check.lock_escalations.since_loaded"),
     };
     let started_on = started.map(crate::queries::when_phrase);
-    f.verification_basis = culprit_core::VerificationBasis::CounterChange;
-    f.facts.advice.diagnostic_cleanup = true;
-    if historical {
-        f.actionability = Actionability::History;
-    }
     let (total, total_n) = (format::count(t.escalations), t.escalations);
     let mut summary = Vec::new();
     match new {
@@ -539,57 +618,33 @@ fn lock_escalations_finding(snapshot: &Snapshot, e: EscalatedTable<'_>) -> Findi
         }
     });
     f.summary = summary.join(" ");
-    f.queries = writes
-        .iter()
-        .map(|q| QueryRef {
-            id: q.id.clone(),
-            plan_node: None,
-            note: rows_per_run(q).map(|rows| t!("check.lock_escalations.note.changes", rows = rows_words(rows))),
-        })
-        .chain(reads.iter().map(|(q, keeps)| QueryRef {
-            id: q.id.clone(),
-            plan_node: None,
-            note: rows_per_run(q).map(|rows| match keeps {
-                Some(KeepsLocks::Hint) => t!("check.lock_escalations.note.returns_hint", rows = rows_words(rows)),
-                Some(KeepsLocks::Prefetch) => {
-                    t!("check.lock_escalations.note.returns_prefetch", rows = rows_words(rows))
-                }
-                None => t!("check.lock_escalations.note.returns", rows = rows_words(rows)),
-            }),
-        }))
-        .chain(e.unindexed_fk.iter().flat_map(|fk| &fk.parent_writes).map(|q| QueryRef {
-            id: q.id.clone(),
-            plan_node: None,
-            note: rows_per_run(q).map(|rows| t!("check.lock_escalations.note.changes", rows = rows_words(rows))),
-        }))
-        .collect();
-    f.last_seen = writes.first().or(reads.first().map(|(q, _)| q)).and_then(|q| q.last_seen.clone());
-    f.severity = e.severity;
+    f.query_notes =
+        writes
+            .iter()
+            .map(|q| rows_per_run(q).map(|rows| t!("check.lock_escalations.note.changes", rows = rows_words(rows))))
+            .chain(reads.iter().map(|(q, keeps)| {
+                rows_per_run(q).map(|rows| match keeps {
+                    Some(KeepsLocks::Hint) => t!("check.lock_escalations.note.returns_hint", rows = rows_words(rows)),
+                    Some(KeepsLocks::Prefetch) => {
+                        t!("check.lock_escalations.note.returns_prefetch", rows = rows_words(rows))
+                    }
+                    None => t!("check.lock_escalations.note.returns", rows = rows_words(rows)),
+                })
+            }))
+            .chain(e.unindexed_fk.iter().flat_map(|fk| &fk.parent_writes).map(|q| {
+                rows_per_run(q).map(|rows| t!("check.lock_escalations.note.changes", rows = rows_words(rows)))
+            }))
+            .collect();
     if e.informational {
-        f.informational();
         f.caveats.push(t!("check.lock_escalations.caveat.no_new_increase"));
     }
-    severity_score(&mut f);
-    f.impact.set_label(match new {
+    f.impact_label = match new {
         Some((_, n)) if n > 0.0 => t!("check.lock_escalations.impact.new", n = n, count = format::count(n)),
         Some(_) => t!("check.lock_escalations.impact.none_new", n = total_n, count = &total),
         None => t!("check.lock_escalations.impact.total", n = total_n, count = &total),
-    });
-    f.confidence = Confidence::High;
-    f.metrics = vec![Metric::said(crate::checks::signals::ESCALATIONS_METRIC, t.escalations, Unit::Count)];
-    if let Some((_, n)) = new {
-        f.metrics.push(Metric::said(key!("check.lock_escalations.metric.since_previous"), n, Unit::Count));
-    }
-    if t.lock_waits >= 1.0 {
-        f.metrics.push(Metric::said(
-            culprit_core::key!("check.lock_escalations.metric.lock_waits"),
-            t.lock_waits,
-            Unit::Count,
-        ));
-        f.metrics.push(Metric::said(key!("check.lock_escalations.metric.time_waiting"), t.lock_wait_ms, Unit::Ms));
-    }
+    };
     let target = e.access.profile().dialect().qualified(&[&schema, &table]);
-    let session = escalation_session_sql(&snapshot.server.database, azure);
+    let session = escalation_session_sql(&e.server.database, azure);
     // The loop in the likeliest statement's own verb: a delete or an update; anything else is the reader's to batch.
     let lp = match e.bulk {
         Some(BulkWrite::Delete) => Some(format!("DELETE TOP (1000) FROM {target} WHERE /* the same filter */;")),

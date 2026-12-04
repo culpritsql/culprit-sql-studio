@@ -1,4 +1,7 @@
 use super::*;
+
+mod declared;
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]

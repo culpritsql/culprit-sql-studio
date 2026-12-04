@@ -1,0 +1,336 @@
+use culprit_model::{
+    Capability, CheckId, Engine, EngineId, EngineRefusal, FindingId, Fix, Metric, MetricKey, Result, Severity, Unit,
+    UtcInstant,
+    finding::{
+        Actionability, Category, CheckInfo, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding,
+        FindingFacts, FindingRole, Impact, QueryRef, Subject, VerificationBasis,
+    },
+};
+
+use crate::{
+    Scan, Wording,
+    evidence::{RateBasis, Requirement},
+};
+
+#[derive(Clone, Copy)]
+pub enum Applicability {
+    All,
+    Engines(&'static [EngineId]),
+    Where(fn(Engine) -> bool),
+}
+
+pub struct GradedSignal {
+    pub key: MetricKey,
+}
+
+/// Static semantics for registration, evidence assessment, refinement, and views.
+pub struct CheckDecl {
+    pub id: CheckId,
+    pub category: Category,
+    pub applicability: Applicability,
+    pub capabilities: &'static [Capability],
+    pub requires: &'static [Requirement],
+    pub refine_role: Option<FindingRole>,
+    pub dashboard_slot: Option<DashboardSignalSlot>,
+    pub explains_elapsed_time: Option<ElapsedTimeExplanation>,
+    pub graded_signal: Option<GradedSignal>,
+}
+
+impl CheckDecl {
+    pub fn new(id: CheckId, category: Category) -> Self {
+        Self {
+            id,
+            category,
+            applicability: Applicability::All,
+            capabilities: &[],
+            requires: &[],
+            refine_role: None,
+            dashboard_slot: None,
+            explains_elapsed_time: None,
+            graded_signal: None,
+        }
+    }
+
+    pub fn applies(&self, engine: Engine) -> bool {
+        match self.applicability {
+            Applicability::All => true,
+            Applicability::Engines(ids) => ids.contains(&engine.id()),
+            Applicability::Where(applies) => applies(engine),
+        }
+    }
+
+    pub fn info(&self, engines: impl IntoIterator<Item = Engine>, title: String, description: String) -> CheckInfo {
+        CheckInfo {
+            id: self.id.clone(),
+            title,
+            category: self.category,
+            engines: engines.into_iter().filter(|engine| self.applies(*engine)).map(|engine| engine.id()).collect(),
+            requires: self.capabilities.to_vec(),
+            description,
+        }
+    }
+
+    /// Positive findings may be decided from partial evidence. This gate is for an assessed negative.
+    pub fn can_assess_absence(&self, scan: &Scan<'_>) -> bool {
+        self.applies(scan.engine())
+            && self.capabilities.iter().all(|capability| scan.server().has(*capability))
+            && self.requires.iter().all(|requirement| requirement.established(scan))
+    }
+}
+
+pub trait Check: Send + Sync {
+    fn declaration(&self) -> &CheckDecl;
+    fn run(&self, scan: &Scan<'_>) -> Result<Vec<Finding>>;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tense {
+    #[default]
+    Current,
+    Historical,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Verdict {
+    pub severity: Severity,
+    pub confidence: Confidence,
+    pub actionability: Actionability,
+    pub category: Category,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ScoreBasis {
+    #[default]
+    Severity,
+    DatabaseTimeShare(f64),
+    /// A check-specific numeric ranking rule selected with the evidence.
+    Explicit(f64),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ImpactEvidence {
+    pub score: ScoreBasis,
+    pub db_time_share: Option<f64>,
+    pub time_ms_per_day: Option<f64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MetricValue {
+    Number { value: f64, unit: Unit },
+    Text(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MetricEvidence {
+    pub key: Option<MetricKey>,
+    pub value: MetricValue,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Evidence {
+    pub impact: ImpactEvidence,
+    pub metrics: Vec<MetricEvidence>,
+    pub queries: Vec<QueryRef>,
+    pub verification_basis: VerificationBasis,
+    pub last_seen: Option<UtcInstant>,
+    pub inactive: bool,
+}
+
+pub struct Decision<Case> {
+    pub case: Case,
+    pub subject_key: String,
+    pub subject: Subject,
+    pub evidence: Evidence,
+    pub facts: FindingFacts,
+    pub rate_basis: RateBasis,
+    pub tense: Tense,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Words {
+    /// Optional display wording for a subject whose identity is supplied separately by the decision.
+    pub subject_name: Option<String>,
+    pub title: String,
+    pub summary: String,
+    pub fix: Option<Fix>,
+    pub verify: Vec<String>,
+    pub caveats: Vec<String>,
+    pub impact_label: String,
+    pub impact_label_key: String,
+    /// In decision order, one wording for every metric. The case retains the numbers and stable keys.
+    pub metric_labels: Vec<String>,
+    /// Optional text overrides in the same order as the metric evidence.
+    pub metric_texts: Vec<Option<String>>,
+    /// Optional notes in the same order as the query references.
+    pub query_notes: Vec<Option<String>>,
+}
+
+impl Words {
+    /// Apply presentation overrides after verifying they align with the decision's rows.
+    pub fn apply_evidence(&mut self, evidence: &mut Evidence) -> Result<()> {
+        let metrics = evidence.metrics.len();
+        let queries = evidence.queries.len();
+        if self.metric_labels.len() != metrics
+            || (!self.metric_texts.is_empty() && self.metric_texts.len() != metrics)
+            || (!self.query_notes.is_empty() && self.query_notes.len() != queries)
+        {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        for (metric, text) in evidence.metrics.iter_mut().zip(self.metric_texts.drain(..)) {
+            if let Some(text) = text {
+                metric.value = MetricValue::Text(text);
+            }
+        }
+        for (query, note) in evidence.queries.iter_mut().zip(self.query_notes.drain(..)) {
+            query.note = note;
+        }
+        Ok(())
+    }
+}
+
+pub trait Diagnosis: Send + Sync {
+    type Case<'s>;
+    fn declaration(&self) -> &CheckDecl;
+    /// A delegated diagnosis can publish another finding family without changing its registered check.
+    fn finding_family<'a>(&'a self, _: &Self::Case<'_>) -> &'a CheckId {
+        &self.declaration().id
+    }
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>>;
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict;
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words;
+}
+
+pub fn run_diagnosis<D: Diagnosis>(diagnosis: &D, scan: &Scan<'_>) -> Result<Vec<Finding>> {
+    let declaration = diagnosis.declaration();
+    if !declaration.applies(scan.engine()) {
+        return Ok(Vec::new());
+    }
+    diagnosis
+        .decide(scan)?
+        .into_iter()
+        .map(|decision| {
+            let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
+            let verdict = diagnosis.verdict(&decision.case);
+            let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
+            let words = diagnosis.word(&wording, &decision.case);
+            build_finding(declaration, id, decision, verdict, words)
+        })
+        .collect()
+}
+
+fn build_finding<Case>(
+    declaration: &CheckDecl,
+    id: FindingId,
+    decision: Decision<Case>,
+    verdict: Verdict,
+    mut words: Words,
+) -> Result<Finding> {
+    let mut evidence = decision.evidence;
+    words.apply_evidence(&mut evidence)?;
+    let mut subject = decision.subject;
+    if let Some(name) = words.subject_name {
+        subject.name = name;
+    }
+    let mut facts = decision.facts;
+    if let Some(role) = declaration.refine_role {
+        facts.refine_role = Some(role);
+    }
+    if let Some(slot) = declaration.dashboard_slot {
+        facts.signal_slot = Some(slot);
+    }
+    if let Some(explanation) = declaration.explains_elapsed_time {
+        facts.explains_elapsed_time = Some(explanation);
+    }
+    let metrics = evidence
+        .metrics
+        .into_iter()
+        .zip(words.metric_labels)
+        .map(|(metric, label)| {
+            let mut result = match metric.value {
+                MetricValue::Number { value, unit } => Metric::new(label, value, unit),
+                MetricValue::Text(value) => Metric::text(label, value),
+            };
+            if let Some(key) = metric.key {
+                result = result.keyed(key.as_str());
+            }
+            result
+        })
+        .collect();
+    Ok(Finding {
+        id,
+        check: declaration.id.clone(),
+        category: verdict.category,
+        severity: verdict.severity,
+        actionability: verdict.actionability,
+        confidence: verdict.confidence,
+        title: words.title,
+        summary: words.summary,
+        subject,
+        impact: Impact {
+            score: score(evidence.impact.score, verdict.severity)?,
+            db_time_share: evidence.impact.db_time_share,
+            time_ms_per_day: evidence.impact.time_ms_per_day,
+            label: words.impact_label,
+            label_key: words.impact_label_key,
+        },
+        metrics,
+        queries: evidence.queries,
+        fix: words.fix,
+        verify: words.verify,
+        verification_basis: evidence.verification_basis,
+        caveats: words.caveats,
+        last_seen: evidence.last_seen.map(|time| time.as_str().to_owned()),
+        inactive: evidence.inactive,
+        facts,
+    })
+}
+
+fn score(basis: ScoreBasis, severity: Severity) -> Result<f64> {
+    let score = match basis {
+        ScoreBasis::Severity => match severity {
+            Severity::High => 45.0,
+            Severity::Medium => 22.0,
+            Severity::Low => 8.0,
+        },
+        ScoreBasis::DatabaseTimeShare(share) if share.is_finite() => share.clamp(0.0, 1.0).sqrt() * 100.0,
+        ScoreBasis::Explicit(score) if score.is_finite() => score,
+        _ => return Err(EngineRefusal::InvalidSource.into()),
+    };
+    Ok(score)
+}
+
+/// Expose an implemented typed diagnosis through the portable object-safe check trait.
+#[macro_export]
+macro_rules! check {
+    ($check:ty $(,)?) => {
+        impl $crate::Check for $check {
+            fn declaration(&self) -> &$crate::CheckDecl {
+                $crate::Diagnosis::declaration(self)
+            }
+
+            fn run(&self, scan: &$crate::Scan<'_>) -> $crate::Result<Vec<$crate::Finding>> {
+                $crate::run_diagnosis(self, scan)
+            }
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranking_preserves_finite_explicit_scores_and_refuses_nonfinite_scores() {
+        for value in [-12.0, 0.0, 124.5] {
+            assert_eq!(score(ScoreBasis::Explicit(value), Severity::High).unwrap(), value);
+        }
+        assert!(score(ScoreBasis::Explicit(f64::INFINITY), Severity::High).is_err());
+    }
+
+    #[test]
+    fn wording_overrides_require_an_empty_vector_or_an_exact_match() {
+        assert!(aligned::<Option<String>>(&[], 3));
+        assert!(aligned::<Option<String>>(&[None, None, None], 3));
+        assert!(!aligned::<Option<String>>(&[None, None], 3));
+    }
+}

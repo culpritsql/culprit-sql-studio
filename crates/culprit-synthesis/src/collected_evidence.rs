@@ -434,6 +434,7 @@ fn snapshot(
             .collect(),
     };
     Ok(Snapshot {
+        suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: policy.analysis_key.into(),
         connection: String::new(),

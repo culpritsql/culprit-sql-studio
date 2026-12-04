@@ -384,6 +384,7 @@ pub(crate) fn snapshot_with_handle(
         runtime_populations: None,
         identity: None,
         sources: Vec::new(),
+        suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: taken_at.replace(['-', ':'], ""),
         connection: connection.into(),

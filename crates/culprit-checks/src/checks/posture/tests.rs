@@ -75,3 +75,51 @@ fn posture_checks_emit_actionable_posture_findings_with_zero_db_time_share() {
     let integrity = posture_findings.iter().find(|f| f.check == "integrity-check-overdue").unwrap();
     assert_eq!(integrity.severity, Severity::High);
 }
+
+#[test]
+fn measured_zero_and_missing_posture_remain_distinct_through_the_kit_adapter() {
+    use culprit_core::{Check, CheckEngines, EngineAccess};
+
+    let mut snapshot = demo_mssql_snapshot();
+    snapshot.environment = Environment::Production;
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+    let access = EngineAccess::admitted(roster.require(&snapshot.server.engine).unwrap());
+    let plans = CheckEngines::Admitted(&roster).plans();
+    let retention = super::backup_retention_short::BackupRetentionShortCheck;
+    let tls = super::unencrypted_connections::UnencryptedConnectionsCheck;
+    snapshot.set_posture(Some(Box::new(PostureSnapshot {
+        unencrypted_sessions: Some(0),
+        backup_retention_days: Some(0),
+        ..Default::default()
+    })));
+    assert!(matches!(tls.evidence_in(&snapshot, access), culprit_core::CheckEvidence::Available));
+    assert!(tls.run_in(&snapshot, access, plans).is_empty());
+    let findings = retention.run_in(&snapshot, access, plans);
+    let [retention_finding] = findings.as_slice() else { panic!("expected one measured retention finding") };
+    assert_eq!(retention_finding.severity, Severity::High);
+    assert_eq!(retention_finding.metrics[0].value, 0.0);
+
+    snapshot.set_posture(None);
+    assert!(matches!(tls.evidence_in(&snapshot, access), culprit_core::CheckEvidence::Insufficient(_)));
+    assert!(tls.run_in(&snapshot, access, plans).is_empty());
+    assert!(retention.run_in(&snapshot, access, plans).is_empty());
+}
+
+#[test]
+fn posture_input_from_one_acquisition_cannot_answer_another() {
+    use culprit_check_kit::{Contributions, Scan};
+
+    let original = demo_mssql_snapshot();
+    let another = original.clone();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&original.server.engine)).unwrap();
+    let owner = roster.require(&original.server.engine).unwrap();
+    let slots = Contributions::default();
+    let same = Scan::open(original.base(), owner, &slots).unwrap();
+    let different = Scan::open(another.base(), owner, &slots).unwrap();
+    let input = super::Bound::new(
+        original.base(),
+        super::Measurements { public_network_access: Some(true), ..Default::default() },
+    );
+    assert_eq!(input.get(&same).and_then(|measurements| measurements.public_network_access), Some(true));
+    assert!(input.get(&different).is_none());
+}

@@ -60,19 +60,47 @@ fn written_table(
         _ => None,
     }
 }
-fn decide(
-    policy: Policy,
-    s: &Snapshot,
+/// Native plans and SQL identify a query's one write target. The lower join sees only this proof.
+struct WriteProof {
+    verb: &'static str,
+    table: String,
+}
+
+fn write_proofs(
+    snapshot: &Snapshot,
     findings: &[Finding],
     grammar: &culprit_core::dialect::GrammarProfile,
     plans: Option<culprit_core::CheckPlans<'_>>,
+) -> BTreeMap<String, WriteProof> {
+    findings
+        .iter()
+        .filter(|finding| finding.facts.refine_role == Some(FindingRole::LogVolume))
+        .filter_map(|finding| {
+            let queries = merge::complete_queries(snapshot, finding)?;
+            let [query] = queries.as_slice() else { return None };
+            let (verb, table) = written_table(snapshot, query, grammar, plans)?;
+            Some((query.id.clone(), WriteProof { verb, table }))
+        })
+        .collect()
+}
+
+fn decide(
+    policy: Policy,
+    base: &culprit_model::SnapshotBase,
+    findings: &[Finding],
+    writes: &BTreeMap<String, WriteProof>,
 ) -> Option<Decision> {
+    let fields = base.fields();
+    let queries = |finding: &Finding| {
+        let workload = fields.workload.as_ref()?;
+        finding.queries.iter().map(|reference| workload.query(&reference.id)).collect::<Option<Vec<_>>>()
+    };
     for (from, f) in findings.iter().enumerate() {
         let table = finding_table(f);
         let (into, evidence) = match policy {
             Policy::DeadRows if f.facts.refine_role == Some(FindingRole::TableBloat) => {
                 let Some(bloat) = &f.facts.bloat else { continue };
-                if !s
+                if !fields
                     .tables
                     .iter()
                     .find(|t| t.qualified().eq_ignore_ascii_case(&table))
@@ -85,15 +113,15 @@ fn decide(
                 (into, Evidence::Bloat(bloat.clone()))
             }
             Policy::ColdUpdates | Policy::LargeValues if f.facts.refine_role == Some(FindingRole::LogVolume) => {
-                let Some(queries) = merge::complete_queries(s, f) else { continue };
-                let [q] = queries.as_slice() else { continue };
-                let Some((verb, table)) = written_table(s, q, grammar, plans) else { continue };
+                let Some(linked) = queries(f) else { continue };
+                let [q] = linked.as_slice() else { continue };
+                let Some(WriteProof { verb, table }) = writes.get(&q.id) else { continue };
                 let Some(log) = f.facts.log_write.clone() else { continue };
                 if matches!(policy, Policy::ColdUpdates) {
-                    if verb != "update" {
+                    if *verb != "update" {
                         continue;
                     }
-                    let Some(t) = s.tables.iter().find(|t| t.qualified().eq_ignore_ascii_case(&table)) else {
+                    let Some(t) = fields.tables.iter().find(|t| t.qualified().eq_ignore_ascii_case(table)) else {
                         continue;
                     };
                     let Some(cold) = t
@@ -104,15 +132,15 @@ fn decide(
                         continue;
                     };
                     let Some(rows) = q.rows.filter(|rows| cold > 0.0 && *rows >= 0.5 * cold) else { continue };
-                    let Some(into) = position_on(findings, FindingCause::HotUpdates, &table) else { continue };
+                    let Some(into) = position_on(findings, FindingCause::HotUpdates, table) else { continue };
                     (into, Evidence::Cold { query: q.id.clone(), rows, log, once: ran_once(q) })
                 } else {
                     if !log.per_row.is_some_and(|bytes| bytes >= 8192.0) {
                         continue;
                     }
-                    let Some(into) = position_on(findings, FindingCause::LargeRows, &table).filter(|&at| {
-                        findings[at].facts.large_rows.is_some() && merge::complete_queries(s, &findings[at]).is_some()
-                    }) else {
+                    let Some(into) = position_on(findings, FindingCause::LargeRows, table)
+                        .filter(|&at| findings[at].facts.large_rows.is_some() && queries(&findings[at]).is_some())
+                    else {
                         continue;
                     };
                     (into, Evidence::Large)
@@ -151,7 +179,12 @@ impl Rule {
         let grammar = profile.grammar();
         let mut trace = Vec::new();
         let mut joined = BTreeSet::new();
-        while let Some(d) = decide(self.0, s, findings, grammar, plans) {
+        let writes = if matches!(self.0, Policy::DeadRows) {
+            BTreeMap::new()
+        } else {
+            write_proofs(s, findings, grammar, plans)
+        };
+        while let Some(d) = decide(self.0, s.base(), findings, &writes) {
             trace.push(merge::trace(self.0.id(), findings, d.from, d.into));
             let a = merge::Absorption::decide(s, findings, d.into, d.from);
             a.apply_state(findings);

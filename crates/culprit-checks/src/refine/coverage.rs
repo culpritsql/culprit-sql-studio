@@ -94,18 +94,13 @@ fn shares_query(a: &Finding, b: &Finding) -> bool {
     a.queries.iter().any(|a| b.queries.iter().any(|b| a.id == b.id))
 }
 
-fn spill_covering_sort(
-    s: &Snapshot,
-    sort: &Finding,
-    findings: &[Finding],
-    plans: Option<culprit_core::CheckPlans<'_>>,
-) -> Vec<usize> {
+fn spill_covering_sort(proved: &BTreeSet<(&str, u32)>, sort: &Finding, findings: &[Finding]) -> Vec<usize> {
     if sort.queries.is_empty() {
         return Vec::new();
     }
     let mut covering = BTreeSet::new();
     for reference in &sort.queries {
-        if !selected_spilling_sort(s, reference, plans) {
+        if !reference.plan_node.is_some_and(|node| proved.contains(&(reference.id.as_str(), node))) {
             return Vec::new();
         }
         let matching = findings
@@ -129,6 +124,22 @@ fn spill_covering_sort(
 }
 
 /// Native node IDs are local to the selected plan; a query-wide spill or an estimated operator is not this proof.
+fn spilling_sort_proofs<'a>(
+    snapshot: &Snapshot,
+    findings: &'a [Finding],
+    plans: Option<culprit_core::CheckPlans<'_>>,
+) -> BTreeSet<(&'a str, u32)> {
+    findings
+        .iter()
+        .filter(|finding| finding.facts.cause == Some(FindingCause::Sort))
+        .flat_map(|finding| &finding.queries)
+        .filter_map(|reference| {
+            let node = reference.plan_node?;
+            selected_spilling_sort(snapshot, reference, plans).then_some((reference.id.as_str(), node))
+        })
+        .collect()
+}
+
 fn selected_spilling_sort(s: &Snapshot, reference: &QueryRef, plans: Option<culprit_core::CheckPlans<'_>>) -> bool {
     let Some(node_id) = reference.plan_node else { return false };
     let Some(plan) = s
@@ -164,7 +175,14 @@ fn decide_in(
     grammar: &culprit_core::dialect::GrammarProfile,
     plans: Option<culprit_core::CheckPlans<'_>>,
 ) -> Vec<Decision> {
-    let heavy = if matches!(policy, Policy::Heavy) { heavy_causes(s, findings) } else { BTreeMap::new() };
+    let base = s.base();
+    let heavy = if matches!(policy, Policy::Heavy) {
+        heavy_causes(base.fields().workload.as_ref(), crate::tuning::plan_workload(s).is_some(), findings)
+    } else {
+        BTreeMap::new()
+    };
+    let spilled =
+        if matches!(policy, Policy::SpillSort) { spilling_sort_proofs(s, findings, plans) } else { BTreeSet::new() };
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
         let by: Vec<_> = match policy {
@@ -179,7 +197,7 @@ fn decide_in(
                 .map(|(at, _)| at)
                 .collect(),
             Policy::SpillSort if f.facts.cause == Some(FindingCause::Sort) => {
-                spill_covering_sort(s, f, findings, plans)
+                spill_covering_sort(&spilled, f, findings)
             }
             Policy::ForeignKey if f.facts.refine_role == Some(FindingRole::UnindexedForeignKey) => {
                 let cols = &f.facts.index_keys;
@@ -232,12 +250,16 @@ fn decide_in(
     out
 }
 
-fn heavy_causes(s: &Snapshot, findings: &[Finding]) -> BTreeMap<String, Vec<(usize, Severity, f64)>> {
-    let own_share = |id: &str| s.workload.as_ref().and_then(|w| w.query(id).map(|q| w.statement_share(q)));
+fn heavy_causes(
+    workload: Option<&culprit_model::Workload>,
+    matched_tuning_population: bool,
+    findings: &[Finding],
+) -> BTreeMap<String, Vec<(usize, Severity, f64)>> {
+    let own_share = |id: &str| workload.and_then(|w| w.query(id).map(|q| w.statement_share(q)));
     let mut causes: BTreeMap<String, Vec<(usize, Severity, f64)>> = BTreeMap::new();
     for (at, f) in findings.iter().enumerate() {
         let Some(explanation) = f.facts.explains_elapsed_time else { continue };
-        if does_not_explain_elapsed_time(s, f) {
+        if does_not_explain_elapsed_time(matched_tuning_population, f) {
             continue;
         }
         let Some(share) = f.impact.db_time_share else {

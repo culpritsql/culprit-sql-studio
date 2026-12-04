@@ -101,9 +101,9 @@ pub(super) enum Forcing<'s> {
 
 impl Forcing<'_> {
     /// The `how` a message selects on, and the date for `automatic_on`.
-    fn said(self, snapshot: &Snapshot) -> (&'static str, String) {
+    fn said(self, taken_at: &str) -> (&'static str, String) {
         match self {
-            Forcing::Automatic(Some(at)) => ("automatic_on", format::friendly_date(at, &snapshot.taken_at)),
+            Forcing::Automatic(Some(at)) => ("automatic_on", format::friendly_date(at, taken_at)),
             Forcing::Automatic(None) => ("automatic", String::new()),
             Forcing::Hand => ("hand", String::new()),
             Forcing::Unknown => ("unknown", String::new()),
@@ -158,20 +158,56 @@ impl<'s> ForcedScan<'s> {
     }
 }
 
+fn forced_scan_decision(forced: &ForcedScan<'_>) -> Decision<()> {
+    let ForcedScan { plan, query, scan, .. } = forced;
+    let mut d = tuning_decision(format!("forced-scan:{}", plan.query_id), SubjectKind::Query, &plan.query_id);
+    d.facts.cause = Some(culprit_core::FindingCause::ForcedPlanScan);
+    if let Some(impact) = &forced.impact {
+        d.evidence.impact.score = ScoreBasis::DatabaseTimeShare(impact.share);
+        d.evidence.impact.db_time_share = Some(impact.share);
+        d.evidence.impact.time_ms_per_day = impact.per_day_ms;
+    }
+    d.evidence.metrics = vec![
+        kit::text_metric(culprit_core::key!("check.tuning_advice.metric.forced_plan"), &plan.plan_id),
+        kit::text_metric(culprit_core::key!("check.tuning_advice.metric.index_that_could_seek"), &scan.index.name),
+        kit::metric(culprit_core::key!("check.tuning_advice.metric.rows_in_table"), scan.rows, Unit::Rows),
+    ];
+    d.evidence.queries = vec![QueryRef { id: query.id.clone(), plan_node: Some(scan.node), note: None }];
+    d.evidence.last_seen = query.last_seen.as_deref().and_then(|at| culprit_model::UtcInstant::parse(at).ok());
+    d
+}
+
 pub(super) fn forced_scan_finding(snapshot: &Snapshot, forced: ForcedScan<'_>) -> Finding {
+    let p = forced.plan;
+    let undo = plan_command(snapshot, PlanCommand::Unforce, &p.query_id, &p.plan_id);
+    let redo = plan_command(snapshot, PlanCommand::Force, &p.query_id, &p.plan_id);
+    let decision = forced_scan_decision(&forced);
+    let words =
+        forced_scan_words(&forced, &snapshot.taken_at, undo, redo, kit::metric_labels(&decision.evidence.metrics));
+    let mut f = kit::legacy(
+        &DECLARATION,
+        decision,
+        kit::verdict(Category::Queries, forced.severity, Confidence::Medium),
+        words,
+    );
+    f.last_seen = forced.query.last_seen.clone();
+    f
+}
+
+fn forced_scan_words(
+    forced: &ForcedScan<'_>,
+    taken_at: &str,
+    undo: Option<String>,
+    redo: Option<String>,
+    labels: Vec<String>,
+) -> Words {
     let ForcedScan { plan: p, query: q, how, scan, newer, .. } = forced;
     let table_name = format!("{}.{}", scan.schema, scan.table);
     let index = &scan.index.name;
-    let mut f = finding(
-        "tuning-advice",
-        &format!("forced-scan:{}", p.query_id),
-        Category::Queries,
-        subject(SubjectKind::Query, p.query_id.clone()),
-    );
-    f.facts.cause = Some(culprit_core::FindingCause::ForcedPlanScan);
+    let mut f = Words { metric_labels: labels, ..Words::default() };
     f.title =
         t!("check.tuning_advice.forced_scan.title", statement = query_handle(q), table = &scan.table, index = index);
-    let (how, forced_on) = how.said(snapshot);
+    let (how, forced_on) = how.said(taken_at);
     let mut summary = vec![t!(
         "check.tuning_advice.forced_scan.summary",
         plan = &p.plan_id,
@@ -202,36 +238,20 @@ pub(super) fn forced_scan_finding(snapshot: &Snapshot, forced: ForcedScan<'_>) -
         summary.push(t!(
             "check.tuning_advice.forced_scan.newer",
             index = index,
-            date = format::friendly_date(at, &snapshot.taken_at)
+            date = format::friendly_date(at, taken_at)
         ));
     }
     f.summary = summary.join(" ");
-    f.severity = forced.severity;
-    match &forced.impact {
-        Some(impact) => apply_query_impact(&mut f, impact),
-        None => {
-            f.impact.score = base_score(f.severity);
-            f.impact.set_label(t!("check.tuning_advice.forced_scan.impact"));
-        }
+    if let Some(impact) = &forced.impact {
+        f.impact_label = share_label(impact.share);
+        f.impact_label_key = culprit_core::key!("support.impact.share").into();
+    } else {
+        f.impact_label = t!("check.tuning_advice.forced_scan.impact");
     }
-    f.confidence = Confidence::Medium;
-    f.metrics.push(Metric::said_text(culprit_core::key!("check.tuning_advice.metric.forced_plan"), p.plan_id.clone()));
-    f.metrics
-        .push(Metric::said_text(culprit_core::key!("check.tuning_advice.metric.index_that_could_seek"), index.clone()));
-    f.metrics.push(Metric::said(culprit_core::key!("check.tuning_advice.metric.rows_in_table"), scan.rows, Unit::Rows));
-    f.queries = vec![QueryRef {
-        id: q.id.clone(),
-        plan_node: Some(scan.node),
-        note: Some(t!("check.tuning_advice.forced_scan.note", table = &scan.table)),
-    }];
-    f.last_seen = q.last_seen.clone();
-    f.fix = Some(Fix {
-        summary: t!("check.tuning_advice.forced_scan.fix", index = index),
-        sql: plan_command(snapshot, PlanCommand::Unforce, &p.query_id, &p.plan_id),
-        cost: None,
-    });
+    f.query_notes = vec![Some(t!("check.tuning_advice.forced_scan.note", table = &scan.table))];
+    f.fix = Some(Fix { summary: t!("check.tuning_advice.forced_scan.fix", index = index), sql: undo, cost: None });
     f.verify = vec![t!("check.tuning_advice.forced_scan.verify", query = &p.query_id, index = index)];
-    if let Some(sql) = plan_command(snapshot, PlanCommand::Force, &p.query_id, &p.plan_id) {
+    if let Some(sql) = redo {
         f.verify.push(t!("check.tuning_advice.forced_scan.verify_force_again", sql = sql));
     }
     f
@@ -256,16 +276,59 @@ pub struct ForcedPlans<'s> {
     pub(super) correcting: bool,
 }
 
+impl ForcedPlans<'_> {
+    fn automatic(&self) -> usize {
+        self.kept.iter().filter(|plan| matches!(plan.how, Forcing::Automatic(_))).count()
+    }
+}
+
+fn forced_plans_decision(plans: &ForcedPlans<'_>, database: &str) -> Decision<()> {
+    let mut d = tuning_decision("forced-plans", SubjectKind::Database, database);
+    let n = plans.kept.len() as f64;
+    let automatic = plans.automatic() as f64;
+    d.evidence.impact.score = ScoreBasis::Explicit(base_score(Severity::Low) + n.min(10.0) * 0.2);
+    d.evidence.metrics.push(kit::metric(culprit_core::key!("check.tuning_advice.metric.forced_plans"), n, Unit::Count));
+    if automatic > 0.0 {
+        d.evidence.metrics.push(kit::metric(
+            culprit_core::key!("check.tuning_advice.metric.forced_by_automatic_tuning"),
+            automatic,
+            Unit::Count,
+        ));
+    }
+    d.evidence.queries = plans
+        .kept
+        .iter()
+        .filter_map(|p| p.query)
+        .take(FORCED_LISTED)
+        .map(|q| QueryRef { id: q.id.clone(), plan_node: None, note: None })
+        .collect();
+    d
+}
+
 pub(super) fn forced_plans_finding(snapshot: &Snapshot, plans: ForcedPlans<'_>) -> Finding {
+    let sql = can_change_plan(snapshot).then(|| {
+        std::iter::once("-- One at a time, comparing the query's duration before and after".to_string())
+            .chain(plans.kept.iter().take(FORCED_LISTED).filter_map(|p| {
+                plan_command(snapshot, PlanCommand::Unforce, &p.plan.query_id, &p.plan.plan_id)
+                    .map(|sql| format!("-- {sql}"))
+            }))
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    let d = forced_plans_decision(&plans, &snapshot.server.database);
+    let words = forced_plans_words(&plans, &snapshot.taken_at, sql, kit::metric_labels(&d.evidence.metrics));
+    let verdict = Verdict {
+        actionability: culprit_core::Actionability::Information,
+        ..kit::verdict(Category::Queries, Severity::Low, Confidence::High)
+    };
+    kit::legacy(&DECLARATION, d, verdict, words)
+}
+
+fn forced_plans_words(plans: &ForcedPlans<'_>, taken_at: &str, sql: Option<String>, labels: Vec<String>) -> Words {
     let kept = &plans.kept;
     let n = kept.len();
-    let automatic = kept.iter().filter(|p| matches!(p.how, Forcing::Automatic(_))).count();
-    let mut f = finding(
-        "tuning-advice",
-        "forced-plans",
-        Category::Queries,
-        subject(SubjectKind::Database, snapshot.server.database.clone()),
-    );
+    let automatic = plans.automatic();
+    let mut f = Words { metric_labels: labels, ..Words::default() };
     let count = n.to_string();
     f.title = match (n, automatic) {
         (1, 1) => t!("check.tuning_advice.forced_plans.title.one_automatic"),
@@ -294,23 +357,12 @@ pub(super) fn forced_plans_finding(snapshot: &Snapshot, plans: ForcedPlans<'_>) 
         (rest, _) => t!("check.tuning_advice.forced_plans.checked_but_some", count = rest.to_string()),
     });
     f.summary = summary.join(" ");
-    f.severity = Severity::Low;
-    f.impact.score = base_score(f.severity) + (n as f64).min(10.0) * 0.2;
-    f.impact.set_label(t!("check.tuning_advice.forced_plans.impact", n = n, count = &count));
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said(culprit_core::key!("check.tuning_advice.metric.forced_plans"), n as f64, Unit::Count));
-    if automatic > 0 {
-        f.metrics.push(Metric::said(
-            culprit_core::key!("check.tuning_advice.metric.forced_by_automatic_tuning"),
-            automatic as f64,
-            Unit::Count,
-        ));
-    }
+    f.impact_label = t!("check.tuning_advice.forced_plans.impact", n = n, count = &count);
     let mut lines: Vec<String> = kept
         .iter()
         .take(FORCED_LISTED)
         .map(|p| {
-            let (how, forced_on) = p.how.said(snapshot);
+            let (how, forced_on) = p.how.said(taken_at);
             t!(
                 "check.tuning_advice.forced_plans.line",
                 query = &p.plan.query_id,
@@ -320,7 +372,7 @@ pub(super) fn forced_plans_finding(snapshot: &Snapshot, plans: ForcedPlans<'_>) 
                 how = how,
                 date = forced_on,
                 quiet = if p.quiet.is_some() { "yes" } else { "no" },
-                since = p.quiet.map(|last| format::friendly_date(last, &snapshot.taken_at)).unwrap_or_default()
+                since = p.quiet.map(|last| format::friendly_date(last, taken_at)).unwrap_or_default()
             )
         })
         .collect();
@@ -328,30 +380,13 @@ pub(super) fn forced_plans_finding(snapshot: &Snapshot, plans: ForcedPlans<'_>) 
         lines.push(t!("check.tuning_advice.forced_plans.more", count = (n - FORCED_LISTED).to_string()));
     }
     f.caveats.push(t!("check.tuning_advice.forced_plans.caveat", plans = lines.join("\n")));
-    f.queries = kept
+    f.query_notes = kept
         .iter()
-        .filter_map(|p| p.query.map(|q| (p.plan, q)))
+        .filter(|p| p.query.is_some())
         .take(FORCED_LISTED)
-        .map(|(p, q)| QueryRef {
-            id: q.id.clone(),
-            plan_node: None,
-            note: Some(t!("check.tuning_advice.forced_plans.note", plan = &p.plan_id)),
-        })
+        .map(|p| Some(t!("check.tuning_advice.forced_plans.note", plan = &p.plan.plan_id)))
         .collect();
-    f.informational();
-    f.fix = Some(Fix {
-        summary: t!("check.tuning_advice.forced_plans.fix"),
-        sql: can_change_plan(snapshot).then(|| {
-            std::iter::once("-- One at a time, comparing the query's duration before and after".to_string())
-                .chain(kept.iter().take(FORCED_LISTED).filter_map(|p| {
-                    plan_command(snapshot, PlanCommand::Unforce, &p.plan.query_id, &p.plan.plan_id)
-                        .map(|sql| format!("-- {sql}"))
-                }))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }),
-        cost: None,
-    });
+    f.fix = Some(Fix { summary: t!("check.tuning_advice.forced_plans.fix"), sql, cost: None });
     f.verify = vec![t!("check.tuning_advice.forced_plans.verify")];
     f
 }

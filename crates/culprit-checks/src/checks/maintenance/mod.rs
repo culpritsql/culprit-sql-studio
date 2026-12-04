@@ -7,6 +7,7 @@ pub(crate) use culprit_core::{
     SubjectKind, Unit, format, t,
 };
 
+pub(crate) mod kit;
 pub(crate) mod stale_stats;
 #[cfg(test)]
 mod words;

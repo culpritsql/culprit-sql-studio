@@ -1,12 +1,44 @@
 //! The `memory-queue` check: Waiting for memory takes a real amount of time (a minute an hour or more), or queries in this database were queueing for a memory grant when the scan ran.
 
+use std::sync::LazyLock;
+
+use super::kit;
 use crate::checks::pressure::*;
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
 mod recorded;
+
+const ID: &str = "memory-queue";
+pub(crate) static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declaration(
+        ID,
+        Category::Configuration,
+        &[],
+        &[Requirement::Observed(|scan| {
+            scan.base()
+                .fields()
+                .pressure
+                .as_ref()
+                .and_then(|pressure| pressure.signal(culprit_core::signal_id::MEMORY_GRANTS_PENDING))
+                .is_some()
+        })],
+    );
+    declaration.graded_signal = Some(culprit_check_kit::GradedSignal {
+        key: culprit_model::MetricKey::parse(culprit_core::signal_id::MEMORY_GRANTS_PENDING)
+            .expect("a valid signal key"),
+    });
+    declaration
+});
+
+kit::native_diagnosis!(
+    MemoryQueueCheck, case<'native> = MemoryQueue<'native>, declaration = DECLARATION,
+    decide = |input| memory_queues(input.snapshot, input.access).into_iter().map(decision).collect(),
+    verdict = verdict, word = words,
+);
 
 pub fn memory_queue_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("memory-queue").expect("declared check ID"),
+        id: ID.into(),
         title: t!("check.memory_queue.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -46,6 +78,10 @@ pub(crate) fn memory_queue(snapshot: &Snapshot) -> Vec<Finding> {
 /// Queries waiting for memory: on record over a measured period, from grant waits since the start, or queueing when
 /// the scan ran.
 pub struct MemoryQueue<'s> {
+    database: &'s str,
+    workload: Option<&'s culprit_core::Workload>,
+    hours: Option<f64>,
+    engine_label: &'static str,
     access: EngineAccess,
     basis: QueueBasis<'s>,
 }
@@ -80,15 +116,22 @@ struct AggregateQueue {
 }
 
 fn memory_queues(snapshot: &Snapshot, access: EngineAccess) -> Vec<MemoryQueue<'_>> {
-    let mut cases: Vec<_> = aggregate_queues(snapshot, access)
-        .into_iter()
-        .map(|case| MemoryQueue { access, basis: QueueBasis::Aggregate(case) })
-        .collect();
+    let wrap = |basis| MemoryQueue {
+        access,
+        database: &snapshot.server.database,
+        workload: snapshot.workload.as_ref(),
+        hours: pressure(snapshot).and_then(|pressure| pressure.uptime_hours),
+        engine_label: crate::signals::engine_name(snapshot, access),
+        basis,
+    };
+    let mut cases: Vec<_> =
+        aggregate_queues(snapshot, access).into_iter().map(|case| wrap(QueueBasis::Aggregate(case))).collect();
     if let Some(case) = recorded::decide(snapshot, access) {
-        cases.push(MemoryQueue { access, basis: QueueBasis::Recorded(case) });
+        cases.push(wrap(QueueBasis::Recorded(case)));
     }
     cases
 }
+
 fn aggregate_queues(snapshot: &Snapshot, access: EngineAccess) -> Vec<AggregateQueue> {
     let total = snapshot.waits.iter().map(|w| w.measured_wait_ms()).sum::<Option<f64>>();
     let memory: f64 = snapshot
@@ -155,20 +198,62 @@ fn aggregate_queues(snapshot: &Snapshot, access: EngineAccess) -> Vec<AggregateQ
     }]
 }
 
-fn memory_queue_finding(snapshot: &Snapshot, case: MemoryQueue<'_>) -> Finding {
-    let case_access = case.access;
-    match case.basis {
-        QueueBasis::Aggregate(case) => aggregate_finding(snapshot, case, case_access),
-        QueueBasis::Recorded(case) => recorded::render(case, case_access.grammar()),
+fn verdict(case: &MemoryQueue<'_>) -> Verdict {
+    match &case.basis {
+        QueueBasis::Aggregate(case) => kit::verdict(Category::Configuration, case.severity, case.confidence),
+        QueueBasis::Recorded(_) => recorded::verdict(),
     }
 }
-fn aggregate_finding(snapshot: &Snapshot, m: AggregateQueue, access: EngineAccess) -> Finding {
-    let mut f = finding(
-        "memory-queue",
-        &server_key(snapshot),
-        Category::Configuration,
-        subject(SubjectKind::Database, snapshot.server.database.clone()),
-    );
+
+fn metrics(m: &AggregateQueue) -> Vec<culprit_check_kit::MetricEvidence> {
+    let mut metrics = Vec::new();
+    if m.history {
+        metrics.push(kit::metric(culprit_core::key!("check.memory_queue.metric.share"), m.share, Unit::Ratio));
+        metrics.push(kit::metric(
+            culprit_core::key!("check.memory_queue.metric.per_hour"),
+            m.memory_per_hour,
+            Unit::Ms,
+        ));
+    }
+    if m.grants {
+        metrics.push(kit::metric(culprit_core::key!("check.memory_queue.metric.grants"), m.grant_ms, Unit::Ms));
+    }
+    if m.pending > 0.0 {
+        metrics.push(kit::metric(culprit_core::key!("check.memory_queue.metric.pending"), m.pending, Unit::Count));
+    }
+    metrics
+}
+
+fn decision(case: MemoryQueue<'_>) -> Decision<MemoryQueue<'_>> {
+    let data = match &case.basis {
+        QueueBasis::Recorded(recorded) => recorded::decision(recorded),
+        QueueBasis::Aggregate(aggregate) => {
+            let mut decided = kit::decision((), "server", SubjectKind::Database, case.database);
+            decided.evidence.impact.score = culprit_check_kit::ScoreBasis::Explicit(
+                base_score(aggregate.severity) + if aggregate.history { aggregate.share.min(1.0) * 40.0 } else { 0.0 },
+            );
+            decided.evidence.metrics = metrics(aggregate);
+            decided
+        }
+    };
+    kit::with_case(data, case)
+}
+
+fn memory_queue_finding(_: &Snapshot, case: MemoryQueue<'_>) -> Finding {
+    let words = words(&case);
+    let verdict = verdict(&case);
+    kit::legacy(&DECLARATION, decision(case), verdict, words)
+}
+
+fn words(case: &MemoryQueue<'_>) -> Words {
+    match &case.basis {
+        QueueBasis::Aggregate(aggregate) => aggregate_words(aggregate, case),
+        QueueBasis::Recorded(recorded) => recorded::words(recorded, case.access.grammar()),
+    }
+}
+
+fn aggregate_words(m: &AggregateQueue, case: &MemoryQueue<'_>) -> Words {
+    let mut f = Words { metric_labels: kit::metric_labels(&metrics(m)), ..Default::default() };
     let (share, per_hour) = (format::percent(m.share), format::duration(m.memory_per_hour));
     let pending = format::count(m.pending);
     // The instance's totals (`shared`) are only said with queries queueing now, whose title it is.
@@ -180,15 +265,15 @@ fn aggregate_finding(snapshot: &Snapshot, m: AggregateQueue, access: EngineAcces
         t!(
             "check.memory_queue.title.grants",
             time = format::duration(m.grant_ms),
-            since = uptime_phrase(snapshot, access)
+            since = kit::uptime(case.engine_label, case.hours, false)
         )
     };
     let mut parts = Vec::new();
     if m.history {
         let window = if m.windowed {
-            snapshot.workload.as_ref().map(|w| w.window_phrase()).unwrap_or_default()
+            case.workload.map(|w| w.window_phrase()).unwrap_or_default()
         } else {
-            t!("check.memory_queue.window.since_started", since = uptime_phrase(snapshot, access))
+            t!("check.memory_queue.window.since_started", since = kit::uptime(case.engine_label, case.hours, false))
         };
         parts.push(if m.shared {
             t!("check.memory_queue.summary.history_instance", share = &share, window = window, per_hour = &per_hour)
@@ -200,7 +285,7 @@ fn aggregate_finding(snapshot: &Snapshot, m: AggregateQueue, access: EngineAcces
     if m.grants {
         parts.push(t!(
             "check.memory_queue.summary.grants",
-            since = uptime_opening(snapshot, access),
+            since = kit::uptime(case.engine_label, case.hours, true),
             time = format::duration(m.grant_ms),
             per_hour = format::duration(m.grants_per_hour)
         ));
@@ -214,32 +299,15 @@ fn aggregate_finding(snapshot: &Snapshot, m: AggregateQueue, access: EngineAcces
         t!("check.memory_queue.summary.allocations")
     });
     f.summary = parts.join(" ");
-    f.severity = m.severity;
-    f.impact.score = base_score(f.severity) + if m.history { m.share.min(1.0) * 40.0 } else { 0.0 };
-    f.impact.set_label(if m.history {
+    f.impact_label = if m.history {
         t!("check.memory_queue.impact.share", share = &share)
     } else if m.pending > 0.0 {
         t!("check.memory_queue.impact.pending", count = &pending)
     } else {
         t!("check.memory_queue.impact.grants", time = format::duration(m.grant_ms))
-    });
-    f.confidence = m.confidence;
+    };
     if m.seen_once {
         f.caveats.push(seen_once());
-    }
-    if m.history {
-        f.metrics.push(Metric::said(culprit_core::key!("check.memory_queue.metric.share"), m.share, Unit::Ratio));
-        f.metrics.push(Metric::said(
-            culprit_core::key!("check.memory_queue.metric.per_hour"),
-            m.memory_per_hour,
-            Unit::Ms,
-        ));
-    }
-    if m.grants {
-        f.metrics.push(Metric::said(culprit_core::key!("check.memory_queue.metric.grants"), m.grant_ms, Unit::Ms));
-    }
-    if m.pending > 0.0 {
-        f.metrics.push(Metric::said(culprit_core::key!("check.memory_queue.metric.pending"), m.pending, Unit::Count));
     }
     f.fix = Some(Fix {
         summary: if m.grant_story {

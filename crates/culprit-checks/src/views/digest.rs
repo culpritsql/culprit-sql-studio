@@ -1,5 +1,7 @@
 //! The digest: one report, compared with the previous one when there is one, in the few facts a scheduled job posts.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use culprit_core::{
     CheckPlans, CleanupKind, DeadlockPattern, Digest, DigestChanges, DigestCounts, DigestDay, DigestDeadlockPattern,
     DigestDeadlocks, DigestFinding, DigestIndexAdvice, DigestIndexCreate, DigestIndexDrop, DigestTopQuery,
@@ -62,20 +64,84 @@ fn digest_since_with(
     build(report, baseline, top, top_queries, admitted)
 }
 
+type Baseline = (culprit_core::ScanReference, Vec<DigestFinding>);
+
+/// Only comparisons whose exact prior scan was established by the host enter the digest.
+#[derive(Default)]
+struct ComparisonEvidence {
+    assessed_absences: BTreeSet<usize>,
+    repeated_events: BTreeMap<usize, f64>,
+}
+
+impl ComparisonEvidence {
+    fn select(report: &Report, baseline: Option<&Baseline>) -> Self {
+        let Some((reference, previous)) = baseline else { return Self::default() };
+        let assessed_absences = previous
+            .iter()
+            .enumerate()
+            .filter(|(_, finding)| {
+                finding.actionability.is_actionable()
+                    && finding.verification_basis != culprit_core::VerificationBasis::CounterChange
+                    && finding.count.is_none()
+                    && !report.findings.iter().any(|current| current.id == finding.id)
+                    && absence_assessed(report, finding)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let repeated_events = report
+            .findings
+            .iter()
+            .filter(|current| current.is_actionable())
+            .enumerate()
+            .filter(|(_, current)| previous.iter().any(|finding| finding.id == current.id))
+            .filter_map(|(index, finding)| {
+                let since = event_count_since(report, finding, reference)?;
+                (since > 0.0).then(|| (index, since))
+            })
+            .collect();
+        Self { assessed_absences, repeated_events }
+    }
+}
+
+struct DigestInputs<'a> {
+    base: &'a culprit_model::SnapshotBase,
+    findings: &'a [Finding],
+    headline: &'a str,
+    measurement: Option<culprit_model::MeasurementContext>,
+    comparison: ComparisonEvidence,
+    top_queries: Vec<DigestTopQuery>,
+    index_advice: DigestIndexAdvice,
+    deadlocks: DigestDeadlocks,
+}
+
 fn build(
     report: &Report,
-    baseline: Option<(culprit_core::ScanReference, Vec<DigestFinding>)>,
+    baseline: Option<Baseline>,
     top: usize,
     top_queries: usize,
     admitted: (EngineAccess, CheckPlans<'_>),
 ) -> culprit_core::Result<Digest> {
     let (engine, plans) = admitted;
-    let board = crate::dashboard_in(report, engine, plans)?;
-    let profile = engine.profile();
     let advice = crate::index_advice_in(report, engine, plans)?;
-    let previous_at = baseline.as_ref().map(|(reference, _)| reference.taken_at.clone());
-    let day = report.snapshot.workload.as_ref().and_then(day_over_day);
     let active: Vec<&Finding> = report.findings.iter().filter(|f| f.is_actionable()).collect();
+    let previous_at =
+        baseline.as_ref().and_then(|(reference, _)| culprit_model::UtcInstant::parse(&reference.taken_at).ok());
+    let inputs = DigestInputs {
+        base: report.snapshot.base(),
+        findings: &report.findings,
+        headline: &report.summary.headline,
+        measurement: report.snapshot.identified_measurement(),
+        comparison: ComparisonEvidence::select(report, baseline.as_ref()),
+        top_queries: heaviest_queries(report, &active, top_queries, engine.profile()),
+        index_advice: index_advice(report, advice, &active, top),
+        deadlocks: deadlocks(report, previous_at.as_ref().map(culprit_model::UtcInstant::as_str), top),
+    };
+    Ok(compose(inputs, &active, baseline, top))
+}
+
+fn compose(inputs: DigestInputs<'_>, active: &[&Finding], baseline: Option<Baseline>, top: usize) -> Digest {
+    let base = inputs.base.fields();
+    let day = base.workload.as_ref().and_then(day_over_day);
     let count = |s: Severity| active.iter().filter(|f| f.severity == s).count() as u32;
     let since = baseline.map(|(reference, before)| {
         let was = |id: &str| before.iter().find(|f| f.id == id);
@@ -91,15 +157,10 @@ fn build(
                 .collect(),
             fixed: before
                 .iter()
-                .filter(|f| {
-                    f.actionability.is_actionable()
-                        && f.verification_basis != culprit_core::VerificationBasis::CounterChange
-                        && f.count.is_none()
-                        && !report.findings.iter().any(|a| a.id == f.id)
-                        && absence_assessed(report, f)
-                })
+                .enumerate()
+                .filter(|(index, _)| inputs.comparison.assessed_absences.contains(index))
                 .take(top)
-                .cloned()
+                .map(|(_, f)| f.clone())
                 .collect(),
             // Native-qualified event increases are reported separately in `again`.
             worse: active
@@ -114,26 +175,28 @@ fn build(
                 .collect(),
             again: active
                 .iter()
-                .filter_map(|f| {
-                    was(&f.id)?;
-                    let since = event_count_since(report, f, &reference)?;
-                    (since > 0.0).then(|| DigestFinding { count_since: Some(since), ..item(f, None) })
+                .enumerate()
+                .filter_map(|(index, f)| {
+                    let since = *inputs.comparison.repeated_events.get(&index)?;
+                    Some(DigestFinding { count_since: Some(since), ..item(f, None) })
                 })
                 .take(top)
                 .collect(),
         }
     });
-    Ok(Digest {
-        identity: report.snapshot.identity.clone(),
-        measurement: report.snapshot.identified_measurement(),
-        connection: report.snapshot.connection.clone(),
-        server: board.product.clone(),
-        database: board.database.clone(),
-        environment: Some(environment_name(board.environment).to_string()),
-        taken_at: report.snapshot.taken_at.clone(),
-        server_started_at: report.snapshot.server.started_at.clone(),
-        window: board.coverage.clone(),
-        headline: report.summary.headline.clone(),
+    Digest {
+        identity: base.identity.clone(),
+        measurement: inputs.measurement,
+        connection: base.connection.clone(),
+        server: base.server.product.clone(),
+        database: base.server.database.clone(),
+        environment: Some(environment_name(base.environment).to_string()),
+        taken_at: base.taken_at.as_str().to_owned(),
+        server_started_at: base.server.started_at.clone(),
+        window: base.workload.as_ref().map(|workload| {
+            t!("view.dashboard.coverage", source = workload.source_name(), window = workload.window_phrase())
+        }),
+        headline: inputs.headline.to_owned(),
         database_time: day.as_ref().map(day_sentence),
         day,
         counts: DigestCounts {
@@ -141,15 +204,15 @@ fn build(
             high: count(Severity::High),
             medium: count(Severity::Medium),
             low: count(Severity::Low),
-            stopped: report.findings.iter().filter(|f| f.inactive).count() as u32,
+            stopped: inputs.findings.iter().filter(|f| f.inactive).count() as u32,
         },
         since,
-        top: grouped(&active, top),
-        findings: report.findings.iter().filter(|f| !f.inactive).map(|f| item(f, None)).collect(),
-        top_queries: heaviest_queries(report, &active, top_queries, profile),
-        index_advice: Some(index_advice(report, advice, &active, top)),
-        deadlocks: Some(deadlocks(report, previous_at.as_deref(), top)),
-    })
+        top: grouped(active, top),
+        findings: inputs.findings.iter().filter(|f| !f.inactive).map(|f| item(f, None)).collect(),
+        top_queries: inputs.top_queries,
+        index_advice: Some(inputs.index_advice),
+        deadlocks: Some(inputs.deadlocks),
+    }
 }
 
 fn absence_assessed(report: &Report, finding: &DigestFinding) -> bool {
@@ -440,7 +503,7 @@ const SLACK: f64 = 1800.0;
 /// proportion. `None` without a timeline or under a day of it; no day before when the history is shorter than two.
 fn day_over_day(w: &Workload) -> Option<DigestDay> {
     let t = w.timeline.as_ref()?;
-    let end = format::epoch_seconds(&t.end)?;
+    let end = format::epoch_seconds(culprit_model::UtcInstant::parse(&t.end).ok()?.as_str())?;
     let mut starts: Vec<f64> = t.starts.iter().map(|s| format::epoch_seconds(s)).collect::<Option<_>>()?;
     let first = *starts.first()?;
     // The window can begin inside the first bucket; time before it was never counted.
@@ -468,7 +531,7 @@ fn day_over_day(w: &Workload) -> Option<DigestDay> {
             if t.is_unknown(i) {
                 return None;
             }
-            total += t.time_ms.get(i).copied().flatten().unwrap_or_default() * overlap / width;
+            total += t.time_ms.get(i).copied().flatten()? * overlap / width;
         }
         Some(total)
     };
@@ -582,6 +645,23 @@ mod tests {
             let owner = roster.require(&snapshot.server.engine).unwrap();
             crate::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
         }
+    }
+
+    #[test]
+    fn an_unknown_bucket_is_not_a_measured_zero_in_the_daily_digest() {
+        let report = report();
+        let mut workload = report.snapshot.base().fields().workload.clone().expect("workload fixture");
+        workload.window_start = Some("2026-01-01T00:00:00Z".into());
+        workload.timeline = Some(culprit_model::workload::Timeline {
+            starts: vec!["2026-01-01T00:00:00Z".into()],
+            end: "2026-01-02T00:00:00Z".into(),
+            time_ms: vec![Some(0.0)],
+            executions: vec![Some(0.0)],
+            ..Default::default()
+        });
+        assert_eq!(day_over_day(&workload).unwrap().last_ms, 0.0);
+        workload.timeline.as_mut().unwrap().time_ms[0] = None;
+        assert!(day_over_day(&workload).is_none());
     }
 
     #[test]

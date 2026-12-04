@@ -21,37 +21,99 @@ pub(crate) struct ResourceUsage {
 /// Queue and cleanup grades use the final findings, including their amount, scope and confidence rules. A tile
 /// cannot independently escalate a one-off queue or a harmless transaction just because it crossed a raw threshold.
 pub(crate) fn grade_findings(snapshot: &mut Snapshot, findings: &[Finding]) {
-    let Some(p) = snapshot.pressure.as_mut() else { return };
-    for s in &mut p.signals {
-        if s.scope == SignalScope::Cumulative {
-            s.status = SignalStatus::Info;
+    let Some(pressure) = snapshot.pressure.as_mut() else { return };
+    let checks = graded_declarations();
+    for signal in &mut pressure.signals {
+        let check = graded_check(&signal.key, &checks).map(|id| id.as_str());
+        let evidence = findings
+            .iter()
+            .filter(|finding| check.is_some_and(|id| finding.check == id) && finding.is_actionable())
+            .map(|finding| (finding.severity, finding.title.as_str()));
+        apply_grade(signal, check.is_some(), evidence);
+    }
+}
+
+/// The portable dashboard phase uses the check registration, independent of presentation text.
+pub(crate) fn grade_portable_findings(
+    pressure: &mut culprit_model::resources::Pressure,
+    findings: &[culprit_model::Finding],
+    checks: &[&culprit_check_kit::CheckDecl],
+) {
+    for signal in &mut pressure.signals {
+        let check = graded_check(&signal.key, checks);
+        let evidence = findings
+            .iter()
+            .filter(|finding| check == Some(&finding.check) && finding.is_actionable())
+            .map(|finding| (finding.severity, finding.title.as_str()));
+        let Some((status, healthy)) = signal_grade(&signal.key, signal.value, signal.scope, check.is_some(), evidence)
+        else {
             continue;
-        }
-        let check = match s.key.as_str() {
-            "memory-grants-pending" => "memory-queue",
-            "threadpool-waiting" => "worker-pressure",
-            culprit_core::signal_id::COMPILATION_WAITING => "compile-queue",
-            "oldest-transaction" => "held-cleanup",
-            _ => continue,
         };
-        let severity = findings.iter().filter(|f| f.check == check && f.is_actionable()).map(|f| f.severity).max();
-        if s.value == 0.0 && s.key != "oldest-transaction" {
-            s.status = SignalStatus::Good;
-            s.healthy = Some(t!("health.queue_empty"));
-            continue;
-        }
-        s.status = match severity {
-            Some(Severity::High) => SignalStatus::Bad,
-            Some(Severity::Medium) => SignalStatus::Watch,
-            _ if s.value == 0.0 => SignalStatus::Good,
-            _ => SignalStatus::Info,
+        use culprit_model::resources::SignalStatus as ModelStatus;
+        signal.status = match status {
+            SignalStatus::Good => ModelStatus::Good,
+            SignalStatus::Info => ModelStatus::Info,
+            SignalStatus::Watch => ModelStatus::Watch,
+            SignalStatus::Bad => ModelStatus::Bad,
         };
-        if let Some(f) = findings.iter().find(|f| f.check == check && f.is_actionable()) {
-            s.healthy = Some(f.title.clone());
-        } else if s.key == "oldest-transaction" {
-            s.healthy = Some(t!("health.cleanup_holder"));
+        if let Some(healthy) = healthy {
+            signal.healthy = Some(healthy);
         }
     }
+}
+
+pub(crate) fn graded_declarations() -> [&'static culprit_check_kit::CheckDecl; 4] {
+    [
+        &super::worker_pressure::DECLARATION,
+        &super::held_cleanup::DECLARATION,
+        &crate::checks::mssql::memory_queue::DECLARATION,
+        &crate::checks::mssql::compile_queue::DECLARATION,
+    ]
+}
+
+fn graded_check<'a>(key: &str, checks: &[&'a culprit_check_kit::CheckDecl]) -> Option<&'a culprit_model::CheckId> {
+    checks
+        .iter()
+        .find(|check| check.graded_signal.as_ref().is_some_and(|grade| grade.key.as_str() == key))
+        .map(|check| &check.id)
+}
+
+fn apply_grade<'a>(signal: &mut Signal, graded: bool, findings: impl Iterator<Item = (Severity, &'a str)>) {
+    if let Some((status, healthy)) = signal_grade(&signal.key, signal.value, signal.scope, graded, findings) {
+        signal.status = status;
+        if let Some(healthy) = healthy {
+            signal.healthy = Some(healthy);
+        }
+    }
+}
+
+fn signal_grade<'a>(
+    key: &str,
+    value: f64,
+    scope: SignalScope,
+    graded: bool,
+    findings: impl Iterator<Item = (Severity, &'a str)>,
+) -> Option<(SignalStatus, Option<String>)> {
+    if scope == SignalScope::Cumulative {
+        return Some((SignalStatus::Info, None));
+    }
+    if !graded {
+        return None;
+    }
+    let cleanup = key == "oldest-transaction";
+    if value == 0.0 && !cleanup {
+        return Some((SignalStatus::Good, Some(t!("health.queue_empty"))));
+    }
+    let (severity, title) =
+        findings.fold((None, None), |(max, first), (severity, title)| (max.max(Some(severity)), first.or(Some(title))));
+    let status = match severity {
+        Some(Severity::High) => SignalStatus::Bad,
+        Some(Severity::Medium) => SignalStatus::Watch,
+        _ if value == 0.0 => SignalStatus::Good,
+        _ => SignalStatus::Info,
+    };
+    let healthy = title.map(str::to_owned).or_else(|| cleanup.then(|| t!("health.cleanup_holder")));
+    Some((status, healthy))
 }
 
 /// Azure's samples cover 15 seconds each. A sparse set of points spread over an hour is not an hour of evidence;
@@ -255,6 +317,30 @@ pub(crate) fn grade_on_evidence_in(snapshot: &mut Snapshot, access: EngineAccess
             )
         };
         p.signals.push(signal);
+    }
+}
+
+#[cfg(test)]
+mod portable_grades {
+    use super::*;
+    use culprit_core::SignalUnit;
+
+    #[test]
+    fn declared_signal_key_governs_current_grade_and_zero_queue() {
+        let declarations = [&*super::super::worker_pressure::DECLARATION];
+        let mut signal =
+            Signal::new(culprit_core::signal_id::THREADPOOL_WAITING, "test", 4.0, SignalUnit::Count, SignalScope::Now);
+        assert_eq!(graded_check(&signal.key, &declarations), Some(&declarations[0].id));
+        apply_grade(&mut signal, true, [(Severity::Medium, "observed queue")].into_iter());
+        assert_eq!(signal.status, SignalStatus::Watch);
+        assert_eq!(signal.healthy.as_deref(), Some("observed queue"));
+        signal.value = 0.0;
+        apply_grade(&mut signal, true, [(Severity::High, "earlier queue")].into_iter());
+        assert_eq!(signal.status, SignalStatus::Good);
+        assert_eq!(signal.healthy.as_deref(), Some(t!("health.queue_empty").as_str()));
+        signal.scope = SignalScope::Cumulative;
+        apply_grade(&mut signal, true, [(Severity::High, "cumulative queue")].into_iter());
+        assert_eq!(signal.status, SignalStatus::Info);
     }
 }
 

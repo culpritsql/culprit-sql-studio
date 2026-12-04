@@ -165,6 +165,7 @@ fn empty_scan() -> culprit_core::SnapshotDraft {
     use culprit_core::{Environment, SNAPSHOT_FORMAT, ServerInfo, SnapshotDraft as Snapshot};
     Snapshot {
         observations: Vec::new(),
+        suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: "scripted-current-scan".into(),
         connection: "pool-anchor".into(),

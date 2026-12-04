@@ -1,10 +1,16 @@
+use std::sync::LazyLock;
+
+use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words};
+use culprit_core::{Actionability, Workload};
+
+use crate::checks::config::kit;
 use crate::checks::queries::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::EngineAccess;
 
 pub fn parallel_worker_shortfall_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("parallel-worker-shortfall").expect("declared check ID"),
+        id: DECLARATION.id.clone(),
         title: t!("check.worker_shortfall.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::POSTGRES],
@@ -14,52 +20,123 @@ pub fn parallel_worker_shortfall_info() -> CheckInfo {
 }
 check!(ParallelWorkerShortfallCheck: parallel_worker_shortfall_info, decide = shortfalls, policy = admitted, render = render, case<'s> = Shortfall<'s>, evidence = &[Evidence::Query(QueryMeasure::ParallelWorkers)]);
 
-pub struct Shortfall<'a> {
-    comparison: Option<crate::checks::queries::work_comparison::WorkComparison<'a>>,
+#[derive(Clone, Copy)]
+struct WorkerObservation<'a> {
     query: &'a QueryStat,
+    stopped: bool,
+    totals_window: Option<&'a Workload>,
+}
+
+pub struct Shortfall<'a> {
+    input: WorkerObservation<'a>,
     requested: u64,
     launched: u64,
-    stopped: bool,
+    comparison: Option<crate::checks::queries::work_comparison::WorkComparison<'a>>,
 }
 
 fn shortfalls(snapshot: &Snapshot, access: EngineAccess) -> Vec<Shortfall<'_>> {
+    worker_observations(snapshot, access).into_iter().filter_map(qualify).collect()
+}
+
+fn worker_observations(snapshot: &Snapshot, access: EngineAccess) -> Vec<WorkerObservation<'_>> {
     app_queries_in(snapshot, access)
-        .filter_map(|query| {
-            let (requested, launched) = query.costs.as_ref()?.parallel_workers.as_ref()?.counts()?;
-            (requested > launched && query.executions > 0.).then(|| Shortfall {
-                query,
-                requested,
-                launched,
-                comparison: crate::checks::queries::work_comparison::WorkComparison::workers(query),
-                stopped: crate::all_stopped(snapshot, &[query]),
-            })
+        .filter(|query| query.costs.as_ref().is_some_and(|costs| costs.parallel_workers.is_some()))
+        .map(|query| WorkerObservation {
+            query,
+            stopped: crate::all_stopped(snapshot, &[query]),
+            totals_window: snapshot
+                .workload
+                .as_ref()
+                .filter(|workload| workload.scans_of(query).is_some_and(|scans| !scans.is_recent(query))),
         })
         .collect()
 }
-fn render(snapshot: &Snapshot, case: Shortfall<'_>) -> Finding {
-    let query = case.query;
-    let mut result =
-        finding("parallel-worker-shortfall", &query.id, Category::Queries, subject(SubjectKind::Query, &query.id));
-    result.title = t!("check.worker_shortfall.title", query = capitalize(&query_handle(query)));
-    result.summary = t!(
-        "check.worker_shortfall.summary",
-        requested = culprit_core::format::digits(case.requested.to_string()),
-        launched = culprit_core::format::digits(case.launched.to_string())
-    );
-    result.confidence = Confidence::High;
-    if let Some(comparison) = &case.comparison {
-        result.summary.push(' ');
-        result.summary.push_str(&comparison.describe(&t!("check.work_comparison.workers")));
-    }
-    result.severity = Severity::Low;
-    result.actionability =
-        if case.stopped { culprit_core::Actionability::History } else { culprit_core::Actionability::Information };
-    result.impact.score = base_score(result.severity);
-    result.queries.push(QueryRef { id: query.id.clone(), plan_node: None, note: None });
-    if let Some(basis) = crate::support::totals_basis(snapshot, query) {
-        result.caveats.push(t!("check.temporary_work.totals_basis", basis = basis));
-    }
-    result.fix = Some(Fix { summary: t!("check.worker_shortfall.fix"), sql: None, cost: None });
-    result.verify.push(t!("check.worker_shortfall.verify"));
-    result
+
+fn qualify(input: WorkerObservation<'_>) -> Option<Shortfall<'_>> {
+    let (requested, launched) = input.query.costs.as_ref()?.parallel_workers.as_ref()?.counts()?;
+    (requested > launched && input.query.executions > 0.0).then(|| Shortfall {
+        input,
+        requested,
+        launched,
+        comparison: crate::checks::queries::work_comparison::WorkComparison::workers(input.query),
+    })
 }
+fn render(_: &Snapshot, case: Shortfall<'_>) -> Finding {
+    let verdict = verdict(&case);
+    let words = words(&case);
+    kit::legacy("parallel-worker-shortfall", evidence(case), verdict, words)
+}
+
+fn evidence(case: Shortfall<'_>) -> Decision<Shortfall<'_>> {
+    let id = case.input.query.id.clone();
+    let mut decision = kit::decision(case, &id, subject(SubjectKind::Query, &id));
+    decision.evidence.queries.push(QueryRef { id, plan_node: None, note: None });
+    decision
+}
+
+fn verdict(case: &Shortfall<'_>) -> Verdict {
+    Verdict {
+        category: Category::Queries,
+        severity: Severity::Low,
+        confidence: Confidence::High,
+        actionability: if case.input.stopped { Actionability::History } else { Actionability::Information },
+    }
+}
+
+fn words(case: &Shortfall<'_>) -> Words {
+    let query = case.input.query;
+    let mut words = Words {
+        title: t!("check.worker_shortfall.title", query = capitalize(&query_handle(query))),
+        summary: t!(
+            "check.worker_shortfall.summary",
+            requested = culprit_core::format::digits(case.requested.to_string()),
+            launched = culprit_core::format::digits(case.launched.to_string())
+        ),
+        fix: Some(Fix { summary: t!("check.worker_shortfall.fix"), sql: None, cost: None }),
+        verify: vec![t!("check.worker_shortfall.verify")],
+        ..Words::default()
+    };
+    if let Some(comparison) = &case.comparison {
+        words.summary.push(' ');
+        words.summary.push_str(&comparison.describe(&t!("check.work_comparison.workers")));
+    }
+    if let Some(workload) = case.input.totals_window {
+        words.caveats.push(t!("check.temporary_work.totals_basis", basis = workload.window_phrase()));
+    }
+    words
+}
+
+pub struct ParallelWorkerShortfallDiagnosis<'a>(kit::Bound<Vec<WorkerObservation<'a>>>);
+
+impl<'a> ParallelWorkerShortfallDiagnosis<'a> {
+    pub fn from_snapshot(snapshot: &'a Snapshot, access: EngineAccess) -> culprit_model::Result<Self> {
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_core::engine_ids::POSTGRES)?;
+        kit::Bound::from_snapshot(snapshot, worker_observations(snapshot, access)).map(Self)
+    }
+}
+
+static DECLARATION: LazyLock<CheckDecl> =
+    LazyLock::new(|| kit::declared("parallel-worker-shortfall", Category::Queries, kit::POSTGRES));
+
+impl<'a> Diagnosis for ParallelWorkerShortfallDiagnosis<'a> {
+    type Case<'s> = Shortfall<'a>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<Shortfall<'a>>>> {
+        Ok(self.0.read(scan)?.iter().copied().filter_map(qualify).map(evidence).collect())
+    }
+
+    fn verdict(&self, case: &Shortfall<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, _: &Wording<'_>, case: &Shortfall<'_>) -> Words {
+        words(case)
+    }
+}
+
+culprit_check_kit::check!(ParallelWorkerShortfallDiagnosis<'_>);

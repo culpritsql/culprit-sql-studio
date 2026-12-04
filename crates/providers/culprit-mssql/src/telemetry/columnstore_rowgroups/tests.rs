@@ -184,16 +184,17 @@ async fn rowgroup_duplicates_late_clock_or_invalid_lookahead_cannot_publish_a_po
     }
 }
 #[tokio::test]
-async fn final_object_process_role_or_recreated_database_withdraws_original_completion() {
-    for change in ["object", "member", "role", "database"] {
+async fn changed_schema_object_process_role_or_database_withdraws_original_completion() {
+    for change in ["schema", "object", "member", "role", "database"] {
         let mut data = replies();
         let index = match change {
-            "object" => 7,
+            "schema" | "object" => 7,
             "member" => 8,
             _ => 10,
         };
         let row = data[index].as_ref().unwrap()[0].clone();
         let (name, value) = match change {
+            "schema" => ("schema_name", Val::Text("archive".into())),
             "object" => ("modified_without_offset", Val::Text("2020-01-02T00:00:00.000".into())),
             "member" => ("process_id", Val::Int(43)),
             "role" => ("updateability", Val::Text("READ_ONLY".into())),
@@ -204,6 +205,9 @@ async fn final_object_process_role_or_recreated_database_withdraws_original_comp
         source.describe().await.unwrap();
         drain(&mut source).await;
         assert!(!matches!(source.finish().await, Ok(SourceCompletion::Verified)), "{change}");
+        if change == "schema" {
+            assert_eq!(source.query_count(), 8);
+        }
         assert_eq!(source.close().await, SourceShutdown::Quiescent);
     }
 }

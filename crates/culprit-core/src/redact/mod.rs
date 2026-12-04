@@ -365,6 +365,7 @@ fn redact_snapshot_with<E>(
     redact_nested_plan: impl Fn(&crate::Plan) -> std::result::Result<crate::Plan, E>,
 ) -> std::result::Result<Snapshot, E> {
     let mut s = snapshot.clone();
+    mssql::snapshot::withdraw_suspect_pages(&mut s);
     if page_server_reads::redact(&mut s).is_err() {
         s.record_unavailable_evidence(crate::source_id::QUERY_STORE, crate::message!("view.page_server_reads.invalid"));
     }

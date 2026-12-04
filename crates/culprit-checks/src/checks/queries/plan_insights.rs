@@ -116,7 +116,6 @@ fn cases_for_queries_in<'s>(
 ) -> Vec<PlanInsightCase<'s>> {
     let mut out: Vec<PlanInsightCase> = Vec::new();
     for q in queries {
-        let Some(plan) = &q.plan else { continue };
         let Some(impact) = query_impact(snapshot, &[q]) else { continue };
         if impact.share < MIN_SHARE {
             continue;

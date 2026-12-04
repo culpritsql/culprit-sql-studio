@@ -262,7 +262,7 @@ mod tests {
             workload.total_time_ms = 1_000.0;
             snapshot.waits = vec![culprit_core::WaitStat {
                 mechanism: None,
-                category: "Lock".into(),
+                category: Some(culprit_model::waits::WaitClass::Lock),
                 wait_type: Some("native lock time".into()),
                 wait_ms: Some(6_000.0),
                 tasks: None,
@@ -287,7 +287,7 @@ mod tests {
             snapshot.server.engine = engine.clone();
             snapshot.waits = vec![culprit_core::WaitStat {
                 mechanism: None,
-                category: "IO".into(),
+                category: Some(culprit_model::waits::WaitClass::Io),
                 wait_type: None,
                 wait_ms: Some(6_000.0),
                 tasks: None,

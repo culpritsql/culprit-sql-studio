@@ -41,10 +41,10 @@ struct Decision {
 fn normal(name: &str) -> String {
     name.replace(['[', ']', '"', '`'], "").to_ascii_lowercase()
 }
-fn same_table(s: &Snapshot, a: &str, b: &str) -> bool {
+fn same_table(tables: &[culprit_model::catalog::TableStat], a: &str, b: &str) -> bool {
     let resolve = |name: &str| {
         let mut found =
-            s.tables.iter().filter(|t| culprit_plans::insights::catalog_table_matches(name, &t.schema, &t.name));
+            tables.iter().filter(|t| culprit_plans::insights::catalog_table_matches(name, &t.schema, &t.name));
         let first = found.next();
         (first, found.next().is_none())
     };
@@ -65,6 +65,7 @@ fn decide_in(
     plans: Option<culprit_core::CheckPlans<'_>>,
     engine: Option<culprit_core::EngineAccess>,
 ) -> Vec<Decision> {
+    let tables = &s.base().fields().tables;
     let mut out = Vec::new();
     for (at, f) in findings.iter().enumerate() {
         let action = match policy {
@@ -102,7 +103,7 @@ fn decide_in(
                             matches!(
                                 g.facts.refine_role,
                                 Some(culprit_core::FindingRole::MissingIndex | culprit_core::FindingRole::FilteredScan)
-                            ) && same_table(s, &g.subject.name, &f.subject.name)
+                            ) && same_table(tables, &g.subject.name, &f.subject.name)
                                 && leads
                                     .iter()
                                     .all(|lead| g.facts.index_keys.first().is_some_and(|key| normal(key) == *lead))
@@ -134,7 +135,7 @@ fn decide_in(
                     .collect();
                 let serves = |g: &Finding, table: &str, keys: &[String]| {
                     !g.facts.index_keys.is_empty()
-                        && same_table(s, table, &g.subject.name)
+                        && same_table(tables, table, &g.subject.name)
                         && keys.len() >= g.facts.index_keys.len()
                         && keys.iter().zip(&g.facts.index_keys).all(|(a, b)| a.eq_ignore_ascii_case(b))
                 };
@@ -347,11 +348,11 @@ mod identity_tests {
         let mut other = table.clone();
         other.schema = "two".into();
         s.tables = vec![table, other];
-        assert!(!same_table(&s, "one.orders", "orders"));
-        assert!(!same_table(&s, "orders", "one.orders"));
-        assert!(!same_table(&s, "one.orders", "two.orders"));
-        assert!(same_table(&s, "one.orders", "one.orders"));
+        assert!(!same_table(&s.tables, "one.orders", "orders"));
+        assert!(!same_table(&s.tables, "orders", "one.orders"));
+        assert!(!same_table(&s.tables, "one.orders", "two.orders"));
+        assert!(same_table(&s.tables, "one.orders", "one.orders"));
         s.tables.pop();
-        assert!(same_table(&s, "one.orders", "orders"));
+        assert!(same_table(&s.tables, "one.orders", "orders"));
     }
 }

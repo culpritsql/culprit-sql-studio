@@ -1,21 +1,76 @@
 //! Settings that decide whether Culprit can show what a query actually did: SQL Server's last actual plan per query and
 //! live per-operator progress.
 
+use std::sync::LazyLock;
+
 use crate::evidence::Requirement as Evidence;
-use culprit_core::{
-    Category, CheckInfo, Confidence, EngineAccess, Finding, Fix, Severity, SnapshotDraft as Snapshot, SubjectKind, t,
+use culprit_check_kit::{
+    CheckDecl, Decision, Diagnosis, Scan, ScoreBasis, Verdict, Wording, Words, evidence::Requirement,
 };
+use culprit_model::Result;
+
+use super::kit;
+use culprit_core::{Category, CheckInfo, Confidence, EngineAccess, Finding, Fix, Severity, Snapshot, SubjectKind, t};
 
 use culprit_core::Check;
 
-use crate::support::*;
+use crate::support::base_score;
 
 /// The checks this area registers (`crate::all()` runs every area's), in the order their findings tie.
 pub(crate) const CHECKS: &[&dyn Check] = &[&LastActualPlansCheck];
 
+const ID: &str = "last-actual-plans";
+const LAST_STATS: &str = "LAST_QUERY_PLAN_STATS";
+const LIVE_PROFILING: &str = "LIGHTWEIGHT_QUERY_PROFILING";
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    kit::declaration(
+        ID,
+        Category::Configuration,
+        &[],
+        &[Requirement::Observed(|scan| {
+            let fields = scan.base().fields();
+            !fields.settings.is_empty() && fields.workload.as_ref().is_some_and(|w| !w.queries.is_empty())
+        })],
+    )
+});
+
+impl Diagnosis for LastActualPlansCheck {
+    type Case<'s> = SettingOff;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<SettingOff>>> {
+        let fields = scan.base().fields();
+        let workload = fields.workload.as_ref().is_some_and(|w| !w.queries.is_empty());
+        Ok(off_settings(workload, fields.server.is_managed(), |name| {
+            fields
+                .settings
+                .iter()
+                .find(|setting| setting.name.eq_ignore_ascii_case(name))
+                .is_some_and(|setting| setting_is_off(&setting.value))
+        })
+        .into_iter()
+        .map(setting_decision)
+        .collect())
+    }
+
+    fn verdict(&self, _: &SettingOff) -> Verdict {
+        setting_verdict()
+    }
+
+    fn word(&self, _: &Wording<'_>, case: &SettingOff) -> Words {
+        setting_words(*case)
+    }
+}
+
+culprit_check_kit::check!(LastActualPlansCheck);
+
 pub fn last_actual_plans_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("last-actual-plans").expect("declared check ID"),
+        id: ID.into(),
         title: t!("check.last_actual_plans.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -33,6 +88,7 @@ check!(
 );
 
 /// A setting that keeps Culprit from showing what a query actually did, off for this database.
+#[derive(Clone, Copy)]
 pub enum SettingOff {
     /// LAST_QUERY_PLAN_STATS: no last actual plan per cached query. `trace_flag`: the server is one you manage, where
     /// trace flag 2451 turns the same on for the whole server.
@@ -41,40 +97,59 @@ pub enum SettingOff {
     LightweightQueryProfiling,
 }
 
-fn off(snapshot: &Snapshot, name: &str) -> bool {
-    snapshot.setting(name).is_some_and(|s| matches!(s.value.trim(), "0" | "OFF" | "off" | "false"))
+fn setting_is_off(value: &str) -> bool {
+    matches!(value.trim(), "0" | "OFF" | "off" | "false")
 }
 
-/// Only reported when the server has the setting (2019+ and Azure SQL list it in sys.database_scoped_configurations)
-/// and there is a workload worth looking at.
 fn settings_off(snapshot: &Snapshot, access: EngineAccess) -> Vec<SettingOff> {
-    if access.id() != culprit_core::engine_ids::MSSQL || snapshot.workload.as_ref().is_none_or(|w| w.queries.is_empty())
-    {
+    if access.id() != culprit_core::engine_ids::MSSQL {
+        return Vec::new();
+    }
+    off_settings(
+        snapshot.workload.as_ref().is_some_and(|w| !w.queries.is_empty()),
+        snapshot.server.is_managed(),
+        |name| snapshot.setting(name).is_some_and(|setting| setting_is_off(&setting.value)),
+    )
+}
+
+/// Report only an existing setting and only with observed workload.
+fn off_settings(workload: bool, managed: bool, off: impl Fn(&str) -> bool) -> Vec<SettingOff> {
+    if !workload {
         return Vec::new();
     }
     let mut out = Vec::new();
-    if off(snapshot, "LAST_QUERY_PLAN_STATS") {
+    if off(LAST_STATS) {
         // Trace flag 2451 keeps them server-wide whatever this setting says; the scan reads no trace flags. Only a
         // server you manage takes it: Azure SQL Database has no trace flags, and the other managed services allow only
         // their own list, so there the sentence would point at something that can't be set.
-        out.push(SettingOff::LastQueryPlanStats { trace_flag: !snapshot.server.is_managed() });
+        out.push(SettingOff::LastQueryPlanStats { trace_flag: !managed });
     }
-    if off(snapshot, "LIGHTWEIGHT_QUERY_PROFILING") {
+    if off(LIVE_PROFILING) {
         out.push(SettingOff::LightweightQueryProfiling);
     }
     out
 }
 
-fn setting_off_finding(_snapshot: &Snapshot, off: SettingOff) -> Finding {
+fn setting_verdict() -> Verdict {
+    kit::verdict(Category::Configuration, Severity::Low, Confidence::High)
+}
+
+fn setting_decision(off: SettingOff) -> Decision<SettingOff> {
     let (key, setting) = match off {
-        SettingOff::LastQueryPlanStats { .. } => ("last-query-plan-stats", "LAST_QUERY_PLAN_STATS"),
-        SettingOff::LightweightQueryProfiling => ("lightweight-query-profiling", "LIGHTWEIGHT_QUERY_PROFILING"),
+        SettingOff::LastQueryPlanStats { .. } => ("last-query-plan-stats", LAST_STATS),
+        SettingOff::LightweightQueryProfiling => ("lightweight-query-profiling", LIVE_PROFILING),
     };
-    let mut f = finding("last-actual-plans", key, Category::Configuration, subject(SubjectKind::Setting, setting));
-    f.severity = Severity::Low;
-    f.confidence = Confidence::High;
-    f.impact.score = base_score(Severity::Low) * 0.6;
-    f.impact.set_label(t!("check.last_actual_plans.impact"));
+    let mut decision = kit::decision(off, key, SubjectKind::Setting, setting);
+    decision.evidence.impact.score = ScoreBasis::Explicit(base_score(Severity::Low) * 0.6);
+    decision
+}
+
+fn setting_off_finding(_: &Snapshot, off: SettingOff) -> Finding {
+    kit::legacy(&DECLARATION, setting_decision(off), setting_verdict(), setting_words(off))
+}
+
+fn setting_words(off: SettingOff) -> Words {
+    let mut f = Words { impact_label: t!("check.last_actual_plans.impact"), ..Default::default() };
     match off {
         SettingOff::LastQueryPlanStats { trace_flag } => {
             f.title = t!("check.last_actual_plans.last_query_plan_stats.title");

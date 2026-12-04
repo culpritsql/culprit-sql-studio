@@ -30,7 +30,7 @@ fn brief_with_profile(
     plans: Option<CheckPlans<'_>>,
     snapshot: Option<ResolvedSnapshot<'_>>,
 ) -> culprit_core::Result<String> {
-    let s = &report.snapshot;
+    let s = report.snapshot.base().fields();
     let mut out = String::new();
     let _ = writeln!(out, "# {}\n", finding.title);
     let _ = writeln!(
@@ -46,7 +46,7 @@ fn brief_with_profile(
             actionability = finding.actionability.label(),
             severity = format!("{:?}", finding.severity).to_lowercase(),
             confidence = format!("{:?}", finding.confidence).to_lowercase(),
-            taken_at = &s.taken_at
+            taken_at = s.taken_at.as_str()
         )
     );
     let _ = writeln!(out, "{}\n\n{}\n", t!("view.brief.section.whats_happening"), finding.summary);
@@ -97,8 +97,10 @@ fn brief_with_profile(
                 let _ = writeln!(out, "{}\n", t!("view.brief.query.call_site", site = site));
             }
             let _ = writeln!(out, "```sql\n{}\n```\n", q.text.trim());
-            if let Some(input) = crate::support::check_query_plan(q, plans) {
-                plan_line(&mut out, finding, r, q, input, snapshot);
+            if let Some(input) = crate::support::check_query_plan(q, plans)
+                && let Some(step) = PlanStep::select(finding, r, q, input, snapshot)
+            {
+                plan_line(&mut out, step);
             }
         }
     }
@@ -117,7 +119,7 @@ fn brief_with_profile(
         // A finding names no connection (it is shared and exported); the brief is read where Culprit runs, so its
         // commands name this one.
         let command = crate::queries::WHAT_CHANGED_COMMAND;
-        let named = command.replace("<connection>", &report.snapshot.connection);
+        let named = command.replace("<connection>", &s.connection);
         for v in &finding.verify {
             let _ = writeln!(out, "- {}", v.replace(command, &named));
         }
@@ -148,16 +150,35 @@ pub fn query_share(workload: &Workload, _finding: &Finding, q: &QueryStat) -> f6
 
 /// "Plan: the most expensive step (64% of estimated cost) is `Seq Scan` on `public.orders` …": the step the reader looks
 /// at, with its share only where the plan can state one, and why there is none where it can't.
-fn plan_line(
-    out: &mut String,
-    finding: &Finding,
-    r: &QueryRef,
-    q: &QueryStat,
-    input: crate::plan_presentation::PlanInput<'_>,
-    snapshot: Option<ResolvedSnapshot<'_>>,
-) {
+struct PlanStep<'a> {
+    input: culprit_plans::insights::PlanInput<'a>,
+    node: &'a PlanNode,
+    no_share_reason: Option<String>,
+}
+
+impl<'a> PlanStep<'a> {
+    fn select(
+        finding: &Finding,
+        reference: &QueryRef,
+        query: &QueryStat,
+        input: culprit_plans::insights::PlanInput<'a>,
+        snapshot: Option<ResolvedSnapshot<'_>>,
+    ) -> Option<Self> {
+        let node = plan_share::finding_step_with(finding, reference, input)?;
+        let no_share_reason = if input.wire().weighed() && finding.facts.uncosted_plan_explained != Some(true) {
+            let view = input.admitted_view();
+            let runs = snapshot.and_then(|snapshot| culprit_plans::insights::WorkloadPlan::open(view, snapshot, query));
+            culprit_plans::export::finding_no_share_reason_in(view, node, runs.as_ref())
+        } else {
+            None
+        };
+        Some(Self { input, node, no_share_reason })
+    }
+}
+
+fn plan_line(out: &mut String, step: PlanStep<'_>) {
+    let PlanStep { input, node, no_share_reason } = step;
     let plan = input.wire();
-    let Some(node) = plan_share::finding_step_with(finding, r, input) else { return };
     let on = node.object.as_deref().map(|o| format!(" on `{o}`")).unwrap_or_default();
     if !plan.weighed() {
         // A plan without costs (SQLite): the step the finding names, with no share it doesn't have, and what the step
@@ -197,14 +218,7 @@ fn plan_line(
                 node.predicate.as_deref().map(|p| format!(" filtering `{}`", format::predicate(p))).unwrap_or_default()
         )
     );
-    let view = input.admitted_view();
-    let runs = snapshot.and_then(|snapshot| crate::plan_runs::WorkloadPlan::open(view, snapshot, q));
-    let reason = culprit_plans::export::finding_no_share_reason_in(
-        input.portable(),
-        node,
-        runs.as_ref().map(crate::plan_runs::WorkloadPlan::context),
-    );
-    if let Some(why) = reason.filter(|_| finding.facts.uncosted_plan_explained != Some(true)) {
+    if let Some(why) = no_share_reason {
         let why = if input.uncosted_steps().is_empty() { why } else { t!("view.brief.plan.uncosted") };
         let _ = write!(out, " {why}");
     }

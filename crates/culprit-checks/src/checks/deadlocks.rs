@@ -5,9 +5,19 @@ use std::collections::BTreeMap;
 
 use culprit_core::format::friendly_date;
 use culprit_core::{
-    Category, CheckInfo, Confidence, Deadlock, DeadlockPattern, Finding, Fix, Metric, Severity,
-    SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
+    Category, CheckInfo, Confidence, Deadlock, DeadlockPattern, Finding, Fix, Severity, Snapshot, SubjectKind, Unit,
+    format, t,
 };
+
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    evidence::RateBasis,
+};
+use culprit_model::{
+    CheckId, Result, UtcInstant,
+    finding::{Actionability, DashboardSignalSlot, FindingFacts, StatementQuote},
+};
+use std::sync::LazyLock;
 
 use culprit_core::Check;
 
@@ -95,7 +105,19 @@ pub(crate) fn deadlock_severity(n: usize, hours: f64) -> Severity {
 }
 
 fn deadlock_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<DeadlockCase<'_>> {
-    let Some(report) = snapshot.deadlocks.as_ref().filter(|report| report.has_database_scope()) else {
+    cases(
+        snapshot.base().fields().deadlocks.as_ref(),
+        &snapshot.taken_at,
+        access.profile().deadlocks_keep_latest_only(),
+    )
+}
+
+fn cases<'s>(
+    report: Option<&'s culprit_model::plan::deadlock::DeadlockReport>,
+    taken_at: &str,
+    latest_only: bool,
+) -> Vec<DeadlockCase<'s>> {
+    let Some(report) = report.filter(|report| report.has_database_scope()) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -130,7 +152,7 @@ fn deadlock_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Ve
             who,
             // InnoDB keeps only its most recent deadlock: one in its report says the pattern happened at least once,
             // and when it last did, never how many times.
-            latest_only: access.profile().deadlocks_keep_latest_only(),
+            latest_only,
             only_latest_kept,
             since_hours: report.since_hours,
             severity: deadlock_severity(n, report.since_hours),
@@ -146,7 +168,7 @@ fn deadlock_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Ve
         let per_day = report
             .counted_since
             .as_deref()
-            .and_then(|s| days_between(s, &snapshot.taken_at))
+            .and_then(|s| days_between(s, taken_at))
             .filter(|d| d * 24.0 >= culprit_core::RATE_MIN_HOURS)
             .map(|d| counted / d);
         out.push(DeadlockCase::Counted(Counted {
@@ -160,30 +182,145 @@ fn deadlock_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Ve
     out
 }
 
-fn deadlock_finding(snapshot: &Snapshot, case: DeadlockCase<'_>) -> Finding {
-    match case {
-        DeadlockCase::Pattern(p) => pattern_finding(snapshot, p),
-        DeadlockCase::Counted(c) => counted_finding(snapshot, c),
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    use culprit_check_kit::evidence::Requirement;
+    use culprit_model::SourceState;
+
+    let mut declaration = CheckDecl::new(CheckId::parse("deadlocks").unwrap(), Category::Queries);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().deadlocks);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::Deadlocks);
+    declaration.requires =
+        &[Requirement::Observed(|scan| {
+            let base = scan.base();
+            let unavailable = base
+                .source_outcome(culprit_core::source_id::DEADLOCKS)
+                .is_some_and(|outcome| matches!(outcome.state, SourceState::Partial | SourceState::Unavailable));
+            !unavailable
+                && base.fields().deadlocks.as_ref().is_some_and(|report| {
+                    report.has_database_scope() && report.counted.is_none() && report.note.is_none()
+                })
+        })];
+    declaration
+});
+
+pub(crate) struct DeadlocksDiagnosis;
+
+impl Diagnosis for DeadlocksDiagnosis {
+    type Case<'s> = DeadlockCase<'s>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        Ok(cases(
+            scan.base().fields().deadlocks.as_ref(),
+            scan.taken_at().as_str(),
+            scan.engine().spec().deadlocks_keep_latest_only(),
+        )
+        .into_iter()
+        .map(|case| decision(case, &scan.server().database))
+        .collect())
+    }
+
+    fn verdict(&self, case: &DeadlockCase<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &DeadlockCase<'_>) -> Words {
+        words(case, wording.taken_at().as_str())
     }
 }
 
-fn pattern_finding(snapshot: &Snapshot, p: Pattern<'_>) -> Finding {
-    let Pattern { pattern, objects, latest, dated, undated, latest_only, .. } = p;
+culprit_check_kit::check!(DeadlocksDiagnosis);
+
+fn verdict(case: &DeadlockCase<'_>) -> Verdict {
+    let (severity, confidence) = match case {
+        DeadlockCase::Pattern(pattern) => (pattern.severity, pattern.confidence),
+        DeadlockCase::Counted(counter) => (counter.severity, Confidence::Medium),
+    };
+    Verdict { severity, confidence, category: Category::Queries, actionability: Actionability::default() }
+}
+
+fn decision<'s>(case: DeadlockCase<'s>, database: &str) -> Decision<DeadlockCase<'s>> {
+    use crate::checks::pressure::kit::text;
+
+    let mut evidence = culprit_check_kit::Evidence::default();
+    let mut facts = FindingFacts::default();
+    let (key, subject) = match &case {
+        DeadlockCase::Pattern(p) => {
+            let objects = if p.objects.is_empty() { "unknown".into() } else { p.objects.join("+") };
+            evidence.impact = ImpactEvidence {
+                score: ScoreBasis::Explicit(base_score(p.severity) + (p.dated as f64).min(20.0)),
+                ..Default::default()
+            };
+            evidence.last_seen = p.latest.at.as_deref().and_then(|at| UtcInstant::parse(at).ok());
+            evidence.metrics.extend([
+                culprit_check_kit::MetricEvidence {
+                    key: None,
+                    value: culprit_check_kit::MetricValue::Number {
+                        value: (p.dated + p.undated) as f64,
+                        unit: Unit::Count,
+                    },
+                },
+                text(culprit_model::key!("check.deadlocks.metric.pattern"), String::new()),
+            ]);
+            if p.latest.victim().is_some_and(|victim| {
+                victim.application.is_some() || victim.login.is_some() || victim.session.is_some()
+            }) {
+                evidence.metrics.push(text(culprit_model::key!("check.deadlocks.metric.rolled_back"), String::new()));
+            }
+            facts.advice.statement_quote = Some(StatementQuote::Summary);
+            let subject = p
+                .objects
+                .first()
+                .map_or_else(|| subject(SubjectKind::Database, database), |name| subject(SubjectKind::Table, name));
+            (format!("{}:{objects}", serde_key(p.pattern)), subject)
+        }
+        DeadlockCase::Counted(_) => ("counter".into(), subject(SubjectKind::Database, database)),
+    };
+    Decision {
+        case,
+        subject_key: key,
+        subject,
+        evidence,
+        facts,
+        rate_basis: RateBasis::ObservedTotal,
+        tense: Tense::Current,
+    }
+}
+
+fn deadlock_finding(snapshot: &Snapshot, case: DeadlockCase<'_>) -> Finding {
+    let verdict = verdict(&case);
+    let words = words(&case, &snapshot.taken_at);
+    let original_time = match &case {
+        DeadlockCase::Pattern(pattern) => pattern.latest.at.clone(),
+        DeadlockCase::Counted(_) => None,
+    };
+    let decision = decision(case, &snapshot.server.database);
+    let mut finding = crate::checks::pressure::kit::legacy(&DECLARATION, decision, verdict, words);
+    finding.last_seen = original_time;
+    finding
+}
+
+fn words(case: &DeadlockCase<'_>, taken_at: &str) -> Words {
+    match case {
+        DeadlockCase::Pattern(pattern) => pattern_words(pattern),
+        DeadlockCase::Counted(counted) => counted_words(counted, taken_at),
+    }
+}
+
+fn pattern_words(p: &Pattern<'_>) -> Words {
+    let Pattern { pattern, ref objects, latest, dated, undated, latest_only, .. } = *p;
     let all = dated + undated;
-    let key =
-        format!("{}:{}", serde_key(pattern), if objects.is_empty() { "unknown".into() } else { objects.join("+") });
-    let subject_name = objects.first().cloned().unwrap_or_else(|| snapshot.server.database.clone());
-    let kind = if objects.is_empty() { SubjectKind::Database } else { SubjectKind::Table };
-    let mut f = finding("deadlocks", &key, Category::Queries, subject(kind, subject_name));
-    f.severity = p.severity;
-    f.confidence = p.confidence;
+    let mut words = Words::default();
     let who = match p.who {
         Participants::TwoQueries => t!("check.deadlocks.who.two_queries"),
         Participants::Transactions(n) => t!("check.deadlocks.who.transactions", n = n, count = n.to_string()),
     };
     let tables = if objects.is_empty() { t!("check.deadlocks.tables.unknown") } else { format::list(&objects) };
     let label = pattern.label();
-    f.title = if dated > 0 && latest_only {
+    words.title = if dated > 0 && latest_only {
         t!(
             "check.deadlocks.title.latest",
             who = who,
@@ -222,32 +359,28 @@ fn pattern_finding(snapshot: &Snapshot, p: Pattern<'_>) -> Finding {
     } else {
         t!("check.deadlocks.title.undated", who = who, pattern = &label, tables = &tables)
     };
-    f.facts.advice.statement_quote = Some(culprit_core::StatementQuote::Summary);
-    f.summary = [latest.headline.as_str(), latest.explanation.as_str()].join(" ");
-    f.impact.score = base_score(f.severity) + (dated as f64).min(20.0);
+    words.summary = [latest.headline.as_str(), latest.explanation.as_str()].join(" ");
     // What InnoDB keeps is the latest one: a floor, as the title says ("at least once"), never a count.
-    f.impact.set_label(if latest_only {
+    words.impact_label = if latest_only {
         t!("check.deadlocks.impact_at_least", n = all, count = all.to_string())
     } else {
         t!("check.deadlocks.impact", n = all, count = all.to_string())
-    });
+    };
     if dated == 0 {
-        f.caveats.push(t!("check.deadlocks.caveat.undated"));
+        words.caveats.push(t!("check.deadlocks.caveat.undated"));
     }
-    f.metrics = vec![
-        Metric::new(
-            if latest_only {
-                t!("check.deadlocks.metric.deadlocks_at_least")
-            } else {
-                t!("check.deadlocks.metric.deadlocks")
-            },
-            all as f64,
-            Unit::Count,
-        ),
-        Metric::said_text(culprit_core::key!("check.deadlocks.metric.pattern"), &label),
+    words.metric_labels = vec![
+        if latest_only {
+            t!("check.deadlocks.metric.deadlocks_at_least")
+        } else {
+            t!("check.deadlocks.metric.deadlocks")
+        },
+        t!("check.deadlocks.metric.pattern"),
     ];
+    words.metric_texts = vec![None, Some(label.clone())];
     if let Some(who) = latest.victim().and_then(victim_text) {
-        f.metrics.push(Metric::said_text(culprit_core::key!("check.deadlocks.metric.rolled_back"), who));
+        words.metric_labels.push(t!("check.deadlocks.metric.rolled_back"));
+        words.metric_texts.push(Some(who));
     }
     // Lead with the primary fix; when it has no SQL, offer the first alternative that does, named in its own words.
     if let Some(primary) = latest.fixes.first() {
@@ -258,7 +391,7 @@ fn pattern_finding(snapshot: &Snapshot, p: Pattern<'_>) -> Finding {
             .filter(|x| x.sql.is_some())
             .find_map(|x| Some((x, x.kind?.alternative_key()?)))
             .filter(|_| primary.sql.is_none());
-        f.fix = Some(match alternative {
+        words.fix = Some(match alternative {
             Some((alt, named)) => Fix {
                 summary: t!(
                     "check.deadlocks.fix_or",
@@ -277,7 +410,7 @@ fn pattern_finding(snapshot: &Snapshot, p: Pattern<'_>) -> Finding {
             },
         });
     }
-    f.verify = vec![
+    words.verify = vec![
         // A key-lookup deadlock is a deadlock already: not "key-lookup deadlock deadlocks".
         match pattern {
             DeadlockPattern::KeyLookup => t!("check.deadlocks.verify.no_new_key_lookup", tables = &tables),
@@ -285,38 +418,26 @@ fn pattern_finding(snapshot: &Snapshot, p: Pattern<'_>) -> Finding {
         },
         t!("check.deadlocks.verify.graph"),
     ];
-    f.last_seen = latest.at.clone();
     if let Some(note) = p.only_latest_kept {
-        f.caveats.push(note.to_string());
+        words.caveats.push(note.to_string());
     }
-    f
+    words
 }
 
-fn counted_finding(snapshot: &Snapshot, c: Counted<'_>) -> Finding {
-    let mut f = finding(
-        "deadlocks",
-        "counter",
-        Category::Queries,
-        subject(SubjectKind::Database, snapshot.server.database.clone()),
-    );
-    f.severity = c.severity;
-    f.confidence = Confidence::Medium;
+fn counted_words(c: &Counted<'_>, taken_at: &str) -> Words {
+    let mut words = Words::default();
     let count = format!("{:.0}", c.counted);
-    f.title = match c.since {
-        Some(since) => t!(
-            "check.deadlocks.counter.title",
-            n = c.counted,
-            count = &count,
-            since = friendly_date(since, &snapshot.taken_at)
-        ),
+    words.title = match c.since {
+        Some(since) => {
+            t!("check.deadlocks.counter.title", n = c.counted, count = &count, since = friendly_date(since, taken_at))
+        }
         None => t!("check.deadlocks.counter.title_no_reset", n = c.counted, count = &count),
     };
-    f.summary = c.note.unwrap_or_default().to_string();
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.deadlocks.impact", n = c.counted, count = &count));
-    f.fix = Some(Fix { summary: t!("check.deadlocks.counter.fix"), sql: None, cost: None });
-    f.verify = vec![t!("check.deadlocks.counter.verify")];
-    f
+    words.summary = c.note.unwrap_or_default().to_string();
+    words.impact_label = t!("check.deadlocks.impact", n = c.counted, count = &count);
+    words.fix = Some(Fix { summary: t!("check.deadlocks.counter.fix"), sql: None, cost: None });
+    words.verify = vec![t!("check.deadlocks.counter.verify")];
+    words
 }
 
 /// The findings the check makes of `snapshot`.

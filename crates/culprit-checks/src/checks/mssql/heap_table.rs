@@ -1,12 +1,37 @@
 //! The `heap-table` check: Heaps grow forwarded records and can't be read in key order; most OLTP tables should be clustered.
 
+use std::sync::LazyLock;
+
+use super::kit;
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+
 use crate::checks::maintenance::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::{EngineAccess, t};
 
+const ID: &str = "heap-table";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = kit::declaration(
+        ID,
+        Category::Maintenance,
+        &[Capability::TableStats],
+        &[Requirement::Observed(|scan| {
+            scan.base().fields().tables.iter().any(|table| table.is_heap.is_some() && table.rows.is_some())
+        })],
+    );
+    decl.refine_role = Some(culprit_model::finding::FindingRole::HeapTable);
+    decl
+});
+
+kit::native_diagnosis!(
+    HeapTableCheck, case<'native> = HeapTable<'native>, declaration = DECLARATION,
+    decide = |input| heap_tables(input.snapshot, input.access).into_iter().map(decision).collect(),
+    verdict = verdict, word = words,
+);
+
 pub fn heap_table_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("heap-table").expect("declared check ID"),
+        id: ID.into(),
         title: t!("check.heap_table.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -25,7 +50,8 @@ check!(
 
 /// A large SQL Server table stored as a heap, and what its forwarded reads establish.
 pub struct HeapTable<'s> {
-    access: EngineAccess,
+    counted: kit::CounterPeriod,
+    more_than_a_day: bool,
     table: &'s culprit_core::TableStat,
     rows: f64,
     /// Reads that followed a forwarding pointer to another page, since the counters started.
@@ -55,7 +81,8 @@ fn heap_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<HeapTable<'_>> 
                 _ => None,
             };
             HeapTable {
-                access,
+                counted: kit::CounterPeriod::from_snapshot(snapshot, access),
+                more_than_a_day: days.is_some_and(|days| counters_measure_a_day_in(snapshot, days, access.profile())),
                 table,
                 rows: table.rows.unwrap_or(0.0),
                 forwarded,
@@ -73,16 +100,48 @@ fn heap_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<HeapTable<'_>> 
         .collect()
 }
 
-fn heap_table_finding(snapshot: &Snapshot, heap: HeapTable<'_>) -> Finding {
+fn verdict(heap: &HeapTable<'_>) -> Verdict {
+    kit::verdict(Category::Maintenance, heap.severity, Confidence::Medium)
+}
+
+fn metrics(heap: &HeapTable<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    let mut metrics = Vec::new();
+    if let Some(per_day) = heap.said_per_day {
+        metrics.push(kit::metric(
+            culprit_core::key!("check.heap_table.metric.forwarded_per_day"),
+            per_day,
+            Unit::Count,
+        ));
+    }
+    metrics.push(kit::metric(culprit_core::key!("common.metric.rows"), heap.rows, Unit::Rows));
+    if let Some(bytes) = heap.table.total_bytes {
+        metrics.push(kit::metric(culprit_core::key!("common.metric.size"), bytes, Unit::Bytes));
+    }
+    metrics
+}
+
+fn decision(case: HeapTable<'_>) -> Decision<HeapTable<'_>> {
+    let table = case.table.qualified();
+    let mut decided = kit::decision(case, &table, SubjectKind::Table, &table);
+    decided.evidence.metrics = metrics(&decided.case);
+    decided
+}
+
+fn heap_table_finding(_: &Snapshot, case: HeapTable<'_>) -> Finding {
+    let words = words(&case);
+    let verdict = verdict(&case);
+    kit::legacy(&DECLARATION, decision(case), verdict, words)
+}
+
+fn words(heap: &HeapTable<'_>) -> Words {
     let t = heap.table;
     let table = t.qualified();
-    let mut f = finding("heap-table", &table, Category::Maintenance, subject(SubjectKind::Table, &table));
-    f.facts.refine_role = Some(culprit_core::FindingRole::HeapTable);
+    let mut f = Words { metric_labels: kit::metric_labels(&metrics(heap)), ..Default::default() };
     f.title = match heap.title_forwarded {
         Some((total, days)) => t!(
             "check.heap_table.title.forwarded",
             table = &t.name,
-            how_many = how_many_in(snapshot, total, days, culprit_core::key!("common.noun.time"), heap.access)
+            how_many = heap.counted.how_many(total, days, culprit_core::key!("common.noun.time"), heap.more_than_a_day)
         ),
         None => t!("check.heap_table.title.no_clustered_index", table = &t.name, rows = format::count(heap.rows)),
     };
@@ -93,11 +152,11 @@ fn heap_table_finding(snapshot: &Snapshot, heap: HeapTable<'_>) -> Finding {
             Some(per_day) => t!(
                 "check.heap_table.summary.forwarded_per_day",
                 count = count,
-                since = since_phrase_in(snapshot, heap.access),
+                since = heap.counted.say(),
                 per_day = format::count(per_day)
             ),
             None => {
-                t!("check.heap_table.summary.forwarded", count = count, since = since_phrase_in(snapshot, heap.access))
+                t!("check.heap_table.summary.forwarded", count = count, since = heap.counted.say())
             }
         });
     }
@@ -107,17 +166,7 @@ fn heap_table_finding(snapshot: &Snapshot, heap: HeapTable<'_>) -> Finding {
         t!("check.heap_table.summary.no_primary_key")
     });
     f.summary = summary.join(" ");
-    f.severity = heap.severity;
-    if let Some(d) = heap.said_per_day {
-        f.metrics.push(Metric::said(culprit_core::key!("check.heap_table.metric.forwarded_per_day"), d, Unit::Count));
-    }
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.heap_table.impact", rows = format::count(heap.rows)));
-    f.confidence = Confidence::Medium;
-    f.metrics.push(Metric::said(culprit_core::key!("common.metric.rows"), heap.rows, Unit::Rows));
-    if let Some(b) = t.total_bytes {
-        f.metrics.push(Metric::said(culprit_core::key!("common.metric.size"), b, Unit::Bytes));
-    }
+    f.impact_label = t!("check.heap_table.impact", rows = format::count(heap.rows));
     f.fix = Some(Fix {
         summary: t!("check.heap_table.fix"),
         sql: None,

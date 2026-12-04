@@ -1,9 +1,12 @@
 pub(crate) use crate::support::*;
 pub(crate) use culprit_core::{
-    Capability, Category, Check, CheckInfo, Confidence, EngineId, Finding, Fix, IndexStat, Metric, MissingIndex,
-    NodeKind, QueryStat, Severity, SnapshotDraft as Snapshot, SubjectKind, Unit, format, t,
+    Capability, Category, Check, CheckInfo, Confidence, EngineId, Finding, Fix, IndexStat, MissingIndex, NodeKind,
+    QueryStat, Severity, Snapshot, SubjectKind, Unit, format, t,
 };
 
+pub(crate) mod diagnosis;
+pub(crate) mod wording;
+pub use diagnosis::IndexEvidence;
 mod duplicate_index;
 mod filtered_scan;
 #[cfg(test)]
@@ -55,7 +58,16 @@ pub(crate) fn widen_index_in(
     existing: &IndexStat,
     include: &[String],
 ) -> Widening {
-    let change = culprit_core::engines::ExistingIndexChange::new(&snapshot.server, existing, include);
+    widen_index_for(&snapshot.server, access, existing, include)
+}
+
+fn widen_index_for(
+    server: &culprit_core::ServerInfo,
+    access: culprit_core::EngineAccess,
+    existing: &IndexStat,
+    include: &[String],
+) -> Widening {
+    let change = culprit_core::engines::ExistingIndexChange::new(server, existing, include);
     culprit_core::native_spec(access.resolved().expect("check access is admitted")).modify_existing_index(&change)
 }
 
@@ -71,7 +83,16 @@ pub(crate) fn widen_fix_in(
     existing: &IndexStat,
     include: &[String],
 ) -> Fix {
-    match widen_index_in(snapshot, access, existing, include) {
+    widen_fix_for(&snapshot.server, access, existing, include)
+}
+
+fn widen_fix_for(
+    server: &culprit_core::ServerInfo,
+    access: culprit_core::EngineAccess,
+    existing: &IndexStat,
+    include: &[String],
+) -> Fix {
+    match widen_index_for(server, access, existing, include) {
         Widening::Applicable(fix) => fix,
         Widening::Refused(why) => Fix { summary: why, sql: None, cost: None },
     }
@@ -101,23 +122,171 @@ pub(crate) fn new_index_fix_in(
     summary: String,
 ) -> Fix {
     let (schema, table) = target;
-    if table_gone(snapshot, table, statements) {
-        return Fix {
-            summary: culprit_core::t!("common.new_index.table_gone", table = format!("{schema}.{table}")),
-            sql: None,
-            cost: None,
-        };
+    NewIndexAdvice::for_catalog(snapshot, access, schema, table, table_gone(snapshot, table, statements))
+        .word(None, keys, include, summary)
+}
+
+/// The catalog rows admitted by the host. Views can share target selection without
+/// gaining access to workload, capture sections or a second profile.
+#[derive(Clone, Copy)]
+pub(crate) struct IndexCatalogRows<'a> {
+    pub tables: &'a [culprit_core::TableStat],
+    pub indexes: &'a [IndexStat],
+}
+
+impl<'a> IndexCatalogRows<'a> {
+    pub fn from_snapshot(snapshot: &'a Snapshot) -> Self {
+        Self { tables: &snapshot.tables, indexes: &snapshot.indexes }
     }
-    let mut cost = write_cost_in(snapshot, access, schema, table);
-    let profile = access.profile();
-    if profile.requires_docdb_sharding_for_index_catalog() {
-        let native = culprit_core::t!("common.new_index.ysql_cost");
-        cost = Some(match cost {
-            Some(cost) => [cost, native].join(" "),
-            None => native,
-        });
+
+    pub fn table(self, schema: &str, table: &str) -> Option<&'a culprit_core::TableStat> {
+        self.tables.iter().find(|row| row.schema.eq_ignore_ascii_case(schema) && row.name.eq_ignore_ascii_case(table))
     }
-    Fix { summary, sql: create_index_sql_in(snapshot, schema, table, keys, include, profile), cost }
+
+    pub fn rows(self, schema: &str, table: &str) -> Option<f64> {
+        self.table(schema, table).and_then(|row| row.rows)
+    }
+
+    pub fn target<'t>(self, schema: &'t str, table: &'t str) -> IndexTable<'t>
+    where
+        'a: 't,
+    {
+        IndexTable { schema, table, kind: self.table(schema, table).and_then(|row| row.kind.as_deref()) }
+    }
+}
+
+/// Exact table identity and its selected table dialect, shared by checks and assembled views.
+#[derive(Clone, Copy)]
+pub(crate) struct IndexTable<'a> {
+    pub schema: &'a str,
+    pub table: &'a str,
+    pub kind: Option<&'a str>,
+}
+
+impl<'a> IndexTable<'a> {
+    pub fn from_catalog(table: &'a culprit_core::TableStat) -> Self {
+        Self { schema: &table.schema, table: &table.name, kind: table.kind.as_deref() }
+    }
+
+    pub fn dialect(self, profile: &culprit_core::Profile) -> &'static dyn culprit_core::Dialect {
+        profile.table_dialect(self.kind)
+    }
+
+    pub fn qualified(self, profile: &culprit_core::Profile) -> String {
+        self.dialect(profile).qualified(&[self.schema, self.table])
+    }
+
+    pub fn kit_target(self) -> culprit_check_kit::IndexTarget<'a> {
+        culprit_check_kit::IndexTarget::Catalog { schema: self.schema, table: self.table, kind: self.kind }
+    }
+
+    pub fn create_index(
+        self,
+        profile: &culprit_core::Profile,
+        online: culprit_core::Online,
+        keys: &[String],
+        include: &[String],
+        wording: Option<&culprit_check_kit::Wording<'_>>,
+    ) -> Option<String> {
+        if let Some(wording) = wording {
+            return wording.create_index(self.kit_target(), keys, include, None);
+        }
+        let name = index_name(self.table, keys);
+        let name = if profile.preserves_generated_index_name_case() { name } else { name.to_ascii_lowercase() };
+        self.dialect(profile).create_index_with_keys(
+            &culprit_core::NewIndex {
+                target: &self.qualified(profile),
+                unique: false,
+                name: &name,
+                keys,
+                include,
+                filter: None,
+                online,
+            },
+            culprit_core::dialect::IndexKeys::Catalog,
+        )
+    }
+}
+
+struct NewIndexAdvice<'a> {
+    schema: String,
+    table: String,
+    kind: Option<&'a str>,
+    profile: &'static culprit_core::Profile,
+    online: culprit_core::Online,
+    write_cost: Option<IndexWriteCost>,
+    gone: bool,
+}
+
+impl<'a> NewIndexAdvice<'a> {
+    fn for_catalog(
+        snapshot: &'a Snapshot,
+        access: culprit_core::EngineAccess,
+        schema: &str,
+        table: &str,
+        gone: bool,
+    ) -> Self {
+        let profile = access.profile();
+        Self {
+            schema: schema.to_owned(),
+            table: table.to_owned(),
+            kind: IndexCatalogRows::from_snapshot(snapshot).table(schema, table).and_then(|row| row.kind.as_deref()),
+            profile,
+            online: if supports_online_index_in(snapshot, profile) {
+                culprit_core::Online::Yes
+            } else {
+                culprit_core::Online::No
+            },
+            write_cost: if gone { None } else { IndexWriteCost::from_snapshot(snapshot, access, schema, table) },
+            gone,
+        }
+    }
+
+    fn target(&self) -> IndexTable<'_> {
+        IndexTable { schema: &self.schema, table: &self.table, kind: self.kind }
+    }
+
+    fn sql(
+        &self,
+        wording: Option<&culprit_check_kit::Wording<'_>>,
+        keys: &[String],
+        include: &[String],
+    ) -> Option<String> {
+        self.target().create_index(self.profile, self.online, keys, include, wording)
+    }
+
+    fn write_cost(&self) -> Option<String> {
+        self.write_cost.as_ref().map(IndexWriteCost::for_new_index)
+    }
+
+    fn create_role(&self, keys: &[String], include: &[String]) -> Option<culprit_core::FixActionKind> {
+        (!self.gone && self.sql(None, keys, include).is_some()).then_some(culprit_core::FixActionKind::CreateIndex)
+    }
+
+    fn word(
+        &self,
+        wording: Option<&culprit_check_kit::Wording<'_>>,
+        keys: &[String],
+        include: &[String],
+        summary: String,
+    ) -> Fix {
+        if self.gone {
+            return Fix {
+                summary: t!("common.new_index.table_gone", table = format!("{}.{}", self.schema, self.table)),
+                sql: None,
+                cost: None,
+            };
+        }
+        let mut cost = self.write_cost();
+        if self.profile.requires_docdb_sharding_for_index_catalog() {
+            let native = t!("common.new_index.ysql_cost");
+            cost = Some(match cost {
+                Some(cost) => [cost, native].join(" "),
+                None => native,
+            });
+        }
+        Fix { summary, sql: self.sql(wording, keys, include), cost }
+    }
 }
 
 /// What an index to add costs the table's writes, for a fix whose SQL creates it ("this index"). A fix that only says
@@ -140,7 +309,7 @@ pub(crate) fn write_cost_in(
     schema: &str,
     table: &str,
 ) -> Option<String> {
-    write_cost_of_in(snapshot, access, schema, table, &t!("common.write_cost.this_index"))
+    IndexWriteCost::from_snapshot(snapshot, access, schema, table).as_ref().map(IndexWriteCost::for_new_index)
 }
 
 pub(crate) fn write_cost_of_in(
@@ -150,35 +319,81 @@ pub(crate) fn write_cost_of_in(
     table: &str,
     index: &str,
 ) -> Option<String> {
-    let (writes, days) = measured_writes(snapshot, schema, table)?;
-    // Counters that may have been reset since the server started (performance_schema's, with its statements) cover a
-    // span nobody knows: no length is said, and no absence claimed before a week of the statements' own counting.
-    let profile = access.profile();
-    let reset = counters_may_be_reset_in(snapshot, profile);
-    // No writes says the table gets none only after a week of counters (`watched_long_enough`: on counters that may
-    // have been reset, a week of the digests'): a weekly job has had its chance to run.
-    let name = format!("{schema}.{table}");
-    if writes <= 0.0 && watched_long_enough_in(snapshot, profile) {
-        let since = since_phrase_in(snapshot, access);
-        return Some(t!("common.write_cost.none", table = name, since = since, index = index));
+    IndexWriteCost::from_snapshot(snapshot, access, schema, table).map(|cost| cost.word(index))
+}
+
+/// The table writes behind an index's cost. The decision retains the measured period and
+/// distinguishes a complete zero, a possible reset, and a counter too young to infer absence.
+pub(crate) struct IndexWriteCost {
+    table: String,
+    period: wording::CounterPeriod,
+    observation: WriteCostObservation,
+}
+
+enum WriteCostObservation {
+    NoWrites,
+    PossiblyReset,
+    ShortWindow(f64),
+    Writes { total: f64, days: f64, measured_per_day: bool },
+}
+
+impl IndexWriteCost {
+    pub fn from_snapshot(
+        snapshot: &Snapshot,
+        access: culprit_core::EngineAccess,
+        schema: &str,
+        table: &str,
+    ) -> Option<Self> {
+        let (writes, days) = measured_writes(snapshot, schema, table)?;
+        let profile = access.profile();
+        let observation = if writes <= 0.0 && watched_long_enough_in(snapshot, profile) {
+            WriteCostObservation::NoWrites
+        } else if writes <= 0.0 && counters_may_be_reset_in(snapshot, profile) {
+            WriteCostObservation::PossiblyReset
+        } else if writes <= 0.0 {
+            WriteCostObservation::ShortWindow(days)
+        } else {
+            WriteCostObservation::Writes {
+                total: writes,
+                days,
+                measured_per_day: counters_measure_a_day_in(snapshot, days, profile),
+            }
+        };
+        Some(Self {
+            table: format!("{schema}.{table}"),
+            period: wording::CounterPeriod::from_snapshot(snapshot, access),
+            observation,
+        })
     }
-    if writes <= 0.0 && reset {
-        return Some(t!("common.write_cost.none_maybe_reset", table = name, index = index));
+
+    fn for_new_index(&self) -> String {
+        self.word(&t!("common.write_cost.this_index"))
     }
-    if writes <= 0.0 {
-        return Some(t!(
-            "common.write_cost.none_too_short",
-            table = name,
-            span = format::duration(days * 86_400_000.0),
-            index = index
-        ));
+
+    pub fn word(&self, index: &str) -> String {
+        let name = &self.table;
+        match self.observation {
+            WriteCostObservation::NoWrites => {
+                let since = self.period.say();
+                t!("common.write_cost.none", table = name, since = since, index = index)
+            }
+            WriteCostObservation::PossiblyReset => {
+                t!("common.write_cost.none_maybe_reset", table = name, index = index)
+            }
+            WriteCostObservation::ShortWindow(days) => t!(
+                "common.write_cost.none_too_short",
+                table = name,
+                span = format::duration(days * 86_400_000.0),
+                index = index
+            ),
+            WriteCostObservation::Writes { total, days, measured_per_day } => t!(
+                "common.write_cost.some",
+                table = name,
+                how_many = self.period.how_many(total, days, culprit_core::key!("common.noun.write"), measured_per_day),
+                index = index
+            ),
+        }
     }
-    Some(t!(
-        "common.write_cost.some",
-        table = name,
-        how_many = how_many_in(snapshot, writes, days, culprit_core::key!("common.noun.write"), access),
-        index = index
-    ))
 }
 
 /// Inserts, updates and deletes on a table since its counters started, and the days they cover (at least half an

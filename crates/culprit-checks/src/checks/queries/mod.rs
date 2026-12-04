@@ -11,7 +11,7 @@ pub(crate) use culprit_core::{
 
 mod chatty_query;
 mod heavy_query;
-mod parameter_sensitive;
+pub(crate) mod parameter_sensitive;
 mod plan_insights;
 mod plan_warnings;
 pub(crate) mod recorded_waits;
@@ -50,6 +50,10 @@ pub(crate) const CHECKS: &[&dyn Check] = &[
     &ParallelWorkerShortfallCheck,
     &TempSpillCheck,
 ];
+
+/// Completed portable registrations, in the same relative order as the legacy query checks.
+pub(crate) const PORTABLE_CHECKS: &[&dyn culprit_check_kit::Check] =
+    &[&repeated_request::RepeatedRequestDiagnosis, &regression::RegressionDiagnosis, &temp_spill::TempSpillDiagnosis];
 
 pub(crate) const HEAVY_SHARE: f64 = 0.05;
 

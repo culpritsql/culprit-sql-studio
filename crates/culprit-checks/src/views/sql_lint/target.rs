@@ -4,6 +4,7 @@ use culprit_core::dialect::{CatalogIdentifier, GrammarProfile, catalog_identifie
 use culprit_core::{IndexStat, SnapshotDraft as Snapshot, TableStat};
 
 use super::rewrite::SourceName;
+use crate::indexes::IndexCatalogRows;
 
 struct CatalogTarget {
     schema: Option<CatalogIdentifier>,
@@ -46,7 +47,9 @@ pub(super) fn established_table(
     diagnostic: &TableStat,
 ) -> bool {
     CatalogTarget::from_name(grammar, name)
-        .and_then(|target| target.resolve(&snapshot.tables, |table| (&table.schema, &table.name)))
+        .and_then(|target| {
+            target.resolve(IndexCatalogRows::from_snapshot(snapshot).tables, |table| (&table.schema, &table.name))
+        })
         .is_some_and(|candidate| std::ptr::eq(candidate, diagnostic))
 }
 
@@ -62,11 +65,12 @@ pub(super) fn established_index(
     let Some(target) = CatalogTarget::from_name(grammar, name) else {
         return false;
     };
+    let catalog = IndexCatalogRows::from_snapshot(snapshot);
     let candidates =
-        snapshot.indexes.iter().filter(|row| !table_local || (row.schema == table.schema && row.table == table.name));
+        catalog.indexes.iter().filter(|row| !table_local || (row.schema == table.schema && row.table == table.name));
     let candidate = target.resolve(candidates, |row| (&row.schema, &row.name));
     // The catalog's index owner also needs to agree with the diagnostic's size evidence.
-    let mut owners = snapshot.tables.iter().filter(|row| row.schema == index.schema && row.name == index.table);
+    let mut owners = catalog.tables.iter().filter(|row| row.schema == index.schema && row.name == index.table);
     candidate.is_some_and(|candidate| std::ptr::eq(candidate, index))
         && owners.next().is_some_and(|owner| std::ptr::eq(owner, table))
         && owners.next().is_none()

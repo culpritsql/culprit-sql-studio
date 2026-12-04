@@ -48,6 +48,7 @@ async fn observe(
     let workload = workload::read(session, &probe, options.top_queries, &mut coverage, profile).await;
     let mut snapshot = Snapshot {
         runtime_populations: None,
+        suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: probe.now.replace(['-', ':'], ""),
         connection: name.into(),

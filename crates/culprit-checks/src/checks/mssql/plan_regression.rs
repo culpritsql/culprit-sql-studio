@@ -1,12 +1,49 @@
 //! The `plan-regression` check: Queries whose current plan is much slower than a plan they used before.
 
+use std::sync::LazyLock;
+
+use super::kit;
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+
 use crate::checks::queries::*;
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::t;
 
+const ID: &str = "plan-regression";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = kit::declaration(
+        ID,
+        Category::Queries,
+        &[Capability::QueryStore],
+        &[Requirement::Observed(|scan| {
+            scan.base().fields().workload.as_ref().is_some_and(|workload| {
+                !workload.queries.is_empty()
+                    && workload.queries.iter().all(|query| {
+                        let plans = query.workload_plans();
+                        plans.len() >= 2
+                            && plans.iter().all(|plan| {
+                                plan.executions >= PLAN_MIN_RUNS
+                                    && plan.mean_time_ms.is_finite()
+                                    && plan_span(plan).is_some()
+                            })
+                    })
+            })
+        })],
+    );
+    decl.refine_role = Some(culprit_model::finding::FindingRole::PlanRegression);
+    decl.explains_elapsed_time = Some(culprit_model::finding::ElapsedTimeExplanation::Direct);
+    decl
+});
+
+kit::native_diagnosis!(
+    PlanRegressionCheck, case<'native> = PlanRegression<'native>, declaration = DECLARATION,
+    decide = |input| plan_regressions_in(input.snapshot, input.access, input.plans).into_iter().map(decision).collect(),
+    verdict = verdict, word = words,
+);
+
 pub fn plan_regression_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("plan-regression").expect("declared check ID"),
+        id: ID.into(),
         title: t!("check.plan_regression.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -84,6 +121,7 @@ pub(super) fn replaced_plan(q: &QueryStat) -> Option<(&PlanVariant, &PlanVariant
 
 /// A statement whose plan changed for a much slower one, and what that establishes.
 pub struct PlanRegression<'s> {
+    correcting: bool,
     query: &'s QueryStat,
     impact: QueryImpact,
     /// The plan it ran fast with, and the slower one that replaced it.
@@ -157,6 +195,7 @@ fn plan_regressions<'s>(
                 severity = severity.max(Severity::Medium.min(amount));
             }
             Some(PlanRegression {
+                correcting: crate::tuning::automatic_plan_correction(snapshot) == Some(true),
                 query: q,
                 impact,
                 best,
@@ -173,58 +212,89 @@ fn plan_regressions<'s>(
         .collect()
 }
 
-fn plan_regression_finding(snapshot: &Snapshot, regression: PlanRegression<'_>) -> Finding {
-    let PlanRegression { query: q, best, latest, .. } = regression;
-    let mut f = finding("plan-regression", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));
-    f.facts.focuses_plan_view = true;
-    f.facts.plan_change = Some(culprit_core::FindingPlanChange { from: best.id.clone(), to: latest.id.clone() });
-    f.facts.plan_baseline = latest.last_seen.as_ref().map(|last| culprit_core::PlanBaseline {
-        query: q.id.clone(),
-        mean_ms: best.mean_time_ms,
+fn verdict(case: &PlanRegression<'_>) -> Verdict {
+    Verdict {
+        actionability: if case.gone.is_some() { culprit_core::Actionability::History } else { Default::default() },
+        ..kit::verdict(Category::Queries, case.severity, Confidence::High)
+    }
+}
+
+fn decision(case: PlanRegression<'_>) -> Decision<PlanRegression<'_>> {
+    let query = case.query;
+    let mut decided = kit::decision(case, &query.id, SubjectKind::Query, &query.id);
+    let case = &decided.case;
+    decided.facts.focuses_plan_view = true;
+    decided.facts.plan_change =
+        Some(culprit_core::FindingPlanChange { from: case.best.id.clone(), to: case.latest.id.clone() });
+    if case.gone.is_some() {
+        decided.facts.nothing_to_check = Some(culprit_core::NothingToCheck::UntilItReturns);
+        decided.tense = culprit_check_kit::Tense::Historical;
+    }
+    decided.evidence.impact = culprit_check_kit::ImpactEvidence {
+        score: culprit_check_kit::ScoreBasis::Explicit(case.score),
+        db_time_share: Some(case.impact.share),
+        time_ms_per_day: case.wasted_per_day,
+    };
+    decided.evidence.queries = query_refs(&[query]);
+    let extra = case.wasted_per_day.map_or_else(
+        || kit::metric(culprit_core::key!("common.metric.extra_time"), case.wasted, Unit::Ms),
+        |per_day| kit::metric(culprit_core::key!("common.metric.extra_time_per_day"), per_day, Unit::Ms),
+    );
+    decided.evidence.metrics = vec![
+        kit::metric(culprit_core::key!("common.metric.fast_plan"), case.best.mean_time_ms, Unit::Ms),
+        culprit_check_kit::MetricEvidence {
+            key: None,
+            value: culprit_check_kit::MetricValue::Number { value: case.latest.mean_time_ms, unit: Unit::Ms },
+        },
+        extra,
+    ];
+    decided
+}
+
+fn plan_regression_finding(_: &Snapshot, case: PlanRegression<'_>) -> Finding {
+    let baseline = case.latest.last_seen.as_ref().map(|last| culprit_core::PlanBaseline {
+        query: case.query.id.clone(),
+        mean_ms: case.best.mean_time_ms,
         observed_until: last.clone(),
     });
-    apply_impact(snapshot, &mut f, &regression.impact);
-    f.impact.time_ms_per_day = regression.wasted_per_day;
-    f.impact.score = regression.score;
-    let factor = format::factor(regression.factor);
-    f.impact.set_label(t!("common.impact.times_slower", factor = factor.clone()));
-    f.severity = regression.severity;
-    f.confidence = Confidence::High;
-    f.title = t!("check.plan_regression.title", query = capitalize(&query_handle(q)), factor = factor);
-    f.summary = plan_change_sentence(&regression, None);
-    f.queries = query_refs(&[q]);
-    f.metrics.push(Metric::said(culprit_core::key!("common.metric.fast_plan"), best.mean_time_ms, Unit::Ms));
-    // A statement that stopped has no current plan: the slow one is the last it ran with.
-    let slow_label = if regression.stopped || regression.gone.is_some() {
+    let words = words(&case);
+    let verdict = verdict(&case);
+    let mut finding = kit::legacy(&DECLARATION, decision(case), verdict, words);
+    finding.facts.plan_baseline = baseline;
+    finding
+}
+
+fn words(regression: &PlanRegression<'_>) -> Words {
+    let PlanRegression { query: q, best, .. } = regression;
+    let slow = if regression.stopped || regression.gone.is_some() {
         t!("check.plan_regression.metric.last_plan")
     } else {
         t!("check.plan_regression.metric.current_plan")
     };
-    f.metrics.push(Metric::new(slow_label, latest.mean_time_ms, Unit::Ms));
-    match regression.wasted_per_day {
-        Some(extra) => {
-            f.metrics.push(Metric::said(culprit_core::key!("common.metric.extra_time_per_day"), extra, Unit::Ms))
-        }
-        None => {
-            f.metrics.push(Metric::said(culprit_core::key!("common.metric.extra_time"), regression.wasted, Unit::Ms))
-        }
-    }
+    let extra = if regression.wasted_per_day.is_some() {
+        t!("common.metric.extra_time_per_day")
+    } else {
+        t!("common.metric.extra_time")
+    };
+    let mut f = Words { metric_labels: vec![t!("common.metric.fast_plan"), slow, extra], ..Default::default() };
+    let factor = format::factor(regression.factor);
+    f.impact_label = t!("common.impact.times_slower", factor = factor.clone());
+    f.title = t!("check.plan_regression.title", query = capitalize(&query_handle(q)), factor = factor);
+    f.summary = plan_change_sentence(regression, None);
     // A plan forced onto a table that is gone can't apply: there is nothing to force.
-    if let Some(gone) = regression.gone {
-        f.actionability = culprit_core::Actionability::History;
+    if let Some(gone) = &regression.gone {
         f.fix = Some(Fix {
             summary: t!("check.plan_regression.fix.table_gone", table = gone, plan = &best.id),
             sql: None,
             cost: None,
         });
         f.verify = vec![t!("check.plan_regression.verify.table_gone")];
-        f.facts.nothing_to_check = Some(culprit_core::NothingToCheck::UntilItReturns);
         return f;
     }
     // Where SQL Server corrects regressions itself, the fix says what it does and what forcing by hand adds.
     let mut fix = vec![t!("check.plan_regression.fix.force")];
-    if let Some(note) = crate::tuning::hand_forcing_note(snapshot) {
-        fix.push(note);
+    if regression.correcting {
+        fix.push(t!("check.tuning_advice.hand_forcing_note"));
         fix.push(t!("check.plan_regression.fix.not_forced_yet", plan = &best.id));
     }
     f.fix = Some(Fix {

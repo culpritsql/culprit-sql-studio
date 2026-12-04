@@ -1,6 +1,29 @@
 use crate::checks::maintenance::*;
+use crate::checks::pressure::kit::{self, ScanEvidence};
 use crate::evidence::Requirement as Evidence;
-use culprit_core::telemetry::{ClickHouseIncident, ClickHouseObservation};
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, ImpactEvidence, Scan, ScoreBasis,
+    Verdict, Wording, Words, evidence::Requirement,
+};
+use culprit_core::telemetry::{
+    ClickHouseIncident, ClickHouseObservation, ClickHousePartsMinute, ClickHouseReplicationTask,
+};
+use culprit_model::{
+    CheckId, EngineRefusal, OwnerVisitor, Result,
+    finding::{Actionability, DashboardSignalSlot},
+    workload::Workload,
+};
+use std::sync::{Arc, LazyLock};
+
+const ID: &str = "clickhouse-health";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("a valid check id"), Category::Maintenance);
+    declaration.applicability = Applicability::Engines(&[culprit_core::engine_ids::CLICKHOUSE]);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::ClickHouseHealth);
+    // Negative assessment still requires the upper observation-source coverage contract.
+    declaration.requires = &[Requirement::Observed(|_| false)];
+    declaration
+});
 
 fn has_clickhouse_observations(s: &Snapshot) -> bool {
     culprit_core::facts::clickhouse::observations(s).next().is_some()
@@ -8,7 +31,7 @@ fn has_clickhouse_observations(s: &Snapshot) -> bool {
 
 pub fn clickhouse_health_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("clickhouse-health").expect("declared check ID"),
+        id: ID.into(),
         title: t!("provider.clickhouse.check"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::CLICKHOUSE],
@@ -20,40 +43,95 @@ check!(
     ClickHouseHealthCheck: clickhouse_health_info,
     decide = cases,
     render = render,
-    case<'s> = Case<'s>,
+    case<'s> = Case,
     evidence = &[Evidence::ObservedFn(has_clickhouse_observations, culprit_core::telemetry::CLICKHOUSE_INCIDENT_SOURCES)],
 );
 
-pub struct Case<'s> {
-    point: &'s ClickHouseObservation,
+pub struct Case {
+    point: ClickHouseObservation,
     incident: ClickHouseIncident,
     key: String,
     observations: usize,
     failed_elapsed_ms: u64,
+    context: Vec<IncidentContext>,
+    resource_points: Option<Arc<[ClickHouseObservation]>>,
+    subject: culprit_model::finding::Subject,
+    query: Option<culprit_model::finding::QueryRef>,
 }
-impl Case<'_> {
-    fn severity(&self) -> Severity {
-        match self.incident {
-            ClickHouseIncident::ReplicaReadOnly
-            | ClickHouseIncident::ReplicaSessionExpired
-            | ClickHouseIncident::DistributedSendBlocked => Severity::High,
-            _ => Severity::Medium,
-        }
+
+enum IncidentContext {
+    Parts(ClickHousePartsMinute),
+    Postponement(ClickHouseReplicationTask),
+}
+
+pub(crate) struct ClickHouseHealthDiagnosis<'s> {
+    pub evidence: &'s ScanEvidence<Vec<ClickHouseObservation>>,
+}
+
+impl Diagnosis for ClickHouseHealthDiagnosis<'_> {
+    type Case<'s> = Case;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let observations = self.evidence.open(scan)?;
+        let owner = scan.engine().id();
+        OwnerVisitor::walk(observations, &mut |id| *id == owner).map_err(|_| EngineRefusal::InvalidSource)?;
+        Ok(select_cases(scan.base().fields().workload.as_ref(), observations.iter().collect())
+            .into_iter()
+            .map(decision)
+            .collect())
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case)
     }
 }
-fn cases(snapshot: &Snapshot) -> Vec<Case<'_>> {
+
+culprit_check_kit::check!(ClickHouseHealthDiagnosis<'_>);
+
+fn verdict(case: &Case) -> Verdict {
+    let severity = match case.incident {
+        ClickHouseIncident::ReplicaReadOnly
+        | ClickHouseIncident::ReplicaSessionExpired
+        | ClickHouseIncident::DistributedSendBlocked => Severity::High,
+        _ => Severity::Medium,
+    };
+    Verdict {
+        severity,
+        confidence: Confidence::High,
+        actionability: Actionability::OptionalImprovement,
+        category: Category::Maintenance,
+    }
+}
+
+struct Group<'p> {
+    point: &'p ClickHouseObservation,
+    incident: ClickHouseIncident,
+    observations: usize,
+    failed_elapsed_ms: u64,
+}
+
+fn cases(snapshot: &Snapshot) -> Vec<Case> {
+    select_cases(snapshot.workload.as_ref(), culprit_core::facts::clickhouse::observations(snapshot).collect())
+}
+
+fn select_cases(workload: Option<&Workload>, points: Vec<&ClickHouseObservation>) -> Vec<Case> {
     let mut cases = std::collections::BTreeMap::new();
-    let inserts = culprit_core::telemetry::ClickHouseInsertFailures::from_capture(
-        culprit_core::facts::clickhouse::observations(snapshot),
-    );
-    for point in culprit_core::facts::clickhouse::observations(snapshot) {
+    let inserts = culprit_core::telemetry::ClickHouseInsertFailures::from_capture(points.iter().copied());
+    for point in points.iter().copied() {
         if inserts.is_represented(point) {
             continue;
         }
         let Some(incident) = point.incident().filter(|kind| !kind.is_shared_node()) else { continue };
         let Some(key) = point.incident_subject() else { continue };
-        let group =
-            cases.entry(key.clone()).or_insert(Case { point, incident, key, observations: 0, failed_elapsed_ms: 0 });
+        let group = cases.entry(key).or_insert(Group { point, incident, observations: 0, failed_elapsed_ms: 0 });
         group.observations += 1;
         if let (ClickHouseObservation::ExecutionPressure(candidate), ClickHouseObservation::ExecutionPressure(selected)) =
             (point, group.point)
@@ -69,67 +147,132 @@ fn cases(snapshot: &Snapshot) -> Vec<Case<'_>> {
             }
         }
     }
-    cases.into_values().collect()
+    let resource_points = points
+        .iter()
+        .copied()
+        .filter(|point| {
+            matches!(point, ClickHouseObservation::ActivityMinute(_) | ClickHouseObservation::NodeMinute(_))
+        })
+        .cloned()
+        .collect::<Arc<[_]>>();
+    cases.into_iter().map(|(key, group)| select_context(key, group, workload, &points, &resource_points)).collect()
 }
-fn render(snapshot: &Snapshot, case: Case<'_>) -> Finding {
-    let identity = case.point.identity();
+fn select_context(
+    key: String,
+    group: Group<'_>,
+    workload: Option<&Workload>,
+    points: &[&ClickHouseObservation],
+    resource_points: &Arc<[ClickHouseObservation]>,
+) -> Case {
+    let Group { point, incident, observations, failed_elapsed_ms } = group;
+    let identity = point.identity();
     let label = |key: &str| identity.qualifiers.get(key).map(String::as_str).unwrap_or_default();
-    let node = label("node");
-    let database = label("database");
-    let (kind, subject_name) = match case.point {
+    let (kind, subject_name) = match point {
         ClickHouseObservation::Failure(row) => (SubjectKind::Query, row.family.clone()),
         ClickHouseObservation::DistributedRegression(row) => (SubjectKind::Query, row.family.clone()),
         ClickHouseObservation::ExecutionPressure(row) => (SubjectKind::Query, row.family.clone()),
         ClickHouseObservation::ViewEvent(row) => (SubjectKind::Table, row.view_name.clone()),
-        _ => (SubjectKind::Table, format!("{database}.{}", label("table"))),
+        _ => (SubjectKind::Table, format!("{}.{}", label("database"), label("table"))),
     };
-    let mut result = finding("clickhouse-health", &case.key, Category::Maintenance, subject(kind, &subject_name));
-    if kind == SubjectKind::Query
-        && let Some(query) = snapshot
-            .workload
-            .as_ref()
+    let query = if kind == SubjectKind::Query {
+        workload
             .and_then(|workload| workload.queries.iter().find(|query| query.query_hash.as_ref() == Some(&subject_name)))
-    {
-        result.queries.push(culprit_core::QueryRef { id: query.id.clone(), plan_node: None, note: None });
+            .map(|query| culprit_model::finding::QueryRef { id: query.id.clone(), plan_node: None, note: None })
+    } else {
+        None
+    };
+    let mut context = Vec::new();
+    if incident == ClickHouseIncident::PartsLimit {
+        context.extend(
+            points
+                .iter()
+                .copied()
+                .filter_map(|other| match other {
+                    ClickHouseObservation::PartsMinute(row) if point.preceding_parts(row) => {
+                        Some(IncidentContext::Parts(row.clone()))
+                    }
+                    _ => None,
+                })
+                .take(5),
+        );
     }
-    result.title = case.incident.title();
-    result.summary = case.point.summary();
-    if case.incident == ClickHouseIncident::PartsLimit {
-        for minute in culprit_core::facts::clickhouse::observations(snapshot)
-            .filter_map(|point| match point {
-                ClickHouseObservation::PartsMinute(row) if case.point.preceding_parts(row) => Some(row),
-                _ => None,
-            })
-            .take(5)
-        {
-            result.caveats.push(minute.summary());
+    if let ClickHouseObservation::Replica(replica) = point
+        && let Some(task) = replica.oldest_postponement(points.iter().copied())
+    {
+        context.push(IncidentContext::Postponement(task.clone()));
+    }
+    let resource_points = matches!(incident, ClickHouseIncident::MemoryLimit | ClickHouseIncident::Timeout)
+        .then(|| Arc::clone(resource_points));
+    Case {
+        point: point.clone(),
+        incident,
+        key,
+        observations,
+        failed_elapsed_ms,
+        context,
+        resource_points,
+        subject: subject(kind, subject_name),
+        query,
+    }
+}
+
+impl IncidentContext {
+    fn summary(&self) -> String {
+        match self {
+            Self::Parts(row) => row.summary(),
+            Self::Postponement(row) => row.postponement_summary(),
         }
     }
-    if let ClickHouseObservation::Replica(replica) = case.point
-        && let Some(task) = replica.oldest_postponement(culprit_core::facts::clickhouse::observations(snapshot))
-    {
-        result.caveats.push(task.postponement_summary());
-    }
-    if matches!(case.incident, ClickHouseIncident::MemoryLimit | ClickHouseIncident::Timeout) {
-        result.caveats.extend(
-            culprit_core::facts::clickhouse::observations(snapshot)
-                .filter_map(|other| case.point.resource_context(other)),
-        );
-    }
-    result.confidence = Confidence::High;
-    result.severity = case.severity();
-    if case.observations > 1 {
-        result.summary = t!(
-            "provider.clickhouse.repeated",
-            example = result.summary,
-            observations = culprit_core::format::count(case.observations as f64)
-        );
-    }
+}
+
+fn decision(case: Case) -> Decision<Case> {
     // Compressed counts order repeated captures without letting one noisy source dominate severity.
-    result.impact.score = base_score(result.severity)
+    let score = base_score(verdict(&case).severity)
         + (case.observations as f64).log2().min(8.)
         + (case.failed_elapsed_ms as f64 / 1000.).ln_1p().min(8.);
-    result.fix = Some(Fix { summary: case.incident.followup(), sql: None, cost: None });
-    result.verify = vec![t!("provider.clickhouse.verify", node = node)];
-    result
+    Decision {
+        subject_key: case.key.clone(),
+        subject: case.subject.clone(),
+        evidence: CheckEvidence {
+            impact: ImpactEvidence { score: ScoreBasis::Explicit(score), ..Default::default() },
+            queries: case.query.iter().cloned().collect(),
+            ..Default::default()
+        },
+        facts: Default::default(),
+        rate_basis: Default::default(),
+        tense: Default::default(),
+        case,
+    }
+}
+
+fn words(case: &Case) -> Words {
+    let identity = case.point.identity();
+    let node = identity.qualifiers.get("node").map(String::as_str).unwrap_or_default();
+    let summary = case.point.summary();
+    let mut caveats: Vec<_> = case.context.iter().map(IncidentContext::summary).collect();
+    if let Some(points) = &case.resource_points {
+        caveats.extend(points.iter().filter_map(|point| case.point.resource_context(point)));
+    }
+    Words {
+        title: case.incident.title(),
+        summary: if case.observations > 1 {
+            t!(
+                "provider.clickhouse.repeated",
+                example = summary,
+                observations = format::count(case.observations as f64)
+            )
+        } else {
+            summary
+        },
+        caveats,
+        fix: Some(Fix { summary: case.incident.followup(), sql: None, cost: None }),
+        verify: vec![t!("provider.clickhouse.verify", node = node)],
+        ..Default::default()
+    }
+}
+
+fn render(_: &Snapshot, case: Case) -> Finding {
+    let verdict = verdict(&case);
+    let words = words(&case);
+    kit::legacy(&DECLARATION, decision(case), verdict, words)
 }

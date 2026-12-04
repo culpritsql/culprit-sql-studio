@@ -46,7 +46,7 @@ pub mod source_overhead_report;
 pub mod statement_grant_report;
 pub mod statement_work_report;
 pub mod storage_report;
-pub mod suspect_page_history_report;
+pub mod suspect_pages;
 pub mod table_full_text_report;
 pub mod table_memory_report;
 pub mod table_temporal_report;

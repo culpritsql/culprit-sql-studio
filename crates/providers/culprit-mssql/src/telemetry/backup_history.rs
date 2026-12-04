@@ -7,6 +7,7 @@ use crate::{
 };
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{Result, telemetry::*};
+use culprit_mssql_knowledge::backup_history::BackupWitness;
 use std::sync::Arc;
 
 // Boxed/MI: first observed-platform1 +shared authority3, metadata before/after/final3,
@@ -35,7 +36,7 @@ struct BackupHistoryReader<R: NativeRead> {
     io: R,
     host: String,
     port: u16,
-    original: Option<(Authority, Metadata)>,
+    original: Option<(Authority, BackupWitness)>,
 }
 impl BackupHistorySource {
     pub fn new(pool: Arc<Pool>, request: &CollectionRequest, host: String, port: u16) -> Result<Self> {
@@ -58,10 +59,14 @@ impl<R: NativeRead> BackupHistorySource<R> {
     }
 }
 impl<R: NativeRead> BackupHistoryReader<R> {
-    async fn read(&mut self, authority: &Authority, metadata: &Metadata, limit: u32) -> Result<Vec<Point>> {
-        if let Some(error) = metadata.unavailable() {
-            return Err(error);
-        }
+    async fn read(
+        &mut self,
+        authority: &Authority,
+        metadata: &Metadata,
+        witness: &BackupWitness,
+        limit: u32,
+    ) -> Result<Vec<Point>> {
+        witness.require_layout()?;
         let admission = if authority.profile() == MssqlBackupHistoryProfile::AzureSqlDatabase {
             crate::resources::admit_resources(&mut self.io).await
         } else {
@@ -76,20 +81,17 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for BackupHist
     async fn observe(&mut self, request: &CollectionRequest) -> Result<culprit_core::read_adapter::FrozenObservation> {
         let authority = Authority::read(&mut self.io, &self.host, self.port).await?;
         let before = backup_history::metadata(&mut self.io, &authority).await?;
-        if ObservationBounds::new(authority.at(), &before.observed_at).is_none() {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        let initial = before.witness(&authority, authority.at(), &before.observed_at)?;
         let limit = request.budget.max_snapshot_rows.min(MAX_MSSQL_BACKUP_HISTORY_ROWS);
-        let points = self.read(&authority, &before, limit).await;
+        let points = self.read(&authority, &before, &initial, limit).await;
         if let Err(error) = &points
             && stops_remaining_reads(error)
         {
             return Err(error.clone());
         }
         let after = backup_history::metadata(&mut self.io, &authority).await?;
-        if !before.same_source(&after) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        initial.recheck(&after.witness(&authority, &before.observed_at, &after.observed_at)?)?;
+        let completed = before.witness(&authority, authority.at(), &after.observed_at)?;
         let context = NativeReadContext {
             target: authority.database().into(),
             partition: authority.partition()?,
@@ -103,13 +105,12 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for BackupHist
         let (records, coverage) = match points {
             Ok(points) => {
                 // Validate the complete returned roster, including lookahead, before retaining a bounded prefix.
-                for point in &points {
-                    point.validate(&context, &before.scope)?;
-                }
-                let overflow = points.len() > limit as usize;
+                let native = points.iter().map(Point::declared).collect::<Result<Vec<_>>>()?;
+                let retained = completed.retained_prefix(&native, limit)?.len();
+                let overflow = points.len() > retained;
                 let records = points
                     .into_iter()
-                    .take(limit as usize)
+                    .take(retained)
                     .enumerate()
                     .map(|(position, point)| {
                         point.bind(&context, &before.scope, position as u32 + 1).map(TelemetryRecord::Operational)
@@ -144,20 +145,21 @@ impl<R: NativeRead> culprit_core::read_adapter::ObservationReader for BackupHist
             ),
         };
         backup_history_context(&description)?;
-        self.original = Some((authority, before));
+        self.original = Some((authority, completed));
         Ok(culprit_core::read_adapter::FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
-        let (original, before) = self.original.as_ref().ok_or_else(invalid_data)?;
+        let (original, witness) = self.original.as_ref().ok_or_else(invalid_data)?;
         let after = original.recheck(&mut self.io, &self.host, self.port).await?;
-        if !original.same_source(&after) {
+        let snapshot = description.observation.snapshot().ok_or_else(invalid_data)?;
+        if !original.same_source(&after) || ObservationBounds::new(&snapshot.observed_until, after.at()).is_none() {
             return Ok(false);
         }
         let final_metadata = backup_history::metadata(&mut self.io, &after).await?;
-        let snapshot = description.observation.snapshot().ok_or_else(invalid_data)?;
-        Ok(before.same_source(&final_metadata)
-            && ObservationBounds::new(&snapshot.observed_until, after.at()).is_some()
-            && ObservationBounds::new(after.at(), &final_metadata.observed_at).is_some())
+        Ok(final_metadata
+            .witness(&after, after.at(), &final_metadata.observed_at)
+            .and_then(|checked| witness.recheck(&checked))
+            .is_ok())
     }
     fn query_count(&self) -> u32 {
         self.io.queries()

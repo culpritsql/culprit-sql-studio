@@ -1,82 +1,75 @@
 //! The `unencrypted-connections` check: TLS transport encryption is not enforced or unencrypted client sessions are active.
 
 use super::*;
-use crate::evidence::{PostureMeasure, Requirement as Evidence};
-use culprit_core::t;
+
+posture_check!(UnencryptedConnectionsCheck: unencrypted_connections_info, "unencrypted-connections", network_posture, TransportEncryption, decide = decide);
 
 pub fn unencrypted_connections_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_core::CheckId::parse("unencrypted-connections").expect("declared check ID"),
-        title: t!("check.unencrypted_connections.info.title"),
-        category: Category::Posture,
-        engines: engines.where_supported(|s| s.network_and_backup_posture),
-        requires: vec![],
-        description: t!("check.unencrypted_connections.info.description"),
-    }
+    legacy_info(
+        &DECLARATION,
+        engines,
+        t!("check.unencrypted_connections.info.title"),
+        t!("check.unencrypted_connections.info.description"),
+    )
 }
 
-check!(
-    UnencryptedConnectionsCheck: unencrypted_connections_info, select = roster,
-    decide = decide_unencrypted, policy = admitted,
-    render = render_unencrypted,
-    case<'s> = UnencryptedCase,
-    evidence = &[Evidence::Posture(PostureMeasure::TransportEncryption)],
-);
-
-pub struct UnencryptedCase {
-    severity: Severity,
+struct Case {
+    production: bool,
     unencrypted_sessions: Option<u64>,
     min_tls_version: Option<String>,
 }
 
-fn decide_unencrypted(snapshot: &Snapshot, access: EngineAccess) -> Vec<UnencryptedCase> {
-    if !access.profile().abilities().sessions {
-        return Vec::new();
+fn decide(scan: &Scan<'_>, evidence: &Measurements) -> Option<Case> {
+    if !scan.engine().abilities().sessions {
+        return None;
     }
-    let Some(posture) = snapshot.posture() else {
-        return Vec::new();
-    };
-    let sessions = posture.unencrypted_sessions.filter(|n| *n > 0);
-    let weak_tls = posture.tls_enforced == Some(false);
-    if !weak_tls && sessions.is_none() {
-        return Vec::new();
-    }
-    let severity =
-        if snapshot.environment.is_production() || sessions.is_some() { Severity::High } else { Severity::Medium };
-    vec![UnencryptedCase { severity, unencrypted_sessions: sessions, min_tls_version: posture.min_tls_version.clone() }]
+    let unencrypted_sessions = evidence.unencrypted_sessions.filter(|n| *n > 0);
+    (evidence.tls_enforced == Some(false) || unencrypted_sessions.is_some()).then(|| Case {
+        production: scan.environment().is_production(),
+        unencrypted_sessions,
+        min_tls_version: evidence.min_tls_version.clone(),
+    })
 }
 
-fn render_unencrypted(snapshot: &Snapshot, case: UnencryptedCase) -> Finding {
-    let db = &snapshot.server.database;
-    let mut f = finding("unencrypted-connections", db, Category::Posture, subject(SubjectKind::Database, db));
-    f.severity = case.severity;
-    f.actionability = Actionability::NeedsAttention;
-    f.confidence = Confidence::High;
-    f.title = match case.unencrypted_sessions {
+fn metrics(case: &Case) -> Result<Vec<MetricEvidence>> {
+    case.unencrypted_sessions
+        .into_iter()
+        .map(|count| number("check.unencrypted_connections.metric.sessions", count as f64, Unit::Count))
+        .collect()
+}
+
+fn judge(case: &Case) -> Verdict {
+    let severity =
+        if case.production || case.unencrypted_sessions.is_some() { Severity::High } else { Severity::Medium };
+    verdict(severity, Actionability::NeedsAttention)
+}
+
+fn word(wording: &Wording<'_>, case: &Case) -> Words {
+    let db = &wording.server().database;
+    let title = match case.unencrypted_sessions {
         Some(count) => {
             t!("check.unencrypted_connections.title.sessions", database = db, count = format::count(count as f64))
         }
         None => t!("check.unencrypted_connections.title.policy", database = db),
     };
-    f.summary = match (&case.unencrypted_sessions, &case.min_tls_version) {
+    let summary = match (case.unencrypted_sessions, &case.min_tls_version) {
         (Some(count), _) => {
-            t!("check.unencrypted_connections.summary.sessions", database = db, count = format::count(*count as f64))
+            t!("check.unencrypted_connections.summary.sessions", database = db, count = format::count(count as f64))
         }
         (None, Some(ver)) => t!("check.unencrypted_connections.summary.tls_version", database = db, version = ver),
         (None, None) => t!("check.unencrypted_connections.summary.not_enforced", database = db),
     };
-    if let Some(count) = case.unencrypted_sessions {
-        f.metrics.push(Metric::said(
-            culprit_core::key!("check.unencrypted_connections.metric.sessions"),
-            count as f64,
-            Unit::Count,
-        ));
+    Words {
+        title,
+        summary,
+        impact_label: t!("check.unencrypted_connections.impact"),
+        metric_labels: case
+            .unencrypted_sessions
+            .into_iter()
+            .map(|_| t!("check.unencrypted_connections.metric.sessions"))
+            .collect(),
+        fix: Some(Fix { summary: t!("check.unencrypted_connections.fix"), sql: None, cost: None }),
+        verify: vec![t!("check.unencrypted_connections.verify")],
+        ..Default::default()
     }
-    f.impact.score = base_score(f.severity);
-    f.impact.db_time_share = None;
-    f.impact.time_ms_per_day = None;
-    f.impact.set_label(t!("check.unencrypted_connections.impact"));
-    f.fix = Some(Fix { summary: t!("check.unencrypted_connections.fix"), sql: None, cost: None });
-    f.verify = vec![t!("check.unencrypted_connections.verify")];
-    f
 }

@@ -1,0 +1,295 @@
+//! An editable retained aggregate, independent of both a page event feed and present integrity.
+
+use culprit_model::{
+    Counter, Coverage, Error, ErrorCode, LocalizedText, Result, Source, SourceState, StateSourceCoverage, UtcInstant,
+    coverage::source_outcome, format, message,
+};
+use culprit_mssql_portable::ID;
+use culprit_protocol::{
+    CapturedRead, CollectionBudget, CollectionDescription, CollectionStop, DatasetFields, EngineTypes,
+    NativeReadContext, ObservationFrame, SourcePartition, TelemetryStream,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    LocalDatabaseAuthority, SqlServerVersion,
+    authority::{invalid, native_clock, native_id},
+    declared_read::{CaptureRecipe, DatabaseRole, DeclaredRead, ReadRoute, ScanPolicy, own},
+};
+
+pub const SOURCE: &str = "suspect_pages";
+pub const MAX_ROWS: u32 = 1;
+const SELECTED_EDITIONS: &[u32] = &[2, 3, 4];
+const SELECTED_MIN_MAJOR: u32 = 16;
+pub const QUERY: &str = r#"BEGIN TRY EXEC /* culprit */ sys.sp_executesql N'SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N''Z'' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N''Updateability'')) AS updateability,0 AS native_error,COUNT_BIG(CASE WHEN event_type IN(1,2,3) THEN 1 END) AS count,COUNT_BIG(*) AS retained_rows,CONVERT(varchar(30),MAX(CASE WHEN event_type IN(1,2,3) THEN last_update_date END),126) AS last_native_at FROM msdb.dbo.suspect_pages WHERE database_id=DB_ID() OPTION(MAXDOP 1)'; END TRY BEGIN CATCH IF ERROR_NUMBER() NOT IN(207,208,229,297,300,916) THROW; SELECT /* culprit */ CONVERT(varchar(40),SYSUTCDATETIME(),127)+N'Z' AS observed_at,DB_ID() AS native_database_id,DB_NAME() AS database_name,CONVERT(nvarchar(60),DATABASEPROPERTYEX(DB_NAME(),N'Updateability')) AS updateability,ERROR_NUMBER() AS native_error,CAST(NULL AS bigint) AS count,CAST(NULL AS bigint) AS retained_rows,CAST(NULL AS varchar(30)) AS last_native_at OPTION(MAXDOP 1); END CATCH;"#;
+
+pub struct SuspectPages;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, fixed = ID)]
+pub enum SuspectPagesDataset {
+    SuspectPages,
+}
+
+impl EngineTypes for SuspectPages {
+    type Row = SuspectPageRow;
+    type Scope = SuspectPagesScope;
+    type Target = ();
+    type Dataset = SuspectPagesDataset;
+}
+
+pub type SuspectPagesRead = CapturedRead<SuspectPages>;
+
+pub const READ: DeclaredRead<SuspectPages, SuspectPagesSection> = DeclaredRead {
+    source: Source {
+        name: SOURCE,
+        reads: culprit_model::catalog_key!("provider.mssql.source.suspect_pages"),
+        delivers: &[],
+    },
+    query: QUERY,
+    permissions: &["SELECT msdb.dbo.suspect_pages"],
+    scan: ScanPolicy::Always,
+    available,
+    recipe: CaptureRecipe {
+        id: "mssql.suspect-pages",
+        version: 3,
+        stream: TelemetryStream::OperationalSamples,
+        database_role: DatabaseRole::WritablePrimary,
+        editions: SELECTED_EDITIONS,
+        budget: CollectionBudget {
+            page_rows: MAX_ROWS,
+            max_snapshot_rows: MAX_ROWS,
+            page_bytes: 64 * 1024,
+            total_bytes: 64 * 1024,
+            max_sql_bytes: CollectionBudget::upper_limits().max_sql_bytes,
+            max_plan_bytes: CollectionBudget::upper_limits().max_plan_bytes,
+            max_pages: 1,
+            max_queries: 12,
+            statement_timeout_ms: 1000,
+            total_timeout_ms: 5000,
+        },
+        dataset: || DatasetFields::Native(SuspectPagesDataset::SuspectPages),
+    },
+    admit: admit_description,
+    meaning: explain,
+    share: share_section,
+};
+
+fn available(version: SqlServerVersion, route: ReadRoute) -> bool {
+    match route {
+        ReadRoute::Scan | ReadRoute::OptInScan => !version.is_azure_database(),
+        ReadRoute::Selected => SELECTED_EDITIONS.contains(&version.edition) && version.major >= SELECTED_MIN_MAJOR,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(tag = "route", rename_all = "kebab-case", deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = ID)]
+pub enum SuspectPagesScope {
+    Scan { database_writable: Option<bool> },
+    Selected { native_database: culprit_model::NativeIdentity, database_writable: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, fixed = ID)]
+pub struct SuspectPageRow {
+    pub database: String,
+    pub native_database_id: u32,
+    pub database_writable: Option<bool>,
+    pub active_rows: Counter,
+    pub retained_rows: Counter,
+    pub last_reported_time_without_offset: Option<String>,
+}
+
+impl SuspectPageRow {
+    pub fn is_valid(&self) -> bool {
+        !self.database.trim().is_empty()
+            && self.database.len() <= 2048
+            && native_id(self.native_database_id)
+            && self.active_rows <= self.retained_rows
+            && self.retained_rows.get() <= i64::MAX as u64
+            && self.last_reported_time_without_offset.as_deref().is_none_or(native_clock)
+            && (self.active_rows.get() != 0 || self.last_reported_time_without_offset.is_none())
+    }
+
+    /// The host checks the singleton row limit and translates native columns to this value.
+    pub fn from_batch(native_error: i64, point: Option<Self>) -> Result<Self> {
+        match native_error {
+            0 => point.filter(Self::is_valid).ok_or_else(|| CollectionStop::InvalidPage.error()),
+            207 | 208 => Err(Error::new(ErrorCode::Unsupported, culprit_model::t!("view.suspect_pages.unavailable"))),
+            229 | 297 | 300 | 916 => {
+                Err(Error::new(ErrorCode::PermissionDenied, culprit_model::t!("view.suspect_pages.unavailable")))
+            }
+            _ => invalid(),
+        }
+    }
+}
+
+fn admit_description(description: &CollectionDescription<SuspectPages>) -> Result<()> {
+    own(description)?;
+    let Some(database) = description.target.database() else { return invalid() };
+    let ObservationFrame::Snapshot { observed_from, observed_until, records, sources } = &description.observation
+    else {
+        return invalid();
+    };
+    if description.source.as_str() != SOURCE
+        || *records > MAX_ROWS
+        || !matches!(sources.as_slice(), [source] if source.source == SOURCE && source.state != SourceState::Empty)
+        || database.engine != ID
+    {
+        return invalid();
+    }
+    match &description.scope {
+        SuspectPagesScope::Scan { .. } if description.partition == SourcePartition::Target => Ok(()),
+        SuspectPagesScope::Selected { native_database, database_writable: true } => {
+            let context = NativeReadContext {
+                target: description.target.clone(),
+                partition: description.partition.clone(),
+                observed_from: observed_from.to_string(),
+                observed_until: observed_until.to_string(),
+                database_writable: Some(true),
+            };
+            let encoded = serde_json::to_vec(native_database).map_err(|_| CollectionStop::InvalidPage.error())?;
+            let authority = LocalDatabaseAuthority {
+                identity: native_database.clone(),
+                recovery_epoch: culprit_model::Digest::parse(&culprit_model::plan::digest(&encoded))?,
+            };
+            if authority.matches(&context) { Ok(()) } else { invalid() }
+        }
+        _ => invalid(),
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, TS, culprit_model::EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model)]
+pub struct SuspectPagesSection {
+    pub title: LocalizedText,
+    pub summary: LocalizedText,
+    pub source_state: SourceState,
+    pub unavailable_reason: Option<LocalizedText>,
+    pub read_complete: Option<bool>,
+    pub active_rows: Option<Counter>,
+    pub retained_rows: Option<Counter>,
+    pub observed_at: Option<UtcInstant>,
+    pub last_reported_time_without_offset: Option<String>,
+    pub limitations: Vec<LocalizedText>,
+}
+
+fn read_reason(source: &StateSourceCoverage) -> Option<LocalizedText> {
+    match source.error_code {
+        Some(ErrorCode::PermissionDenied) => Some(message!("view.suspect_pages.permission").into()),
+        Some(ErrorCode::Unsupported) => Some(message!("view.suspect_pages.unsupported").into()),
+        code => source
+            .stopped
+            .map(|stop| stop.error().message.into())
+            .or_else(|| code.map(|_| message!("view.suspect_pages.read_failed").into())),
+    }
+}
+
+fn limitations() -> Vec<LocalizedText> {
+    [
+        message!("view.suspect_pages.limit.scope"),
+        message!("view.suspect_pages.limit.incarnation"),
+        message!("view.suspect_pages.limit.editable"),
+        message!("view.suspect_pages.limit.capacity"),
+        message!("view.suspect_pages.limit.zero"),
+        message!("view.suspect_pages.limit.time"),
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect()
+}
+
+fn unavailable_section(reason: Option<LocalizedText>) -> SuspectPagesSection {
+    SuspectPagesSection {
+        title: message!("view.suspect_pages.title").into(),
+        summary: message!("view.suspect_pages.unavailable").into(),
+        source_state: SourceState::Unavailable,
+        unavailable_reason: reason,
+        read_complete: None,
+        active_rows: None,
+        retained_rows: None,
+        observed_at: None,
+        last_reported_time_without_offset: None,
+        limitations: limitations(),
+    }
+}
+
+/// Qualify the declared witness independently of report wording.
+pub fn validate_read(read: &SuspectPagesRead) -> Result<()> {
+    admit_description(&read.description)?;
+    own(read)?;
+    let Some(sample) = read.rows.first() else { return Ok(()) };
+    let row = &sample.row;
+    let matches_scope = match &read.description.scope {
+        SuspectPagesScope::Scan { database_writable } => {
+            database_writable.zip(row.database_writable).is_none_or(|(scope, observed)| scope == observed)
+        }
+        SuspectPagesScope::Selected { native_database, .. } => {
+            native_database.id == row.native_database_id.to_string() && row.database_writable == Some(true)
+        }
+    };
+    if !row.is_valid()
+        || !matches_scope
+        || read.description.target.database().is_none_or(|database| database.database != row.database)
+    {
+        return invalid();
+    }
+    Ok(())
+}
+
+fn explain(read: Option<&CapturedRead<SuspectPages>>, coverage: &Coverage) -> Result<Option<SuspectPagesSection>> {
+    let outcomes = coverage.outcomes();
+    let outcome = source_outcome(&outcomes, SOURCE);
+    let mut section = unavailable_section(outcome.and_then(|outcome| outcome.reason.clone()));
+    let Some(read) = read else {
+        let Some(outcome) = outcome else { return Ok(None) };
+        section.source_state = match outcome.state {
+            SourceState::Collected | SourceState::Empty | SourceState::Partial => SourceState::Partial,
+            state => state,
+        };
+        return Ok(Some(section));
+    };
+    validate_read(read)?;
+    let ObservationFrame::Snapshot { sources, .. } = &read.description.observation else { return invalid() };
+    let [source] = sources.as_slice() else { return invalid() };
+    let missing_rows = !read.read_complete && matches!(source.state, SourceState::Collected | SourceState::Partial);
+    let partial = missing_rows || source.state == SourceState::Partial;
+    section.read_complete = Some(read.read_complete);
+    section.source_state = if partial { SourceState::Partial } else { source.state };
+    section.unavailable_reason = read_reason(source).or(section.unavailable_reason);
+    if !read.read_complete || partial {
+        section.limitations.push(message!("view.suspect_pages.limit.read").into());
+    }
+    if let Some(sample) = read.rows.first() {
+        let row = &sample.row;
+        if outcome
+            .is_some_and(|outcome| matches!(outcome.state, SourceState::Unavailable | SourceState::NotApplicable))
+        {
+            return invalid();
+        }
+        section.active_rows = Some(row.active_rows);
+        section.retained_rows = Some(row.retained_rows);
+        section.observed_at = Some(sample.observed_at.clone());
+        section.last_reported_time_without_offset = row.last_reported_time_without_offset.clone();
+        section.summary = message!(
+            "view.suspect_pages.recorded",
+            retained = format::digits(row.retained_rows.get().to_string()),
+            active = format::digits(row.active_rows.get().to_string())
+        )
+        .into();
+    }
+    Ok(Some(section))
+}
+
+/// Withhold the original aggregate on share, as before. The separate public outcome has no receipt coordinates.
+fn share_section(_: SuspectPagesSection) -> SuspectPagesSection {
+    unavailable_section(Some(message!("view.suspect_pages.sharing_withheld").into()))
+}
+
+#[cfg(test)]
+mod tests;

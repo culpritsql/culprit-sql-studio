@@ -331,16 +331,16 @@ impl LastAsked {
 
     /// The window it was asked for before, as words ("the last 2 hours"): the workload's, or, without query history,
     /// the last week.
-    pub(super) fn window(&self, snapshot: &Snapshot) -> String {
-        match &snapshot.workload {
+    pub(super) fn window(&self, workload: Option<&culprit_core::Workload>) -> String {
+        match workload {
             Some(w) => w.window_phrase(),
             None => t!("check.missing_index.window.last_week"),
         }
     }
 
     /// [`LastAsked::window`] as a sentence names what belongs to it, before a noun ("the last 2 hours'").
-    pub(super) fn window_possessive(&self, snapshot: &Snapshot) -> String {
-        match &snapshot.workload {
+    pub(super) fn window_possessive(&self, workload: Option<&culprit_core::Workload>) -> String {
+        match workload {
             Some(w) => w.window_possessive(),
             None => t!("check.missing_index.window_of.last_week"),
         }
@@ -611,7 +611,7 @@ pub(super) struct TooSmall<'a> {
     /// The requests, or the statements that made them, stopped: told in the past.
     stopped: bool,
     /// The table's writes, and the days they cover.
-    writes: Option<(f64, f64)>,
+    pub(super) writes: Option<(f64, f64)>,
     /// An index the table has that already narrows these lookups by most of their columns: what they can use
     /// meanwhile, and the columns it leads with.
     serving: Option<(&'a IndexStat, Vec<String>)>,
@@ -637,13 +637,12 @@ pub(super) fn too_small<'a>(
 
 /// The finding for a request on a table too small for an index to pay ([`too_small_to_index`]): what the optimizer
 /// asked for, and why there is nothing to create.
-pub(super) fn too_small_finding(
-    snapshot: &Snapshot,
-    f: &mut Finding,
+pub(super) fn too_small_words(
+    f: &mut culprit_check_kit::Words,
     c: &Candidate,
     linked: &[&QueryStat],
     small: &TooSmall<'_>,
-    access: culprit_core::EngineAccess,
+    context: &super::RequestWords<'_>,
 ) {
     let table_name = format!("{}.{}", c.schema, c.table);
     f.title = t!(
@@ -652,7 +651,7 @@ pub(super) fn too_small_finding(
         tense = if small.stopped { "past" } else { "present" }
     );
     let time_ms: f64 = linked.iter().map(|q| q.total_time_ms).sum();
-    let (took, window) = match (linked.len(), snapshot.workload.as_ref()) {
+    let (took, window) = match (linked.len(), context.workload) {
         (0, _) | (_, None) => ("no", String::new()),
         (_, Some(w)) => ("yes", w.window_phrase()),
     };
@@ -666,10 +665,7 @@ pub(super) fn too_small_finding(
         window = window,
         keys = format::list(&c.keys()),
         written = if small.writes.is_some() { "yes" } else { "no" },
-        how_many = small
-            .writes
-            .map(|(writes, days)| how_many_in(snapshot, writes, days, culprit_core::key!("common.noun.write"), access))
-            .unwrap_or_default()
+        how_many = small.writes.map(|(writes, days)| context.writes(writes, days)).unwrap_or_default()
     )];
     if let Some((i, seeks)) = &small.serving {
         let (filtered, filter) = filtered(i);
@@ -689,7 +685,6 @@ pub(super) fn too_small_finding(
     });
     f.fix = Some(Fix { summary: summary.join(" "), sql: None, cost: None });
     f.verify = vec![t!("check.missing_index.verify.too_small", table = &table_name, rows = &rows)];
-    f.facts.nothing_to_check = Some(culprit_core::NothingToCheck::WhileSmall);
     f.caveats.push(t!("check.missing_index.caveat.per_query"));
 }
 

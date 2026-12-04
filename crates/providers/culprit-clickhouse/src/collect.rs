@@ -48,6 +48,7 @@ pub(crate) async fn snapshot(provider: &Provider, connection: &str, options: &Sn
         return Err(culprit_core::telemetry::CollectionStop::SourceChanged.error());
     }
     let mut snapshot = Snapshot {
+        suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: instant(taken).replace(['-', ':'], ""),
         taken_at: instant(taken),

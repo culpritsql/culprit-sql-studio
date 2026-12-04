@@ -1,7 +1,11 @@
 //! Editable native page history is a retained snapshot, never a current integrity assessment or event feed.
 use super::*;
 use crate::SourceState;
+use crate::facts::mssql::read_contract;
 use crate::telemetry::MssqlDataset;
+use culprit_model::{Counter, UtcInstant};
+use culprit_mssql::suspect_pages::{READ, SuspectPageRow, SuspectPages, SuspectPagesScope};
+use culprit_protocol::{CapturedRead, CapturedReadFields, CollectionDescriptionFields, ObservationFrame, Sample};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -28,19 +32,29 @@ impl MssqlSuspectPageHistory {
     pub fn retained_count(&self) -> Option<u64> {
         native_count(&self.retained_rows)
     }
+    pub fn declared_point(&self) -> Result<SuspectPageRow> {
+        let id = self.native_database_id.parse::<u32>().map_err(|_| invalid())?;
+        if self.native_database_id != id.to_string() || self.reset != crate::ResetMarker::Unknown {
+            return Err(invalid());
+        }
+        let row = SuspectPageRow {
+            database: self.database.clone(),
+            native_database_id: id,
+            database_writable: self.database_writable,
+            active_rows: Counter::parse(&self.count)?,
+            retained_rows: Counter::parse(&self.retained_rows)?,
+            last_reported_time_without_offset: self.last_reported_time_without_offset.clone(),
+        };
+        row.is_valid().then_some(row).ok_or_else(invalid)
+    }
     pub fn is_valid(&self) -> bool {
-        !self.database.trim().is_empty()
-            && self.database.len() <= 2048
-            && native_count(&self.native_database_id).is_some_and(|id| id > 0 && id <= i32::MAX as u64)
-            && self.active_count().zip(self.retained_count()).is_some_and(|(active, retained)| active <= retained)
-            && self.observed_at.len() <= 64
-            && ObservationBounds::new(&self.observed_at, &self.observed_at).is_some()
+        self.observed_at.len() <= 64
+            && UtcInstant::parse(&self.observed_at).is_ok()
             && self
                 .last_reported_time_without_offset
                 .as_deref()
                 .is_none_or(|at| at.len() <= 30 && crate::telemetry::catalog::mssql_datetime(at).is_some())
-            && (self.count != "0" || self.last_reported_time_without_offset.is_none())
-            && self.reset == crate::ResetMarker::Unknown
+            && self.declared_point().is_ok()
     }
     pub fn key(&self) -> Result<String> {
         if !self.is_valid() {
@@ -112,6 +126,52 @@ impl SuspectPageHistoryRead {
                     && self.context.native().is_none_or(|context| point.matches_context(context))
             })
     }
+    pub fn declared_scan(&self) -> Result<CapturedRead<SuspectPages>> {
+        self.declared(SuspectPagesScope::Scan {
+            database_writable: self.context.native().and_then(|context| context.database_writable),
+        })
+    }
+
+    /// Reinterpret a compatibility read with independently admitted scope, preserving its original row key and clock.
+    pub fn declared(&self, scope: SuspectPagesScope) -> Result<CapturedRead<SuspectPages>> {
+        if !self.is_valid() {
+            return Err(invalid());
+        }
+        let source = READ.source_id();
+        let (from, until) = self.context.bounds();
+        let rows = self
+            .observation
+            .iter()
+            .map(|point| {
+                Ok(Sample {
+                    source: source.clone(),
+                    key: point.key()?,
+                    observed_at: UtcInstant::parse(&point.observed_at)?,
+                    row: point.declared_point()?,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let description = CollectionDescriptionFields {
+            target: read_contract::target(&self.target)?,
+            partition: self.context.native().map_or(culprit_protocol::SourcePartition::Target, |context| {
+                read_contract::partition(&context.partition)
+            }),
+            source,
+            continuity: culprit_model::time::SourceContinuity::Unverified,
+            observation: ObservationFrame::Snapshot {
+                observed_from: UtcInstant::parse(from)?,
+                observed_until: UtcInstant::parse(until)?,
+                records: self.source.records,
+                sources: vec![read_contract::coverage(&self.source)],
+            },
+            scope,
+        };
+        (READ.admit)(&description)?;
+        let read = CapturedReadFields { description, rows, read_complete: self.read_complete };
+        read.validate()?;
+        Ok(read)
+    }
+
     pub fn from_source(
         source: &CollectionDescription,
         rows: &[&crate::Observation],

@@ -1,3 +1,6 @@
+import type { Report } from "../../gen/Report";
+import { SOURCE_IDS } from "../../lib/health-sources";
+import type { PublicSection } from "./SuspectPageHistory";
 import type { CachedRuntimeRead } from "../../gen/CachedRuntimeRead";
 import type { CapturedOperationalRead } from "../../gen/CapturedOperationalRead";
 import type { CleanupSnapshot } from "../../gen/CleanupSnapshot";
@@ -18,7 +21,6 @@ import type { RecordedPoolSettingsRead } from "../../gen/RecordedPoolSettingsRea
 import type { RecordedQueryHistoryRead } from "../../gen/RecordedQueryHistoryRead";
 import type { Snapshot } from "../../gen/Snapshot";
 import type { StorageRead } from "../../gen/StorageRead";
-import type { SuspectPageHistoryRead } from "../../gen/SuspectPageHistoryRead";
 import type { TaskSpaceSnapshot } from "../../gen/TaskSpaceSnapshot";
 
 type HasObservations = Pick<Snapshot, "observations">;
@@ -44,7 +46,6 @@ function firstMssqlOf<K extends keyof MssqlPayloadByKind>(snapshot: HasObservati
 export const queryCompilation = (snapshot: HasObservations): CompilationSnapshot | null => firstMssqlOf(snapshot, "query-compilation");
 export const cachedRuntime = (snapshot: HasObservations): CachedRuntimeRead | null => firstMssqlOf(snapshot, "cached-runtime");
 export const hyperscaleLogComponents = (snapshot: HasObservations): CapturedOperationalRead | null => firstMssqlOf(snapshot, "hyperscale-log-components");
-export const suspectPages = (snapshot: HasObservations): SuspectPageHistoryRead | null => firstMssqlOf(snapshot, "suspect-pages");
 export const numaNodes = (snapshot: HasObservations): RecordedOperationalRead[] => allMssqlOf(snapshot, "numa-nodes");
 export const processCpuOriginals = (snapshot: HasObservations): RecordedOperationalRead[] => allMssqlOf(snapshot, "process-cpu-original");
 export const poolSettings = (snapshot: HasObservations): RecordedPoolSettingsRead | null => firstMssqlOf(snapshot, "pool-settings");
@@ -67,3 +68,8 @@ export const runtimeFragmentsRead = (snapshot: HasObservations): RecordedQueryHi
 export const queryWaitFragmentsRead = (snapshot: HasObservations): RecordedQueryHistoryRead | null => firstMssqlOf(snapshot, "query-wait-fragments");
 export const agentJobs = (snapshot: HasObservations): { snapshot: MssqlAgentJobsSnapshot; read_complete: boolean } | null => firstMssqlOf(snapshot, "agent-jobs");
 export const extendedEvents = (snapshot: HasObservations): MssqlExtendedEventsSnapshot | null => firstMssqlOf(snapshot, "extended-events");
+
+export function suspectPages(report: Report): PublicSection | undefined {
+  const { sections } = report as Report & { sections?: PublicSection[] };
+  return sections?.find(section => section.header.id === SOURCE_IDS.SUSPECT_PAGES);
+}

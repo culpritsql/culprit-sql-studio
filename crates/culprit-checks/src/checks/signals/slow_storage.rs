@@ -306,16 +306,33 @@ fn slow_files(snapshot: &Snapshot, access: EngineAccess) -> Vec<SlowFiles> {
 }
 
 fn slow_storage_finding(snapshot: &Snapshot, slow: SlowFiles) -> Finding {
-    let label = label_words(&slow.label);
-    let op = slow.operation.key();
-    let mut f = finding(
+    let words = words(snapshot, &slow);
+    let mut finding = finding(
         "slow-storage",
         &slow.key,
         Category::Configuration,
-        subject(SubjectKind::Database, label_name(&slow.label)),
+        subject(SubjectKind::Database, words.subject_name.unwrap_or_default()),
     );
+    finding.title = words.title;
+    finding.summary = words.summary;
+    finding.impact.set_label(words.impact_label);
+    finding.fix = words.fix;
+    finding.verify = words.verify;
+    finding.caveats = words.caveats;
+    finding.severity = slow.severity;
+    severity_score(&mut finding);
+    finding.confidence = Confidence::Medium;
+    finding.metrics = storage_metrics(&slow);
+    finding.facts.storage_files = slow.references;
+    finding
+}
+
+fn words(snapshot: &Snapshot, slow: &SlowFiles) -> culprit_check_kit::Words {
+    let label = label_words(&slow.label);
+    let op = slow.operation.key();
+    let mut words = culprit_check_kit::Words { subject_name: Some(label_name(&slow.label)), ..Default::default() };
     let avg = format::storage_latency(slow.avg_ms);
-    f.title = if slow.bulk {
+    words.title = if slow.bulk {
         t!(
             "check.slow_storage.title.bulk",
             label = &label,
@@ -347,33 +364,9 @@ fn slow_storage_finding(snapshot: &Snapshot, slow: SlowFiles) -> Finding {
     if slow.bulk {
         summary.push(t!("check.slow_storage.summary.bulk", size = format::bytes(slow.avg_bytes.unwrap_or(0.0))));
     }
-    f.summary = summary.join(" ");
-    f.severity = slow.severity;
-    severity_score(&mut f);
-    f.impact.set_label(t!("check.slow_storage.impact", average = &avg, operation = op));
-    f.confidence = Confidence::Medium;
-    f.metrics = vec![
-        Metric::new(t!("check.slow_storage.metric.average", operation = op), slow.avg_ms, Unit::Ms),
-        Metric::new(t!("check.slow_storage.metric.count", operation = op), slow.ops, Unit::Count),
-        Metric::text(
-            t!("check.slow_storage.metric.files", n = slow.files.len()),
-            slow.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "),
-        ),
-    ];
-    f.facts.storage_files = slow.references;
-    if let Some(b) = slow.avg_bytes.filter(|_| slow.operation == Operation::Read) {
-        f.metrics.push(Metric::said(culprit_core::key!("check.slow_storage.metric.read_size"), b, Unit::Bytes));
-    }
-    for file in &slow.files {
-        let details = file.recorded_details();
-        if !details.is_empty() {
-            f.metrics.push(
-                Metric::text(t!("check.slow_storage.metric.native_file", file = &file.name), details.join(" "))
-                    .keyed(culprit_core::key!("check.slow_storage.metric.native_file")),
-            );
-        }
-    }
-    f.fix = Some(Fix {
+    words.summary = summary.join(" ");
+    words.impact_label = t!("check.slow_storage.impact", average = &avg, operation = op);
+    words.fix = Some(Fix {
         summary: match slow.host {
             StorageHost::AzureSqlDatabase => t!(
                 "check.slow_storage.fix.azure_sql_database",
@@ -394,15 +387,40 @@ fn slow_storage_finding(snapshot: &Snapshot, slow: SlowFiles) -> Finding {
         sql: None,
         cost: None,
     });
-    f.verify = vec![t!("check.slow_storage.verify", operation = op)];
-    f.caveats.push(t!("check.slow_storage.caveat.historical"));
+    words.verify = vec![t!("check.slow_storage.verify", operation = op)];
+    words.caveats.push(t!("check.slow_storage.caveat.historical"));
     if slow.files.iter().any(|file| file.queued_read_ms.is_some() || file.queued_write_ms.is_some()) {
-        f.caveats.push(t!("check.slow_storage.caveat.governance"));
+        words.caveats.push(t!("check.slow_storage.caveat.governance"));
     }
     if slow.shared {
-        f.caveats.push(t!("check.slow_storage.caveat.shared"));
+        words.caveats.push(t!("check.slow_storage.caveat.shared"));
     }
-    f
+    words
+}
+
+fn storage_metrics(slow: &SlowFiles) -> Vec<Metric> {
+    let op = slow.operation.key();
+    let mut metrics = vec![
+        Metric::new(t!("check.slow_storage.metric.average", operation = op), slow.avg_ms, Unit::Ms),
+        Metric::new(t!("check.slow_storage.metric.count", operation = op), slow.ops, Unit::Count),
+        Metric::text(
+            t!("check.slow_storage.metric.files", n = slow.files.len()),
+            slow.files.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "),
+        ),
+    ];
+    if let Some(b) = slow.avg_bytes.filter(|_| slow.operation == Operation::Read) {
+        metrics.push(Metric::said(culprit_core::key!("check.slow_storage.metric.read_size"), b, Unit::Bytes));
+    }
+    for file in &slow.files {
+        let details = file.recorded_details();
+        if !details.is_empty() {
+            metrics.push(
+                Metric::text(t!("check.slow_storage.metric.native_file", file = &file.name), details.join(" "))
+                    .keyed(culprit_core::key!("check.slow_storage.metric.native_file")),
+            );
+        }
+    }
+    metrics
 }
 
 #[cfg(test)]

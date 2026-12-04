@@ -102,11 +102,6 @@ pub(crate) fn withdraw_for_sharing(fact: &mut MssqlFact) -> FactShareDisposition
             source: source_id::MEMORY_CLERKS,
             message: crate::message!("collected.memory_clerks.sharing_withheld"),
         },
-        MssqlFact::SuspectPages(_) => FactShareDisposition::DropAndRecordUnavailable {
-            order: 4,
-            source: source_id::SUSPECT_PAGES,
-            message: crate::message!("view.suspect_pages.sharing_withheld"),
-        },
         MssqlFact::DatabasePropertiesRead(_) => FactShareDisposition::DropAndRecordUnavailable {
             order: 5,
             source: DATABASE_PROPERTIES_SOURCE,
@@ -206,5 +201,15 @@ pub(crate) fn redact_for_sharing(
             FactShareDisposition::Keep
         }
         _ => FactShareDisposition::Keep,
+    }
+}
+
+pub(crate) fn withdraw_suspect_pages(snapshot: &mut crate::SnapshotDraft) {
+    if snapshot.mssql_suspect_pages().is_some() {
+        snapshot.clear_mssql_suspect_pages();
+        snapshot.record_unavailable_evidence(
+            crate::source_id::SUSPECT_PAGES,
+            crate::message!("view.suspect_pages.sharing_withheld"),
+        );
     }
 }

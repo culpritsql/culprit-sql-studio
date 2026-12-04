@@ -406,7 +406,7 @@ fn lock_time_keeps_the_native_total_and_recorded_mean() {
     q.total_time_ms = 100_000.0;
     q.waits = vec![WaitStat {
         mechanism: None,
-        category: "Lock".into(),
+        category: Some(culprit_model::waits::WaitClass::Lock),
         wait_type: Some("lock time".into()),
         wait_ms: Some(60_000.0),
         tasks: None,

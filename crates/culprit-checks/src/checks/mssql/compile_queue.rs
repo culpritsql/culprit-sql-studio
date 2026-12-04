@@ -1,5 +1,10 @@
 //! Compiler admission can delay this database's requests without exhausting all server memory. Recent expensive
 //! compiles are investigation candidates; a historical peak never identifies a current compiler-memory owner.
+use std::sync::LazyLock;
+
+use super::kit;
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+
 use crate::checks::pressure::*;
 use crate::{evidence::Requirement as Evidence, views::compilation};
 use culprit_core::{
@@ -11,9 +16,36 @@ const RECENT_COMPILE_LOOKBACK: Duration = Duration::from_secs(5 * 60);
 const CANDIDATE_MEMORY_KB: f64 = 16.0 * 1024.0;
 const MAX_CANDIDATES: usize = 5;
 
+const ID: &str = "compile-queue";
+pub(crate) static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = kit::declaration(
+        ID,
+        Category::Queries,
+        &[],
+        &[Requirement::Observed(|scan| {
+            scan.base()
+                .fields()
+                .pressure
+                .as_ref()
+                .and_then(|pressure| pressure.signal(signal_id::COMPILATION_WAITING))
+                .is_some()
+        })],
+    );
+    declaration.graded_signal = Some(culprit_check_kit::GradedSignal {
+        key: culprit_model::MetricKey::parse(signal_id::COMPILATION_WAITING).expect("a valid signal key"),
+    });
+    declaration
+});
+
+kit::native_diagnosis!(
+    CompileQueueCheck, case<'native> = CompilationQueue<'native>, declaration = DECLARATION,
+    decide = |input| compilation_queues(input.snapshot, input.access, input.plans).into_iter().map(|case| decision(case, &input.snapshot.server.database)).collect(),
+    verdict = verdict, word = words,
+);
+
 pub fn compile_queue_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("compile-queue").expect("declared check ID"),
+        id: ID.into(),
         title: t!("check.compile_queue.info.title"),
         category: Category::Queries,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -106,37 +138,55 @@ fn recent_compilers<'s>(
     candidates
 }
 
-fn compilation_queue_finding(snapshot: &Snapshot, case: CompilationQueue<'_>) -> Finding {
-    let mut finding = finding(
-        "compile-queue",
-        &server_key(snapshot),
-        Category::Queries,
-        subject(SubjectKind::Database, &snapshot.server.database),
-    );
-    finding.title = t!("check.compile_queue.title", n = case.waiting, count = format::count(case.waiting));
-    finding.summary = t!("check.compile_queue.summary");
-    finding.severity = Severity::Low;
-    finding.confidence = Confidence::High;
-    finding.impact.score = base_score(finding.severity);
-    finding.impact.set_label(finding.title.clone());
-    finding.metrics.push(Metric::said(key!("check.compile_queue.metric.waiting"), case.waiting, Unit::Count));
-    finding.queries = case
+fn verdict(_: &CompilationQueue<'_>) -> Verdict {
+    kit::verdict(Category::Queries, Severity::Low, Confidence::High)
+}
+
+fn metrics(case: &CompilationQueue<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    vec![kit::metric(key!("check.compile_queue.metric.waiting"), case.waiting, Unit::Count)]
+}
+
+fn decision<'s>(case: CompilationQueue<'s>, database: &str) -> Decision<CompilationQueue<'s>> {
+    let mut decided = kit::decision(case, "server", SubjectKind::Database, database);
+    decided.evidence.metrics = metrics(&decided.case);
+    decided.evidence.queries = decided
+        .case
         .candidates
-        .into_iter()
-        .map(|candidate| QueryRef {
-            id: candidate.query.id.clone(),
-            plan_node: None,
-            note: Some(t!(
-                "check.compile_queue.candidate",
-                memory = format::bytes(candidate.memory_bytes),
-                at = candidate.compiled_at
-            )),
-        })
+        .iter()
+        .map(|candidate| QueryRef { id: candidate.query.id.clone(), plan_node: None, note: None })
         .collect();
-    finding.fix = Some(Fix { summary: t!("check.compile_queue.fix"), sql: None, cost: None });
-    finding.verify = vec![t!("check.compile_queue.verify")];
-    finding.caveats = vec![t!("check.compile_queue.caveat")];
-    finding
+    decided
+}
+
+fn compilation_queue_finding(snapshot: &Snapshot, case: CompilationQueue<'_>) -> Finding {
+    let words = words(&case);
+    let verdict = verdict(&case);
+    kit::legacy(&DECLARATION, decision(case, &snapshot.server.database), verdict, words)
+}
+
+fn words(case: &CompilationQueue<'_>) -> Words {
+    let title = t!("check.compile_queue.title", n = case.waiting, count = format::count(case.waiting));
+    Words {
+        impact_label: title.clone(),
+        title,
+        summary: t!("check.compile_queue.summary"),
+        metric_labels: kit::metric_labels(&metrics(case)),
+        query_notes: case
+            .candidates
+            .iter()
+            .map(|candidate| {
+                Some(t!(
+                    "check.compile_queue.candidate",
+                    memory = format::bytes(candidate.memory_bytes),
+                    at = candidate.compiled_at
+                ))
+            })
+            .collect(),
+        fix: Some(Fix { summary: t!("check.compile_queue.fix"), sql: None, cost: None }),
+        verify: vec![t!("check.compile_queue.verify")],
+        caveats: vec![t!("check.compile_queue.caveat")],
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ native_analyses!(
         TempdbMetadataMemory(TempdbMetadataMemoryReport) => Plan::Snapshot(&[Dataset::Operational]),
         PerformanceCounters(PerformanceCounterReport) => Plan::Snapshot(&[Dataset::Operational, Dataset::Mssql(MssqlDataset::DatabasePerformanceCounters)]),
         DatabaseProperties(DatabasePropertiesReport) => Plan::Snapshot(&[Dataset::Operational]),
-        SuspectPages(SuspectPageHistoryReport) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::SuspectPages)]),
+        SuspectPages(GenericSection) => Plan::Snapshot(&[Dataset::Mssql(MssqlDataset::SuspectPages)]),
         TableFullText(TableFullTextReport) => Plan::Snapshot(&[Dataset::Tables]),
         TableTemporal(TableTemporalReport) => Plan::Snapshot(&[Dataset::Tables]),
         IndexConfiguration(IndexConfigurationReport) => Plan::Snapshot(&[Dataset::Indexes, Dataset::Tables]),

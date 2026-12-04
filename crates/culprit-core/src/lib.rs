@@ -344,7 +344,6 @@ mod telemetry_reexports {
     };
     pub use crate::reports::statement_work_report::{StatementOutcomeCounts, StatementWorkEntry, StatementWorkReport};
     pub use crate::reports::storage_report::{StorageEntry, StorageField, StorageFileSummary, StorageReport};
-    pub use crate::reports::suspect_page_history_report::SuspectPageHistoryReport;
     pub use crate::reports::table_full_text_report::{TableFullTextEntry, TableFullTextReport};
     pub use crate::reports::table_memory_report::{TableMemoryOrigin, TableMemoryReport};
     pub use crate::reports::table_temporal_report::{TableTemporalEntry, TableTemporalField, TableTemporalReport};
@@ -374,6 +373,7 @@ mod telemetry_reexports {
     pub use crate::warehouse_connection::*;
     pub use crate::warehouse_fleet::*;
     pub use crate::warehouse_window::*;
+    pub use culprit_model::{GenericSection, JobEntryRow, JobsSection, SectionCell, SectionStatus};
 }
 #[cfg(feature = "telemetry")]
 pub use telemetry_reexports::*;

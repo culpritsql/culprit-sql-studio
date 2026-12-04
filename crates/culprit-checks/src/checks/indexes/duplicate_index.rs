@@ -1,18 +1,20 @@
 //! The `duplicate-index` check: Indexes with the same keys as another index, or whose keys are a leading part of a wider one.
 
 use super::*;
+use crate::checks::indexes::diagnosis::{
+    IndexCase, IndexDecision, IndexMetric, index_diagnosis, legacy_finding, set_label,
+};
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
 use culprit_core::t;
 
 pub fn duplicate_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_core::CheckId::parse("duplicate-index").expect("declared check ID"),
-        title: t!("check.duplicate_index.info.title"),
-        category: Category::Indexes,
-        engines: engines.where_supported(|s| s.btree_duplicate_or_fk),
-        requires: vec![Capability::TableStats],
-        description: t!("check.duplicate_index.info.description"),
-    }
+    let culprit_core::CheckEngines::Admitted(roster) = engines;
+    declaration().info(
+        roster.engines(),
+        t!("check.duplicate_index.info.title"),
+        t!("check.duplicate_index.info.description"),
+    )
 }
 
 check!(
@@ -41,7 +43,7 @@ pub(crate) fn duplicate_index(snapshot: &Snapshot) -> Vec<Finding> {
 
 /// An index another one makes redundant ([`redundant_indexes`]), and what its finding concludes.
 pub struct DuplicateIndex<'s> {
-    engine: culprit_core::EngineAccess,
+    drop_sql: String,
     /// The index to drop.
     index: &'s IndexStat,
     /// The index that serves its queries, and stays.
@@ -64,7 +66,13 @@ fn duplicate_indexes(snapshot: &Snapshot, engine: culprit_core::EngineAccess) ->
             let size = index.size_bytes.unwrap_or(0.0);
             let severity = if size >= 512.0 * 1024.0 * 1024.0 { Severity::Medium } else { Severity::Low };
             DuplicateIndex {
-                engine,
+                drop_sql: drop_index_for_snapshot_in(
+                    snapshot,
+                    &index.schema,
+                    &index.table,
+                    &index.name,
+                    engine.profile(),
+                ),
                 index,
                 keeper,
                 exact,
@@ -83,21 +91,87 @@ fn duplicate_indexes(snapshot: &Snapshot, engine: culprit_core::EngineAccess) ->
         .collect()
 }
 
-fn duplicate_index_finding(snapshot: &Snapshot, d: DuplicateIndex<'_>) -> Finding {
+fn declaration() -> CheckDecl {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("duplicate-index").expect("literal check id"), Category::Indexes);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().btree_duplicate_or_fk);
+    declaration.capabilities = &[Capability::TableStats];
+    declaration.requires =
+        &[culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_index_catalog)];
+    declaration
+}
+
+index_diagnosis!(
+    DuplicateIndexDiagnosis,
+    DuplicateIndex,
+    declaration,
+    duplicate_indexes,
+    duplicate_index_finding_decision,
+    word_duplicate,
+    admitted
+);
+
+fn duplicate_index_finding(snapshot: &Snapshot, case: DuplicateIndex<'_>) -> Finding {
+    legacy_finding(&declaration(), duplicate_index_finding_decision(snapshot, case), word_duplicate)
+}
+
+fn duplicate_index_finding_decision<'s>(
+    _snapshot: &'s Snapshot,
+    d: DuplicateIndex<'s>,
+) -> Decision<IndexCase<DuplicateIndex<'s>>> {
     let (a, b) = (d.index, d.keeper);
     let table_name = format!("{}.{}", a.schema, a.table);
-    let mut f = finding(
-        "duplicate-index",
+    let mut decision = IndexDecision::new(
         &format!("{}.{}", table_name, a.name),
-        Category::Indexes,
         subject(SubjectKind::Index, format!("{}.{}", table_name, a.name)),
     );
-    f.title = if d.exact {
+    decision.severity = d.severity;
+    decision.confidence = d.confidence;
+    decision.evidence.impact.score = ScoreBasis::Explicit(d.score);
+    decision.metrics.push(IndexMetric::said(culprit_core::key!("common.metric.size"), d.size, Unit::Bytes));
+    if let Some((reads, days)) = d.reads {
+        decision.metrics.push(IndexMetric::unkeyed(
+            culprit_core::message!("common.metric.reads_of", index = &a.name),
+            reads,
+            Unit::Count,
+        ));
+        if let Some(days) = days {
+            decision.metrics.push(IndexMetric::said(
+                culprit_core::key!("common.metric.counting_for"),
+                days,
+                Unit::Days,
+            ));
+        }
+    }
+    decision.facts.table = Some(table_name.clone());
+    decision.facts.catalog_refs = vec![
+        culprit_core::CatalogObjectRef::Index {
+            schema: a.schema.clone(),
+            table: a.table.clone(),
+            index: a.name.clone(),
+        },
+        culprit_core::CatalogObjectRef::Index {
+            schema: b.schema.clone(),
+            table: b.table.clone(),
+            index: b.name.clone(),
+        },
+        culprit_core::CatalogObjectRef::Table { schema: a.schema.clone(), table: a.table.clone() },
+    ];
+    decision.facts.advice.disappears_after_rescan = true;
+    decision.facts.fix_kind = Some(culprit_core::FixActionKind::DropIndex);
+    decision.finish(d)
+}
+
+fn word_duplicate(d: &DuplicateIndex<'_>) -> Words {
+    let (a, b) = (d.index, d.keeper);
+    let table_name = format!("{}.{}", a.schema, a.table);
+    let mut words = Words::default();
+    words.title = if d.exact {
         t!("check.duplicate_index.title.same_keys", index = &a.name, keeper = &b.name, table = &a.table)
     } else {
         t!("check.duplicate_index.title.covered", index = &a.name, keeper = &b.name, table = &a.table)
     };
-    f.summary = [
+    words.summary = [
         t!(
             "check.duplicate_index.summary.keys",
             index = &a.name,
@@ -113,45 +187,20 @@ fn duplicate_index_finding(snapshot: &Snapshot, d: DuplicateIndex<'_>) -> Findin
         t!("check.duplicate_index.summary.upkeep", table = &table_name),
     ]
     .join(" ");
-    f.severity = d.severity;
-    f.impact.score = d.score;
-    f.impact.set_label(t!("check.duplicate_index.impact", size = format::bytes(d.size)));
-    f.confidence = d.confidence;
-    f.metrics.push(Metric::said(culprit_core::key!("common.metric.size"), d.size, Unit::Bytes));
-    if let Some((reads, days)) = d.reads {
-        f.metrics.push(Metric::new(t!("common.metric.reads_of", index = &a.name), reads, Unit::Count));
-        if let Some(days) = days {
-            f.metrics.push(Metric::said(culprit_core::key!("common.metric.counting_for"), days, Unit::Days));
-        }
-    }
-    f.fix = Some(Fix {
+    set_label(&mut words, t!("check.duplicate_index.impact", size = format::bytes(d.size)));
+    words.fix = Some(Fix {
         summary: t!("check.duplicate_index.fix", index = &a.name, keeper = &b.name),
-        sql: Some(drop_index_for_snapshot_in(snapshot, &a.schema, &a.table, &a.name, d.engine.profile())),
+        sql: Some(d.drop_sql.clone()),
         cost: Some(t!("check.duplicate_index.fix_cost", size = format::bytes(d.size))),
     });
-    f.facts.table = Some(table_name.clone());
-    f.facts.catalog_refs = vec![
-        culprit_core::CatalogObjectRef::Index {
-            schema: a.schema.clone(),
-            table: a.table.clone(),
-            index: a.name.clone(),
-        },
-        culprit_core::CatalogObjectRef::Index {
-            schema: b.schema.clone(),
-            table: b.table.clone(),
-            index: b.name.clone(),
-        },
-        culprit_core::CatalogObjectRef::Table { schema: a.schema.clone(), table: a.table.clone() },
-    ];
-    f.facts.advice.disappears_after_rescan = true;
-    f.verify = vec![
+    words.verify = vec![
         t!("check.duplicate_index.verify.gone", index = &a.name, keeper = &b.name),
         t!("check.duplicate_index.verify.timing", table = &table_name),
     ];
     if !d.exact {
-        f.caveats.push(t!("check.duplicate_index.caveat.narrower", index = &a.name));
+        words.caveats.push(t!("check.duplicate_index.caveat.narrower", index = &a.name));
     }
-    f
+    words
 }
 
 #[cfg(test)]

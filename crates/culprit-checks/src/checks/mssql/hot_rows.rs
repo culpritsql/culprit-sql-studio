@@ -1,13 +1,29 @@
 //! The `hot-rows` check: Indexes where sessions waited a long time for row and page locks, and where locks escalated to the whole table (sys.dm_db_index_operational_stats). MySQL, MariaDB and PostgreSQL keep no lock waits per table; see lock-time and Live.
 
+use std::sync::LazyLock;
+
+use super::kit;
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::Actionability;
 use culprit_core::signals::ContentionBaseline;
 
+const ID: &str = "hot-rows";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    kit::declaration(ID, Category::Indexes, &[], &[Requirement::Source(culprit_core::source_id::INDEX_CONTENTION)])
+});
+
+kit::native_diagnosis!(
+    HotRowsCheck, case<'native> = ContendedTable<'native>, declaration = DECLARATION,
+    decide = |input| contended_tables(input.snapshot, input.access, input.plans).into_iter().map(decision).collect(),
+    verdict = verdict, word = words,
+);
+
 pub fn hot_rows_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("hot-rows").expect("declared check ID"),
+        id: ID.into(),
         title: t!("check.hot_rows.info.title"),
         category: Category::Indexes,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -153,45 +169,80 @@ fn contended_tables<'s>(
     cases
 }
 
-fn hot_rows_finding(_: &Snapshot, hot: ContendedTable<'_>) -> Finding {
-    let ContendedTable { schema, table, indexes, waits, wait_ms, escalations, measured, .. } = hot;
-    let name = format!("{schema}.{table}");
-    // The subject is the index most of the waiting was on; the finding is the table's.
-    let top = indexes[0];
-    let mut f = finding(
-        "hot-rows",
-        &name,
-        Category::Indexes,
-        subject(SubjectKind::Index, format!("{}.{}", index_label(top), top.name)),
-    );
-    f.facts.table = Some(name.clone());
-    f.verification_basis = culprit_core::VerificationBasis::CounterChange;
+fn verdict(case: &ContendedTable<'_>) -> Verdict {
+    Verdict { actionability: case.actionability, ..kit::verdict(Category::Indexes, case.severity, Confidence::High) }
+}
+
+fn metrics(hot: &ContendedTable<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    let (waits, wait_ms, measured, escalations) = (hot.waits, hot.wait_ms, hot.measured, hot.escalations);
+    let mut metrics = vec![
+        kit::metric(culprit_core::key!("check.hot_rows.metric.historical_waits"), waits, Unit::Count),
+        kit::metric(culprit_core::key!("check.hot_rows.metric.historical_time"), wait_ms, Unit::Ms),
+        kit::metric(culprit_core::key!("check.hot_rows.metric.historical_average"), per_run(wait_ms, waits), Unit::Ms),
+    ];
+    if let Some((_, h, n, ms)) = measured {
+        metrics.push(kit::metric(culprit_core::key!("check.hot_rows.metric.waits_since"), n, Unit::Count));
+        metrics.push(kit::metric(culprit_core::key!("check.hot_rows.metric.time_since"), ms, Unit::Ms));
+        metrics.push(kit::metric(culprit_core::key!("check.hot_rows.metric.interval"), h / 24.0, Unit::Days));
+    }
+    if let Some(r) = hot.per_day {
+        metrics.push(kit::metric(culprit_core::key!("check.hot_rows.metric.per_day"), r, Unit::Ms));
+    }
+    if escalations > 0.0 {
+        metrics.push(kit::metric(crate::checks::signals::ESCALATIONS_METRIC, escalations, Unit::Count));
+    }
+    metrics
+}
+
+fn decision(case: ContendedTable<'_>) -> Decision<ContendedTable<'_>> {
+    let key = format!("{}.{}", case.schema, case.table);
+    let top = case.indexes[0];
+    let index = format!("{}.{}", index_label(top), top.name);
+    let mut decided = kit::decision(case, &key, SubjectKind::Index, index);
+    decided.facts.table = Some(key);
+    decided.facts.workload_dependency = Some(culprit_core::WorkloadDependency::Independent);
+    decided.evidence.verification_basis = culprit_core::VerificationBasis::CounterChange;
+    decided.evidence.queries = query_refs(&decided.case.locked);
+    decided.evidence.metrics = metrics(&decided.case);
+    decided
+}
+
+fn hot_rows_finding(_: &Snapshot, case: ContendedTable<'_>) -> Finding {
+    let words = words(&case);
+    let verdict = verdict(&case);
+    kit::legacy(&DECLARATION, decision(case), verdict, words)
+}
+
+fn words(hot: &ContendedTable<'_>) -> Words {
+    let (table, indexes, waits, wait_ms, escalations, measured) =
+        (&hot.table, &hot.indexes, hot.waits, hot.wait_ms, hot.escalations, hot.measured);
+    let mut f = Words { metric_labels: kit::metric_labels(&metrics(hot)), ..Default::default() };
     let shown_ms = measured.map_or(wait_ms, |(_, _, _, ms)| ms);
     f.title = match measured {
         Some((b, _, _, _)) if hot.unchanged => {
-            t!("check.hot_rows.title.unchanged", table = &table, since = crate::queries::short_when(&b.taken_at))
+            t!("check.hot_rows.title.unchanged", table = table, since = crate::queries::short_when(&b.taken_at))
         }
         Some((b, _, n, ms)) => {
             let since = crate::queries::short_when(&b.taken_at);
             if n == 0.0 {
-                t!("check.hot_rows.title.grew", table = &table, time = format::duration(ms), since = since)
+                t!("check.hot_rows.title.grew", table = table, time = format::duration(ms), since = since)
             } else if n == 1.0 {
-                t!("check.hot_rows.title.one", table = &table, time = format::duration(ms), since = since)
+                t!("check.hot_rows.title.one", table = table, time = format::duration(ms), since = since)
             } else {
                 t!(
                     "check.hot_rows.title.waits",
                     n = n,
                     waits = format::count(n),
-                    table = &table,
+                    table = table,
                     average = format::duration(per_run(ms, n)),
                     since = since
                 )
             }
         }
         None if waits == 1.0 => {
-            t!("check.hot_rows.title.one_historical", table = &table, time = format::duration(wait_ms))
+            t!("check.hot_rows.title.one_historical", table = table, time = format::duration(wait_ms))
         }
-        None => t!("check.hot_rows.title.historical", table = &table, n = waits, waits = format::count(waits)),
+        None => t!("check.hot_rows.title.historical", table = table, n = waits, waits = format::count(waits)),
     };
     let mut summary = Vec::new();
     if let Some((b, _, n, ms)) = measured {
@@ -201,7 +252,7 @@ fn hot_rows_finding(_: &Snapshot, hot: ContendedTable<'_>) -> Finding {
             n = n,
             waits = format::count(n),
             time = format::duration(ms),
-            table = &table
+            table = table
         ));
         if hot.unchanged {
             summary.push(t!("check.hot_rows.summary.unchanged"));
@@ -215,7 +266,7 @@ fn hot_rows_finding(_: &Snapshot, hot: ContendedTable<'_>) -> Finding {
             index = &one.name,
             n = waits,
             waits = count,
-            table = &table,
+            table = table,
             total = total,
             average = average
         ),
@@ -224,7 +275,7 @@ fn hot_rows_finding(_: &Snapshot, hot: ContendedTable<'_>) -> Finding {
             indexes = format::list(&indexes.iter().map(|i| i.name.clone()).collect::<Vec<_>>()),
             n = waits,
             waits = count,
-            table = &table,
+            table = table,
             total = total,
             average = average
         ),
@@ -241,47 +292,24 @@ fn hot_rows_finding(_: &Snapshot, hot: ContendedTable<'_>) -> Finding {
         summary.push(t!("check.hot_rows.summary.no_earlier"));
     }
     f.summary = summary.join(" ");
-    // Query-level lock totals and a table reference do not identify the lock resource or its owner. These links
-    // are investigation context; the index's own counters establish the finding independently of those queries.
-    f.facts.workload_dependency = Some(culprit_core::WorkloadDependency::Independent);
-    f.queries = query_refs(&hot.locked);
-    for (reference, query) in f.queries.iter_mut().zip(&hot.locked) {
-        reference.note =
-            Some(t!("check.hot_rows.query_context", time = format::duration(lock_ms(query)), table = &table));
-    }
-    f.severity = hot.severity;
-    severity_score(&mut f);
-    f.actionability = hot.actionability;
-    f.impact.set_label(if hot.unchanged {
+    f.query_notes = hot
+        .locked
+        .iter()
+        .map(|query| Some(t!("check.hot_rows.query_context", time = format::duration(lock_ms(query)), table = table)))
+        .collect();
+    f.impact_label = if hot.unchanged {
         t!("check.hot_rows.impact.unchanged")
     } else {
         t!("check.hot_rows.impact.waiting", time = total_wait(shown_ms))
-    });
-    f.confidence = Confidence::High;
-    f.metrics = vec![
-        Metric::said(culprit_core::key!("check.hot_rows.metric.historical_waits"), waits, Unit::Count),
-        Metric::said(culprit_core::key!("check.hot_rows.metric.historical_time"), wait_ms, Unit::Ms),
-        Metric::said(culprit_core::key!("check.hot_rows.metric.historical_average"), per_run(wait_ms, waits), Unit::Ms),
-    ];
-    if let Some((_, h, n, ms)) = measured {
-        f.metrics.push(Metric::said(culprit_core::key!("check.hot_rows.metric.waits_since"), n, Unit::Count));
-        f.metrics.push(Metric::said(culprit_core::key!("check.hot_rows.metric.time_since"), ms, Unit::Ms));
-        f.metrics.push(Metric::said(culprit_core::key!("check.hot_rows.metric.interval"), h / 24.0, Unit::Days));
-    }
-    if let Some(r) = hot.per_day {
-        f.metrics.push(Metric::said(culprit_core::key!("check.hot_rows.metric.per_day"), r, Unit::Ms));
-    }
-    if escalations > 0.0 {
-        f.metrics.push(Metric::said(crate::checks::signals::ESCALATIONS_METRIC, escalations, Unit::Count));
-    }
-    f.fix = Some(if !f.is_actionable() {
+    };
+    f.fix = Some(if !hot.actionability.is_actionable() {
         Fix { summary: t!("check.hot_rows.fix.no_change"), sql: None, cost: None }
     } else if hot.rcsi_off {
-        Fix { summary: t!("check.hot_rows.fix.short_transactions_rcsi", table = &table), sql: None, cost: None }
+        Fix { summary: t!("check.hot_rows.fix.short_transactions_rcsi", table = table), sql: None, cost: None }
     } else {
-        Fix { summary: t!("check.hot_rows.fix.short_transactions", table = &table), sql: None, cost: None }
+        Fix { summary: t!("check.hot_rows.fix.short_transactions", table = table), sql: None, cost: None }
     });
-    f.verify = vec![t!("check.hot_rows.verify", table = &table)];
+    f.verify = vec![t!("check.hot_rows.verify", table = table)];
     f.caveats.push(t!("check.hot_rows.caveat.since_loaded"));
     if measured.is_some_and(|(_, h, _, _)| h < culprit_core::RATE_MIN_HOURS) {
         f.caveats.push(t!("check.hot_rows.caveat.under_an_hour"));

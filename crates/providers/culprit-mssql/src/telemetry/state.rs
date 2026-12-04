@@ -62,9 +62,12 @@ fn native_budget(request: &CollectionRequest) -> CollectionBudget {
         tuning_budget(&request.budget)
     } else if request.selection
         == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters))
-        || request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages))
     {
         local_point_budget(&request.budget)
+    } else if request.selection
+        == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::SuspectPages))
+    {
+        suspect_pages::bounded_budget(&request.budget)
     } else if request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Settings) {
         settings_budget(&request.budget)
     } else {
@@ -538,7 +541,11 @@ impl<R: NativeRead> TelemetrySource for StateSource<R> {
             SnapshotDataset::Mssql(MssqlDataset::DatabasePerformanceCounters)
                 | SnapshotDataset::Mssql(MssqlDataset::SuspectPages)
         ) {
-            local_point::require_profile(&read.identity)?;
+            if dataset == SnapshotDataset::Mssql(MssqlDataset::SuspectPages) {
+                suspect_pages::require_profile(&read.identity)?;
+            } else {
+                local_point::require_profile(&read.identity)?;
+            }
         }
         if dataset == SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
             && !matches!(&read.identity,subject::Identity::Instance(owner) if [2,3,4].contains(&owner.engine_edition()))

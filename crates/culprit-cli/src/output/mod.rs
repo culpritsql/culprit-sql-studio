@@ -559,7 +559,7 @@ impl Out {
         }
         println!();
         self.findings(report, Severity::Low);
-        if let Some(history) = &report.suspect_pages {
+        if let Some(history) = report.section(culprit_core::reports::suspect_pages::SECTION_ID) {
             println!("\n{}", observations::suspect_pages(history));
         }
         if let Some(history) = &report.managed_instance_resources {
@@ -1006,7 +1006,7 @@ pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_
         "pool_settings": report.pool_settings.as_deref().map(observations::compact_pool_settings),
         "managed_instance_resources":report.managed_instance_resources.as_deref().map(observations::compact_managed_instance_resources),
         "performance_counters": report.performance_counters,
-        "suspect_pages": report.suspect_pages.as_deref().map(observations::compact_suspect_pages),
+        "suspect_pages": report.section(culprit_core::reports::suspect_pages::SECTION_ID).map(observations::compact_suspect_pages),
         "notes": s.notes,
         "next": report.findings.iter().take(3).map(|f| format!("culprit show {} '{}'", s.connection, f.id)).collect::<Vec<_>>(),
     })
@@ -1096,7 +1096,7 @@ pub(super) fn markdown_report(report: &Report) -> String {
         let counters = observations::performance_counter_populations(&report.performance_counters);
         out.push_str(&markdown_text_block(&counters));
     }
-    if let Some(history) = &report.suspect_pages {
+    if let Some(history) = report.section(culprit_core::reports::suspect_pages::SECTION_ID) {
         out.push_str("\n\n");
         out.push_str(&markdown_text_block(&observations::suspect_pages(history)));
     }

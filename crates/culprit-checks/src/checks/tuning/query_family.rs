@@ -1,50 +1,102 @@
 //! The `query-family` check: The same statement sent many times with different literal values (or value-list lengths), so the database compiles and tracks each copy separately; and plan caches filled with single-use plans.
 
+use std::sync::LazyLock;
+
 use super::*;
-use crate::evidence::{QueryMeasure, Requirement as Evidence};
-use culprit_core::engines::QueryFamilyGrouping;
-use culprit_core::t;
+use crate::{
+    checks::maintenance::kit::{Bound, kit_entry, legacy_info, native_assessment, number},
+    evidence::{QueryMeasure, Requirement as UpperEvidence},
+};
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence, ImpactEvidence, Scan, ScoreBasis, Verdict, Wording, Words,
+    evidence::Requirement,
+};
+use culprit_core::{engines::QueryFamilyGrouping, t};
+use culprit_model::{
+    CheckId, FindingFacts, Result,
+    finding::{
+        Actionability, ApplicationAdvice, ElapsedTimeExplanation, FindingCause, QueryRef, StatementQuote, Subject,
+        WorkloadDependency,
+    },
+    workload::QueryFamily,
+};
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut decl = CheckDecl::new(CheckId::parse("query-family").expect("a valid check id"), Category::Queries);
+    decl.applicability = Applicability::Where(|engine| engine.spec().check_support().untrusted_or_query_family);
+    decl.requires = &[Requirement::Observed(native_assessment)];
+    decl.explains_elapsed_time = Some(ElapsedTimeExplanation::Direct);
+    decl
+});
 
 pub fn query_family_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_core::CheckId::parse("query-family").expect("declared check ID"),
-        title: t!("check.query_family.info.title"),
-        category: Category::Queries,
-        engines: engines.where_supported(|s| s.untrusted_or_query_family),
-        requires: vec![],
-        description: t!("check.query_family.info.description"),
+    legacy_info(&DECLARATION, engines, t!("check.query_family.info.title"), t!("check.query_family.info.description"))
+}
+
+kit_entry!(QueryFamilyCheck: query_family_info, decide = prepare_query_families, evidence = &[UpperEvidence::Query(QueryMeasure::FamiliesOrPlanCache)]);
+
+pub(crate) struct QueryFamilyDiagnosis<'a> {
+    families: Bound<'a, Vec<FamilyCase<'a>>>,
+}
+
+pub(crate) fn prepare_query_families<'a>(
+    snapshot: &'a Snapshot,
+    access: culprit_core::EngineAccess,
+    _: culprit_core::CheckPlans<'_>,
+) -> QueryFamilyDiagnosis<'a> {
+    QueryFamilyDiagnosis { families: Bound::new(snapshot.base(), query_family_cases(snapshot, access)) }
+}
+
+impl<'a> Diagnosis for QueryFamilyDiagnosis<'a> {
+    type Case<'s> = FamilyCase<'a>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        self.families.get(scan).into_iter().flatten().cloned().map(decision).collect()
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        judge(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        match case {
+            FamilyCase::Copies(copies) => copies_words(wording, copies),
+            FamilyCase::SingleUsePlans(plans) => single_use_words(wording, plans),
+        }
     }
 }
 
-check!(
-    QueryFamilyCheck: query_family_info, select = roster,
-    decide = query_family_cases, policy = admitted,
-    render = query_family_finding,
-    case<'s> = FamilyCase<'s>,
-    evidence = &[Evidence::Query(QueryMeasure::FamiliesOrPlanCache)],
-);
+culprit_check_kit::check!(QueryFamilyDiagnosis<'_>);
 
 /// What the workload's statement families and the plan cache establish.
+#[derive(Clone)]
 pub enum FamilyCase<'s> {
     /// One statement sent as many copies, each compiled and tracked on its own.
     Copies(Copies<'s>),
     /// Plans compiled for statements that ran once fill much of the plan cache (SQL Server).
-    SingleUsePlans(SingleUsePlans<'s>),
+    SingleUsePlans(SingleUsePlans),
 }
 
 /// A statement family, and what its copies differ in.
+#[derive(Clone)]
 pub struct Copies<'s> {
-    access: culprit_core::EngineAccess,
-    family: &'s culprit_core::QueryFamily,
+    family: &'s QueryFamily,
     differ: Differ,
     /// What the copies differ in is inferred from the one text Culprit has.
     inferred: bool,
     /// Its share of database time; `None` where the workload has no time.
     share: Option<f64>,
-    severity: Severity,
+    timed: bool,
+    retains_entries: bool,
+    query_ids: Vec<&'s str>,
 }
 
 /// What a family's copies differ in, which decides its fix.
+#[derive(Clone)]
 enum Differ {
     /// Their parameters' declarations (one or two examples): the driver sizes them from each value.
     Declarations(Vec<String>),
@@ -55,13 +107,12 @@ enum Differ {
 }
 
 /// Single-use plans filling the plan cache, and where the setting that keeps a stub instead is.
-pub struct SingleUsePlans<'s> {
-    access: culprit_core::EngineAccess,
-    cache: &'s culprit_core::PlanCacheUse,
+#[derive(Clone, Copy)]
+pub struct SingleUsePlans {
+    plans: f64,
+    bytes: f64,
     share: f64,
-    /// 'Optimize for ad hoc workloads' is already on.
     ad_hoc_on: bool,
-    severity: Severity,
 }
 
 fn query_family_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -> Vec<FamilyCase<'_>> {
@@ -89,12 +140,18 @@ fn query_family_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -
         // Thousands of copies cost compiles and plan cache whatever their time; a share needs an amount behind it.
         let timed = share >= 0.1 && severity_for_time(snapshot, family.total_time_ms, share) >= Severity::Medium;
         out.push(FamilyCase::Copies(Copies {
-            access,
             family,
             differ,
             inferred,
             share: (total_ms > 0.0).then_some(share),
-            severity: if family.variants >= 1000.0 || timed { Severity::Medium } else { Severity::Low },
+            timed,
+            retains_entries: access.profile().retains_statement_family_entries(),
+            query_ids: family
+                .query_ids
+                .iter()
+                .filter(|id| snapshot.workload.as_ref().is_some_and(|w| w.query(id).is_some()))
+                .map(String::as_str)
+                .collect(),
         }));
     }
 
@@ -104,36 +161,98 @@ fn query_family_cases(snapshot: &Snapshot, access: culprit_core::EngineAccess) -
         let share = cache.single_use_bytes / cache.total_bytes;
         if cache.single_use_bytes >= 256.0 * 1024.0 * 1024.0 && share >= 0.25 {
             out.push(FamilyCase::SingleUsePlans(SingleUsePlans {
-                access,
-                cache,
+                plans: cache.single_use_plans,
+                bytes: cache.single_use_bytes,
                 share,
                 ad_hoc_on: snapshot.setting("optimize for ad hoc workloads").is_some_and(|s| s.value.trim() == "1"),
-                severity: if share >= 0.5 { Severity::Medium } else { Severity::Low },
             }));
         }
     }
     out
 }
 
-fn query_family_finding(snapshot: &Snapshot, case: FamilyCase<'_>) -> Finding {
-    match case {
-        FamilyCase::Copies(copies) => copies_finding(snapshot, copies),
-        FamilyCase::SingleUsePlans(plans) => single_use_finding(snapshot, plans),
+fn judge(case: &FamilyCase<'_>) -> Verdict {
+    let (medium, confidence, category) = match case {
+        FamilyCase::Copies(copies) => (
+            copies.family.variants >= 1000.0 || copies.timed,
+            if copies.inferred { Confidence::Medium } else { Confidence::High },
+            Category::Queries,
+        ),
+        FamilyCase::SingleUsePlans(plans) => (plans.share >= 0.5, Confidence::High, Category::Configuration),
+    };
+    Verdict {
+        severity: if medium { Severity::Medium } else { Severity::Low },
+        actionability: Actionability::OptionalImprovement,
+        confidence,
+        category,
     }
 }
 
-fn copies_finding(snapshot: &Snapshot, copies: Copies<'_>) -> Finding {
-    let Copies { access, family, differ, inferred, share, severity } = copies;
-    let mut f = finding(
-        "query-family",
-        &family.key.chars().take(40).collect::<String>(),
-        Category::Queries,
-        subject(SubjectKind::Query, family.key.clone()),
-    );
-    f.facts.workload_dependency = Some(culprit_core::WorkloadDependency::Independent);
+fn decision(case: FamilyCase<'_>) -> Result<Decision<FamilyCase<'_>>> {
+    let mut facts = FindingFacts { workload_dependency: Some(WorkloadDependency::Independent), ..Default::default() };
+    let base = base_score(judge(&case).severity);
+    let (subject_key, subject, metrics, queries, score, share) = match &case {
+        FamilyCase::Copies(copies) => {
+            let family = copies.family;
+            let share = copies.share.unwrap_or(0.0);
+            let mut metrics = vec![
+                number("check.query_family.metric.variants", family.variants, Unit::Count)?,
+                number("common.metric.executions", family.executions, Unit::Count)?,
+            ];
+            if let Some(bytes) = family.cached_bytes {
+                metrics.push(number("check.query_family.metric.plan_cache", bytes, Unit::Bytes)?);
+            }
+            facts.advice.statement_quote = (!family.sample.is_empty()).then_some(StatementQuote::Caveat);
+            if matches!(copies.differ, Differ::Literals) {
+                facts.advice.application = ApplicationAdvice::Preferred;
+            }
+            (
+                family.key.chars().take(40).collect(),
+                Subject { kind: SubjectKind::Query, name: family.key.clone() },
+                metrics,
+                copies.query_ids.iter().map(|id| QueryRef { id: (*id).into(), plan_node: None, note: None }).collect(),
+                base + family.variants.log10().max(0.0) * 3.0 + share * 20.0,
+                (share > 0.0).then_some(share),
+            )
+        }
+        FamilyCase::SingleUsePlans(plans) => {
+            facts.cause = Some(FindingCause::PlanCache);
+            (
+                "plan-cache".into(),
+                Subject { kind: SubjectKind::Setting, name: "plan cache".into() },
+                vec![
+                    number("check.query_family.plan_cache.metric.single_use_plans", plans.plans, Unit::Count)?,
+                    number("check.query_family.plan_cache.metric.their_memory", plans.bytes, Unit::Bytes)?,
+                    number("check.query_family.plan_cache.metric.share", plans.share, Unit::Ratio)?,
+                ],
+                Vec::new(),
+                base + plans.share * 10.0,
+                None,
+            )
+        }
+    };
+    Ok(Decision {
+        subject_key,
+        subject,
+        evidence: Evidence {
+            impact: ImpactEvidence { score: ScoreBasis::Explicit(score), db_time_share: share, ..Default::default() },
+            metrics,
+            queries,
+            verification_basis: culprit_model::finding::VerificationBasis::Rescan,
+            ..Default::default()
+        },
+        facts,
+        rate_basis: Default::default(),
+        tense: culprit_check_kit::Tense::Current,
+        case,
+    })
+}
+
+fn copies_words(wording: &Wording<'_>, copies: &Copies<'_>) -> Words {
+    let Copies { family, differ, inferred, share, .. } = copies;
     let handle = statement_handle(without_declaration(&family.sample));
     let variants = format::count(family.variants);
-    f.title = match &differ {
+    let title = match differ {
         Differ::Declarations(_) => {
             t!("check.query_family.title.declarations", count = &variants, statement = &handle)
         }
@@ -148,7 +267,7 @@ fn copies_finding(snapshot: &Snapshot, copies: Copies<'_>) -> Finding {
     let cache = family.cached_bytes.filter(|b| *b >= 1024.0 * 1024.0);
     let cached = if cache.is_some() { "yes" } else { "no" };
     let cache = cache.map(format::bytes).unwrap_or_default();
-    let ran = match &differ {
+    let ran = match differ {
         Differ::Declarations(examples) => t!(
             "check.query_family.summary.declarations",
             variants = &variants,
@@ -181,35 +300,9 @@ fn copies_finding(snapshot: &Snapshot, copies: Copies<'_>) -> Finding {
             cache = &cache
         ),
     };
-    f.summary = [ran, t!("check.query_family.summary.statistics_split")].join(" ");
-    let share = share.unwrap_or(0.0);
-    f.severity = severity;
-    f.impact.score = base_score(f.severity) + family.variants.log10().max(0.0) * 3.0 + share * 20.0;
-    f.impact.set_label(t!("check.query_family.impact", count = &variants));
-    f.impact.db_time_share = (share > 0.0).then_some(share);
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.query_family.metric.variants"),
-        family.variants,
-        Unit::Count,
-    ));
-    f.metrics.push(Metric::said(culprit_core::key!("common.metric.executions"), family.executions, Unit::Count));
-    if let Some(b) = family.cached_bytes {
-        f.metrics.push(Metric::said(culprit_core::key!("check.query_family.metric.plan_cache"), b, Unit::Bytes));
-    }
-    f.queries = family
-        .query_ids
-        .iter()
-        .filter(|id| snapshot.workload.as_ref().is_some_and(|w| w.query(id).is_some()))
-        .map(|id| QueryRef { id: id.clone(), plan_node: None, note: None })
-        .collect();
-    // The change is in the code that sends the statement: the caveats quote one copy of it, as recorded.
+
     let quoted = !family.sample.is_empty();
-    f.facts.advice.statement_quote = quoted.then_some(culprit_core::StatementQuote::Caveat);
-    if matches!(differ, Differ::Literals) {
-        f.facts.advice.application = culprit_core::ApplicationAdvice::Preferred;
-    }
-    f.fix = Some(match differ {
+    let fix = match differ {
         Differ::Declarations(_) => Fix {
             summary: if quoted {
                 t!("check.query_family.fix.declarations_quoted")
@@ -227,7 +320,7 @@ fn copies_finding(snapshot: &Snapshot, copies: Copies<'_>) -> Finding {
             },
             sql: Some(format!(
                 "-- Prefer fixing the app. As a database-wide fallback:\nALTER DATABASE {} SET PARAMETERIZATION FORCED;",
-                access.profile().dialect().quote(&snapshot.server.database)
+                wording.quote_identifier(&wording.server().database)
             )),
             cost: Some(t!("check.query_family.fix_cost.literals")),
         },
@@ -240,73 +333,77 @@ fn copies_finding(snapshot: &Snapshot, copies: Copies<'_>) -> Finding {
             sql: None,
             cost: None,
         },
-    });
-    if inferred {
-        f.confidence = Confidence::Medium;
-        f.caveats.push(t!("check.query_family.caveat.inferred"));
+    };
+
+    let mut caveats = Vec::new();
+    if *inferred {
+        caveats.push(t!("check.query_family.caveat.inferred"));
     }
-    // pg_stat_statements keeps an entry for each copy until it is evicted or reset: a deploy stops new ones, and
-    // the old ones stay counted.
-    f.verify = vec![if access.profile().retains_statement_family_entries() {
+    if quoted {
+        caveats.push(t!("check.query_family.caveat.sample", sample = family.sample.trim()));
+    }
+    let mut metric_labels = vec![t!("check.query_family.metric.variants"), t!("common.metric.executions")];
+    if family.cached_bytes.is_some() {
+        metric_labels.push(t!("check.query_family.metric.plan_cache"));
+    }
+    let verify = if copies.retains_entries {
         t!("check.query_family.verify.entries_kept", count = &variants)
     } else {
         t!("check.query_family.verify.shrinks")
-    }];
-    if quoted {
-        f.caveats.push(t!("check.query_family.caveat.sample", sample = family.sample.trim()));
+    };
+    Words {
+        title,
+        summary: [ran, t!("check.query_family.summary.statistics_split")].join(" "),
+        impact_label: t!("check.query_family.impact", count = &variants),
+        metric_labels,
+        fix: Some(fix),
+        verify: vec![verify],
+        caveats,
+        ..Default::default()
     }
-    f
 }
 
-fn single_use_finding(snapshot: &Snapshot, plans: SingleUsePlans<'_>) -> Finding {
-    let SingleUsePlans { access, cache, share, ad_hoc_on, severity } = plans;
-    let mut f =
-        finding("query-family", "plan-cache", Category::Configuration, subject(SubjectKind::Setting, "plan cache"));
-    f.facts.workload_dependency = Some(culprit_core::WorkloadDependency::Independent);
-    f.facts.cause = Some(culprit_core::FindingCause::PlanCache);
-    let bytes = format::bytes(cache.single_use_bytes);
-    f.title = t!("check.query_family.plan_cache.title", share = format::percent(share), size = &bytes);
-    let mut summary = vec![t!("check.query_family.plan_cache.summary", plans = format::count(cache.single_use_plans))];
-    if !ad_hoc_on {
+fn single_use_words(wording: &Wording<'_>, plans: &SingleUsePlans) -> Words {
+    let bytes = format::bytes(plans.bytes);
+    let title = t!("check.query_family.plan_cache.title", share = format::percent(plans.share), size = &bytes);
+    let mut summary = vec![t!("check.query_family.plan_cache.summary", plans = format::count(plans.plans))];
+    if !plans.ad_hoc_on {
         summary.push(t!("check.query_family.plan_cache.summary_ad_hoc_off"));
     }
-    f.summary = summary.join(" ");
-    f.severity = severity;
-    f.impact.score = base_score(f.severity) + share * 10.0;
-    f.impact.set_label(t!("check.query_family.plan_cache.impact", size = &bytes));
-    f.confidence = Confidence::High;
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.query_family.plan_cache.metric.single_use_plans"),
-        cache.single_use_plans,
-        Unit::Count,
-    ));
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.query_family.plan_cache.metric.their_memory"),
-        cache.single_use_bytes,
-        Unit::Bytes,
-    ));
-    f.metrics.push(Metric::said(culprit_core::key!("check.query_family.plan_cache.metric.share"), share, Unit::Ratio));
     // Where the setting lives: per database on Azure SQL Database, a server option elsewhere (the DB parameter
     // group on RDS, which refuses sp_configure).
-    f.fix = Some(if ad_hoc_on {
+    let fix = if plans.ad_hoc_on {
         Fix { summary: t!("check.query_family.plan_cache.fix.parameterize"), sql: None, cost: None }
-    } else if snapshot.server.on(culprit_core::Platform::AzureSqlDatabase) {
+    } else if wording.server().on(culprit_core::Platform::AzureSqlDatabase) {
         Fix {
             summary: t!("check.query_family.plan_cache.fix.stub"),
             sql: Some("ALTER DATABASE SCOPED CONFIGURATION SET OPTIMIZE_FOR_AD_HOC_WORKLOADS = ON;".to_string()),
             cost: None,
         }
     } else {
-        let change =
-            crate::config::server_option_in(&snapshot.server, "optimize for ad hoc workloads", "1", access.profile());
+        let mut change = wording.setting_change("optimize for ad hoc workloads", "1");
+        change.sql =
+            change.sql.map(|sql| format!("EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\n{sql}"));
         let mut summary = vec![t!("check.query_family.plan_cache.fix.stub")];
         if change.sql.is_none() {
             summary.push(change.how);
         }
         Fix { summary: summary.join(" "), sql: change.sql, cost: None }
-    });
-    f.verify = vec![t!("check.query_family.plan_cache.verify")];
-    f
+    };
+
+    Words {
+        title,
+        summary: summary.join(" "),
+        impact_label: t!("check.query_family.plan_cache.impact", size = &bytes),
+        metric_labels: vec![
+            t!("check.query_family.plan_cache.metric.single_use_plans"),
+            t!("check.query_family.plan_cache.metric.their_memory"),
+            t!("check.query_family.plan_cache.metric.share"),
+        ],
+        fix: Some(fix),
+        verify: vec![t!("check.query_family.plan_cache.verify")],
+        ..Default::default()
+    }
 }
 
 /// What the copies of a statement family differ in, as far as their texts show.
@@ -323,11 +420,7 @@ pub(super) enum FamilySplit {
 /// None when the copies are the same text: the split is by who ran them (PostgreSQL keeps an entry per role), the
 /// schema a name resolved in, the module they belong to or the connection's settings, which no change to how values
 /// are sent fixes.
-fn family_split(
-    snapshot: &Snapshot,
-    family: &culprit_core::QueryFamily,
-    grouping: QueryFamilyGrouping,
-) -> Option<FamilySplit> {
+fn family_split(snapshot: &Snapshot, family: &QueryFamily, grouping: QueryFamilyGrouping) -> Option<FamilySplit> {
     let members: Vec<&QueryStat> = snapshot
         .workload
         .as_ref()
@@ -464,7 +557,7 @@ mod tests {
 
     #[test]
     fn statement_family_verification_distinguishes_retained_entries() {
-        let family = culprit_core::QueryFamily {
+        let family = QueryFamily {
             key: "orders-by-state".into(),
             sample: "SELECT id FROM orders WHERE state IN ('open', 'held')".into(),
             variants: 12.0,
@@ -481,15 +574,22 @@ mod tests {
             (culprit_core::engine_ids::MSSQL, shrinks),
         ] {
             let snapshot = crate::waits::snapshot_with(engine.clone());
-            let case = Copies {
-                access: crate::test_engine_access(&snapshot),
+            let owner = crate::test_engine_access(&snapshot).resolved().unwrap();
+            let contributions = culprit_check_kit::Contributions::default();
+            let scan = Scan::open(snapshot.base(), owner, &contributions).unwrap();
+            let case = FamilyCase::Copies(Copies {
                 family: &family,
                 differ: Differ::ValueLists,
                 inferred: false,
                 share: None,
-                severity: Severity::Low,
-            };
-            let finding = culprit_core::i18n::scope("en", || copies_finding(&snapshot, case));
+                timed: false,
+                retains_entries: owner.spec().retains_statement_family_entries(),
+                query_ids: Vec::new(),
+            });
+            let diagnosis = QueryFamilyDiagnosis { families: Bound::new(snapshot.base(), vec![case]) };
+            let mut findings =
+                culprit_core::i18n::scope("en", || culprit_check_kit::Check::run(&diagnosis, &scan)).unwrap();
+            let finding = findings.pop().expect("query family finding");
             assert_eq!(finding.verify, [expected], "{engine:?}");
         }
     }

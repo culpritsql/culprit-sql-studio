@@ -187,9 +187,47 @@ pub(super) fn literal_filter<'s>(
     }
 }
 
+fn literal_metrics(l: &LiteralFilter<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    vec![
+        kit::metric(culprit_core::key!("check.missing_index.metric.lookups"), l.c.seeks + l.c.scans, Unit::Count),
+        kit::metric(culprit_core::key!("check.missing_index.metric.improvement"), l.c.impact_pct / 100.0, Unit::Ratio),
+    ]
+}
+
+fn literal_decision(l: &LiteralFilter<'_>) -> Decision<()> {
+    let c = &l.c;
+    let table = format!("{}.{}", c.schema, c.table);
+    let keys = c.keys();
+    let mut d = kit::decision((), format!("{table}({})", keys.join(",")), SubjectKind::Table, table);
+    d.facts.workload_dependency = Some(culprit_core::WorkloadDependency::CurrentStatements);
+    d.facts.index_keys = keys;
+    d.facts.focuses_plan_view = true;
+    d.evidence.impact.score = ScoreBasis::Explicit(l.score);
+    d.evidence.metrics = literal_metrics(l);
+    d.evidence.queries = query_refs(&l.linked);
+    d
+}
+
 pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) -> Finding {
+    let sql = l.miss.remainder_sql_in(snapshot, &l.remainder, l.access).map(|(sql, _)| sql);
+    let write_cost = if !matches!(l.remainder, Remainder::Nothing) && sql.is_some() {
+        IndexWriteCost::from_snapshot(snapshot, l.access, &l.c.schema, &l.c.table)
+    } else {
+        None
+    };
+    let counted = kit::CounterPeriod::from_snapshot(snapshot, l.access);
+    let verdict = kit::verdict(Category::Indexes, l.severity, l.confidence);
+    kit::legacy(&DECLARATION, literal_decision(&l), verdict, literal_words(&l, counted, sql, write_cost.as_ref()))
+}
+
+fn literal_words(
+    l: &LiteralFilter<'_>,
+    counted: kit::CounterPeriod,
+    sql: Option<String>,
+    write_cost: Option<&IndexWriteCost>,
+) -> Words {
     let (c, linked, miss) = (&l.c, &l.linked, &l.miss);
-    let mut f = super::request_base(c);
+    let mut f = Words { metric_labels: kit::metric_labels(&literal_metrics(l)), ..Words::default() };
     let index = miss.index;
     let columns = format::list(&miss.columns());
     let literals = miss.literals();
@@ -211,7 +249,7 @@ pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) 
             table = &table,
             keys = format::list(&c.keys()),
             lookups = format::count(lookups),
-            since = since_phrase_in(snapshot, l.access),
+            since = counted.say(),
             index = &index.name,
             index_keys = format::list(&index_keys),
             literals = &literals
@@ -222,7 +260,7 @@ pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) 
             table = &table,
             keys = format::list(&c.keys()),
             lookups = format::count(lookups),
-            since = since_phrase_in(snapshot, l.access),
+            since = counted.say(),
             index = &index.name,
             index_keys = format::list(&index_keys),
             literals = &literals,
@@ -231,19 +269,9 @@ pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) 
         )
     };
     f.summary = [asked, t!("check.missing_index.summary.literal_filtered", n = &n, columns = &columns)].join(" ");
-    f.severity = l.severity;
-    f.confidence = l.confidence;
-    f.impact.score = l.score;
-    f.impact.set_label(t!("check.missing_index.impact.lookups", lookups = format::count(lookups)));
-    f.queries = query_refs(linked);
-    f.metrics.push(Metric::said(culprit_core::key!("check.missing_index.metric.lookups"), lookups, Unit::Count));
-    f.metrics.push(Metric::said(
-        culprit_core::key!("check.missing_index.metric.improvement"),
-        c.impact_pct / 100.0,
-        Unit::Ratio,
-    ));
-    let (summary, sql) = match (&l.remainder, miss.remainder_sql_in(snapshot, &l.remainder, l.access)) {
-        (Remainder::Index { include, .. }, Some((sql, _))) => {
+    f.impact_label = t!("check.missing_index.impact.lookups", lookups = format::count(lookups));
+    let (summary, sql) = match (&l.remainder, sql) {
+        (Remainder::Index { include, .. }, Some(sql)) => {
             let replaces = index_keys.len() == equality.len()
                 && !index.is_unique
                 && !index.is_primary_key
@@ -262,7 +290,7 @@ pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) 
             }
             (summary.join(" "), Some(sql))
         }
-        (Remainder::Include(missing), Some((sql, _))) => (
+        (Remainder::Include(missing), Some(sql)) => (
             t!(
                 "check.missing_index.fix.literal_include",
                 literals = &literals,
@@ -276,7 +304,7 @@ pub(super) fn literal_filter_finding(snapshot: &Snapshot, l: LiteralFilter<'_>) 
         _ => (t!("check.missing_index.fix.literal_nothing", literals = &literals, n = &n, index = &index.name), None),
     };
     // The write cost of "this index" only beside the SQL that creates it.
-    let cost = if partial && sql.is_some() { write_cost_in(snapshot, l.access, &c.schema, &c.table) } else { None };
+    let cost = write_cost.map(|cost| cost.word(&t!("common.write_cost.this_index")));
     f.fix = Some(Fix { summary, sql, cost });
     f.verify = vec![if partial {
         t!("check.missing_index.verify.literal_partial", index = &index.name)

@@ -262,11 +262,8 @@ fn invalid_plan_counters_and_duplicate_ids_do_not_authorize_plan_comparison() {
 fn recorded_compilation_context_preserves_null_values_without_pretending_they_were_runtime_inputs() {
     let mut query = query();
     query.plans[0].compiled = Some("@P1 = NULL, @P2 = (42)".into());
-    assert_eq!(
-        compiled_context(&query.plans[0], &query, query.plan.as_ref()).as_deref(),
-        Some("@P1 = NULL, @P2 = (42)")
-    );
     let finding = observation(query);
+    assert!(finding.caveats.iter().any(|text| text.contains("@P1 = NULL, @P2 = (42)")));
     assert!(
         finding.caveats.iter().any(|text| text.contains("does not establish the inputs of its recorded executions"))
     );
@@ -372,4 +369,30 @@ fn invalid_or_unavailable_independent_reads_do_not_hide_a_good_captured_populati
     query.spread.as_mut().unwrap().distributions[1].issue =
         Some(culprit_core::RuntimeDistributionIssue::InconsistentPopulation);
     assert!(tail_shape(&query).is_none());
+}
+
+#[test]
+fn the_kit_and_legacy_entries_word_the_same_observed_runtime_variation() {
+    for query in [query(), histogram()] {
+        let legacy = observation(query.clone());
+        let snapshot = snapshot(query);
+        let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&snapshot.server.engine)).unwrap();
+        let engine = roster.require(&snapshot.server.engine).unwrap();
+        let contributions = culprit_check_kit::Contributions::default();
+        let scan = Scan::open(snapshot.base(), engine, &contributions).unwrap();
+        let check = ParameterSensitiveDiagnosis { roster: &roster };
+        let found = culprit_check_kit::Check::run(&check, &scan).unwrap();
+        let [portable] = found.as_slice() else { panic!("expected one observation") };
+        assert_eq!(portable.id.as_str(), legacy.id.as_str());
+        assert_eq!(portable.severity, legacy.severity);
+        assert_eq!(portable.confidence, legacy.confidence);
+        assert_eq!(portable.actionability, legacy.actionability);
+        assert_eq!(portable.title, legacy.title);
+        assert_eq!(portable.summary, legacy.summary);
+        assert_eq!(portable.impact, legacy.impact);
+        assert_eq!(portable.metrics, legacy.metrics);
+        assert_eq!(portable.verify, legacy.verify);
+        assert_eq!(portable.caveats, legacy.caveats);
+        assert_eq!(portable.fix, legacy.fix);
+    }
 }

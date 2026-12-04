@@ -11,7 +11,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
     query.max_time_ms = Some(9_000.0);
     query.waits = vec![WaitStat {
         mechanism: None,
-        category: WaitClass::Lock.category().into(),
+        category: Some(WaitClass::Lock),
         wait_type: Some("Native.SchemaLock".into()),
         wait_ms: Some(recorded_ms),
         tasks: None,
@@ -145,7 +145,7 @@ fn unknown_or_short_native_period_cannot_promote_a_large_wait_total() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-    for hours in [0.0, 0.5] {
+    for hours in [None, Some(0.0), Some(0.5)] {
         let mut snapshot = capture(3_600_000.0);
         let workload = snapshot.workload.as_mut().unwrap();
         workload.window_start = None;

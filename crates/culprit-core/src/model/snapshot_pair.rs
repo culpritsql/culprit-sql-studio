@@ -6,6 +6,7 @@ use culprit_model::{
     EngineId, NativeIdentity, OwnerVisitor, SnapshotBase, SnapshotBaseFields, UtcInstant, catalog,
     resources as portable_resources, waits as portable_waits, workload as portable_workload,
 };
+use culprit_mssql::suspect_pages::{SuspectPagesRead, SuspectPagesScope, validate_read};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
@@ -28,6 +29,7 @@ mod workload_rows;
 pub struct SnapshotNative {
     pub owner: EngineId,
     pub observations: Vec<Observation>,
+    pub suspect_pages: Option<SuspectPagesRead>,
     pub native_workload_selector: Option<NativeIdentity>,
     pub population_properties: RuntimePopulationProperties,
     pub workload: WorkloadNative,
@@ -67,6 +69,7 @@ impl SnapshotNative {
         Self {
             owner,
             observations: Vec::new(),
+            suspect_pages: None,
             native_workload_selector: None,
             population_properties: BTreeMap::new(),
             workload: WorkloadNative::default(),
@@ -127,6 +130,7 @@ impl Snapshot {
         {
             return Err(invalid_pair());
         }
+        validate_suspect_pages(&fields.server, fields.identity.as_ref(), native.suspect_pages.as_ref())?;
         if let Some(catalog) = &fields.runtime_populations {
             crate::runtime_population::NativeRuntimePopulationCatalog::from_catalog(
                 catalog,
@@ -153,6 +157,21 @@ impl Snapshot {
         &self.native
     }
 
+    pub fn mssql_suspect_pages(&self) -> Option<&SuspectPagesRead> {
+        self.native.suspect_pages.as_ref()
+    }
+
+    pub fn set_mssql_suspect_pages(&mut self, read: Option<SuspectPagesRead>) -> Result<()> {
+        let fields = self.base.fields();
+        validate_suspect_pages(&fields.server, fields.identity.as_ref(), read.as_ref())?;
+        self.native.suspect_pages = read;
+        Ok(())
+    }
+
+    pub fn clear_mssql_suspect_pages(&mut self) {
+        self.native.suspect_pages = None;
+    }
+
     pub fn plan_at(&self, query: usize, slot: WorkloadPlanSlot) -> Result<Option<Plan>> {
         let workload = self.base.fields().workload.as_ref().ok_or_else(invalid_pair)?;
         self.native.workload.plan_at(workload, query, slot)
@@ -177,6 +196,7 @@ impl TryFrom<SnapshotDraft> for Snapshot {
         let native = SnapshotNative {
             owner: draft.server.engine.clone(),
             observations: draft.observations,
+            suspect_pages: draft.suspect_pages,
             native_workload_selector: request.native_workload_selector,
             population_properties: BTreeMap::new(),
             workload: workload_native,
@@ -250,6 +270,7 @@ impl Snapshot {
             server: base.server,
             identity: base.identity,
             observations: native.observations,
+            suspect_pages: native.suspect_pages,
             runtime_populations: base.runtime_populations,
             workload,
             tables: catalog_rows::join_tables(base.tables, native.tables),
@@ -282,6 +303,39 @@ impl Snapshot {
     }
 }
 
+impl SnapshotDraft {
+    pub fn mssql_suspect_pages(&self) -> Option<&SuspectPagesRead> {
+        self.suspect_pages.as_ref()
+    }
+
+    pub fn set_mssql_suspect_pages(&mut self, read: Option<SuspectPagesRead>) -> Result<()> {
+        validate_suspect_pages(&self.server, self.identity.as_ref(), read.as_ref())?;
+        self.suspect_pages = read;
+        Ok(())
+    }
+
+    pub fn clear_mssql_suspect_pages(&mut self) {
+        self.suspect_pages = None;
+    }
+}
+
+pub(super) fn validate_suspect_pages(
+    server: &crate::ServerInfo,
+    identity: Option<&culprit_model::DatabaseIdentity>,
+    read: Option<&SuspectPagesRead>,
+) -> Result<()> {
+    let Some(read) = read else { return Ok(()) };
+    if server.engine != crate::engine_ids::MSSQL
+        || !matches!(read.description.scope, SuspectPagesScope::Scan { .. })
+        || read.description.target.database().is_none_or(|database| {
+            database.database != server.database || identity.is_some_and(|identity| database != identity)
+        })
+    {
+        return Err(invalid_pair());
+    }
+    validate_read(read)
+}
+
 /// The DTO is private. Both paired and mutable Rust values use the same flat record on the wire.
 #[derive(Serialize, Deserialize)]
 #[serde(transparent)]
@@ -289,6 +343,8 @@ struct SnapshotWire(#[serde(with = "SnapshotDraft")] SnapshotDraft);
 
 impl Serialize for SnapshotDraft {
     fn serialize<S: Serializer>(&self, output: S) -> std::result::Result<S::Ok, S::Error> {
+        validate_suspect_pages(&self.server, self.identity.as_ref(), self.suspect_pages.as_ref())
+            .map_err(serde::ser::Error::custom)?;
         SnapshotDraft::serialize(self, output)
     }
 }

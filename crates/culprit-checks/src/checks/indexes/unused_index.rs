@@ -1,18 +1,17 @@
 //! The `unused-index` check: Indexes that are maintained on every write but no query has read since usage counters were reset. One that may be less than a week old (a scan saw it appear, or its table changed before Culprit's first scan) isn't called unused yet.
 
+use super::wording::CounterPeriod;
 use super::*;
+use crate::checks::indexes::diagnosis::{
+    IndexCase, IndexDecision, IndexMetric, index_diagnosis, legacy_finding, set_label,
+};
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{Applicability, CheckDecl, Decision, ScoreBasis, Words};
 use culprit_core::t;
 
 pub fn unused_index_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
-    CheckInfo {
-        id: culprit_core::CheckId::parse("unused-index").expect("declared check ID"),
-        title: t!("check.unused_index.info.title"),
-        category: Category::Indexes,
-        engines: engines.where_supported(|s| s.index_usage_or_filtered),
-        requires: vec![Capability::IndexUsage],
-        description: t!("check.unused_index.info.description"),
-    }
+    let culprit_core::CheckEngines::Admitted(roster) = engines;
+    declaration().info(roster.engines(), t!("check.unused_index.info.title"), t!("check.unused_index.info.description"))
 }
 
 check!(
@@ -49,7 +48,12 @@ pub enum UnusedIndex<'s> {
 
 /// The indexes of one table that no query read ([`unused_indexes`]), and what they cost.
 pub struct UnreadIndexes<'s> {
-    access: culprit_core::EngineAccess,
+    period: CounterPeriod,
+    taken_at: &'s str,
+    cleanup: Vec<crate::index_health::IndexCleanup>,
+    table_kind: Option<&'s str>,
+    profile: &'static culprit_core::Profile,
+    server: culprit_model::ServerPolicyInput<'s>,
     schema: &'s str,
     table: &'s str,
     indexes: Vec<&'s IndexStat>,
@@ -73,7 +77,7 @@ pub struct UnreadIndexes<'s> {
 
 /// A PostgreSQL index left invalid by an unfinished concurrent build, that nothing else accounts for.
 pub struct InvalidIndex<'s> {
-    access: culprit_core::EngineAccess,
+    drop_sql: String,
     index: &'s IndexStat,
     size: f64,
     /// The table's writes since the counters started.
@@ -123,8 +127,15 @@ fn unused_index_cases<'s>(
             };
             let foreign_keys =
                 indexes.iter().filter_map(|i| backs_foreign_key(snapshot, i).map(|fk| (*i, fk))).collect();
+            let cleanup =
+                indexes.iter().map(|index| crate::index_health::cleanup_sql(snapshot, index, access)).collect();
             UnusedIndex::Unread(UnreadIndexes {
-                access,
+                period: CounterPeriod::from_snapshot(snapshot, access),
+                taken_at: snapshot.taken_at.as_str(),
+                cleanup,
+                table_kind: snapshot.table(schema, table).and_then(|table| table.kind.as_deref()),
+                profile,
+                server: profile.server_policy(&snapshot.server),
                 schema,
                 table,
                 size,
@@ -151,51 +162,112 @@ fn unused_index_cases<'s>(
         .collect()
 }
 
+fn declaration() -> CheckDecl {
+    let mut declaration =
+        CheckDecl::new(culprit_model::CheckId::parse("unused-index").expect("literal check id"), Category::Indexes);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().index_usage_or_filtered);
+    declaration.capabilities = &[Capability::IndexUsage];
+    declaration.requires = &[
+        culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_index_catalog),
+        culprit_check_kit::evidence::Requirement::Observed(crate::checks::indexes::diagnosis::has_index_history),
+    ];
+    declaration
+}
+
+index_diagnosis!(
+    UnusedIndexDiagnosis,
+    UnusedIndex,
+    declaration,
+    unused_index_cases,
+    unused_index_finding_decision,
+    word_unused,
+    plans
+);
+
 fn unused_index_finding(snapshot: &Snapshot, case: UnusedIndex<'_>) -> Finding {
+    legacy_finding(&declaration(), unused_index_finding_decision(snapshot, case), word_unused)
+}
+
+fn unused_index_finding_decision<'s>(
+    _snapshot: &'s Snapshot,
+    case: UnusedIndex<'s>,
+) -> Decision<IndexCase<UnusedIndex<'s>>> {
+    match &case {
+        UnusedIndex::Unread(unread) => unread_decision(unread),
+        UnusedIndex::Invalid(invalid) => invalid_decision(invalid),
+    }
+    .finish(case)
+}
+
+fn word_unused(case: &UnusedIndex<'_>) -> Words {
     match case {
-        UnusedIndex::Unread(u) => unread_finding(snapshot, u),
-        UnusedIndex::Invalid(i) => invalid_finding(snapshot, i),
+        UnusedIndex::Unread(unread) => word_unread(unread),
+        UnusedIndex::Invalid(invalid) => word_invalid(invalid),
     }
 }
 
-fn unread_finding(snapshot: &Snapshot, u: UnreadIndexes<'_>) -> Finding {
+fn unread_decision(u: &UnreadIndexes<'_>) -> IndexDecision {
     let (schema, table) = (u.schema, u.table);
     let table_name = format!("{schema}.{table}");
-    let n = u.indexes.len();
-    let since = match u.youngest {
-        Some((age, created)) => t!(
-            "check.unused_index.since_created",
-            days = age.round().to_string(),
-            date = format::friendly_date(created, &snapshot.taken_at),
-            n = n
-        ),
-        None => since_phrase_in(snapshot, u.access),
-    };
-    let mut f = finding("unused-index", &table_name, Category::Indexes, subject(SubjectKind::Table, &table_name));
-    f.facts
+    let mut decision = IndexDecision::new(&table_name, subject(SubjectKind::Table, &table_name));
+    decision
+        .facts
         .catalog_refs
         .push(culprit_core::CatalogObjectRef::Table { schema: schema.to_owned(), table: table.to_owned() });
     for i in &u.indexes {
-        f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Index {
+        decision.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Index {
             schema: i.schema.clone(),
             table: i.table.clone(),
             index: i.name.clone(),
         });
     }
     for (_, fk) in &u.foreign_keys {
-        f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::ForeignKey {
+        decision.facts.catalog_refs.push(culprit_core::CatalogObjectRef::ForeignKey {
             schema: fk.schema.clone(),
             table: fk.table.clone(),
             name: fk.name.clone(),
         });
     }
-    f.title = match u.indexes.as_slice() {
+    decision.severity = u.severity;
+    decision.confidence = u.confidence;
+    decision.evidence.impact.score = ScoreBasis::Explicit(u.score);
+    decision.metrics.push(IndexMetric::said(culprit_core::key!("common.metric.size"), u.size, Unit::Bytes));
+    if let Some(w) = u.writes {
+        let label = if u.index_counted {
+            culprit_core::message!("check.unused_index.metric.index_writes")
+        } else {
+            culprit_core::message!("check.unused_index.metric.table_writes")
+        };
+        decision.metrics.push(IndexMetric::unkeyed(label, w, Unit::Count));
+    }
+    if let Some(d) = u.days {
+        decision.metrics.push(IndexMetric::said(culprit_core::key!("common.metric.counting_for"), d, Unit::Days));
+    }
+    decision.facts.fix_kind = crate::index_health::shared_cleanup_role(&u.cleanup);
+    decision
+}
+
+fn word_unread(u: &UnreadIndexes<'_>) -> Words {
+    let (schema, table) = (u.schema, u.table);
+    let table_name = format!("{schema}.{table}");
+    let mut words = Words::default();
+    let n = u.indexes.len();
+    let since = match u.youngest {
+        Some((age, created)) => t!(
+            "check.unused_index.since_created",
+            days = age.round().to_string(),
+            date = format::friendly_date(created, u.taken_at),
+            n = n
+        ),
+        None => u.period.say(),
+    };
+    words.title = match u.indexes.as_slice() {
         [one] => t!("check.unused_index.title.one", index = &one.name, table = table),
         many => t!("check.unused_index.title.many", count = many.len().to_string(), table = table),
     };
     let indexes = format::list(&u.indexes.iter().map(|i| i.name.clone()).collect::<Vec<_>>());
     let size = format::bytes(u.size);
-    f.summary = match u.writes {
+    words.summary = match u.writes {
         // Nothing written either: the cost is the space, not the upkeep.
         Some(0.0) => [
             if u.index_counted {
@@ -232,54 +304,31 @@ fn unread_finding(snapshot: &Snapshot, u: UnreadIndexes<'_>) -> Finding {
         ],
     }
     .join(" ");
-    f.severity = u.severity;
-    f.impact.score = u.score;
-    f.impact.set_label(t!("check.unused_index.impact", size = &size));
-    f.confidence = u.confidence;
-    f.metrics.push(Metric::said(culprit_core::key!("common.metric.size"), u.size, Unit::Bytes));
-    if let Some(w) = u.writes {
-        let label = if u.index_counted {
-            t!("check.unused_index.metric.index_writes")
-        } else {
-            t!("check.unused_index.metric.table_writes")
-        };
-        f.metrics.push(Metric::new(label, w, Unit::Count));
-    }
-    if let Some(d) = u.days {
-        f.metrics.push(Metric::said(culprit_core::key!("common.metric.counting_for"), d, Unit::Days));
-    }
-    let sql = u
-        .indexes
-        .iter()
-        .map(|i| crate::index_health::hide_index_sql_in(snapshot, i, u.access))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let kind = snapshot.table(schema, table).and_then(|t| t.kind.as_deref());
-    let profile = u.access.profile();
-    f.fix = Some(Fix {
-        summary: profile.unused_index_advice(profile.server_policy(&snapshot.server), kind),
-        sql: Some(sql),
+    set_label(&mut words, t!("check.unused_index.impact", size = &size));
+    words.fix = Some(Fix {
+        summary: u.profile.unused_index_advice(u.server, u.table_kind),
+        sql: Some(u.cleanup.iter().map(|action| action.sql.as_str()).collect::<Vec<_>>().join("\n")),
         cost: Some(t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
     });
-    f.verify = vec![t!("check.unused_index.verify.unread")];
-    f.caveats.push(t!("check.unused_index.caveat.restarts"));
-    f.caveats.push(t!("check.unused_index.caveat.replicas"));
+    words.verify = vec![t!("check.unused_index.verify.unread")];
+    words.caveats.push(t!("check.unused_index.caveat.restarts"));
+    words.caveats.push(t!("check.unused_index.caveat.replicas"));
     if !u.foreign_keys.is_empty() {
         let backers: Vec<String> = u
             .foreign_keys
             .iter()
             .map(|(i, fk)| t!("check.unused_index.caveat.backer", index = &i.name, foreign_key = &fk.name))
             .collect();
-        f.caveats.push(t!(
+        words.caveats.push(t!(
             "check.unused_index.caveat.foreign_keys",
             backers = format::list(&backers),
             n = backers.len()
         ));
     }
     if let Some(defs) = definitions(&u.indexes) {
-        f.caveats.push(t!("check.unused_index.caveat.definitions", definitions = defs));
+        words.caveats.push(t!("check.unused_index.caveat.definitions", definitions = defs));
     }
-    f
+    words
 }
 
 /// Orphaned PostgreSQL `INVALID` indexes left behind by an unfinished `CREATE INDEX CONCURRENTLY` or
@@ -330,7 +379,7 @@ fn invalid_postgres_indexes<'s>(
                 Severity::Low
             };
             InvalidIndex {
-                access,
+                drop_sql: drop_index_for_snapshot_in(snapshot, &i.schema, &i.table, &i.name, profile),
                 index: i,
                 size,
                 writes,
@@ -343,19 +392,13 @@ fn invalid_postgres_indexes<'s>(
         .collect()
 }
 
-fn invalid_finding(snapshot: &Snapshot, v: InvalidIndex<'_>) -> Finding {
+fn invalid_decision(v: &InvalidIndex<'_>) -> IndexDecision {
     let i = v.index;
     let table_name = format!("{}.{}", i.schema, i.table);
     let index_name = format!("{table_name}.{}", i.name);
-    let size = format::bytes(v.size);
-    let mut f = finding(
-        "unused-index",
-        &format!("invalid:{index_name}"),
-        Category::Indexes,
-        subject(SubjectKind::Index, &index_name),
-    );
-    f.facts.table = Some(table_name.clone());
-    f.facts.catalog_refs = vec![
+    let mut decision = IndexDecision::new(&format!("invalid:{index_name}"), subject(SubjectKind::Index, &index_name));
+    decision.facts.table = Some(table_name.clone());
+    decision.facts.catalog_refs = vec![
         culprit_core::CatalogObjectRef::Index {
             schema: i.schema.clone(),
             table: i.table.clone(),
@@ -363,8 +406,30 @@ fn invalid_finding(snapshot: &Snapshot, v: InvalidIndex<'_>) -> Finding {
         },
         culprit_core::CatalogObjectRef::Table { schema: i.schema.clone(), table: i.table.clone() },
     ];
-    f.title = t!("check.unused_index.title.invalid", index = &i.name, table = &i.table);
-    f.summary = [
+    decision.severity = v.severity;
+    decision.confidence = v.confidence;
+    decision.evidence.impact.score = ScoreBasis::Explicit(v.score);
+    if v.size > 0.0 {
+        decision.metrics.push(IndexMetric::said(culprit_core::key!("common.metric.size"), v.size, Unit::Bytes));
+    }
+    if let Some(w) = v.writes {
+        decision.metrics.push(IndexMetric::said(
+            culprit_core::key!("check.unused_index.metric.table_writes"),
+            w,
+            Unit::Count,
+        ));
+    }
+    decision.facts.fix_kind = Some(culprit_core::FixActionKind::DropIndex);
+    decision
+}
+
+fn word_invalid(v: &InvalidIndex<'_>) -> Words {
+    let i = v.index;
+    let table_name = format!("{}.{}", i.schema, i.table);
+    let size = format::bytes(v.size);
+    let mut words = Words::default();
+    words.title = t!("check.unused_index.title.invalid", index = &i.name, table = &i.table);
+    words.summary = [
         t!("check.unused_index.summary.invalid", index = &i.name),
         t!(
             "check.unused_index.summary.invalid_never_read",
@@ -375,30 +440,24 @@ fn invalid_finding(snapshot: &Snapshot, v: InvalidIndex<'_>) -> Finding {
         ),
     ]
     .join(" ");
-    f.severity = v.severity;
-    f.impact.score = v.score;
-    f.impact.set_label(if v.size > 0.0 {
-        t!("check.unused_index.impact.invalid", size = &size)
-    } else {
-        t!("check.unused_index.impact.invalid_unsized")
-    });
-    f.confidence = v.confidence;
-    if v.size > 0.0 {
-        f.metrics.push(Metric::said(culprit_core::key!("common.metric.size"), v.size, Unit::Bytes));
-    }
-    if let Some(w) = v.writes {
-        f.metrics.push(Metric::said(culprit_core::key!("check.unused_index.metric.table_writes"), w, Unit::Count));
-    }
-    f.fix = Some(Fix {
+    set_label(
+        &mut words,
+        if v.size > 0.0 {
+            t!("check.unused_index.impact.invalid", size = &size)
+        } else {
+            t!("check.unused_index.impact.invalid_unsized")
+        },
+    );
+    words.fix = Some(Fix {
         summary: t!("check.unused_index.fix.invalid", table = &table_name),
-        sql: Some(drop_index_for_snapshot_in(snapshot, &i.schema, &i.table, &i.name, v.access.profile())),
+        sql: Some(v.drop_sql.clone()),
         cost: (v.size > 0.0).then(|| t!("check.unused_index.fix_cost", size = &size, table = &table_name)),
     });
-    f.verify = vec![t!("check.unused_index.verify.invalid", index = &i.name, table = &table_name)];
+    words.verify = vec![t!("check.unused_index.verify.invalid", index = &i.name, table = &table_name)];
     if let Some(defs) = definitions(&[i]) {
-        f.caveats.push(t!("check.unused_index.caveat.definition", definition = defs));
+        words.caveats.push(t!("check.unused_index.caveat.definition", definition = defs));
     }
-    f
+    words
 }
 
 /// The indexes this check calls unused ([`is_unused`]), less those a wider index covers (the duplicate-index check says

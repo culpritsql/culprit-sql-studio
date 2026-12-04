@@ -11,7 +11,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
     query.rows = Some(4_000.0);
     query.waits = vec![WaitStat {
         mechanism: None,
-        category: WaitClass::Network.category().into(),
+        category: Some(WaitClass::Network),
         wait_type: Some("Native.TransportWait".into()),
         wait_ms: Some(recorded_ms),
         tasks: None,
@@ -101,7 +101,7 @@ fn invalid_and_overflowing_network_totals_are_unknown() {
 
 #[test]
 fn unknown_or_short_native_period_does_not_turn_a_large_network_total_into_a_high_rate() {
-    for hours in [0.0, 0.5] {
+    for hours in [None, Some(0.0), Some(0.5)] {
         let mut snapshot = capture(3_600_000.0);
         let workload = snapshot.workload.as_mut().unwrap();
         workload.window_start = None;

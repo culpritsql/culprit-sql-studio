@@ -1,6 +1,11 @@
 //! The `sync-stats-refresh` check: Queries stalling on `WAIT_ON_SYNC_STATISTICS_REFRESH` while SQL Server updates
 //! outdated statistics synchronously during compilation (especially with `AUTO_UPDATE_STATISTICS_ASYNC = OFF`).
 
+use std::sync::LazyLock;
+
+use super::kit;
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+
 use crate::checks::pressure::*;
 use crate::evidence::{Observation, Requirement as Evidence};
 use culprit_core::{QueryRef, source_id};
@@ -10,9 +15,25 @@ const MIN_TOTAL_WAIT_MS: f64 = 5_000.0;
 const MIN_HOURLY_WAIT_MS: f64 = 1_000.0;
 const HIGH_HOURLY_WAIT_MS: f64 = 60_000.0;
 
+const ID: &str = "sync-stats-refresh";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    kit::declaration(
+        ID,
+        Category::Configuration,
+        &[],
+        &[Requirement::Observed(|scan| !scan.base().fields().waits.is_empty())],
+    )
+});
+
+kit::native_diagnosis!(
+    SyncStatsRefreshCheck, case<'native> = SyncStatsCase<'native>, declaration = DECLARATION,
+    decide = |input| sync_stats_cases(input.snapshot, input.access).into_iter().map(decision).collect(),
+    verdict = verdict, word = words,
+);
+
 pub fn sync_stats_refresh_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("sync-stats-refresh").expect("declared check ID"),
+        id: ID.into(),
         title: t!("check.sync_stats_refresh.info.title"),
         category: Category::Configuration,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -33,6 +54,7 @@ check!(
 );
 
 pub struct SyncStatsCase<'s> {
+    database: &'s str,
     access: EngineAccess,
     wait_ms: f64,
     tasks: Option<f64>,
@@ -94,17 +116,55 @@ fn sync_stats_cases(snapshot: &Snapshot, access: EngineAccess) -> Vec<SyncStatsC
     } else {
         Severity::Low
     };
-    vec![SyncStatsCase { access, wait_ms, tasks: db_wait.1, async_off, severity, queries }]
+    vec![SyncStatsCase {
+        database: &snapshot.server.database,
+        access,
+        wait_ms,
+        tasks: db_wait.1,
+        async_off,
+        severity,
+        queries,
+    }]
 }
 
-fn sync_stats_finding(snapshot: &Snapshot, case: SyncStatsCase<'_>) -> Finding {
+fn verdict(case: &SyncStatsCase<'_>) -> Verdict {
     let category = if case.async_off { Category::Configuration } else { Category::Queries };
-    let mut f = finding(
-        "sync-stats-refresh",
-        &server_key(snapshot),
-        category,
-        subject(SubjectKind::Database, snapshot.server.database.clone()),
-    );
+    kit::verdict(category, case.severity, Confidence::High)
+}
+
+fn metrics(case: &SyncStatsCase<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    let mut metrics = vec![kit::metric(key!("check.sync_stats_refresh.metric.wait_ms"), case.wait_ms, Unit::Ms)];
+    if let Some(tasks) = case.tasks {
+        metrics.push(kit::metric(key!("check.sync_stats_refresh.metric.tasks"), tasks, Unit::Count));
+    }
+    metrics
+}
+
+fn decision(case: SyncStatsCase<'_>) -> Decision<SyncStatsCase<'_>> {
+    let database = case.database;
+    let mut decided = kit::decision(case, "server", SubjectKind::Database, database);
+    decided.evidence.metrics = metrics(&decided.case);
+    decided.evidence.queries = decided
+        .case
+        .queries
+        .iter()
+        .map(|(query, _)| QueryRef { id: query.id.clone(), plan_node: None, note: None })
+        .collect();
+    decided
+}
+
+fn sync_stats_finding(_: &Snapshot, case: SyncStatsCase<'_>) -> Finding {
+    let words = words(&case);
+    let verdict = verdict(&case);
+    kit::legacy(&DECLARATION, decision(case), verdict, words)
+}
+
+fn words(case: &SyncStatsCase<'_>) -> Words {
+    let mut f = Words {
+        metric_labels: kit::metric_labels(&metrics(case)),
+        query_notes: case.queries.iter().map(|(_, ms)| Some(format::duration(*ms))).collect(),
+        ..Default::default()
+    };
     let waited = format::duration(case.wait_ms);
     f.title = if case.async_off {
         t!("check.sync_stats_refresh.title.async_off", waited = &waited)
@@ -116,20 +176,8 @@ fn sync_stats_finding(snapshot: &Snapshot, case: SyncStatsCase<'_>) -> Finding {
     } else {
         t!("check.sync_stats_refresh.summary.async_on", waited = &waited)
     };
-    f.severity = case.severity;
-    f.confidence = Confidence::High;
-    f.impact.score = base_score(f.severity);
-    f.impact.set_label(t!("check.sync_stats_refresh.impact", waited = &waited));
-    f.metrics = vec![Metric::said(key!("check.sync_stats_refresh.metric.wait_ms"), case.wait_ms, Unit::Ms)];
-    if let Some(tasks) = case.tasks {
-        f.metrics.push(Metric::said(key!("check.sync_stats_refresh.metric.tasks"), tasks, Unit::Count));
-    }
-    f.queries = case
-        .queries
-        .into_iter()
-        .map(|(q, ms)| QueryRef { id: q.id.clone(), plan_node: None, note: Some(format::duration(ms)) })
-        .collect();
-    let db = quote_in(case.access.profile().dialect(), &snapshot.server.database);
+    f.impact_label = t!("check.sync_stats_refresh.impact", waited = &waited);
+    let db = quote_in(case.access.profile().dialect(), case.database);
     f.fix = Some(if case.async_off {
         Fix {
             summary: t!("check.sync_stats_refresh.fix.async_off"),

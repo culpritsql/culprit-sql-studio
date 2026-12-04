@@ -28,7 +28,6 @@ pub enum MssqlFact {
     IndexConfiguration(RecordedOperationalRead),
     ManagedInstanceResources(Box<RecordedManagedInstanceResourceRead>),
     PoolSettings(Box<RecordedPoolSettingsRead>),
-    SuspectPages(Box<SuspectPageHistoryRead>),
     CachedRuntime(Box<CachedRuntimeRead>),
     MemoryClerks(Box<CapturedOperationalRead>),
     TableMemory(RecordedOperationalRead),
@@ -685,7 +684,6 @@ impl MssqlFact {
                 Some((MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE, MeasurementScope::Server))
             }
             Self::PoolSettings(_) => Some((MSSQL_POOL_SETTINGS_SOURCE, MeasurementScope::Server)),
-            Self::SuspectPages(_) => Some((source_id::SUSPECT_PAGES, MeasurementScope::Database)),
             Self::CachedRuntime(_) => Some((CACHED_RUNTIME_READ_SOURCE, MeasurementScope::Database)),
             Self::MemoryClerks(_) => Some((source_id::MEMORY_CLERKS, MeasurementScope::Server)),
             Self::ChangeCapture(_) => Some((MSSQL_CDC_STATUS_SOURCE, MeasurementScope::Database)),

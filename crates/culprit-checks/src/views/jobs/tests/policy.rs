@@ -125,3 +125,32 @@ fn the_scan_pipeline_retains_conflicting_raw_facts_but_emits_an_unavailable_sour
         && source.reason.as_ref().and_then(culprit_core::LocalizedText::source).cloned()
             == Some(culprit_core::message!("view.jobs.invalid"))));
 }
+
+#[test]
+fn shared_jobs_only_place_a_run_with_both_clock_and_namespace_proof() {
+    use culprit_model::{JobState, LocalizedText, SourceId};
+    let mut snapshot = snapshot();
+    let sources = [SourceId::parse(TIMESCALE_JOB_RUNS_SOURCE).unwrap()];
+    let project = |snapshot: &culprit_core::Snapshot| {
+        section_snapshot(
+            snapshot,
+            crate::test_engine_access(snapshot),
+            &sources,
+            LocalizedText::raw(t!("view.jobs.title")),
+        )
+        .unwrap()
+        .unwrap()
+    };
+
+    let placed = project(&snapshot);
+    let [row] = placed.rows.as_slice() else { panic!("one declared run") };
+    assert_eq!(row.state, Some(JobState::Failed));
+    assert_eq!(row.occurred_at.as_ref().map(culprit_model::UtcInstant::as_str), Some("2020-01-02T11:00:00Z"));
+    assert!(row.metrics.iter().all(|metric| metric.text.as_deref() != Some("9007199254740993")));
+
+    snapshot.identity = None;
+    let unplaced = project(&snapshot);
+    let [row] = unplaced.rows.as_slice() else { panic!("one independent run") };
+    assert_eq!(row.state, Some(JobState::Failed));
+    assert!(row.occurred_at.is_none());
+}

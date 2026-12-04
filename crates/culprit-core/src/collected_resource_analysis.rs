@@ -301,7 +301,7 @@ pub struct CollectedColumnstoreRowgroupAnalysis {
 #[ts(export)]
 pub struct CollectedSuspectPageHistoryAnalysis {
     pub context: crate::collected_analysis::CollectedEvidenceContext,
-    pub report: Box<crate::SuspectPageHistoryReport>,
+    pub report: Box<crate::GenericSection>,
 }
 
 #[derive(Clone, Debug, Serialize, TS)]

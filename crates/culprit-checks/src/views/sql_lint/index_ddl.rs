@@ -573,53 +573,102 @@ pub(super) fn check_create_index(
     }
     let rows = table_rows(table);
     let bytes = table_bytes(table);
-    let qual = table.qualified();
-    let mut f =
-        finding("sql-lint", &format!("blocking-index:{qual}"), Category::Indexes, subject(SubjectKind::Table, &qual));
-    f.actionability = Actionability::NeedsAttention;
-    f.confidence = Confidence::High;
-    f.severity = if rows >= HIGH_TABLE_ROWS || bytes >= GB { Severity::High } else { Severity::Medium };
-    f.impact.score = base_score(f.severity);
-    let size = table_size_label(rows, bytes);
-    f.impact.set_label(size.clone());
-    let sql = compact_sql(stmt);
+    let target = crate::indexes::IndexTable::from_catalog(table);
     let accepted = edit.and_then(|edit| {
         let Shape::CreateIndex { table: name, index_keyword_end } = edit.shape else { return None };
         established_table(ctx.profile.grammar(), snapshot, name, table).then_some((edit, index_keyword_end))
     });
-    match online_ddl {
+    let fix_sql = match online_ddl {
         OnlineIndexDdlKind::Concurrently => {
-            f.title = t!("view.sql_lint.create_index.postgres.title", table = &table.name, size = &size);
-            f.summary = t!("view.sql_lint.create_index.postgres.summary", sql = sql, table = &qual, size = size);
-            f.fix = Some(Fix {
-                summary: t!("view.sql_lint.create_index.postgres.fix"),
-                sql: accepted.filter(|_| !ctx.in_transaction).map(|(edit, at)| edit.insert(at, " CONCURRENTLY")),
-                cost: Some(t!("view.sql_lint.create_index.postgres.cost")),
-            });
+            accepted.filter(|_| !ctx.in_transaction).map(|(edit, at)| edit.insert(at, " CONCURRENTLY"))
         }
-        OnlineIndexDdlKind::OnlineOn => {
-            f.title = t!("view.sql_lint.create_index.mssql.title", table = &table.name, size = &size);
-            f.summary = t!("view.sql_lint.create_index.mssql.summary", sql = sql, table = &qual, size = size);
-            f.fix = Some(Fix {
-                summary: t!("view.sql_lint.create_index.mssql.fix"),
-                sql: accepted.map(|(edit, _)| edit.append(" WITH (ONLINE = ON)")),
-                cost: Some(t!("view.sql_lint.create_index.mssql.cost")),
-            });
+        OnlineIndexDdlKind::OnlineOn => accepted.map(|(edit, _)| edit.append(" WITH (ONLINE = ON)")),
+        OnlineIndexDdlKind::InplaceLockNone => accepted.map(|(edit, _)| edit.append(" ALGORITHM=INPLACE LOCK=NONE")),
+        OnlineIndexDdlKind::None => return,
+    };
+    let case = BlockingIndex { target, rows, bytes, statement: stmt, online_ddl, fix_sql };
+    findings.push(blocking_index_finding(&case));
+}
+
+struct BlockingIndex<'a> {
+    target: crate::indexes::IndexTable<'a>,
+    rows: f64,
+    bytes: f64,
+    statement: &'a str,
+    online_ddl: OnlineIndexDdlKind,
+    fix_sql: Option<String>,
+}
+
+impl BlockingIndex<'_> {
+    fn verdict(&self) -> culprit_check_kit::Verdict {
+        culprit_check_kit::Verdict {
+            actionability: Actionability::NeedsAttention,
+            confidence: Confidence::High,
+            severity: if self.rows >= HIGH_TABLE_ROWS || self.bytes >= GB { Severity::High } else { Severity::Medium },
+            category: Category::Indexes,
         }
-        OnlineIndexDdlKind::InplaceLockNone => {
-            f.title = t!("view.sql_lint.create_index.mysql.title", table = &table.name, size = &size);
-            f.summary = t!("view.sql_lint.create_index.mysql.summary", sql = sql, table = &qual, size = size);
-            f.fix = Some(Fix {
-                summary: t!("view.sql_lint.create_index.mysql.fix"),
-                sql: accepted.map(|(edit, _)| edit.append(" ALGORITHM=INPLACE LOCK=NONE")),
-                cost: Some(t!("view.sql_lint.create_index.mysql.cost")),
-            });
-        }
-        OnlineIndexDdlKind::None => {}
     }
-    push_table_metrics(&mut f, rows, bytes);
-    f.verify = vec![t!("view.sql_lint.create_index.verify")];
-    findings.push(f);
+
+    fn word(&self, qual: &str) -> culprit_check_kit::Words {
+        let size = table_size_label(self.rows, self.bytes);
+        let sql = compact_sql(self.statement);
+        let name = self.target.table;
+        let mut words = culprit_check_kit::Words {
+            impact_label: size.clone(),
+            verify: vec![t!("view.sql_lint.create_index.verify")],
+            ..Default::default()
+        };
+        match self.online_ddl {
+            OnlineIndexDdlKind::Concurrently => {
+                words.title = t!("view.sql_lint.create_index.postgres.title", table = name, size = &size);
+                words.summary = t!("view.sql_lint.create_index.postgres.summary", sql = sql, table = qual, size = size);
+                words.fix = Some(Fix {
+                    summary: t!("view.sql_lint.create_index.postgres.fix"),
+                    sql: self.fix_sql.clone(),
+                    cost: Some(t!("view.sql_lint.create_index.postgres.cost")),
+                });
+            }
+            OnlineIndexDdlKind::OnlineOn => {
+                words.title = t!("view.sql_lint.create_index.mssql.title", table = name, size = &size);
+                words.summary = t!("view.sql_lint.create_index.mssql.summary", sql = sql, table = qual, size = size);
+                words.fix = Some(Fix {
+                    summary: t!("view.sql_lint.create_index.mssql.fix"),
+                    sql: self.fix_sql.clone(),
+                    cost: Some(t!("view.sql_lint.create_index.mssql.cost")),
+                });
+            }
+            OnlineIndexDdlKind::InplaceLockNone => {
+                words.title = t!("view.sql_lint.create_index.mysql.title", table = name, size = &size);
+                words.summary = t!("view.sql_lint.create_index.mysql.summary", sql = sql, table = qual, size = size);
+                words.fix = Some(Fix {
+                    summary: t!("view.sql_lint.create_index.mysql.fix"),
+                    sql: self.fix_sql.clone(),
+                    cost: Some(t!("view.sql_lint.create_index.mysql.cost")),
+                });
+            }
+            OnlineIndexDdlKind::None => {}
+        }
+        words
+    }
+}
+
+fn blocking_index_finding(case: &BlockingIndex<'_>) -> Finding {
+    let qual = format!("{}.{}", case.target.schema, case.target.table);
+    let verdict = case.verdict();
+    let words = case.word(&qual);
+    let mut finding =
+        finding("sql-lint", &format!("blocking-index:{qual}"), verdict.category, subject(SubjectKind::Table, &qual));
+    finding.actionability = verdict.actionability;
+    finding.confidence = verdict.confidence;
+    finding.severity = verdict.severity;
+    finding.impact.score = base_score(verdict.severity);
+    finding.impact.set_label(words.impact_label);
+    finding.title = words.title;
+    finding.summary = words.summary;
+    finding.fix = words.fix;
+    finding.verify = words.verify;
+    push_table_metrics(&mut finding, case.rows, case.bytes);
+    finding
 }
 
 pub(super) fn collect_script_indexes(

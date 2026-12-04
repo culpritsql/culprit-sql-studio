@@ -1,11 +1,17 @@
 //! The `hot-updates` check: Tables where few updates are HOT (heap-only): each other update writes a new entry in every index and leaves cleanup for VACUUM. Says whether pages are too full (fillfactor) or an indexed column changes (PostgreSQL 16+ tells them apart).
 
+use std::sync::LazyLock;
+
+use culprit_check_kit::{CheckDecl, Decision, Diagnosis, Scan, Verdict, Wording, Words};
+use culprit_core::{ForeignKey, IndexStat, engine_ids};
+
+use crate::checks::config::kit;
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
 
 pub fn hot_updates_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("hot-updates").expect("declared check ID"),
+        id: DECLARATION.id.clone(),
         title: t!("check.hot_updates.info.title"),
         category: Category::Maintenance,
         engines: vec![culprit_core::engine_ids::POSTGRES],
@@ -19,7 +25,7 @@ check!(
     decide = cold_updates,
     policy = admitted,
     render = hot_updates_finding,
-    case<'s> = ColdUpdates<'s>,
+    case<'s> = (EngineAccess, ColdUpdates<'s>),
     evidence = &[Evidence::IndexCatalog, Evidence::Tables(crate::evidence::TableMeasure::HotUpdates)],
 );
 
@@ -28,7 +34,6 @@ pub(super) const COLD_UPDATES_MEDIUM_PER_DAY: f64 = 1_000_000.0;
 
 /// A table with indexes where fewer than half of 10,000 or more updates were HOT.
 pub struct ColdUpdates<'s> {
-    access: EngineAccess,
     table: &'s TableStat,
     updates: f64,
     hot: f64,
@@ -48,9 +53,20 @@ pub struct ColdUpdates<'s> {
     room: bool,
 }
 
-fn cold_updates(snapshot: &Snapshot, access: EngineAccess) -> Vec<ColdUpdates<'_>> {
-    let mut cases: Vec<ColdUpdates<'_>> = snapshot
-        .tables
+fn cold_updates(snapshot: &Snapshot, access: EngineAccess) -> Vec<(EngineAccess, ColdUpdates<'_>)> {
+    let foreign_keys: Vec<_> = crate::checks::indexes::enforced_foreign_keys(snapshot).collect();
+    cold_updates_from(&snapshot.tables, &snapshot.indexes, &foreign_keys)
+        .into_iter()
+        .map(|case| (access, case))
+        .collect()
+}
+
+fn cold_updates_from<'s>(
+    tables: &'s [TableStat],
+    catalog: &[IndexStat],
+    foreign_keys: &[&ForeignKey],
+) -> Vec<ColdUpdates<'s>> {
+    let mut cases: Vec<ColdUpdates<'_>> = tables
         .iter()
         .filter_map(|t| {
             let s = t.storage.as_ref()?;
@@ -58,14 +74,21 @@ fn cold_updates(snapshot: &Snapshot, access: EngineAccess) -> Vec<ColdUpdates<'_
             let hot = s.hot_updates?;
             let ratio = hot / updates;
             // A table without indexes has no entries to rewrite: a non-HOT update there costs what a HOT one does.
-            let indexes = snapshot.indexes_on(&t.schema, &t.name).count();
+            let indexes = catalog
+                .iter()
+                .filter(|index| {
+                    index.schema.eq_ignore_ascii_case(&t.schema) && index.table.eq_ignore_ascii_case(&t.name)
+                })
+                .count();
             (ratio < 0.5 && indexes > 0).then_some((t, s, updates, hot, ratio, indexes))
         })
         .map(|(t, s, updates, hot, ratio, indexes)| {
             let cold = updates - hot;
             let fillfactor = s.fillfactor.unwrap_or(100.0);
             let moved = s.new_page_updates.map(|n| (n / cold.max(1.0)).min(1.0));
-            let referencing: Vec<&culprit_core::ForeignKey> = crate::checks::indexes::enforced_foreign_keys(snapshot)
+            let referencing: Vec<&culprit_core::ForeignKey> = foreign_keys
+                .iter()
+                .copied()
                 .filter(|fk| {
                     fk.ref_schema.eq_ignore_ascii_case(&t.schema) && fk.ref_table.eq_ignore_ascii_case(&t.name)
                 })
@@ -84,7 +107,6 @@ fn cold_updates(snapshot: &Snapshot, access: EngineAccess) -> Vec<ColdUpdates<'_
             let medium_threshold =
                 if !referencing.is_empty() { COLD_UPDATES_MEDIUM_PER_DAY / 10.0 } else { COLD_UPDATES_MEDIUM_PER_DAY };
             ColdUpdates {
-                access,
                 table: t,
                 updates,
                 hot,
@@ -106,14 +128,48 @@ fn cold_updates(snapshot: &Snapshot, access: EngineAccess) -> Vec<ColdUpdates<'_
     cases
 }
 
-fn hot_updates_finding(_: &Snapshot, cold: ColdUpdates<'_>) -> Finding {
+fn hot_updates_finding(_: &Snapshot, (access, cold): (EngineAccess, ColdUpdates<'_>)) -> Finding {
+    let words = words(&cold, |schema, table| qualified_in(access.profile().dialect(), schema, table));
+    let verdict = verdict(&cold);
+    kit::legacy("hot-updates", evidence(cold), verdict, words)
+}
+
+fn evidence(cold: ColdUpdates<'_>) -> Decision<ColdUpdates<'_>> {
+    let name = cold.table.qualified();
+    let mut metrics = vec![
+        kit::numeric(culprit_core::key!("check.hot_updates.metric.updates"), cold.updates, Unit::Count),
+        kit::numeric(culprit_core::key!("check.hot_updates.metric.hot"), cold.ratio, Unit::Ratio),
+        kit::numeric(culprit_core::key!("check.hot_updates.metric.indexes"), cold.indexes as f64, Unit::Count),
+        kit::numeric(culprit_core::key!("check.hot_updates.metric.fillfactor"), cold.fillfactor, Unit::Count),
+    ];
+    if cold.referencing > 0 {
+        metrics.push(kit::numeric(
+            culprit_core::key!("check.hot_updates.metric.referencing"),
+            cold.referencing as f64,
+            Unit::Count,
+        ));
+    }
+    let mut decision = kit::decision(cold, &name, subject(SubjectKind::Table, &name));
+    decision.facts.cause = Some(culprit_model::finding::FindingCause::HotUpdates);
+    decision.evidence.metrics = metrics;
+    decision
+}
+
+fn verdict(cold: &ColdUpdates<'_>) -> Verdict {
+    Verdict {
+        category: Category::Maintenance,
+        severity: cold.severity,
+        confidence: if cold.moved.is_some() { Confidence::High } else { Confidence::Medium },
+        actionability: Default::default(),
+    }
+}
+
+fn words(cold: &ColdUpdates<'_>, qualified: impl Fn(&str, &str) -> String) -> Words {
     let t = cold.table;
-    let name = t.qualified();
-    let mut f = finding("hot-updates", &name, Category::Maintenance, subject(SubjectKind::Table, &name));
-    f.facts.cause = Some(culprit_core::FindingCause::HotUpdates);
+    let mut words = Words::default();
     let ratio = format::percent(cold.ratio);
     let fillfactor = format!("{:.0}", cold.fillfactor);
-    f.title = if cold.hot < 1.0 {
+    words.title = if cold.hot < 1.0 {
         t!("check.hot_updates.title.none", table = &t.name)
     } else {
         t!("check.hot_updates.title.some", share = &ratio, table = &t.name)
@@ -150,45 +206,69 @@ fn hot_updates_finding(_: &Snapshot, cold: ColdUpdates<'_>) -> Finding {
             tables = cold.children.len()
         ));
     }
-    f.summary = summary.join(" ");
-    f.severity = cold.severity;
+    words.summary = summary.join(" ");
     match cold.counted_for {
         Some(Some(hours)) => {
-            f.caveats.push(t!("check.hot_updates.caveat.counted_for", span = culprit_core::span_words(hours)))
+            words.caveats.push(t!("check.hot_updates.caveat.counted_for", span = culprit_core::span_words(hours)))
         }
-        Some(None) => f.caveats.push(t!("check.hot_updates.caveat.unknown_start")),
+        Some(None) => words.caveats.push(t!("check.hot_updates.caveat.unknown_start")),
         None => {}
     }
-    severity_score(&mut f);
-    f.impact.set_label(t!("check.hot_updates.impact", share = &ratio));
-    f.confidence = if cold.moved.is_some() { Confidence::High } else { Confidence::Medium };
-    f.metrics = vec![
-        Metric::said(culprit_core::key!("check.hot_updates.metric.updates"), cold.updates, Unit::Count),
-        Metric::said(culprit_core::key!("check.hot_updates.metric.hot"), cold.ratio, Unit::Ratio),
-        Metric::said(culprit_core::key!("check.hot_updates.metric.indexes"), cold.indexes as f64, Unit::Count),
-        Metric::said(culprit_core::key!("check.hot_updates.metric.fillfactor"), cold.fillfactor, Unit::Count),
+    words.impact_label = t!("check.hot_updates.impact", share = &ratio);
+    words.metric_labels = vec![
+        t!("check.hot_updates.metric.updates"),
+        t!("check.hot_updates.metric.hot"),
+        t!("check.hot_updates.metric.indexes"),
+        t!("check.hot_updates.metric.fillfactor"),
     ];
     if cold.referencing > 0 {
-        f.metrics.push(Metric::said(
-            culprit_core::key!("check.hot_updates.metric.referencing"),
-            cold.referencing as f64,
-            Unit::Count,
-        ));
+        words.metric_labels.push(t!("check.hot_updates.metric.referencing"));
     }
-    f.fix = Some(Fix {
+    words.fix = Some(Fix {
         summary: if cold.room {
             t!("check.hot_updates.fix.fillfactor")
         } else {
             t!("check.hot_updates.fix.indexed_column")
         },
-        sql: cold.room.then(|| {
-            format!(
-                "ALTER TABLE {} SET (fillfactor = 85);",
-                qualified_in(cold.access.profile().dialect(), &t.schema, &t.name)
-            )
-        }),
+        sql: cold.room.then(|| format!("ALTER TABLE {} SET (fillfactor = 85);", qualified(&t.schema, &t.name))),
         cost: None,
     });
-    f.verify = vec![t!("check.hot_updates.verify")];
-    f
+    words.verify = vec![t!("check.hot_updates.verify")];
+    words
 }
+
+pub struct HotUpdatesDiagnosis<'a>(kit::Bound<Vec<&'a ForeignKey>>);
+
+impl<'a> HotUpdatesDiagnosis<'a> {
+    pub fn from_snapshot(snapshot: &'a Snapshot, access: culprit_core::EngineAccess) -> culprit_model::Result<Self> {
+        access.require_owner(&snapshot.server.engine)?;
+        access.require_owner(culprit_core::engine_ids::POSTGRES)?;
+        kit::Bound::from_snapshot(snapshot, crate::checks::indexes::enforced_foreign_keys(snapshot).collect()).map(Self)
+    }
+}
+
+static DECLARATION: LazyLock<CheckDecl> =
+    LazyLock::new(|| kit::declared("hot-updates", Category::Maintenance, kit::POSTGRES));
+
+impl Diagnosis for HotUpdatesDiagnosis<'_> {
+    type Case<'s> = ColdUpdates<'s>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> culprit_model::Result<Vec<Decision<ColdUpdates<'s>>>> {
+        let catalog = scan.base().fields();
+        Ok(cold_updates_from(&catalog.tables, &catalog.indexes, self.0.read(scan)?).into_iter().map(evidence).collect())
+    }
+
+    fn verdict(&self, case: &ColdUpdates<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &ColdUpdates<'_>) -> Words {
+        words(case, |schema, table| wording.qualified_name(&[schema, table]))
+    }
+}
+
+culprit_check_kit::check!(HotUpdatesDiagnosis<'_>);

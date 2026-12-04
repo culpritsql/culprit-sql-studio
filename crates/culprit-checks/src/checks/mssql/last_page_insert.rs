@@ -1,5 +1,10 @@
 //! Index page-latch waits. The public check ID is stable; aggregate counters do not establish a last-page cause.
 
+use std::sync::LazyLock;
+
+use super::kit;
+use culprit_check_kit::{CheckDecl, Decision, Verdict, Words, evidence::Requirement};
+
 use crate::checks::signals::*;
 use crate::evidence::Requirement as Evidence;
 use culprit_core::IndexContention;
@@ -7,9 +12,28 @@ use culprit_core::IndexContention;
 const MIN_PAGE_LATCH_WAITS: f64 = 1_000.0;
 const MIN_PAGE_LATCH_WAIT_MS: f64 = 10_000.0;
 
+const ID: &str = "last-page-insert";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    kit::declaration(
+        ID,
+        Category::Indexes,
+        &[],
+        &[
+            Requirement::Source(culprit_core::source_id::INDEX_CONTENTION),
+            Requirement::Observed(|scan| !scan.base().fields().indexes.is_empty()),
+        ],
+    )
+});
+
+kit::native_diagnosis!(
+    LastPageInsertCheck, case<'native> = IndexLatchWaits<'native>, declaration = DECLARATION,
+    decide = |input| index_latch_waits(input.snapshot, input.access).into_iter().map(decision).collect(),
+    verdict = verdict, word = words,
+);
+
 pub fn last_page_insert_info() -> CheckInfo {
     CheckInfo {
-        id: culprit_core::CheckId::parse("last-page-insert").expect("declared check ID"),
+        id: ID.into(),
         title: t!("check.last_page_insert.info.title"),
         category: Category::Indexes,
         engines: vec![culprit_core::engine_ids::MSSQL],
@@ -27,7 +51,8 @@ check!(
 );
 
 pub struct IndexLatchWaits<'s> {
-    access: EngineAccess,
+    engine_label: &'static str,
+    counted_days: Option<f64>,
     index: &'s IndexStat,
     contention: &'s IndexContention,
     explanation: LatchExplanation<'s>,
@@ -72,7 +97,8 @@ fn index_latch_waits(snapshot: &Snapshot, access: EngineAccess) -> Vec<IndexLatc
                 None => CounterAge::Unknown,
             });
             Some(IndexLatchWaits {
-                access,
+                engine_label: engine_name(snapshot, access),
+                counted_days: counter_days_since(snapshot, &contention.reset),
                 index,
                 contention,
                 explanation,
@@ -83,15 +109,45 @@ fn index_latch_waits(snapshot: &Snapshot, access: EngineAccess) -> Vec<IndexLatc
         .collect()
 }
 
-fn index_latch_finding(snapshot: &Snapshot, latch: IndexLatchWaits<'_>) -> Finding {
+fn verdict(case: &IndexLatchWaits<'_>) -> Verdict {
+    Verdict {
+        actionability: if case.history.is_some() {
+            culprit_core::Actionability::Information
+        } else {
+            Default::default()
+        },
+        ..kit::verdict(Category::Indexes, case.severity, Confidence::Medium)
+    }
+}
+
+fn metrics(latch: &IndexLatchWaits<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    let contention = latch.contention;
+    let mut metrics = vec![
+        kit::metric(key!("check.last_page_insert.metric.waits"), contention.page_latch_waits, Unit::Count),
+        kit::metric(key!("check.last_page_insert.metric.time"), contention.page_latch_wait_ms, Unit::Ms),
+    ];
+    if let Some(inserts) = contention.leaf_inserts {
+        metrics.push(kit::metric(key!("check.last_page_insert.metric.inserts"), inserts, Unit::Count));
+    }
+    metrics
+}
+
+fn decision(case: IndexLatchWaits<'_>) -> Decision<IndexLatchWaits<'_>> {
+    let subject = format!("{}.{}", index_label(case.index), case.index.name);
+    let mut decided = kit::decision(case, &subject, SubjectKind::Index, &subject);
+    decided.evidence.metrics = metrics(&decided.case);
+    decided
+}
+
+fn index_latch_finding(_: &Snapshot, case: IndexLatchWaits<'_>) -> Finding {
+    let words = words(&case);
+    let verdict = verdict(&case);
+    kit::legacy(&DECLARATION, decision(case), verdict, words)
+}
+
+fn words(latch: &IndexLatchWaits<'_>) -> Words {
     let (index, contention) = (latch.index, latch.contention);
-    let table = index_label(index);
-    let mut finding = finding(
-        "last-page-insert",
-        &format!("{table}.{}", index.name),
-        Category::Indexes,
-        subject(SubjectKind::Index, format!("{table}.{}", index.name)),
-    );
+    let mut finding = Words { metric_labels: kit::metric_labels(&metrics(latch)), ..Default::default() };
     finding.title = t!("check.last_page_insert.title", index = &index.name);
     finding.summary = t!(
         "check.last_page_insert.summary",
@@ -109,33 +165,18 @@ fn index_latch_finding(snapshot: &Snapshot, latch: IndexLatchWaits<'_>) -> Findi
     if contention.optimize_for_sequential_key == Some(true) {
         finding.caveats.push(t!("check.last_page_insert.caveat.already_paced"));
     }
-    finding.severity = latch.severity;
-    if latch.history.is_some() {
-        finding.actionability = culprit_core::Actionability::Information;
-    }
     match latch.history {
         Some(CounterAge::Short) => finding.caveats.push(t!(
             "check.last_page_insert.caveat.short",
-            engine = engine_name(snapshot, latch.access),
-            since = culprit_core::span_words(counter_days_since(snapshot, &contention.reset).unwrap_or(0.0) * 24.0)
+            engine = latch.engine_label,
+            since = culprit_core::span_words(latch.counted_days.unwrap_or(0.0) * 24.0)
         )),
-        Some(CounterAge::Unknown) => finding
-            .caveats
-            .push(t!("check.last_page_insert.caveat.unknown", engine = engine_name(snapshot, latch.access))),
+        Some(CounterAge::Unknown) => {
+            finding.caveats.push(t!("check.last_page_insert.caveat.unknown", engine = latch.engine_label))
+        }
         None => {}
     }
-    severity_score(&mut finding);
-    finding
-        .impact
-        .set_label(t!("check.last_page_insert.impact", time = format::duration(contention.page_latch_wait_ms)));
-    finding.confidence = Confidence::Medium;
-    finding.metrics = vec![
-        Metric::said(key!("check.last_page_insert.metric.waits"), contention.page_latch_waits, Unit::Count),
-        Metric::said(key!("check.last_page_insert.metric.time"), contention.page_latch_wait_ms, Unit::Ms),
-    ];
-    if let Some(inserts) = contention.leaf_inserts {
-        finding.metrics.push(Metric::said(key!("check.last_page_insert.metric.inserts"), inserts, Unit::Count));
-    }
+    finding.impact_label = t!("check.last_page_insert.impact", time = format::duration(contention.page_latch_wait_ms));
     finding.fix = Some(Fix {
         summary: if pacing_candidate {
             t!("check.last_page_insert.fix.pace_candidate")

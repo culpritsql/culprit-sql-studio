@@ -52,8 +52,8 @@ async fn uncertain_shutdown_discards_staged_positives_and_preserves_explicit_una
     collect_with(&mut io, &probe, target(), &mut snapshot).await;
     assert_eq!(io.closed, 1);
     assert!((snapshot.spaces().next().is_none()));
-    let history = culprit_core::facts::mssql::suspect_pages(&snapshot).unwrap();
-    assert!(history.observation.is_none());
+    let history = snapshot.native().suspect_pages.as_ref().unwrap();
+    assert!(history.rows.is_empty());
     assert!(!history.read_complete);
     let read = culprit_core::facts::mssql::storage_read(&snapshot).unwrap();
     assert!(read.observations.is_empty());
@@ -103,9 +103,9 @@ async fn retained_history_statuses_stay_visible_without_becoming_cumulative_chec
         let mut snapshot = fresh_snapshot();
         let probe = crate::probe::tests::probe(3, false);
         collect_with(&mut io, &probe, target(), &mut snapshot).await;
-        let point = culprit_core::facts::mssql::suspect_pages(&snapshot).unwrap().observation.as_ref().unwrap();
-        assert_eq!(point.retained_rows, total.to_string());
-        assert_eq!(point.count, active.to_string());
+        let point = &snapshot.native().suspect_pages.as_ref().unwrap().rows[0].row;
+        assert_eq!(point.retained_rows.get(), total as u64);
+        assert_eq!(point.active_rows.get(), active as u64);
         assert!((snapshot.counters().next().is_none()));
         assert_eq!(io.calls.len(), 5);
         assert_eq!(io.closed, 1);
@@ -140,9 +140,9 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
         let previous = scan_retained_history(old_active, old_retained, "2026-11-20T06:00:00Z").await;
         let mut current = scan_retained_history(active, retained, "2026-11-20T07:00:00Z").await;
         assert!(previous.same_database(&current));
-        let original = serde_json::to_value(culprit_core::facts::mssql::suspect_pages(&current)).unwrap();
+        let original = serde_json::to_value(current.native().suspect_pages.as_ref()).unwrap();
         culprit_core::operations::compare(&previous, &mut current);
-        assert_eq!(serde_json::to_value(culprit_core::facts::mssql::suspect_pages(&current)).unwrap(), original);
+        assert_eq!(serde_json::to_value(current.native().suspect_pages.as_ref()).unwrap(), original);
         assert!((previous.counters().next().is_none()));
         assert!((current.counters().next().is_none()));
         assert!(
@@ -164,34 +164,39 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
                 .is_empty()
         );
         let report = culprit_checks::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
-        assert_eq!(report.active_rows.as_deref(), Some(active.to_string().as_str()));
-        assert_eq!(report.retained_rows.as_deref(), Some(retained.to_string().as_str()));
-        assert_eq!(report.native_database_id.as_deref(), Some("7"));
-        assert_eq!(report.source_state, Some(SourceState::Collected));
-        assert_eq!(report.metrics.len(), 2);
+        assert_eq!(report.text("active_rows").map(ToString::to_string).as_deref(), Some(active.to_string().as_str()));
+        assert_eq!(
+            report.text("retained_rows").map(ToString::to_string).as_deref(),
+            Some(retained.to_string().as_str())
+        );
+        assert_eq!(report.text("native_database_id").map(ToString::to_string).as_deref(), Some("7"));
+        assert_eq!(report.header.status, culprit_core::SectionStatus::Collected);
+        assert_eq!(report.header.observed_rows, Some(1));
         for limitation in [
             culprit_core::t!("view.suspect_pages.limit.editable"),
             culprit_core::t!("view.suspect_pages.limit.incarnation"),
             culprit_core::t!("view.suspect_pages.limit.zero"),
         ] {
-            assert!(report.limitations.contains(&limitation));
+            assert!(report.header.limitations.iter().any(|message| message.to_string() == limitation));
         }
         assert_eq!(
-            report.summary,
+            report.body.summary.as_ref().unwrap().to_string(),
             culprit_core::t!(
                 "view.suspect_pages.recorded",
                 retained = culprit_core::format::digits(retained.to_string()),
                 active = culprit_core::format::digits(active.to_string())
             )
         );
-        let read = culprit_core::facts::mssql::suspect_pages(&current).unwrap();
-        let acquisition = read.context.native().expect("the original acquisition retains its native clock");
-        let point = read.observation.as_ref().unwrap();
-        assert_eq!(acquisition.target, read.target);
-        assert_eq!(acquisition.observed_from, point.observed_at);
-        assert_eq!(acquisition.observed_until, point.observed_at);
-        // Native acquisition context supplies no historical ownership or reset proof for these editable rows.
-        assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
+        let read = current.native().suspect_pages.as_ref().unwrap();
+        let culprit_protocol::ObservationFrame::Snapshot { observed_from, observed_until, .. } =
+            &read.description.observation
+        else {
+            panic!("native read bounds required");
+        };
+        let point = &read.rows[0];
+        assert_eq!(observed_from, &point.observed_at);
+        assert_eq!(observed_until, &point.observed_at);
+        assert_eq!(read.description.continuity, culprit_core::telemetry::SourceContinuity::Unverified);
     }
 }
 
@@ -204,8 +209,20 @@ async fn retained_history_unknown_identity_never_establishes_an_event_interval()
     culprit_core::operations::compare(&previous, &mut current);
     assert!((current.counters().next().is_none()));
     let report = culprit_checks::suspect_pages::explain_snapshot(&current).unwrap().unwrap();
-    assert_eq!(report.active_rows.as_deref(), Some("20"));
-    assert_eq!(report.retained_rows.as_deref(), Some("22"));
-    assert!(report.limitations.contains(&culprit_core::t!("view.suspect_pages.limit.incarnation")));
-    assert!(report.limitations.contains(&culprit_core::t!("view.suspect_pages.limit.zero")));
+    assert_eq!(report.text("active_rows").map(ToString::to_string).as_deref(), Some("20"));
+    assert_eq!(report.text("retained_rows").map(ToString::to_string).as_deref(), Some("22"));
+    assert!(
+        report
+            .header
+            .limitations
+            .iter()
+            .any(|limit| limit.to_string() == culprit_core::t!("view.suspect_pages.limit.incarnation"))
+    );
+    assert!(
+        report
+            .header
+            .limitations
+            .iter()
+            .any(|limit| limit.to_string() == culprit_core::t!("view.suspect_pages.limit.zero"))
+    );
 }

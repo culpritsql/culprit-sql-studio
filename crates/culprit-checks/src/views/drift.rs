@@ -1,5 +1,7 @@
 //! Environment drift between two reports of the same engine: tables, columns, indexes, settings and version.
 
+use crate::indexes::IndexCatalogRows;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use culprit_core::i18n::Arg;
@@ -439,20 +441,20 @@ fn create_sql(target: &Snapshot, index: &IndexStat, profile: &culprit_core::Prof
             .filter(|_| index.docdb.is_some())
             .map(|sql| format!("{};", sql.trim_end_matches(';')));
     }
-    let table = target.table(&index.schema, &index.table);
-    let kind = table.and_then(|t| t.kind.as_deref());
-    if index.is_unique && matches!(kind, Some("hypertable" | "timescale-unresolved")) {
-        let hypertable = table?.storage.as_ref()?.hypertable.as_ref()?;
+    let catalog = IndexCatalogRows::from_snapshot(target);
+    let table = catalog.target(&index.schema, &index.table);
+    if index.is_unique && matches!(table.kind, Some("hypertable" | "timescale-unresolved")) {
+        let hypertable = catalog.table(&index.schema, &index.table)?.storage.as_ref()?.hypertable.as_ref()?;
         let keys = index.key_names();
         if hypertable.dimensions.is_empty() || !hypertable.dimensions.iter().all(|d| keys.contains(&d.as_str())) {
             return None;
         }
     }
-    let dialect = profile.table_dialect(kind);
+    let dialect = table.dialect(profile);
     let online =
         if supports_online_index_in(target, profile) { culprit_core::Online::Yes } else { culprit_core::Online::No };
     dialect.create_index(&culprit_core::NewIndex {
-        target: &dialect.qualified(&[&index.schema, &index.table]),
+        target: &table.qualified(profile),
         unique: index.is_unique,
         name: &index.name,
         keys: &index.columns,

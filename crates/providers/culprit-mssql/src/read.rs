@@ -158,6 +158,23 @@ pub(crate) trait NativeRead: Send {
     async fn close(&mut self) -> culprit_core::telemetry::SourceShutdown;
 }
 
+/// Adapt the provider's existing close fence to the lower read contract.
+pub(crate) struct ReadSettlement<'a, R>(pub(crate) &'a mut R);
+
+#[async_trait::async_trait]
+impl<R: NativeRead> culprit_protocol::SettledSession for ReadSettlement<'_, R> {
+    fn generation(&self) -> Option<u64> {
+        self.0.connection_generation()
+    }
+
+    async fn settle_session(&mut self) -> culprit_protocol::SourceShutdown {
+        match self.0.close().await {
+            culprit_core::telemetry::SourceShutdown::Quiescent => culprit_protocol::SourceShutdown::Quiescent,
+            culprit_core::telemetry::SourceShutdown::Unconfirmed => culprit_protocol::SourceShutdown::Unconfirmed,
+        }
+    }
+}
+
 #[async_trait::async_trait]
 pub(crate) trait NativeStreamRead: NativeRead {
     async fn begin_stream(&mut self, sql: &str, parameters: Vec<Parameter>, row_limit: usize) -> ReadResult<()>;

@@ -10,6 +10,8 @@
 mod checks;
 pub mod evidence;
 pub mod pipeline;
+mod plugin_scan;
+mod portable;
 #[cfg(test)]
 #[path = "../tests/postgres_settings_fixture.rs"]
 mod postgres_settings_fixture;
@@ -55,6 +57,8 @@ pub use dashboard::dashboard_in;
 pub use digest::{digest_in, digest_since_in};
 pub use drift::drift_in;
 pub use pipeline::{Pipeline, Prepare, Refine};
+pub use plugin_scan::{analyze, open_scan, rank_findings};
+pub use portable::{analyze_portable_snapshot, grade_portable_dashboard};
 pub(crate) use refine::{all_stopped, query_is_history, query_stopped, ran_once, without_database};
 pub use summary::summarize_in;
 use views::digest;

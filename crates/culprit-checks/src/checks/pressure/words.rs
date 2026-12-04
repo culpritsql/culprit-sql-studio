@@ -246,7 +246,7 @@ fn network_wait_words() {
         let q = &mut s.workload.as_mut().unwrap().queries[0];
         q.waits = vec![WaitStat {
             mechanism: None,
-            category: "Network".into(),
+            category: Some(culprit_model::waits::WaitClass::Network),
             wait_type: Some("Network IO".into()),
             wait_ms: Some(q.total_time_ms * 0.6),
             tasks: None,
@@ -278,7 +278,7 @@ fn row_lock_waits_words() {
     let q = &mut here.workload.as_mut().unwrap().queries[0];
     q.waits = vec![WaitStat {
         mechanism: None,
-        category: "Lock".into(),
+        category: Some(culprit_model::waits::WaitClass::Lock),
         wait_type: None,
         wait_ms: Some(q.total_time_ms * 0.8),
         tasks: None,
@@ -295,10 +295,10 @@ fn row_lock_waits_words() {
 
 /// The demo's waits with `ms` of memory waits in place of its own.
 fn memory_waits(mut s: Snapshot, ms: f64) -> Snapshot {
-    s.waits.retain(|w| w.category != "Memory");
+    s.waits.retain(|w| w.category != Some(culprit_model::waits::WaitClass::Memory));
     s.waits.push(WaitStat {
         mechanism: None,
-        category: "Memory".into(),
+        category: Some(culprit_model::waits::WaitClass::Memory),
         wait_type: Some("Memory".into()),
         wait_ms: Some(ms),
         tasks: None,

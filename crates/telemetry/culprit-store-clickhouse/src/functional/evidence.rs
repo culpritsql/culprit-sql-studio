@@ -1,6 +1,10 @@
 use super::*;
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::analytical::indexes::ProjectionIndexes;
+use std::sync::atomic::Ordering;
+
+#[path = "../evidence/tests/suspect_pages/assertions.rs"]
+mod suspect_pages;
 
 fn mssql_fixture_grammar() -> &'static culprit_core::dialect::GrammarProfile {
     let id = culprit_core::engine_ids::MSSQL;
@@ -13,6 +17,7 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     let server = Server::new();
     server.deploy();
     let catalog = SchemaCatalog::new().unwrap();
+    suspect_pages_readback(&server, &catalog).await;
     let budget = EvidenceReadBudget { page_bytes: 1024 * 1024, max_bytes: 1024 * 1024, ..Default::default() };
     let (source, mut record) = test_support::pool_history();
     let TelemetryRecord::ResourceSample(sample) = &mut record else { panic!() };
@@ -251,4 +256,53 @@ async fn typed_evidence_reads_keep_nanoseconds_unknowns_scope_and_native_counter
     assert!(!result.is_read_complete());
     assert!(result.records().is_empty());
     assert_eq!(result.gaps()[0].reason, EvidenceGapReason::DetailInRecovery);
+}
+
+async fn suspect_pages_readback(server: &Server, catalog: &SchemaCatalog) {
+    use suspect_pages::{ACTIVE_RETAINED_ROWS, Case, FAMILY, STREAM, assert_readback, budget, evidence};
+
+    // Keep every case in the same landing tables so an unrelated range cannot fill a missing point.
+    for (index, case) in Case::ALL.into_iter().enumerate() {
+        let (source, records) = evidence(case);
+        let scenario = Scenario::new(
+            server,
+            Recovery::capture(
+                server.client.destination(),
+                catalog.digest(),
+                source.clone(),
+                records.clone(),
+                240_000 + index as u64,
+            ),
+        )
+        .await;
+        let reader =
+            crate::evidence::new(server.client.clone(), Arc::new(ProjectionIndexes::new(scenario.indexes.clone())))
+                .unwrap();
+
+        scenario.dispatch().await;
+        let unpublished = reader.read_capture(&scenario.range, FAMILY, budget(), None).await.unwrap();
+        assert!(unpublished.records().is_empty());
+        assert_eq!(unpublished.gaps()[0].reason, EvidenceGapReason::NotPublished);
+        let publication = scenario.publish().await;
+        assert_eq!(publication.range_id, scenario.range.manifest().range_id);
+        assert_eq!(publication.manifest_digest, scenario.range.manifest_digest());
+
+        *scenario.recovery.fault.lock().unwrap() = Fault::Stall;
+        let opens = scenario.recovery.object_reads.load(Ordering::SeqCst);
+        let capture = reader.read_capture(&scenario.range, FAMILY, budget(), None).await.unwrap();
+        assert_readback(case, &capture, &source, &records, &scenario.range, catalog);
+
+        if case == Case::Active {
+            // The replacement is valid Details JSON in the same physical custody columns as the original.
+            let table = crate::schema::quote(catalog.get(STREAM).unwrap().table());
+            server.execute(&format!(
+                "INSERT INTO {table} SELECT * REPLACE(replaceOne(Details, '{ACTIVE_RETAINED_ROWS}', '9007199254740994') \
+                 AS Details) FROM {table} WHERE RangeId='{}' LIMIT 1",
+                publication.range_id,
+            ));
+            let error = reader.read_capture(&scenario.range, FAMILY, budget(), None).await.unwrap_err();
+            assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Integrity)));
+        }
+        assert_eq!(scenario.recovery.object_reads.load(Ordering::SeqCst), opens);
+    }
 }

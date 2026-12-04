@@ -188,21 +188,15 @@ async fn registering_native_ids_does_not_add_unavailable_sources_to_unrelated_ar
         assert_eq!(sections.memory_clerks.is_some(), owns_sections);
         assert_eq!(sections.instance_resources.is_some(), owns_sections);
         assert_eq!(!sections.performance_counters.is_empty(), owns_sections);
-        assert_eq!(sections.suspect_pages.is_some(), owns_sections);
+        assert_eq!(sections.section(source_id::SUSPECT_PAGES).is_some(), owns_sections);
     }
 }
 
 #[tokio::test]
-async fn sql_server_archive_reports_keep_the_parent_bytes_of_three_source_states() {
+async fn sql_server_archive_sections_keep_coverage_original_denial_and_measured_zero_distinct() {
     use test_support::SuspectPageHistoryCase;
-    // Serialized OperationalReports captured with the parent composition at 143e52aa9.
-    for (index, (case, expected)) in [
-        (None, "96ebeb18e607efe12b42f746c53de590fcad7dd28f649b6f27d51ce6ef899598"),
-        (Some(SuspectPageHistoryCase::Denied), "a0743eeec5d8b304d93d6f117cb6367552a31f9c1ae40ea37765488dc272b355"),
-        (Some(SuspectPageHistoryCase::Empty), "7587252e5fa874481c20f873882618b4d2b42451b326b9ab63c5db6da9ffd06c"),
-    ]
-    .into_iter()
-    .enumerate()
+    for (index, case) in
+        [None, Some(SuspectPageHistoryCase::Denied), Some(SuspectPageHistoryCase::Empty)].into_iter().enumerate()
     {
         let (source, rows) =
             test_support::suspect_page_history_evidence(case.unwrap_or(SuspectPageHistoryCase::Denied));
@@ -240,14 +234,19 @@ async fn sql_server_archive_reports_keep_the_parent_bytes_of_three_source_states
                 snapshot.sources.iter_mut().find(|outcome| outcome.source == source_id::SUSPECT_PAGES).unwrap();
             outcome.state = read.source.state;
             outcome.reason = None;
-            culprit_core::facts::mssql::set_suspect_pages(&mut snapshot, Some(Box::new(read)));
+            snapshot.set_mssql_suspect_pages(Some(read.declared_scan().unwrap())).unwrap();
         }
         let report = pipeline.run_admitted(snapshot, &roster, owner).unwrap();
         culprit_core::ResolvedReport::resolve(&report, &roster).unwrap();
-        let suspect_pages = report.operational.suspect_pages.as_ref().unwrap();
-        assert_eq!(suspect_pages.native_source.is_some(), case.is_some());
-        assert_eq!(suspect_pages.active_rows.as_deref(), (case == Some(SuspectPageHistoryCase::Empty)).then_some("0"));
-        assert_eq!(digest(&serde_json::to_vec(&report.operational).unwrap()), expected, "{case:?}");
+        let section = report.section(source_id::SUSPECT_PAGES).unwrap();
+        assert_eq!(section.header.provenance.scan_id.as_deref(), Some(report.snapshot.id.as_str()));
+        if let Some(case) = case {
+            case.assert_public_section(&serde_json::to_value(section).unwrap(), true);
+        } else {
+            assert_eq!(section.header.status, culprit_core::SectionStatus::Unavailable);
+            assert!(section.body.values.is_empty());
+            assert!(section.header.observed_rows.is_none());
+        }
     }
 }
 

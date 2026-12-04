@@ -5,6 +5,10 @@ use culprit_core::{
 };
 use std::collections::BTreeMap;
 pub(crate) mod executions;
+mod shared;
+
+pub(crate) use shared::section_from_report;
+pub use shared::section_snapshot;
 
 pub(crate) fn invalid() -> Error {
     Error::invalid(t!("view.jobs.invalid"))
@@ -20,20 +24,29 @@ pub fn explain_snapshot(
     snapshot: &culprit_core::SnapshotDraft,
     engine: culprit_core::EngineAccess,
 ) -> Result<Option<JobsReport>> {
+    Ok(explained_snapshot(snapshot, engine)?.map(|(report, _)| report))
+}
+
+pub(crate) fn explained_snapshot(
+    snapshot: &culprit_core::Snapshot,
+    engine: culprit_core::EngineAccess,
+) -> Result<Option<(JobsReport, bool)>> {
     let Some(read) = snapshot.jobs_fact() else {
         return Ok(None);
     };
     let desc = executions::descriptor(read).ok_or_else(|| locate_error!(invalid()))?;
-    match desc.context.target.snapshot_namespace_comparison(snapshot) {
-        culprit_core::Comparison::Compatible => explain(read, engine).map(Some),
-        culprit_core::Comparison::Incompatible(culprit_core::ComparisonReason::UnknownIdentity) => {
-            explain(read, engine).map(|mut report| {
-                report.limitations.push(t!("view.observations.limit.namespace"));
-                Some(report)
-            })
-        }
-        _ => Err(locate_error!(Error::invalid(t!("view.jobs.invalid")))),
+    let namespace_unknown = match desc.context.target.snapshot_namespace_comparison(snapshot) {
+        culprit_core::Comparison::Compatible => false,
+        culprit_core::Comparison::Incompatible(culprit_core::ComparisonReason::UnknownIdentity) => true,
+        _ => return Err(locate_error!(Error::invalid(t!("view.jobs.invalid")))),
+    };
+    validate(read)?;
+    engine.require_owner(desc.context.target.engine())?;
+    let mut report = explain_validated(read, MAX_JOB_EXECUTION_ENTRIES, engine)?;
+    if namespace_unknown {
+        report.limitations.push(t!("view.observations.limit.namespace"));
     }
+    Ok(Some((report, !namespace_unknown)))
 }
 
 pub fn explain(fact: &EngineFact, engine: culprit_core::EngineAccess) -> Result<JobsReport> {
@@ -44,9 +57,18 @@ pub fn explain_bounded(
     max_entries: usize,
     engine: culprit_core::EngineAccess,
 ) -> Result<JobsReport> {
+    validate(fact)?;
+    explain_validated(fact, max_entries, engine)
+}
+
+fn validate(fact: &EngineFact) -> Result<()> {
     if !fact.is_valid_jobs_read() {
         return Err(locate_error!(Error::invalid(t!("view.jobs.invalid"))));
     }
+    Ok(())
+}
+
+fn explain_validated(fact: &EngineFact, max_entries: usize, engine: culprit_core::EngineAccess) -> Result<JobsReport> {
     let executions = executions::project(fact, max_entries)?;
     let mut report = crate::views::mysql::event_jobs::try_explain(fact, max_entries, &executions)
         .or_else(|| crate::views::postgres::timescale_jobs::try_explain(fact, max_entries, &executions, engine))

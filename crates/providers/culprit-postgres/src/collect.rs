@@ -236,6 +236,7 @@ pub async fn snapshot(
         runtime_populations: None,
         identity: None,
         sources,
+        suspect_pages: None,
         format: SNAPSHOT_FORMAT,
         id: probe.now.replace(['-', ':'], ""),
         connection: connection.to_string(),
