@@ -1,18 +1,36 @@
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use culprit_core::{NodeKind, Plan, PlanKind, PlanNode, PlanWarning, engines::ids};
     use culprit_model::Properties;
+    use culprit_plans::{
+        CompareCatalog, CompareCatalogs, CompareContext, PlanDiff, ScenarioKind, plan_compare::CatalogStatistic,
+    };
 
     fn compare_fixture(a: &Plan, a_name: &str, b: &Plan, b_name: &str, context: &CompareContext) -> PlanDiff {
-        let [a, b] = [a, b].map(crate::fixture_plan);
-        // The test supplies the statistics and the clock for one synthetic shared catalog.
-        let statistics = (a.id() == b.id()).then_some(CatalogStatistics {
-            statistics: &context.statistics,
-            taken_at: context.taken_at.as_deref(),
-            database: None,
+        compare_with_database(a, a_name, b, b_name, context, "local_db")
+    }
+
+    fn compare_with_database(
+        a: &Plan,
+        a_name: &str,
+        b: &Plan,
+        b_name: &str,
+        context: &CompareContext,
+        database: &str,
+    ) -> PlanDiff {
+        let [a_catalog, b_catalog] = [a, b].map(|plan| {
+            CompareCatalog::from_verified_catalog(
+                plan.portable(),
+                "fixture",
+                context.taken_at.as_deref().unwrap_or_default(),
+                "fixture-revision".into(),
+                database,
+                Some(database.into()),
+                context.statistics.clone(),
+            )
         });
-        let catalogs = ScenarioCatalogs { before: statistics, after: statistics, shared: statistics };
-        crate::plan_diff::diff_for_admitted_pair(a, a_name, b, b_name, catalogs)
+        let catalogs = CompareCatalogs::new(Some(a_catalog), Some(b_catalog));
+        crate::plan_io::compare((a, a_name), (b, b_name), catalogs, crate::fixture_admission::fixture_roster()).unwrap()
     }
 
     fn node(
@@ -57,8 +75,8 @@ mod tests {
             n.children.iter_mut().for_each(|c| number(c, next));
         }
         number(&mut root, &mut 0);
-        crate::plan_fixture::set_names(&mut root);
-        let mut plan = culprit_model::Plan::new(culprit_model::PortablePlan {
+        crate::plan_boundary::fixture::set_names(&mut root);
+        let mut plan = Plan::new(culprit_core::PortablePlan {
             facts,
             view: None,
             engine: ids::MSSQL,
@@ -89,12 +107,24 @@ mod tests {
             last_updated: None,
             auto_created: false,
         }];
-        let mut scan = node("Table Scan", NodeKind::Scan, Some("[local_db].[dbo].[orders]"), None, 1.0, vec![]);
-        let local = CatalogStatistics { statistics: &statistics, taken_at: None, database: Some("local_db") };
-        assert!(stale(local, &scan).is_some());
-        scan.object = Some("[other_db].[dbo].[orders]".into());
-        assert!(stale(local, &scan).is_none());
-        assert!(stale(CatalogStatistics { database: None, ..local }, &scan).is_some(), "saved adapter parity");
+        let context = CompareContext { statistics: statistics.to_vec(), taken_at: None };
+        let build = |name, estimate: f64| {
+            let mut scan = node("Table Scan", NodeKind::Scan, Some(name), None, estimate, vec![]);
+            scan.est_rows = estimate;
+            plan(scan, Default::default())
+        };
+        let has_stale_detail = |name, database| {
+            let before = build(name, 10.0);
+            let after = build(name, 10_000.0);
+            compare_with_database(&before, "Before", &after, "After", &context, database)
+                .scenarios
+                .iter()
+                .filter_map(|scenario| scenario.detail.as_deref())
+                .any(|detail| detail.contains("50% of the table changed"))
+        };
+        assert!(has_stale_detail("[local_db].[dbo].[orders]", "local_db"));
+        assert!(!has_stale_detail("[other_db].[dbo].[orders]", "local_db"));
+        assert!(has_stale_detail("[other_db].[dbo].[orders]", "other_db"));
     }
 
     #[test]
@@ -167,7 +197,7 @@ mod tests {
     fn spill_comparison_reports_captured_warnings_without_proving_a_clean_execution_or_cause() {
         let mut actual =
             plan(node("Sort", NodeKind::Sort, None, None, 10_000.0, vec![]), culprit_model::plan::PlanFacts::default());
-        crate::plan_fixture::edit(&mut actual, |actual| {
+        crate::plan_boundary::fixture::edit(&mut actual, |actual| {
             actual.kind = PlanKind::Actual;
             actual.root.act_rows = Some(10_000.0);
             actual.root.warnings.push(PlanWarning::Spill);
@@ -228,15 +258,15 @@ mod tests {
             taken_at: taken_at.map(str::to_string),
         };
         let kind = |mut p: Plan, kind: PlanKind| {
-            crate::plan_fixture::edit(&mut p, |p| p.kind = kind);
+            crate::plan_boundary::fixture::edit(&mut p, |p| p.kind = kind);
             p
         };
         let mut other_statement = plan(seek(), facts());
-        crate::plan_fixture::edit(&mut other_statement, |other_statement| {
+        crate::plan_boundary::fixture::edit(&mut other_statement, |other_statement| {
             other_statement.statement = Some("SELECT * FROM orders WHERE region = @p1".into())
         });
         let mut converts = plan(seek(), facts());
-        crate::plan_fixture::edit(&mut converts, |converts| {
+        crate::plan_boundary::fixture::edit(&mut converts, |converts| {
             {
                 converts.root.warnings = vec![PlanWarning::ImplicitConversion]
             };
@@ -395,7 +425,7 @@ Memory: Plan 2 reserves 39.1 MB of memory per run; plan A 1.0 MB. | Sorts and ha
         };
         let actual = |root: PlanNode| {
             let mut p = plan(root, culprit_model::plan::PlanFacts::default());
-            crate::plan_fixture::edit(&mut p, |p| p.kind = PlanKind::Actual);
+            crate::plan_boundary::fixture::edit(&mut p, |p| p.kind = PlanKind::Actual);
             p
         };
         // SQL Server: the orders seek expected 100 rows and got 10K, so the customers seek ran 10K times where 100 were

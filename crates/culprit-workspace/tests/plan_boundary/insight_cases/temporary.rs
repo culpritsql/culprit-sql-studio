@@ -15,9 +15,9 @@ fn temporary(use_: PlanTemporaryTableUse, filesort: Option<bool>) -> PlanNode {
 }
 
 fn explanations(plan: &Plan) -> Vec<PlanInsight> {
-    insights_in(crate::fixture_plan_input(plan))
+    insight_items(plan)
         .into_iter()
-        .filter(|insight| insight.rule == MysqlPlanRule::TempTableSort.id())
+        .filter(|insight| insight.rule == PlanRuleId::from_static("temp-table-sort"))
         .collect()
 }
 
@@ -38,7 +38,7 @@ fn native_grouping_without_filesort_explains_grouping_without_inventing_a_sort_o
 #[test]
 fn duplicate_removal_is_not_relabelled_from_an_unrelated_group_by_in_sql() {
     let mut p = plan(ids::MYSQL, temporary(PlanTemporaryTableUse::DuplicateRemoval, Some(false)));
-    crate::plan_fixture::edit(&mut p, |p| {
+    crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement = Some("SELECT payload FROM materialized_result /* GROUP BY private_column */".into())
     });
     let found = explanations(&p);
@@ -57,7 +57,7 @@ fn missing_sql_unknown_temporary_use_and_display_strings_cannot_establish_groupi
             root.detail = Some("using temporary table; using filesort".into());
             root.props.insert("using_filesort".into(), "true".into());
             let mut p = plan(ids::MYSQL, root);
-            crate::plan_fixture::edit(&mut p, |p| p.statement = statement.map(str::to_owned));
+            crate::plan_boundary::fixture::edit(&mut p, |p| p.statement = statement.map(str::to_owned));
             assert!(explanations(&p).is_empty());
         }
     }
@@ -103,7 +103,7 @@ fn ordering_of_aggregate_results_does_not_prove_index_order_or_an_order_by_expre
     let mut root = temporary(PlanTemporaryTableUse::Ordering, Some(true));
     root.children[0].kind = NodeKind::Aggregate;
     let mut p = plan(ids::MYSQL, root.clone());
-    crate::plan_fixture::edit(&mut p, |p| {
+    crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.statement = Some("SELECT * FROM unrelated /* ORDER BY COUNT(*) DESC */".into())
     });
     let aggregate = explanations(&p);
@@ -162,7 +162,7 @@ fn native_zero_work_and_small_results_do_not_create_a_generic_temporary_table_wa
 fn native_flags_survive_roundtrip_and_are_independent_of_display_properties() {
     let mut p = plan(ids::MYSQL, temporary(PlanTemporaryTableUse::Grouping, Some(false)));
     let expected = serde_json::to_value(explanations(&p)).unwrap();
-    crate::plan_fixture::edit(&mut p, |p| {
+    crate::plan_boundary::fixture::edit(&mut p, |p| {
         p.root.props.insert("using_filesort".into(), "true".into());
         p.root.detail = Some("using filesort, using temporary table".into());
     });

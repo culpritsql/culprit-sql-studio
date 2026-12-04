@@ -17,7 +17,7 @@ fn disabled_plan() -> Plan {
 }
 
 fn feedback_insight(plan: &Plan) -> Option<PlanInsight> {
-    insights_in(crate::fixture_plan_input(plan)).into_iter().find(|insight| insight.rule == MEMORY_GRANT_FEEDBACK_RULE)
+    insight_items(plan).into_iter().find(|insight| insight.rule.as_str() == MEMORY_GRANT_FEEDBACK_RULE)
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn healthy_missing_unknown_and_ambiguous_feedback_states_do_not_become_new_fault
     }
     let mut plan = disabled_plan();
     plan.facts_mut().memory_grant_feedback = None;
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.props.insert("IsMemoryGrantFeedbackAdjusted".into(), "No: Feedback disabled".into())
     });
     plan.facts_mut().server_version = Some("17.0".into());
@@ -85,17 +85,26 @@ fn same_plan_actual_runtime_is_required_even_when_a_saved_field_claims_disabled_
     ] {
         let mut plan = disabled_plan();
         match case {
-            "estimated" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
-            "generic" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Generic),
-            "no-rows" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
-            "no-executions" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_executions = None),
-            "zero-executions" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(0.0)),
-            "fractional-executions" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(1.5))
+            "estimated" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
+            "generic" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Generic),
+            "no-rows" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
+            "no-executions" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_executions = None),
+            "zero-executions" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(0.0))
             }
-            "invalid-rows" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(f64::NAN)),
+            "fractional-executions" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(1.5))
+            }
+            "invalid-rows" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(f64::NAN))
+            }
             "unqualified-native" => plan.facts_mut().memory_grant_feedback.as_mut().unwrap().runtime_observed = false,
-            "other-engine" => crate::plan_fixture::edit(&mut plan, |plan| plan.engine = ids::POSTGRES),
+            "other-engine" => {
+                let mut foreign = plan.portable().clone();
+                foreign.engine = ids::POSTGRES;
+                assert_eq!(Plan::new(foreign).unwrap_err().message, t!("collection.invalid_source"));
+                continue;
+            }
             _ => panic!(),
         }
         assert!(feedback_insight(&plan).is_none(), "{case}");
@@ -128,7 +137,7 @@ fn a_missing_or_malformed_prior_grant_never_becomes_zero_or_overrides_a_valid_na
 fn feedback_diagnosis_never_borrows_spill_impact_current_grants_or_parameter_causation() {
     let mut plan = disabled_plan();
     let without_spill = feedback_insight(&plan).unwrap();
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.warnings.push(PlanWarning::Spill);
         {
             plan.root.runtime =
@@ -141,11 +150,7 @@ fn feedback_diagnosis_never_borrows_spill_impact_current_grants_or_parameter_cau
     plan.facts_mut().compile_memory_kb = Some(2_000_000.0);
     let with_spill = feedback_insight(&plan).unwrap();
     assert_eq!(serde_json::to_value(&without_spill).unwrap(), serde_json::to_value(&with_spill).unwrap());
-    assert!(
-        insights_in(crate::fixture_plan_input(&plan))
-            .iter()
-            .any(|insight| insight.rule == PortablePlanRule::Spill.id())
-    );
+    assert!(insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::Spill.id()));
     assert!(with_spill.detail.contains("does not identify"));
     assert!(with_spill.detail.contains("harmful plan reuse"));
     assert!(with_spill.fix.contains("does not justify"));
@@ -156,24 +161,25 @@ fn feedback_diagnosis_never_borrows_spill_impact_current_grants_or_parameter_cau
 #[test]
 fn shared_plan_privacy_keeps_only_the_safe_native_verdict_and_exact_measurement() {
     let mut plan = disabled_plan();
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.raw = Some("private-native-host-query-canary".into());
         {
             plan.statement = Some("SELECT N'private-native-constant-canary'".into())
         };
     });
-    let shared = crate::redact_plan_in(crate::fixture_plan(&plan));
+    let shared = crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&plan));
     assert!(shared.raw.is_none());
     assert_eq!(shared.facts().memory_grant_feedback, plan.facts().memory_grant_feedback);
     assert!(feedback_disabled(&shared).is_some());
     let encoded = serde_json::to_string(&feedback_insight(&shared).unwrap()).unwrap();
     assert!(!encoded.contains("private-native"));
     assert_eq!(
-        serde_json::to_value(crate::redact_plan_in(crate::fixture_plan(&shared))).unwrap(),
+        serde_json::to_value(crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&shared)))
+            .unwrap(),
         serde_json::to_value(shared).unwrap()
     );
 }
 
 fn feedback_disabled(plan: &culprit_core::Plan) -> Option<&PlanMemoryGrantFeedback> {
-    PlanMemoryGrantFeedback::disabled_for_view(crate::fixture_plan(plan))
+    PlanMemoryGrantFeedback::disabled_for_view(crate::fixture_admission::admit_plan(plan))
 }

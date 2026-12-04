@@ -9,9 +9,7 @@ fn native_limit(reason: Option<&str>) -> Plan {
 }
 
 fn limit(plan: &Plan) -> Option<PlanInsight> {
-    insights_in(crate::fixture_plan_input(plan))
-        .into_iter()
-        .find(|insight| insight.rule == MssqlPlanRule::OptimizerTimeout.id())
+    insight_items(plan).into_iter().find(|insight| insight.rule == MssqlPlanRule::OptimizerTimeout.id())
 }
 
 #[test]
@@ -54,7 +52,7 @@ fn native_search_budget_exhaustion_is_not_a_wall_clock_or_execution_timeout() {
 fn normal_early_stop_unknown_labels_and_display_properties_do_not_manufacture_a_limit_diagnosis() {
     for reason in [None, Some("GoodEnoughPlanFound"), Some("unknown-native-reason"), Some("timeout")] {
         let mut plan = native_limit(reason);
-        crate::plan_fixture::edit(&mut plan, |plan| {
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| {
             plan.props.insert("StatementOptmEarlyAbortReason".into(), "MemoryLimitExceeded".into())
         });
         plan.facts_mut().compile_memory_kb = Some(1_000_000.0);
@@ -65,9 +63,12 @@ fn normal_early_stop_unknown_labels_and_display_properties_do_not_manufacture_a_
         .map(|engine| engine.id())
         .filter(|engine| *engine != ids::MSSQL)
     {
-        let mut plan = native_limit(Some("TimeOut"));
-        crate::plan_fixture::edit(&mut plan, |plan| plan.engine = engine.clone());
-        assert!(limit(&plan).is_none(), "{engine:?} cannot inherit SQL Server native reason semantics");
+        let native = native_limit(Some("TimeOut"));
+        let mut foreign = native.portable().clone();
+        foreign.engine = engine;
+        assert_eq!(Plan::new(foreign.clone()).unwrap_err().message, t!("collection.invalid_source"));
+        foreign.facts.optimization_early_abort = None;
+        assert!(limit(&Plan::new(foreign).unwrap()).is_none());
     }
 }
 
@@ -99,7 +100,7 @@ fn execution_grants_and_other_statements_memory_never_become_this_compilation_fo
     plan.facts_mut().memory_max_used_kb = Some(800_000.0);
     let mut child = node(1, "Index Scan", NodeKind::Scan);
     child.props.insert("CompileMemory".into(), "999999".into());
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(child));
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.children.push(child));
     let insight = limit(&plan).unwrap();
     assert_eq!(insight.detail, t!("insight.optimizer_timeout.detail.compiler_memory"));
     assert!(!insight.detail.contains("999999"));
@@ -108,9 +109,9 @@ fn execution_grants_and_other_statements_memory_never_become_this_compilation_fo
 #[test]
 fn even_a_slow_measured_execution_does_not_prove_that_the_optimization_limit_caused_runtime_harm() {
     let mut plan = native_limit(Some("TimeOut"));
-    crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Actual);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Actual);
     plan.facts_mut().elapsed_ms = Some(60_000.0);
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.act_rows = Some(1_000_000.0);
         plan.root.act_executions = Some(1.0);
     });

@@ -127,3 +127,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(all(test, feature = "plan-codecs"))]
+mod parser_limits;

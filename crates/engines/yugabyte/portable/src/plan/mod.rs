@@ -53,3 +53,6 @@ pub fn claim_portable_plan(plan: &PortablePlan, visitor: &mut OwnerVisitor<'_, E
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, feature = "plan-codecs"))]
+mod parser_limits;

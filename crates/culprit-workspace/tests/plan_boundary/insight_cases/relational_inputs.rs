@@ -13,7 +13,7 @@ fn input_plan(input: Option<RelationalInput>, estimate: f64, output: f64) -> Pla
 }
 
 fn estimate_concern(plan: &Plan) -> PlanInsight {
-    insights_in(crate::fixture_plan_input(plan))
+    insight_items(plan)
         .into_iter()
         .find(|insight| insight.rule == PortablePlanRule::Misestimate.id())
         .expect("measured mismatch")
@@ -31,11 +31,7 @@ fn native_kinds_share_the_recorded_comparison_without_a_one_row_story_or_duplica
         assert_eq!(concern.title, "Expected 100 rows from @input, got 10K (100× more)");
         assert!(concern.fix_sql.is_none());
         assert!(!concern.detail.contains("single row"));
-        assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule.as_str() == "table-variable")
-        );
+        assert!(!insight_items(&plan).iter().any(|insight| insight.rule.as_str() == "table-variable"));
     }
 }
 
@@ -63,15 +59,13 @@ fn tvp_and_unresolved_input_do_not_receive_a_local_deferred_compilation_prescrip
 fn a_low_estimate_without_recorded_execution_is_not_a_proven_input_problem() {
     let input = RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration };
     let mut plan = input_plan(Some(input), 1.0, 10_000.0);
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.kind = PlanKind::Estimated;
         plan.root.act_rows = None;
         plan.root.act_executions = None;
     });
     assert!(
-        !insights_in(crate::fixture_plan_input(&plan))
-            .iter()
-            .any(|insight| matches!(insight.rule.as_str(), "misestimate" | "table-variable"))
+        !insight_items(&plan).iter().any(|insight| matches!(insight.rule.as_str(), "misestimate" | "table-variable"))
     );
 }
 
@@ -79,19 +73,11 @@ fn a_low_estimate_without_recorded_execution_is_not_a_proven_input_problem() {
 fn filtered_input_and_repeated_operator_executions_do_not_become_an_input_size_claim() {
     let input = RelationalInput { kind: Kind::TableValuedParameter, provenance: Provenance::NativeParameterMetadata };
     let mut filtered = input_plan(Some(input), 100.0, 100.0);
-    crate::plan_fixture::edit(&mut filtered, |filtered| filtered.root.rows_read = Some(10_000.0));
-    assert!(
-        !insights_in(crate::fixture_plan_input(&filtered))
-            .iter()
-            .any(|insight| insight.rule == PortablePlanRule::Misestimate.id())
-    );
+    crate::plan_boundary::fixture::edit(&mut filtered, |filtered| filtered.root.rows_read = Some(10_000.0));
+    assert!(!insight_items(&filtered).iter().any(|insight| insight.rule == PortablePlanRule::Misestimate.id()));
     let mut repeated = input_plan(Some(input), 100.0, 10_000.0);
-    crate::plan_fixture::edit(&mut repeated, |repeated| repeated.root.act_executions = Some(100.0));
-    assert!(
-        !insights_in(crate::fixture_plan_input(&repeated))
-            .iter()
-            .any(|insight| insight.rule == PortablePlanRule::Misestimate.id())
-    );
+    crate::plan_boundary::fixture::edit(&mut repeated, |repeated| repeated.root.act_executions = Some(100.0));
+    assert!(!insight_items(&repeated).iter().any(|insight| insight.rule == PortablePlanRule::Misestimate.id()));
     let input = input_plan(Some(input), 100.0, 10_000.0).root.clone();
     let mut result = measured(0, "Stream Aggregate", NodeKind::Aggregate, 1.0, 1.0, 1.0);
     result.children = vec![input];
@@ -119,7 +105,7 @@ fn native_temporary_and_function_inputs_never_receive_persistent_object_statisti
         RelationalInput { kind: Kind::TableValuedFunction, provenance: Provenance::NativePlan },
     ] {
         let mut plan = input_plan(Some(input), 100.0, 10_000.0);
-        crate::plan_fixture::edit(&mut plan, |plan| plan.root.object = Some("dbo.input_rows".into()));
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.object = Some("dbo.input_rows".into()));
         assert!(estimate_concern(&plan).fix_sql.is_none());
     }
 }
@@ -129,20 +115,20 @@ fn a_native_function_is_not_a_dropped_table_when_the_call_stops_running() {
     let tables = [CatalogTable { schema: "dbo".into(), name: "orders".into(), indexes: vec![] }];
     let input = RelationalInput { kind: Kind::TableValuedFunction, provenance: Provenance::NativePlan };
     let mut plan = input_plan(Some(input), 100.0, 10_000.0);
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root.object = Some("dbo.input_rows".into()));
-    crate::plan_fixture::edit(&mut plan, |plan| mark_table_indexes(plan.engine.clone(), &mut plan.root, &tables, true));
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.object = Some("dbo.input_rows".into()));
+    project_stopped_catalog(&mut plan, &tables);
     assert!(plan.root.facts().table_missing.is_none());
     let concern = estimate_concern(&plan);
     assert!(concern.fix.contains("native function kind"));
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().relational_input = None);
-    crate::plan_fixture::edit(&mut plan, |plan| mark_table_indexes(plan.engine.clone(), &mut plan.root, &tables, true));
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().relational_input = None);
+    project_stopped_catalog(&mut plan, &tables);
     assert_eq!(plan.root.facts().table_missing.as_deref(), Some("dbo.input_rows"));
 }
 
 fn access_plan(estimated_output: f64, actual_output: f64, estimated_access: f64, actual_access: f64) -> Plan {
     let input = RelationalInput { kind: Kind::TableValuedParameter, provenance: Provenance::NativeParameterMetadata };
     let mut plan = input_plan(Some(input), estimated_output, actual_output);
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.facts_mut().access_rows =
             culprit_core::plan_facts::PlanAccessRows::new(Some(estimated_access), Some(actual_access))
     });
@@ -181,7 +167,7 @@ fn convenience_rows_read_missing_actuals_partial_workers_or_invalid_counts_do_no
         "inconsistent-output",
     ] {
         let mut plan = access_plan(100.0, 10_000.0, 10_000.0, 10_000.0);
-        crate::plan_fixture::edit(&mut plan, |fixture| {
+        crate::plan_boundary::fixture::edit(&mut plan, |fixture| {
             let node = &mut fixture.root;
             match missing {
                 "legacy-only" => {
@@ -200,11 +186,7 @@ fn convenience_rows_read_missing_actuals_partial_workers_or_invalid_counts_do_no
             }
         });
         assert!(
-            super::super::relational_inputs::AccessComparison::from_node(
-                &super::super::Cx::from_input(crate::fixture_plan_input(&plan)),
-                &plan.root
-            )
-            .is_none(),
+            !insight_items(&plan).iter().any(|item| item.rule == PortablePlanRule::RelationalInputAccess.id()),
             "{missing}"
         );
         if missing != "zero-executions" {
@@ -216,7 +198,7 @@ fn convenience_rows_read_missing_actuals_partial_workers_or_invalid_counts_do_no
 
 #[test]
 fn repeated_serial_access_totals_and_aggregated_final_output_keep_their_original_scopes() {
-    let mut input = access_plan(1.0, 10_000.0, 10_000.0, 1_000_000.0).root;
+    let mut input = access_plan(1.0, 10_000.0, 10_000.0, 1_000_000.0).root.clone();
     input.act_executions = Some(100.0);
     let mut aggregate = measured(0, "Stream Aggregate", NodeKind::Aggregate, 1.0, 1.0, 1.0);
     aggregate.children = vec![input];
@@ -237,14 +219,14 @@ fn healthy_large_filtered_or_unmeasured_tvp_inputs_do_not_create_a_cardinality_d
     let healthy = access_plan(1_000_000.0, 1_000_000.0, 1_000_000.0, 1_000_000.0);
     let filtered = access_plan(100.0, 100.0, 10_000.0, 10_000.0);
     let mut estimated = access_plan(100.0, 10_000.0, 10_000.0, 10_000.0);
-    crate::plan_fixture::edit(&mut estimated, |estimated| {
+    crate::plan_boundary::fixture::edit(&mut estimated, |estimated| {
         estimated.kind = PlanKind::Estimated;
         estimated.root.act_rows = None;
         estimated.root.act_executions = None;
     });
     for plan in [healthy, filtered, estimated] {
         assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
+            !insight_items(&plan)
                 .iter()
                 .any(|insight| matches!(insight.rule.as_str(), "misestimate" | "table-variable"))
         );
@@ -252,12 +234,8 @@ fn healthy_large_filtered_or_unmeasured_tvp_inputs_do_not_create_a_cardinality_d
     let mut limited = access_plan(10_000.0, 10.0, 10_000.0, 10.0);
     let mut top = measured(0, "Top", NodeKind::Other, 10.0, 10.0, 1.0);
     top.children = vec![limited.root.clone()];
-    crate::plan_fixture::edit(&mut limited, |limited| limited.root = top);
-    assert!(
-        !insights_in(crate::fixture_plan_input(&limited))
-            .iter()
-            .any(|insight| insight.rule == PortablePlanRule::Misestimate.id())
-    );
+    crate::plan_boundary::fixture::edit(&mut limited, |limited| limited.root = top);
+    assert!(!insight_items(&limited).iter().any(|insight| insight.rule == PortablePlanRule::Misestimate.id()));
 }
 
 #[test]
@@ -270,11 +248,11 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
         RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved },
     ] {
         let mut plan = input_plan(Some(input), 100.0, 100.0);
-        crate::plan_fixture::edit(&mut plan, |plan| {
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| {
             plan.root.rows_read = Some(100_000.0);
             plan.root.predicate = Some("[value]=(42)".into());
         });
-        let filtered = insights_in(crate::fixture_plan_input(&plan))
+        let filtered = insight_items(&plan)
             .into_iter()
             .find(|insight| insight.rule == PortablePlanRule::ScanFilter.id())
             .expect("observed selective scan");
@@ -285,7 +263,7 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
         spool.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
         spool.seek_predicate = Some("[value]=(42)".into());
         spool.children = vec![plan.root.clone()];
-        let concern = insights_in(crate::fixture_plan_input(&actual(ids::MSSQL, spool, 400.0)))
+        let concern = insight_items(&actual(ids::MSSQL, spool, 400.0))
             .into_iter()
             .find(|insight| insight.rule == MssqlPlanRule::EagerSpool.id())
             .unwrap();
@@ -295,7 +273,7 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
 }
 
 fn access_concern(plan: &Plan) -> PlanInsight {
-    insights_in(crate::fixture_plan_input(plan))
+    insight_items(plan)
         .into_iter()
         .find(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id())
         .expect("recorded underestimated access")
@@ -320,16 +298,12 @@ fn accurate_output_does_not_hide_offsetting_access_and_selectivity_errors() {
     assert!(concern.fix.contains(&t!("insight.misestimate.fix.tvp", table = "@input")));
     assert!(concern.fix_sql.is_none());
     assert_eq!(concern.verify, t!("insight.relational_input.verify"));
-    assert!(
-        !insights_in(crate::fixture_plan_input(&plan))
-            .iter()
-            .any(|insight| insight.rule == PortablePlanRule::Misestimate.id())
-    );
+    assert!(!insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::Misestimate.id()));
 }
 
 #[test]
 fn inner_loop_access_is_compared_across_its_actual_executions_not_its_outer_row_count() {
-    let mut input = access_plan(1.0, 100.0, 100.0, 1_000_000.0).root;
+    let mut input = access_plan(1.0, 100.0, 100.0, 1_000_000.0).root.clone();
     input.act_executions = Some(100.0);
     let mut join = measured(0, "Nested Loops", NodeKind::Join, 100.0, 100.0, 1.0);
     let mut outer = measured(2, "Table Scan", NodeKind::Scan, 100.0, 100.0, 1.0);
@@ -348,14 +322,10 @@ fn inner_loop_access_is_compared_across_its_actual_executions_not_its_outer_row_
         estimated = "100",
         actual = "100"
     )));
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.children[1].facts_mut().access_rows.as_mut().unwrap().actual_total = Some(10_000.0)
     });
-    assert!(
-        !insights_in(crate::fixture_plan_input(&plan))
-            .iter()
-            .any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id())
-    );
+    assert!(!insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id()));
 }
 
 #[test]
@@ -368,7 +338,7 @@ fn unknown_or_other_native_input_kinds_never_borrow_tvp_advice() {
         None,
     ] {
         let mut plan = access_plan(100.0, 100.0, 100.0, 10_000.0);
-        crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().relational_input = kind);
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().relational_input = kind);
         let concern = access_concern(&plan);
         let expected_kind = kind.map_or(Kind::Unknown, |input| input.kind);
         assert!(concern.fix.ends_with(&statistics::relational_input_advice(expected_kind, "@input")));
@@ -376,7 +346,7 @@ fn unknown_or_other_native_input_kinds_never_borrow_tvp_advice() {
         assert!(concern.fix_sql.is_none());
     }
     let mut ordinary_table = access_plan(100.0, 100.0, 100.0, 10_000.0);
-    crate::plan_fixture::edit(&mut ordinary_table, |ordinary_table| {
+    crate::plan_boundary::fixture::edit(&mut ordinary_table, |ordinary_table| {
         {
             ordinary_table.root.object = Some("dbo.orders".into())
         };
@@ -385,7 +355,7 @@ fn unknown_or_other_native_input_kinds_never_borrow_tvp_advice() {
         };
     });
     assert!(
-        !insights_in(crate::fixture_plan_input(&ordinary_table))
+        !insight_items(&ordinary_table)
             .iter()
             .any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id())
     );
@@ -406,32 +376,34 @@ fn estimated_missing_partial_worker_or_non_access_evidence_cannot_authorize_the_
     ] {
         let mut plan = access_plan(100.0, 100.0, 100.0, 10_000.0);
         match missing {
-            "estimated-plan" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
+            "estimated-plan" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
             "no-native-access" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.facts_mut().access_rows = None;
                     plan.root.rows_read = Some(10_000.0);
                 });
             }
-            "estimated-only" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "estimated-only" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = None
             }),
-            "actual-only" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "actual-only" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = None
             }),
-            "no-executions" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_executions = None),
+            "no-executions" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_executions = None),
             "fractional-executions" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(0.5))
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(0.5))
             }
-            "parallel" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_threads = Some(2)),
-            "wrong-operator" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.kind = NodeKind::Join),
-            "inconsistent-output" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(20_000.0)),
+            "parallel" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_threads = Some(2))
+            }
+            "wrong-operator" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.kind = NodeKind::Join),
+            "inconsistent-output" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(20_000.0))
+            }
             _ => unreachable!(),
         }
         assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id()),
+            !insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id()),
             "{missing}"
         );
     }
@@ -442,19 +414,13 @@ fn healthy_access_and_fewer_accesses_under_top_do_not_become_underestimation_fin
     for (estimated, actual) in [(10_000.0, 10_000.0), (10_000.0, 50_000.0), (10.0, 99.0)] {
         let plan = access_plan(1.0, 1.0, estimated, actual);
         assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id())
+            !insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id())
         );
     }
     let mut top = measured(0, "Top", NodeKind::Other, 1.0, 1.0, 1.0);
     top.children = vec![access_plan(100.0, 1.0, 10_000.0, 1.0).root];
     let plan = actual(ids::MSSQL, top, 400.0);
-    assert!(
-        !insights_in(crate::fixture_plan_input(&plan))
-            .iter()
-            .any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id())
-    );
+    assert!(!insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id()));
 }
 
 #[test]
@@ -462,16 +428,12 @@ fn only_the_output_insight_that_already_covers_this_native_access_suppresses_it(
     let plan = access_plan(100.0, 10_000.0, 100.0, 10_000.0);
     let output = estimate_concern(&plan);
     assert!(output.detail.contains(&t!("insight.relational_input.access_volume")));
-    assert!(
-        !insights_in(crate::fixture_plan_input(&plan))
-            .iter()
-            .any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id())
-    );
+    assert!(!insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id()));
 
     let mut independent = measured(2, "Table Scan", NodeKind::Scan, 1.0, 10_000.0, 1.0);
     independent.object = Some("dbo.orders".into());
     let mut root = measured(0, "Concatenation", NodeKind::Other, 1.0, 1.0, 1.0);
-    root.children = vec![access_plan(100.0, 100.0, 100.0, 10_000.0).root, independent];
+    root.children = vec![access_plan(100.0, 100.0, 100.0, 10_000.0).root.clone(), independent];
     let plan = actual(ids::MSSQL, root, 400.0);
     assert_eq!(estimate_concern(&plan).nodes, vec![2]);
     assert_eq!(access_concern(&plan).nodes, vec![1]);
@@ -484,14 +446,14 @@ fn an_output_concern_omitted_by_its_bound_does_not_hide_an_unexplained_access_mi
         .into_iter()
         .enumerate()
         .map(|(index, actual)| {
-            let mut input = access_plan(1.0, actual, 1.0, actual).root;
+            let mut input = access_plan(1.0, actual, 1.0, actual).root.clone();
             input.id = u32::try_from(index + 1).unwrap();
             input.object = Some(format!("@input_{index}"));
             input
         })
         .collect();
     let plan = actual(ids::MSSQL, root, 400.0);
-    let concerns = insights_in(crate::fixture_plan_input(&plan));
+    let concerns = insight_items(&plan);
     let output: Vec<_> = concerns.iter().filter(|concern| concern.rule == PortablePlanRule::Misestimate.id()).collect();
     assert_eq!(output.len(), 2);
     assert!(output.iter().all(|concern| concern.nodes != vec![3]));
@@ -501,7 +463,7 @@ fn an_output_concern_omitted_by_its_bound_does_not_hide_an_unexplained_access_mi
 #[test]
 fn native_access_underestimation_survives_missing_operator_output_measurement() {
     let mut plan = access_plan(100.0, 100.0, 100.0, 10_000.0);
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = None);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = None);
 
     let concern = access_concern(&plan);
     assert_eq!(concern.nodes, vec![1]);
@@ -525,7 +487,7 @@ fn unavailable_output_estimates_never_supply_placeholder_selectivity() {
     let mut expected_detail = None;
     for placeholder in [0.0, 1.0, 1_000_000.0] {
         let mut plan = access_plan(placeholder, 100.0, 100.0, 10_000.0);
-        crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().estimated_rows_unavailable = true);
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().estimated_rows_unavailable = true);
 
         let concern = access_concern(&plan);
         assert!(
@@ -534,11 +496,7 @@ fn unavailable_output_estimates_never_supply_placeholder_selectivity() {
                 .contains(&t!("insight.relational_input_access.estimated_output_unavailable", actual = "100"))
         );
         assert!(concern.fix.starts_with(&t!("insight.relational_input.investigate_both")));
-        assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == PortablePlanRule::Misestimate.id())
-        );
+        assert!(!insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::Misestimate.id()));
         if let Some(expected) = &expected_detail {
             assert_eq!(&concern.detail, expected, "an unavailable estimate must not alter the comparison");
         } else {
@@ -551,7 +509,7 @@ fn unavailable_output_estimates_never_supply_placeholder_selectivity() {
 #[test]
 fn access_evidence_can_stand_when_both_output_counts_are_unavailable() {
     let mut plan = access_plan(0.0, 0.0, 100.0, 10_000.0);
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.facts_mut().estimated_rows_unavailable = true;
         plan.root.act_rows = None;
     });
@@ -580,7 +538,7 @@ fn measured_zero_output_is_distinct_from_unavailable_output() {
         actual = "0"
     )));
 
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = None);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = None);
     let unavailable = access_concern(&plan);
     assert!(
         unavailable.detail.contains(&t!("insight.relational_input_access.actual_output_unavailable", estimated = "0"))
@@ -592,7 +550,7 @@ fn measured_zero_output_is_distinct_from_unavailable_output() {
 #[test]
 fn missing_output_does_not_erase_serial_execution_scaling() {
     let mut plan = access_plan(1.0, 100.0, 100.0, 1_000_000.0);
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.act_executions = Some(100.0);
         plan.root.act_rows = None;
     });
@@ -627,56 +585,60 @@ fn incomplete_output_cannot_relax_native_access_authority_or_contradiction_guard
         "output-measurement-exceeds-access",
     ] {
         let mut plan = access_plan(100.0, 100.0, 100.0, 10_000.0);
-        crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = None);
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = None);
         match issue {
-            "estimated-plan" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
+            "estimated-plan" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
             "no-native-access" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.facts_mut().access_rows = None;
                     plan.root.rows_read = Some(10_000.0);
                 });
             }
-            "estimated-access-only" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "estimated-access-only" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = None
             }),
-            "actual-access-only" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "actual-access-only" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = None
             }),
             "invalid-access" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = Some(f64::INFINITY)
                 });
             }
-            "missing-executions" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_executions = None),
-            "fractional-executions" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(0.5))
+            "missing-executions" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_executions = None)
             }
-            "parallel" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_threads = Some(2)),
-            "wrong-operator" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.kind = NodeKind::Join),
-            "invalid-output-estimate" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.est_rows = f64::NAN),
-            "output-estimate-exceeds-access" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.est_rows = 101.0),
+            "fractional-executions" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(0.5))
+            }
+            "parallel" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_threads = Some(2))
+            }
+            "wrong-operator" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.kind = NodeKind::Join),
+            "invalid-output-estimate" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.est_rows = f64::NAN)
+            }
+            "output-estimate-exceeds-access" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.est_rows = 101.0)
+            }
             "invalid-output-measurement" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(f64::NAN))
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(f64::NAN))
             }
             "output-measurement-exceeds-access" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(10_001.0))
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(10_001.0))
             }
             _ => unreachable!(),
         }
         assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id()),
+            !insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id()),
             "{issue}"
         );
     }
 
     let mut healthy = access_plan(100.0, 100.0, 10_000.0, 10_000.0);
-    crate::plan_fixture::edit(&mut healthy, |healthy| healthy.root.act_rows = None);
+    crate::plan_boundary::fixture::edit(&mut healthy, |healthy| healthy.root.act_rows = None);
     assert!(
-        !insights_in(crate::fixture_plan_input(&healthy))
-            .iter()
-            .any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id())
+        !insight_items(&healthy).iter().any(|insight| insight.rule == PortablePlanRule::RelationalInputAccess.id())
     );
 }
 
@@ -688,7 +650,7 @@ fn unavailable_output_does_not_promote_an_unqualified_input_to_a_tvp() {
         Some(RelationalInput { kind: Kind::TableValuedParameter, provenance: Provenance::NativePlan }),
     ] {
         let mut plan = access_plan(100.0, 100.0, 100.0, 10_000.0);
-        crate::plan_fixture::edit(&mut plan, |plan| {
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| {
             plan.root.act_rows = None;
             plan.root.facts_mut().relational_input = input;
         });
@@ -719,13 +681,13 @@ fn converted_tvp_plan() -> Plan {
         20_000.0,
         20_000.0,
     );
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().table_alias = Some("r".into()));
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().table_alias = Some("r".into()));
     set_conversion(&mut plan, "CONVERT_IMPLICIT(nvarchar(64),[r].[value],0)=[@needle]");
     plan
 }
 
 fn set_conversion(plan: &mut Plan, expression: &str) {
-    crate::plan_fixture::edit(plan, |plan| plan.root.predicate = Some(expression.into()));
+    crate::plan_boundary::fixture::edit(plan, |plan| plan.root.predicate = Some(expression.into()));
     plan.facts_mut().conversions = vec![culprit_core::PlanConversion {
         issue: culprit_core::PlanConversionIssue::CardinalityEstimate,
         expression: expression.into(),
@@ -733,7 +695,7 @@ fn set_conversion(plan: &mut Plan, expression: &str) {
 }
 
 fn conversion_concern(plan: &Plan) -> PlanInsight {
-    insights_in(crate::fixture_plan_input(plan))
+    insight_items(plan)
         .into_iter()
         .find(|insight| insight.rule == MssqlPlanRule::ImplicitConversion.id())
         .expect("native column conversion")
@@ -743,7 +705,7 @@ fn with_conversion_peer(mut plan: Plan, mut peer: PlanNode) -> Plan {
     peer.id = 2;
     let mut join = measured(0, "Hash Match", NodeKind::Join, 20_000.0, 20_000.0, 1.0);
     join.children = vec![plan.root.clone(), peer];
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root = join);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root = join);
     plan
 }
 
@@ -758,11 +720,7 @@ fn converted_tvp_columns_receive_structured_type_advice_without_a_cardinality_st
         assert_eq!(concern.verify, t!("insight.implicit_conversion.verify_tvp"));
         assert!(concern.fix_sql.is_none());
         assert!(plan.root.misestimates().is_empty(), "accurate large input does not establish a cardinality problem");
-        assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == PortablePlanRule::Misestimate.id())
-        );
+        assert!(!insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::Misestimate.id()));
     }
 }
 
@@ -784,22 +742,24 @@ fn unresolved_local_ambiguous_and_detached_inputs_retain_existing_conversion_eng
     ] {
         let mut plan = converted_tvp_plan();
         match case {
-            "local" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "local" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().relational_input =
                     Some(RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration })
             }),
-            "unknown" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "unknown" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().relational_input =
                     Some(RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved })
             }),
-            "unproven" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().relational_input = None),
-            "invalid-provenance" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "unproven" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().relational_input = None)
+            }
+            "invalid-provenance" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().relational_input =
                     Some(RelationalInput { kind: Kind::TableValuedParameter, provenance: Provenance::NativePlan })
             }),
-            "alias-case" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().table_alias = Some("R".into()))
-            }
+            "alias-case" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().table_alias = Some("R".into())
+            }),
             "alias-collision" | "duplicate-id" => {
                 let mut peer = measured(2, "Index Scan", NodeKind::Scan, 20_000.0, 20_000.0, 1.0);
                 peer.object = Some("dbo.Items".into());
@@ -821,14 +781,14 @@ fn unresolved_local_ambiguous_and_detached_inputs_retain_existing_conversion_eng
                 "CONVERT_IMPLICIT(nvarchar(64),[r].[value] COLLATE Latin1_General_100_CI_AS,0)=[@needle]",
             ),
             "one-row-shape" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.facts_mut().relational_input = None;
                     plan.root.est_rows = 1.0;
                     plan.root.act_rows = Some(1.0);
                 });
             }
             "display-only" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.facts_mut().relational_input = None;
                     {
                         plan.root.props.insert("RelationalInput".into(), "TableValuedParameter".into())
@@ -847,7 +807,7 @@ fn unresolved_local_ambiguous_and_detached_inputs_retain_existing_conversion_eng
 
 fn counterpart_plan(expression: &str) -> Plan {
     let mut plan = converted_tvp_plan();
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root.predicate = None);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.predicate = None);
     let mut peer = measured(2, "Index Scan", NodeKind::Scan, 20_000.0, 20_000.0, 1.0);
     peer.object = Some("dbo.Items".into());
     peer.facts_mut().table_alias = Some("i".into());
@@ -878,7 +838,7 @@ fn direct_native_equalities_bind_the_tvp_counterpart_without_reassigning_the_con
         ),
     ] {
         let plan = counterpart_plan(expression);
-        let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
+        let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
         let advice = MismatchAdvice::from_evidence(&evidence);
         let MismatchAdvice::TableValuedParameterCounterpart {
             input,
@@ -910,11 +870,7 @@ fn direct_native_equalities_bind_the_tvp_counterpart_without_reassigning_the_con
             ))
         );
         assert!(concern.fix_sql.is_none());
-        assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == PortablePlanRule::Misestimate.id())
-        );
+        assert!(!insight_items(&plan).iter().any(|insight| insight.rule == PortablePlanRule::Misestimate.id()));
     }
 }
 
@@ -928,12 +884,12 @@ fn neutral_conversion_verdicts_retain_proved_tvp_roles_and_their_qualified_conse
         let mut plan = counterpart_plan(expression);
         plan.facts_mut().conversions[0].issue = issue;
         if effect == ConversionEffect::SeekObserved {
-            crate::plan_fixture::edit(&mut plan, |plan| {
+            crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].kind = NodeKind::Seek;
                 plan.root.children[1].op = "Index Seek".into();
             });
         }
-        let evidence = conversion_evidence_in(crate::fixture_plan_input(&plan)).unwrap();
+        let evidence = conversion_evidence_in(crate::plan_boundary::portable_input(&plan)).unwrap();
         assert_eq!(evidence.effect(), effect);
         let summary = t!(
             "insight.implicit_conversion.summary_tvp_counterpart",
@@ -951,7 +907,9 @@ fn neutral_conversion_verdicts_retain_proved_tvp_roles_and_their_qualified_conse
         assert_eq!(concern.fix, t!("insight.implicit_conversion.fix_tvp", input = "@input", column = "r.value"));
         assert_eq!(concern.verify, t!("insight.implicit_conversion.verify_tvp"));
 
-        crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[0].facts_mut().relational_input = None);
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+            plan.root.children[0].facts_mut().relational_input = None
+        });
         let unproved = conversion_concern(&plan);
         assert_eq!(
             unproved.detail,
@@ -978,11 +936,7 @@ fn explicit_or_scalar_value_conversion_does_not_become_a_tvp_type_mismatch() {
     {
         let mut plan = converted_tvp_plan();
         set_conversion(&mut plan, expression);
-        assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == MssqlPlanRule::ImplicitConversion.id())
-        );
+        assert!(!insight_items(&plan).iter().any(|insight| insight.rule == MssqlPlanRule::ImplicitConversion.id()));
     }
 }
 
@@ -1019,7 +973,7 @@ fn the_complete_native_as_reference_must_be_plain_and_belong_to_the_same_tvp() {
 }
 
 fn has_counterpart_advice(plan: &Plan) -> bool {
-    conversion_evidence_in(crate::fixture_plan_input(plan)).is_some_and(|evidence| {
+    conversion_evidence_in(crate::plan_boundary::portable_input(plan)).is_some_and(|evidence| {
         matches!(MismatchAdvice::from_evidence(&evidence), MismatchAdvice::TableValuedParameterCounterpart { .. })
     })
 }
@@ -1071,7 +1025,7 @@ fn counterpart_advice_requires_positive_original_input_and_unique_native_owner_p
         let mut plan = counterpart_plan("CONVERT_IMPLICIT(nvarchar(64),[i].[value],0)=[r].[value]");
         match case {
             "local" | "temporary" | "function" | "unresolved" | "invalid-provenance" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.children[0].facts_mut().relational_input = Some(match case {
                         "local" => RelationalInput {
                             kind: Kind::LocalTableVariable,
@@ -1088,15 +1042,15 @@ fn counterpart_advice_requires_positive_original_input_and_unique_native_owner_p
                     })
                 });
             }
-            "unproven" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[0].facts_mut().relational_input = None)
-            }
-            "converted-local" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "unproven" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                plan.root.children[0].facts_mut().relational_input = None
+            }),
+            "converted-local" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].facts_mut().relational_input =
                     Some(RelationalInput { kind: Kind::LocalTableVariable, provenance: Provenance::NativeDeclaration })
             }),
             "converted-tvp" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.children[1].object = Some("@Other".into());
                     {
                         plan.root.children[1].facts_mut().relational_input = Some(RelationalInput {
@@ -1107,22 +1061,22 @@ fn counterpart_advice_requires_positive_original_input_and_unique_native_owner_p
                 });
             }
             "converted-function" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.children[1].facts_mut().relational_input =
                         Some(RelationalInput { kind: Kind::TableValuedFunction, provenance: Provenance::NativePlan })
                 });
             }
-            "converted-temporary" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "converted-temporary" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].facts_mut().relational_input =
                     Some(RelationalInput { kind: Kind::TemporaryTable, provenance: Provenance::NativePlan })
             }),
-            "converted-unresolved" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "converted-unresolved" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].facts_mut().relational_input =
                     Some(RelationalInput { kind: Kind::Unknown, provenance: Provenance::Unresolved })
             }),
-            "converted-variable" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[1].object = Some("@unresolved".into()))
-            }
+            "converted-variable" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                plan.root.children[1].object = Some("@unresolved".into())
+            }),
             "duplicate-node" => {
                 let mut invalid = plan.portable().clone();
                 invalid.root.children[1].id = invalid.root.children[0].id;
@@ -1132,7 +1086,9 @@ fn counterpart_advice_requires_positive_original_input_and_unique_native_owner_p
             "foreign-as" => {
                 let expression = "CONVERT_IMPLICIT(nvarchar(64),[dbo].[Items].[value] AS [r].[value],0)=[r].[value]";
                 plan.facts_mut().conversions[0].expression = expression.into();
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[1].predicate = Some(expression.into()));
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                    plan.root.children[1].predicate = Some(expression.into())
+                });
             }
             "alias-collision" => {
                 let mut peer = measured(3, "Table Valued Function", NodeKind::Other, 1.0, 1.0, 1.0);
@@ -1140,7 +1096,7 @@ fn counterpart_advice_requires_positive_original_input_and_unique_native_owner_p
                 peer.facts_mut().table_alias = Some("r".into());
                 peer.facts_mut().relational_input =
                     Some(RelationalInput { kind: Kind::TableValuedFunction, provenance: Provenance::NativePlan });
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.push(peer));
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.children.push(peer));
             }
             _ => unreachable!(),
         }
@@ -1158,17 +1114,19 @@ fn a_bare_warning_uses_one_original_owned_comparison_without_borrowing_other_bod
     for case in ["missing", "multiple", "only-current-sql", "different-owned-column"] {
         let mut control = plan.clone();
         match case {
-            "missing" => crate::plan_fixture::edit(&mut control, |control| control.root.children[1].predicate = None),
-            "multiple" => crate::plan_fixture::edit(&mut control, |control| {
+            "missing" => {
+                crate::plan_boundary::fixture::edit(&mut control, |control| control.root.children[1].predicate = None)
+            }
+            "multiple" => crate::plan_boundary::fixture::edit(&mut control, |control| {
                 control.root.children[1].seek_predicate = Some(comparison.into())
             }),
             "only-current-sql" => {
-                crate::plan_fixture::edit(&mut control, |control| {
+                crate::plan_boundary::fixture::edit(&mut control, |control| {
                     control.root.children[1].predicate = None;
                     control.statement = Some(comparison.into());
                 });
             }
-            "different-owned-column" => crate::plan_fixture::edit(&mut control, |control| {
+            "different-owned-column" => crate::plan_boundary::fixture::edit(&mut control, |control| {
                 control.root.children[1].predicate =
                     Some("CONVERT_IMPLICIT(nvarchar(64),[i].[other],0)=[r].[value]".into())
             }),
@@ -1183,12 +1141,12 @@ fn a_complete_warning_and_its_owned_body_must_agree_on_the_counterpart() {
     let comparison = "CONVERT_IMPLICIT(nvarchar(64),[i].[value],0)=[r].[value]";
     let mut plan = counterpart_plan(comparison);
     let warning = plan.facts().conversions[0].clone();
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.children[1].facts_mut().conversions.push(warning);
         plan.root.children[1].predicate = None;
     });
     assert!(has_counterpart_advice(&plan), "original node-scoped full equality remains sufficient");
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.children[1].predicate = Some("CONVERT_IMPLICIT(nvarchar(64),[i].[value],0)=[@needle]".into())
     });
     assert!(!has_counterpart_advice(&plan), "a scalar comparison cannot borrow a different native TVP equality");

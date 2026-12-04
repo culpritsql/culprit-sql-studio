@@ -1,22 +1,44 @@
 use culprit_core::engines::ids;
 
-use crate::{PlanFormat, parse_fixture_plan};
-use culprit_core::{EngineId, MAX_PLAN_DEPTH, Plan, t};
+use crate::fixture_admission::parse_plan_fixture;
+use culprit_core::{EngineId, EngineRefusal, MAX_PLAN_DEPTH, Plan, t};
+use culprit_model::plan::{CodecRegistration, PlanRegistration};
+use culprit_plans::{PlanReadError, PlanReadStep, PlanSource, read_plan_in};
+use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
+use std::sync::OnceLock;
+
+type Registration = PlanRegistration<AnyNativePlan, ExtendedEventsBatch>;
+
+fn detector_only_registrations() -> &'static [Registration] {
+    static REGISTRATIONS: OnceLock<Vec<Registration>> = OnceLock::new();
+    REGISTRATIONS.get_or_init(|| {
+        PLAN_REGISTRATIONS
+            .iter()
+            .map(|owner| {
+                let codecs = owner
+                    .codecs
+                    .iter()
+                    .map(|codec| CodecRegistration {
+                        tag: codec.tag,
+                        label: codec.label,
+                        priority: codec.priority,
+                        detect: codec.detect,
+                        preflight: codec.preflight,
+                        codec: None,
+                    })
+                    .collect::<Vec<_>>();
+                Registration { codecs: Box::leak(codecs.into_boxed_slice()), ..*owner }
+            })
+            .collect()
+    })
+}
 
 // With these Sort facts, the first subtree that exceeds serde_json's nesting limit is 63 levels deep.
 const FIRST_DEPTH_PAST_JSON_LIMIT: usize = 63;
 
 fn unary_plan(depth: usize) -> Plan {
-    let mut plan = crate::mysql::tree::parse("-> Sort", None, None).unwrap();
-    let leaf = plan.root.clone();
-    for _ in 1..depth {
-        super::edit(&mut plan, |plan| {
-            let child = std::mem::replace(&mut plan.root, leaf.clone());
-            plan.root.id = child.id + 1;
-            plan.root.children.push(child);
-        });
-    }
-    plan
+    let plan = parse_plan_fixture("-> Sort  (cost=1 rows=1)").unwrap();
+    Plan::new(crate::fixture_admission::unary_plan_fields(&plan, depth)).unwrap()
 }
 
 #[test]
@@ -25,22 +47,13 @@ fn a_saved_plan_reopens_at_the_depth_limit_on_a_worker_stack() {
         .stack_size(2 * 1024 * 1024)
         .spawn(|| {
             let saved = serde_json::to_string(&unary_plan(MAX_PLAN_DEPTH)).unwrap();
-            assert_eq!(parse_fixture_plan(&saved).unwrap().depth(), MAX_PLAN_DEPTH);
+            assert_eq!(parse_plan_fixture(&saved).unwrap().depth(), MAX_PLAN_DEPTH);
 
-            let depth_error = t!(
-                "engine.plans.unreadable",
-                format = PlanFormat::Culprit.label(),
-                why = culprit_core::plan::too_deep().message
-            );
+            let depth_error = culprit_core::plan::too_deep().message;
             for depth in MAX_PLAN_DEPTH + 1..=70 {
-                let input = serde_json::to_string(&unary_plan(depth)).unwrap();
-                let error = parse_fixture_plan(&input).unwrap_err();
-                if depth < FIRST_DEPTH_PAST_JSON_LIMIT {
-                    assert_eq!(error.message, depth_error, "depth {depth}");
-                } else {
-                    assert!(error.message.contains("invalid syntax at line 1, column "), "depth {depth}: {error}");
-                    assert_eq!(error.hint, Some(t!("engine.plans.unrecognized.hint")));
-                }
+                let input = unary_plan(depth).encode_wire_pretty().unwrap();
+                let error = parse_plan_fixture(&input).unwrap_err();
+                assert_eq!(error.message, depth_error, "depth {depth}");
             }
         })
         .unwrap()
@@ -73,7 +86,7 @@ fn unknown_fields_in_a_saved_plan_and_its_operators_are_ignored() {
     let mut saved = serde_json::to_value(unary_plan(2)).unwrap();
     saved["extra"] = true.into();
     saved["root"]["children"][0]["extra"] = true.into();
-    assert_eq!(parse_fixture_plan(&saved.to_string()).unwrap().depth(), 2);
+    assert_eq!(parse_plan_fixture(&saved.to_string()).unwrap().depth(), 2);
 }
 
 #[test]
@@ -81,21 +94,18 @@ fn saved_plan_field_errors_keep_their_source_positions() {
     for (root, column) in
         [(r#"{"id":1,"id":2}"#, 20), (r#"{"children":[{"id":1,"id":2}]}"#, 33), (r#"{"id":"x"}"#, 17), ("{}", 10)]
     {
-        let input = format!(r#"{{"root":{root},"engine":"mysql","total_cost":1}}"#);
+        let input = format!(r#"{{"root":{root},"engine":"mysql","total_cost":1,"plan_version":1}}"#);
         let reason =
             format!("the saved plan does not match the expected shape (invalid data at line 1, column {column})");
         assert_eq!(
-            parse_fixture_plan(&input).unwrap_err().message,
-            t!("engine.plans.unreadable", format = PlanFormat::Culprit.label(), why = reason),
+            parse_plan_fixture(&input).unwrap_err().message,
+            t!("engine.plans.unreadable", format = t!("engine.plans.format.culprit"), why = reason),
         );
     }
 }
 
 #[test]
 fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
-    use crate::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
-    use culprit_core::EngineRefusal;
-
     let full = culprit_portable_roster::builtin_roster();
     let sqlite = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
     let make_native = |depth| {
@@ -123,11 +133,20 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
     let too_deep = unary_plan(usize::from(culprit_core::MAX_OWNER_DEPTH) + 1);
     let expected = [&native, &saved]
         .map(|input| serde_json::to_value(crate::fixture_admission::parse_plan_fixture(input).unwrap_err()).unwrap());
-    for (roster, codecs) in [(&full, BUILTIN_PLAN_FORMATS), (&sqlite, BUILTIN_PLAN_FORMATS), (&full, &[][..])] {
-        let plans = PlanRoster::new(roster, codecs);
+    for (roster, codecs) in
+        [(&full, PLAN_REGISTRATIONS), (&sqlite, PLAN_REGISTRATIONS), (&full, detector_only_registrations())]
+    {
+        let plans = culprit_plans::PlanScope { registrations: codecs, admission: Some(roster) };
         for hint in [None, Some(ids::POSTGRES)] {
-            for (input, expected) in [&native, &saved].into_iter().zip(&expected) {
-                let error = plans.parse(input, hint.clone(), |step, _| panic!("entered {step:?}")).unwrap_err();
+            for (input, expected) in [(&native, &expected[0]), (&saved, &expected[1])] {
+                let error = read_plan_in(
+                    input,
+                    hint.as_ref().map_or(PlanSource::Detect, PlanSource::Hint),
+                    true,
+                    plans,
+                    |step, _| panic!("entered {step:?}"),
+                )
+                .unwrap_err();
                 let PlanReadError::Invalid(error) = error else { panic!("unexpected {error:?}") };
                 assert_eq!(&serde_json::to_value(error).unwrap(), expected);
             }
@@ -138,20 +157,26 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
         assert_eq!(plans.open_pair(&too_deep, &plan).err(), Some(EngineRefusal::DepthLimit));
     }
     let shallow = make_native(MAX_PLAN_DEPTH);
+    let without_codec =
+        culprit_plans::PlanScope { registrations: detector_only_registrations(), admission: Some(&full) };
+    assert!(matches!(
+        read_plan_in(&shallow, PlanSource::Detect, true, without_codec, |step, _| panic!("entered {step:?}")),
+        Err(PlanReadError::Refused(EngineRefusal::ParserNotInstalled { id })) if id == ids::POSTGRES,
+    ));
     let shallow_wire = make_saved(MAX_PLAN_DEPTH);
     for hint in [None, Some(ids::POSTGRES)] {
         for input in [&shallow, &shallow_wire] {
             let mut codec_calls = 0;
-            let admitted = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS)
-                .parse(input, hint.clone(), |step, _| {
-                    codec_calls += usize::from(step == crate::admission::PlanReadStep::Codec)
-                })
-                .unwrap();
+            let source = hint.as_ref().map_or(PlanSource::Detect, PlanSource::Hint);
+            let admitted = read_plan_in(input, source, true, crate::plan_io::scope(&full), |step, _| {
+                codec_calls += usize::from(step == PlanReadStep::Codec)
+            })
+            .unwrap();
             assert_eq!(admitted.depth(), MAX_PLAN_DEPTH);
             assert_eq!(codec_calls, 1);
-            let excluded = PlanRoster::new(&sqlite, BUILTIN_PLAN_FORMATS)
-                .parse(input, hint.clone(), |step, _| panic!("entered {step:?}"))
-                .unwrap_err();
+            let excluded =
+                read_plan_in(input, source, true, crate::plan_io::scope(&sqlite), |step, _| panic!("entered {step:?}"))
+                    .unwrap_err();
             assert!(
                 matches!(excluded, PlanReadError::Refused(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == "postgres")
             );
@@ -161,8 +186,6 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
 
 #[test]
 fn native_xml_text_graph_and_v1_json_check_depth_before_membership() {
-    use crate::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
-    use culprit_core::EngineRefusal;
     use serde_json::json;
 
     fn showplan(depth: usize) -> String {
@@ -219,8 +242,8 @@ fn native_xml_text_graph_and_v1_json_check_depth_before_membership() {
 
     let full = culprit_portable_roster::builtin_roster();
     let empty = culprit_portable_roster::builtin_subset(&[]).unwrap();
-    let reader = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS);
-    let excluded = PlanRoster::new(&empty, BUILTIN_PLAN_FORMATS);
+    let reader = crate::plan_io::scope(&full);
+    let excluded = crate::plan_io::scope(&empty);
     type ShapeCase = (&'static str, EngineId, fn(usize) -> String, usize, usize);
     let cases: [ShapeCase; 7] = [
         ("Showplan XML", ids::MSSQL, showplan, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
@@ -236,15 +259,21 @@ fn native_xml_text_graph_and_v1_json_check_depth_before_membership() {
         let excessive = make(maximum + 1);
         let expected =
             serde_json::to_value(crate::fixture_admission::parse_plan_fixture(&excessive).unwrap_err()).unwrap();
-        let good = reader.parse(&supported, None, |_, _| {}).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let good = read_plan_in(&supported, PlanSource::Detect, true, reader, |_, _| {})
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         assert_eq!(good.depth(), saved_depth, "{name}");
-        let no_owner = excluded.parse(&supported, None, |step, _| panic!("{name} entered {step:?}")).unwrap_err();
+        let no_owner =
+            read_plan_in(&supported, PlanSource::Detect, true, excluded, |step, _| panic!("{name} entered {step:?}"))
+                .unwrap_err();
         assert!(
             matches!(no_owner, PlanReadError::Refused(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == id.as_str())
         );
-        let without_codec = PlanRoster::new(&full, &[]);
-        let refused = [&reader, &excluded, &without_codec].map(|reader| {
-            let error = reader.parse(&excessive, None, |step, _| panic!("{name} entered {step:?}")).unwrap_err();
+        let without_codec =
+            culprit_plans::PlanScope { registrations: detector_only_registrations(), admission: Some(&full) };
+        let refused = [reader, excluded, without_codec].map(|scope| {
+            let error =
+                read_plan_in(&excessive, PlanSource::Detect, true, scope, |step, _| panic!("{name} entered {step:?}"))
+                    .unwrap_err();
             assert!(matches!(error, PlanReadError::Invalid(_)), "{name}: {error:?}");
             serde_json::to_value(error.into_error()).unwrap()
         });
@@ -257,11 +286,8 @@ fn native_xml_text_graph_and_v1_json_check_depth_before_membership() {
 
 #[test]
 fn saved_pair_rejects_duplicate_ids_and_wrong_companions_before_codec_entry() {
-    use crate::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
-    use culprit_core::EngineRefusal;
-
     let roster = culprit_portable_roster::builtin_roster();
-    let reader = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
+    let reader = crate::plan_io::scope(&roster);
     let valid = serde_json::to_value(unary_plan(2)).unwrap();
     let mut duplicate = valid.clone();
     duplicate["root"]["children"][0]["id"] = duplicate["root"]["id"].clone();
@@ -270,9 +296,9 @@ fn saved_pair_rejects_duplicate_ids_and_wrong_companions_before_codec_entry() {
 
     for wire in [duplicate, foreign] {
         assert!(matches!(
-            reader.decode_portable(&wire.to_string(), |_, _| panic!("malformed pair entered the codec")),
-            Err(PlanReadError::Refused(EngineRefusal::InvalidSource)),
+            read_plan_in(&wire.to_string(), PlanSource::Detect, true, reader, |_, _| panic!("malformed pair entered the codec")),
+            Err(PlanReadError::Invalid(error)) if error.message == t!("collection.invalid_source"),
         ));
     }
-    assert!(reader.decode_portable(&valid.to_string(), |_, _| {}).is_ok());
+    assert!(read_plan_in(&valid.to_string(), PlanSource::Detect, true, reader, |_, _| {}).is_ok());
 }

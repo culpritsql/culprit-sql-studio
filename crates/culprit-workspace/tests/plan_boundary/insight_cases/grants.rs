@@ -33,7 +33,7 @@ fn overestimated_input() -> Plan {
 }
 
 fn grant(plan: &Plan) -> PlanInsight {
-    insights_in(crate::fixture_plan_input(plan))
+    insight_items(plan)
         .into_iter()
         .find(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id())
         .expect("native memory-grant insight")
@@ -65,7 +65,7 @@ fn an_oversized_grant_links_the_original_completed_tvp_and_keeps_its_cause_quali
 fn missing_input_authority_or_partial_execution_does_not_explain_a_statement_grant() {
     for missing in ["kind", "completion", "unfinished", "parallel", "repeated", "seek", "row-goal", "output"] {
         let mut plan = overestimated_input();
-        crate::plan_fixture::edit(&mut plan, |fixture| {
+        crate::plan_boundary::fixture::edit(&mut plan, |fixture| {
             let input = &mut fixture.root.children[0];
             match missing {
                 "kind" => input.facts_mut().relational_input = None,
@@ -91,7 +91,7 @@ fn a_large_input_accurate_estimate_or_underestimate_cannot_become_the_overestima
         [(100_000.0, 100_000.0, 100_000.0), (1.0, 100_000.0, 100_000.0), (100_000.0, 100_000.0, 1.0), (99.0, 1.0, 1.0)]
     {
         let mut plan = overestimated_input();
-        crate::plan_fixture::edit(&mut plan, |fixture| {
+        crate::plan_boundary::fixture::edit(&mut plan, |fixture| {
             let input = &mut fixture.root.children[0];
             input.est_rows = estimate;
             input.act_rows = Some(output);
@@ -104,10 +104,10 @@ fn a_large_input_accurate_estimate_or_underestimate_cannot_become_the_overestima
 #[test]
 fn another_memory_consuming_branch_does_not_attach_a_tvp_to_its_grant() {
     let mut plan = overestimated_input();
-    let input = crate::plan_fixture::edit(&mut plan, |plan| plan.root.children.remove(0));
+    let input = crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.children.remove(0));
     let mut root = measured(2, "Concatenation", NodeKind::Other, 1.0, 1.0, 1.0);
     root.children = vec![plan.root.clone(), input];
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root = root);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root = root);
     assert!(!linked_input(&plan));
 }
 
@@ -117,11 +117,7 @@ fn a_tvp_estimate_difference_without_measured_overallocation_creates_no_grant_di
         let mut plan = overestimated_input();
         plan.facts_mut().memory_granted_kb = granted;
         plan.facts_mut().memory_max_used_kb = used;
-        assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id())
-        );
+        assert!(!insight_items(&plan).iter().any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id()));
     }
 }
 
@@ -136,9 +132,7 @@ fn invalid_grant_or_usage_measurements_cannot_establish_memory_overallocation() 
                 plan.facts_mut().memory_max_used_kb = Some(invalid);
             }
             assert!(
-                !insights_in(crate::fixture_plan_input(&plan))
-                    .iter()
-                    .any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id()),
+                !insight_items(&plan).iter().any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id()),
                 "{field}: {invalid}"
             );
         }
@@ -150,19 +144,11 @@ fn invalid_planned_memory_or_wait_time_cannot_become_a_memory_warning() {
     for invalid in [-1.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         let mut planned = plan(ids::MSSQL, node(0, "Sort", NodeKind::Sort));
         planned.facts_mut().memory_desired_kb = Some(invalid);
-        assert!(
-            !insights_in(crate::fixture_plan_input(&planned))
-                .iter()
-                .any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id())
-        );
+        assert!(!insight_items(&planned).iter().any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id()));
         let mut measured = overestimated_input();
         measured.facts_mut().memory_granted_kb = None;
         measured.facts_mut().memory_grant_wait_ms = Some(invalid);
-        assert!(
-            !insights_in(crate::fixture_plan_input(&measured))
-                .iter()
-                .any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id())
-        );
+        assert!(!insight_items(&measured).iter().any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id()));
     }
 }
 
@@ -193,7 +179,9 @@ fn generic_reservation_difference_preserves_native_warning_without_inventing_its
     for version in [None, Some("14.0"), Some("16.0")] {
         for warning in [None, Some("Excessive Grant"), Some("Grant Increase")] {
             let mut plan = overestimated_input();
-            crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[0].facts_mut().relational_input = None);
+            crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                plan.root.children[0].facts_mut().relational_input = None
+            });
             plan.facts_mut().server_version = version.map(str::to_owned);
             plan.facts_mut().memory_grant_warning = warning.map(str::to_owned);
             let insight = grant(&plan);
@@ -222,11 +210,7 @@ fn absent_zero_or_short_native_wait_does_not_create_an_admission_delay_diagnosis
         plan.facts_mut().memory_granted_kb = Some(32768.0);
         plan.facts_mut().memory_max_used_kb = Some(32768.0);
         plan.facts_mut().memory_grant_wait_ms = wait;
-        assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id())
-        );
+        assert!(!insight_items(&plan).iter().any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id()));
     }
 }
 
@@ -235,11 +219,7 @@ fn efficient_recorded_use_does_not_create_a_reservation_imbalance_from_estimate_
     for used in [24576.0, 32768.0] {
         let mut plan = overestimated_input();
         plan.facts_mut().memory_max_used_kb = Some(used);
-        assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id())
-        );
+        assert!(!insight_items(&plan).iter().any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id()));
         assert_eq!(plan.facts().memory_granted_kb, Some(32768.0));
     }
 }
@@ -251,7 +231,7 @@ fn estimated_desire_does_not_become_an_actual_reservation_or_a_pressure_verdict(
     let mut planned = plan(ids::MSSQL, sort);
     planned.facts_mut().memory_desired_kb = Some(2000000.0);
     assert!(
-        crate::fixture_plan_input(&planned).does_real_work(),
+        crate::plan_boundary::portable_input(&planned).does_real_work(),
         "an expensive estimate cannot supply missing pressure evidence"
     );
     let insight = grant(&planned);
@@ -263,12 +243,8 @@ fn estimated_desire_does_not_become_an_actual_reservation_or_a_pressure_verdict(
     assert!(insight.fix_sql.is_none());
     assert!(!insight.fix.contains("MAX_GRANT_PERCENT"));
     assert!(planned.facts().memory_granted_kb.is_none());
-    crate::plan_fixture::edit(&mut planned, |planned| planned.kind = PlanKind::Actual);
-    assert!(
-        !insights_in(crate::fixture_plan_input(&planned))
-            .iter()
-            .any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id())
-    );
+    crate::plan_boundary::fixture::edit(&mut planned, |planned| planned.kind = PlanKind::Actual);
+    assert!(!insight_items(&planned).iter().any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id()));
 }
 
 #[test]
@@ -278,13 +254,15 @@ fn sql_server_memory_values_cannot_create_grant_diagnoses_on_other_engines() {
         .map(|engine| engine.id())
         .filter(|engine| *engine != ids::MSSQL)
     {
-        let mut plan = overestimated_input();
-        crate::plan_fixture::edit(&mut plan, |plan| plan.engine = engine.clone());
-        plan.facts_mut().memory_grant_wait_ms = Some(3000.0);
+        let mut foreign = overestimated_input().portable().clone();
+        foreign.engine = engine.clone();
+        foreign.facts.memory_grant_wait_ms = Some(3000.0);
+        assert_eq!(Plan::new(foreign.clone()).unwrap_err().message, t!("collection.invalid_source"));
+        foreign.root.facts_mut().serial_execution_count = None;
+        *foreign.root.children[0].facts_mut() = Default::default();
+        let plan = Plan::new(foreign).unwrap();
         assert!(
-            !insights_in(crate::fixture_plan_input(&plan))
-                .iter()
-                .any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id()),
+            !insight_items(&plan).iter().any(|insight| insight.rule == MssqlPlanRule::MemoryGrant.id()),
             "{engine:?}"
         );
     }

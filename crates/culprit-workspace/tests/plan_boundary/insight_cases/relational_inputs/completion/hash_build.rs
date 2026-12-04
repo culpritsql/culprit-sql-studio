@@ -8,7 +8,7 @@ fn serial(node: &mut PlanNode) {
 }
 
 fn hash_plan() -> Plan {
-    let mut input = completed_input().root;
+    let mut input = completed_input().root.clone();
     serial(&mut input);
     let mut probe = measured(2, "Table Scan", NodeKind::Scan, 20_000.0, 20_000.0, 1.0);
     probe.object = Some("dbo.Items".into());
@@ -55,7 +55,7 @@ fn serial_native_hash_build_preserves_complete_input_filtered_rows_and_final_out
 fn native_probe_ownership_and_unknown_hash_role_do_not_turn_eof_into_complete_tvp_input() {
     for case in ["probe", "missing", "foreign", "display-only"] {
         let mut plan = hash_plan();
-        crate::plan_fixture::edit(&mut plan, |fixture| {
+        crate::plan_boundary::fixture::edit(&mut plan, |fixture| {
             let hash = &mut fixture.root.children[0];
             match case {
                 "probe" => hash.facts_mut().hash_build_input = Some(2),
@@ -102,7 +102,7 @@ fn hash_build_requires_exact_serial_inner_join_endpoints_and_unique_native_node_
         "unproven-input",
     ] {
         let mut plan = hash_plan();
-        crate::plan_fixture::edit(&mut plan, |fixture| {
+        crate::plan_boundary::fixture::edit(&mut plan, |fixture| {
             let hash = &mut fixture.root.children[0];
             match case {
                 "non-inner" => hash.facts_mut().inner_join = Some(false),
@@ -158,33 +158,33 @@ fn ambiguous_hash_input_ids_cannot_reach_the_admitted_rule() {
 fn early_stop_or_unknown_ancestors_still_refuse_a_complete_input_claim_above_a_known_hash_build() {
     for kind in [NodeKind::Other, NodeKind::Spool, NodeKind::Join] {
         let mut plan = hash_plan();
-        crate::plan_fixture::edit(&mut plan, |plan| plan.root.kind = kind);
+        crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.kind = kind);
         let concern = estimate_concern(&plan);
         assert!(!concern.detail.contains(&completed_counts(&plan)), "{kind:?}");
     }
     let mut plan = hash_plan();
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_operator = Some(true));
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_operator = Some(true));
     assert!(!estimate_concern(&plan).detail.contains(&completed_counts(&plan)));
 }
 
 #[test]
 fn accurate_large_hash_build_and_independent_spill_evidence_do_not_create_harmful_reuse() {
     let mut plan = hash_plan();
-    crate::plan_fixture::edit(&mut plan, |fixture| {
+    crate::plan_boundary::fixture::edit(&mut plan, |fixture| {
         let input = &mut fixture.root.children[0].children[0];
         input.est_rows = 1000.0;
         input.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0);
     });
-    let observed = insights_in(crate::fixture_plan_input(&plan));
+    let observed = insight_items(&plan);
     assert!(observed.iter().all(|insight| !matches!(insight.rule.as_str(), "misestimate" | "relational-input-access")));
 
     let mut plan = hash_plan();
-    crate::plan_fixture::edit(&mut plan, |fixture| {
+    crate::plan_boundary::fixture::edit(&mut plan, |fixture| {
         let hash = &mut fixture.root.children[0];
         hash.warnings.push(PlanWarning::Spill);
         hash.runtime = Some(culprit_core::NodeRuntime { spill_pages: Some(128.0), ..Default::default() });
     });
-    let observed = insights_in(crate::fixture_plan_input(&plan));
+    let observed = insight_items(&plan);
     assert!(observed.iter().any(|insight| insight.rule == PortablePlanRule::Spill.id()));
     let concern = observed.iter().find(|insight| insight.rule == PortablePlanRule::Misestimate.id()).unwrap();
     assert!(concern.detail.contains(&completed_counts(&plan)));

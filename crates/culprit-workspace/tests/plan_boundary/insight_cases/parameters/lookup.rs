@@ -1,4 +1,5 @@
 use culprit_core::engines::ids;
+use culprit_mssql_portable::plan::LookupReadComparison;
 
 use super::*;
 
@@ -21,7 +22,7 @@ fn lookup_plan() -> Plan {
     join.facts_mut().parallel_operator = Some(false);
     join.facts_mut().serial_execution_count = Some("1".into());
     join.children = vec![seek, lookup];
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root = join);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root = join);
     let context = plan.facts_mut().parameter_context.as_mut().unwrap();
     context.uses[0].node_id = 1;
     context.parameters[0].integer_values_equal = Some(false);
@@ -30,7 +31,7 @@ fn lookup_plan() -> Plan {
 }
 
 fn lookup_insight(plan: &Plan) -> PlanInsight {
-    insights_in(crate::fixture_plan_input(plan))
+    insight_items(plan)
         .into_iter()
         .find(|insight| insight.rule == MssqlPlanRule::KeyLookups.id())
         .expect("ordinary measured lookup work")
@@ -39,12 +40,8 @@ fn lookup_insight(plan: &Plan) -> PlanInsight {
 fn assert_ordinary(plan: &Plan, case: &str) {
     let mut ordinary = plan.clone();
     ordinary.facts_mut().parameter_context = None;
-    let observed = insights_in(crate::fixture_plan_input(plan))
-        .into_iter()
-        .find(|insight| insight.rule == MssqlPlanRule::KeyLookups.id());
-    let expected = insights_in(crate::fixture_plan_input(&ordinary))
-        .into_iter()
-        .find(|insight| insight.rule == MssqlPlanRule::KeyLookups.id());
+    let observed = insight_items(plan).into_iter().find(|insight| insight.rule == MssqlPlanRule::KeyLookups.id());
+    let expected = insight_items(&ordinary).into_iter().find(|insight| insight.rule == MssqlPlanRule::KeyLookups.id());
     assert_eq!(
         serde_json::to_value(observed).unwrap(),
         serde_json::to_value(expected).unwrap(),
@@ -63,7 +60,12 @@ fn counterpart_scan(lookup: &Plan) -> Plan {
 }
 
 fn lookup_read_comparison(a: &Plan, b: &Plan) -> Option<LookupReadComparison> {
-    crate::insights::lookup_read_comparison(crate::fixture_plan_input(a), crate::fixture_plan_input(b))
+    let [a, b] = [a, b].map(crate::fixture_admission::admit_plan);
+    culprit_mssql_portable::plan::lookup_read_comparison(
+        a.wire().portable(),
+        b.wire().portable(),
+        &culprit_mssql_portable::PLAN_POLICY,
+    )
 }
 
 #[test]
@@ -110,7 +112,7 @@ fn equal_inputs_cannot_replace_unknown_binding_healthy_estimates_or_native_work_
             }
             "no-context" => plan.facts_mut().parameter_context = None,
             "healthy-estimate" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.children[0].est_rows = 10_000.0;
                     {
                         plan.root.children[0].facts_mut().access_rows.as_mut().unwrap().estimated_per_execution =
@@ -126,17 +128,17 @@ fn equal_inputs_cannot_replace_unknown_binding_healthy_estimates_or_native_work_
                 assert!(culprit_core::Plan::new(invalid).is_err());
                 continue;
             }
-            "parallel" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "parallel" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[0].facts_mut().parallel_operator = Some(true)
             }),
             "lookup-output" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[1].act_rows = Some(9999.0))
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.children[1].act_rows = Some(9999.0))
             }
-            "scan-output" => crate::plan_fixture::edit(&mut scan, |scan| scan.root.act_rows = Some(9999.0)),
-            "scan-reads-missing" => {
-                crate::plan_fixture::edit(&mut scan, |scan| scan.root.runtime.as_mut().unwrap().logical_reads = None)
-            }
-            "immaterial-reads" => crate::plan_fixture::edit(&mut scan, |scan| {
+            "scan-output" => crate::plan_boundary::fixture::edit(&mut scan, |scan| scan.root.act_rows = Some(9999.0)),
+            "scan-reads-missing" => crate::plan_boundary::fixture::edit(&mut scan, |scan| {
+                scan.root.runtime.as_mut().unwrap().logical_reads = None
+            }),
+            "immaterial-reads" => crate::plan_boundary::fixture::edit(&mut scan, |scan| {
                 scan.root.runtime.as_mut().unwrap().logical_reads = Some(29_000.0)
             }),
             _ => unreachable!(),
@@ -200,7 +202,7 @@ fn healthy_equal_unknown_or_unbound_parameter_context_keeps_the_ordinary_lookup_
         let mut plan = lookup_plan();
         match case {
             "accurate" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.children[0].est_rows = 10_000.0;
                     {
                         plan.root.children[0].facts_mut().access_rows.as_mut().unwrap().estimated_per_execution =
@@ -233,7 +235,7 @@ fn healthy_equal_unknown_or_unbound_parameter_context_keeps_the_ordinary_lookup_
                 parameter.data_type = None;
                 parameter.integer_values_equal = None;
             }
-            "estimated" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
+            "estimated" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
             _ => unreachable!(),
         }
         assert_ordinary(&plan, case);
@@ -244,11 +246,16 @@ fn healthy_equal_unknown_or_unbound_parameter_context_keeps_the_ordinary_lookup_
 fn unknown_parameter_facts_cannot_gain_lookup_attribution_from_any_engine_identity() {
     for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
         let mut plan = lookup_plan();
-        crate::plan_fixture::edit(&mut plan, |plan| plan.engine = engine);
         plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].integer_values_equal = None;
-        assert_ordinary(&plan, crate::fixture_plan(&plan).policy().label());
+        if engine != ids::MSSQL {
+            let mut foreign = plan.portable().clone();
+            foreign.engine = engine;
+            assert_eq!(Plan::new(foreign).unwrap_err().message, t!("collection.invalid_source"));
+            continue;
+        }
+        assert_ordinary(&plan, "unverified values");
         plan.facts_mut().parameter_context = None;
-        assert_ordinary(&plan, crate::fixture_plan(&plan).policy().label());
+        assert_ordinary(&plan, "no parameter context");
     }
 }
 
@@ -259,26 +266,26 @@ fn an_ancestor_needs_its_own_exact_serial_population_before_lookup_attribution()
     parent.facts_mut().parallel_operator = Some(false);
     parent.facts_mut().serial_execution_count = Some("1".into());
     parent.children.push(plan.root.clone());
-    crate::plan_fixture::edit(&mut plan, |plan| plan.root = parent);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root = parent);
     assert_eq!(lookup_insight(&plan).verify, t!("insight.parameter_lookup.verify"));
     for case in ["missing", "repeated", "parallel", "row-goal"] {
         let mut changed = plan.clone();
         match case {
-            "missing" => crate::plan_fixture::edit(&mut changed, |changed| {
+            "missing" => crate::plan_boundary::fixture::edit(&mut changed, |changed| {
                 changed.root.facts_mut().serial_execution_count = None
             }),
             "repeated" => {
-                crate::plan_fixture::edit(&mut changed, |changed| {
+                crate::plan_boundary::fixture::edit(&mut changed, |changed| {
                     changed.root.act_executions = Some(2.0);
                     {
                         changed.root.facts_mut().serial_execution_count = Some("2".into())
                     };
                 });
             }
-            "parallel" => crate::plan_fixture::edit(&mut changed, |changed| {
+            "parallel" => crate::plan_boundary::fixture::edit(&mut changed, |changed| {
                 changed.root.facts_mut().parallel_operator = Some(true)
             }),
-            "row-goal" => crate::plan_fixture::edit(&mut changed, |changed| {
+            "row-goal" => crate::plan_boundary::fixture::edit(&mut changed, |changed| {
                 changed.root.facts_mut().estimated_rows_without_goal = Some(10.0)
             }),
             _ => unreachable!(),
@@ -307,42 +314,44 @@ fn missing_parallel_or_contradictory_native_populations_cannot_lend_parameter_ad
     ] {
         let mut plan = lookup_plan();
         match case {
-            "seek-executions" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "seek-executions" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[0].facts_mut().serial_execution_count = None
             }),
-            "join-executions" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().serial_execution_count = None)
-            }
-            "lookup-executions" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "join-executions" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().serial_execution_count = None
+            }),
+            "lookup-executions" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].facts_mut().serial_execution_count = Some("9999".into())
             }),
             "lookup-output" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[1].act_rows = Some(9999.0))
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.children[1].act_rows = Some(9999.0))
             }
-            "join-output" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(9999.0)),
-            "seek-access" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "join-output" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = Some(9999.0)),
+            "seek-access" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[0].facts_mut().access_rows.as_mut().unwrap().actual_total = Some(20_000.0)
             }),
-            "seek-output" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[0].act_rows = None),
-            "logical-reads-missing" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "seek-output" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.children[0].act_rows = None)
+            }
+            "logical-reads-missing" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].runtime.as_mut().unwrap().logical_reads = None
             }),
-            "logical-reads-small" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "logical-reads-small" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].runtime.as_mut().unwrap().logical_reads = Some(1.0)
             }),
-            "logical-reads-fraction" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "logical-reads-fraction" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].runtime.as_mut().unwrap().logical_reads = Some(30_000.5)
             }),
-            "parallel" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "parallel" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].facts_mut().parallel_threads = Some(2)
             }),
-            "planned-parallel" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "planned-parallel" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[0].facts_mut().parallel_operator = Some(true)
             }),
-            "planned-unknown" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[0].facts_mut().parallel_operator = None)
-            }
-            "row-goal" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "planned-unknown" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                plan.root.children[0].facts_mut().parallel_operator = None
+            }),
+            "row-goal" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().estimated_rows_without_goal = Some(20_000.0)
             }),
             _ => unreachable!(),
@@ -367,37 +376,39 @@ fn another_relation_alias_scope_or_duplicate_node_cannot_supply_the_lookup_relat
     ] {
         let mut plan = lookup_plan();
         match case {
-            "different-object" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "different-object" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].object = Some("archive.orders".into())
             }),
-            "different-alias" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "different-alias" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].facts_mut().table_alias = Some("other".into())
             }),
-            "missing-alias" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[0].facts_mut().table_alias = None)
-            }
-            "residual" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "missing-alias" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                plan.root.children[0].facts_mut().table_alias = None
+            }),
+            "residual" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children[1].predicate = Some("orders.active = 1".into())
             }),
             "missing-lookup-key" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.children[1].seek_predicate = None)
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.children[1].seek_predicate = None)
             }
-            "hash-join" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.op = "Hash Match".into()),
-            "outer-join" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().inner_join = Some(false)),
+            "hash-join" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.op = "Hash Match".into()),
+            "outer-join" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().inner_join = Some(false))
+            }
             "duplicate-node" => {
                 let mut invalid = plan.portable().clone();
                 invalid.root.children[1].id = 1;
                 assert!(culprit_core::Plan::new(invalid).is_err());
                 continue;
             }
-            "another-input" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "another-input" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.children.push(measured(3, "Table Scan", NodeKind::Scan, 1.0, 1.0, 1.0))
             }),
             "other-ancestor" => {
                 let mut parent = measured(3, "Top", NodeKind::Other, 10_000.0, 10_000.0, 1.0);
                 parent.facts_mut().parallel_operator = Some(false);
                 parent.children.push(plan.root.clone());
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root = parent);
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root = parent);
             }
             _ => unreachable!(),
         }
@@ -409,10 +420,10 @@ fn another_relation_alias_scope_or_duplicate_node_cannot_supply_the_lookup_relat
 fn original_parameter_lookup_evidence_survives_redaction_and_a_saved_plan_roundtrip() {
     let mut plan = lookup_plan();
     plan.facts_mut().compiled_parameters = Some("@customer=9264".into());
-    let insights = annotate_in(crate::fixture_plan(&plan));
-    crate::plan_fixture::edit(&mut plan, |plan| plan.insights = Some(insights));
+    let insights = registered_insights(&plan);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.insights = Some(insights));
     let original = lookup_insight(&plan);
-    let redacted = crate::redact_plan_in(crate::fixture_plan(&plan));
+    let redacted = crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&plan));
     let restored: Plan = serde_json::from_value(serde_json::to_value(&redacted).unwrap()).unwrap();
     assert_eq!(serde_json::to_value(lookup_insight(&restored)).unwrap(), serde_json::to_value(&original).unwrap());
     assert_eq!(restored.root.children[1].runtime.as_ref().unwrap().logical_reads, Some(30_000.0));
@@ -424,32 +435,32 @@ fn original_parameter_lookup_evidence_survives_redaction_and_a_saved_plan_roundt
 
 #[test]
 fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_selective_scan_and_healthy_controls() {
-    use crate::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
+    use culprit_plans::insights::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 
     let lookup = lookup_plan();
     assert_eq!(
-        retained_parameter_mechanism_in(crate::fixture_plan(&lookup)),
+        retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&lookup)),
         Some(RetainedParameterMechanism::CachedLookup { lookup_nodes: [2].into() })
     );
 
     let mut equal_int = lookup.clone();
     equal_int.facts_mut().parameter_context.as_mut().unwrap().parameters[0].integer_values_equal = Some(true);
-    assert_eq!(retained_parameter_mechanism_in(crate::fixture_plan(&equal_int)), None);
+    assert_eq!(retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&equal_int)), None);
 
     let seek = parameterized_seek();
     assert_eq!(
-        retained_parameter_mechanism_in(crate::fixture_plan(&seek)),
+        retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&seek)),
         Some(RetainedParameterMechanism::UnderestimatedSeek { seek_nodes: [0].into() })
     );
 
     let mut healthy_seek = seek.clone();
-    crate::plan_fixture::edit(&mut healthy_seek, |healthy_seek| {
+    crate::plan_boundary::fixture::edit(&mut healthy_seek, |healthy_seek| {
         healthy_seek.root.est_rows = 10_000.0;
         {
             healthy_seek.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0)
         };
     });
-    assert_eq!(retained_parameter_mechanism_in(crate::fixture_plan(&healthy_seek)), None);
+    assert_eq!(retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&healthy_seek)), None);
 
     let mut scan_node = measured(4, "Clustered Index Scan", NodeKind::Scan, 50_000.0, 1.0, 1.0);
     scan_node.predicate = Some("[dbo].[orders].[customer]=[@customer]".into());
@@ -467,27 +478,36 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
         issues: vec![PlanParameterIssue::UnsupportedUse],
     });
     assert_eq!(
-        retained_parameter_mechanism_in(crate::fixture_plan(&selective_scan)),
+        retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&selective_scan)),
         Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })
     );
 
     let roster = culprit_portable_roster::builtin_subset(&[ids::MSSQL]).unwrap();
     let view = culprit_core::engines::PlanView::resolve(&selective_scan, &roster).unwrap();
     assert_eq!(
-        crate::insights::retained_parameter_mechanism_in(view),
+        culprit_plans::insights::retained_parameter_mechanism_in(PlanInput::for_policy(
+            view.wire().portable(),
+            view.policy()
+        )),
         Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })
     );
     let full = culprit_portable_roster::builtin_roster();
 
     let mut foreign = selective_scan.clone();
-    crate::plan_fixture::edit(&mut foreign, |foreign| foreign.engine = ids::POSTGRES);
+    crate::plan_boundary::fixture::edit(&mut foreign, |foreign| foreign.engine = ids::POSTGRES);
     let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
     assert_eq!(
         culprit_core::engines::PlanView::resolve(&foreign, &postgres).err(),
         Some(culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() })
     );
     let view = culprit_core::engines::PlanView::resolve(&foreign, &full).unwrap();
-    assert_eq!(crate::insights::retained_parameter_mechanism_in(view), None);
+    assert_eq!(
+        culprit_plans::insights::retained_parameter_mechanism_in(PlanInput::for_policy(
+            view.wire().portable(),
+            view.policy()
+        )),
+        None
+    );
     for control in ["not-cached", "equal-int", "prefix-collision", "parallel", "row-goal", "estimated"] {
         let mut changed = selective_scan.clone();
         match control {
@@ -496,19 +516,21 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
                 changed.facts_mut().parameter_context.as_mut().unwrap().parameters[0].integer_values_equal = Some(true)
             }
             "prefix-collision" => {
-                crate::plan_fixture::edit(&mut changed, |changed| {
+                crate::plan_boundary::fixture::edit(&mut changed, |changed| {
                     changed.root.predicate = Some("[dbo].[orders].[customer]=[@customer_extra]".into())
                 });
             }
-            "parallel" => crate::plan_fixture::edit(&mut changed, |changed| {
+            "parallel" => crate::plan_boundary::fixture::edit(&mut changed, |changed| {
                 changed.root.facts_mut().parallel_operator = Some(true)
             }),
-            "row-goal" => crate::plan_fixture::edit(&mut changed, |changed| {
+            "row-goal" => crate::plan_boundary::fixture::edit(&mut changed, |changed| {
                 changed.root.facts_mut().estimated_rows_without_goal = Some(50_000.0)
             }),
-            "estimated" => crate::plan_fixture::edit(&mut changed, |changed| changed.kind = PlanKind::Estimated),
+            "estimated" => {
+                crate::plan_boundary::fixture::edit(&mut changed, |changed| changed.kind = PlanKind::Estimated)
+            }
             _ => unreachable!(),
         }
-        assert_eq!(retained_parameter_mechanism_in(crate::fixture_plan(&changed)), None, "{control}");
+        assert_eq!(retained_parameter_mechanism_in(crate::plan_boundary::portable_input(&changed)), None, "{control}");
     }
 }

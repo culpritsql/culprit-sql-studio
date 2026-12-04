@@ -31,9 +31,7 @@ fn recorded_plan() -> Plan {
 }
 
 fn context_insight(plan: &Plan) -> Option<PlanInsight> {
-    insights_in(crate::fixture_plan_input(plan))
-        .into_iter()
-        .find(|insight| insight.rule == PortablePlanRule::ParameterContext.id())
+    insight_items(plan).into_iter().find(|insight| insight.rule == PortablePlanRule::ParameterContext.id())
 }
 
 #[test]
@@ -112,10 +110,12 @@ fn equal_missing_redacted_estimated_or_unexecuted_context_never_becomes_a_differ
                 parameter.runtime = State::Redacted;
                 parameter.comparison = Comparison::Unavailable;
             }
-            "estimated" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
-            "generic" => crate::plan_fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Generic),
-            "no-runtime" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
-            "invalid-runtime" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(f64::NAN)),
+            "estimated" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Estimated),
+            "generic" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.kind = PlanKind::Generic),
+            "no-runtime" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
+            "invalid-runtime" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_executions = Some(f64::NAN))
+            }
             _ => unreachable!(),
         }
         assert!(context_insight(&plan).is_none(), "{state}");
@@ -174,15 +174,15 @@ fn duplicate_names_cannot_gain_comparison_authority_from_an_in_memory_or_saved_p
 #[test]
 fn constant_redaction_preserves_only_the_safe_precomputed_comparison_and_redacts_type_context() {
     let mut plan = recorded_plan();
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.statement = Some("SELECT value FROM dbo.rows WHERE customer = N'private-value-canary'".into())
     });
     plan.facts_mut().compiled_parameters = Some("@customer = N'private-value-canary'".into());
     plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].data_type =
         Some("[private-database-canary].[dbo].[CustomerType]".into());
-    let insights = annotate_in(crate::fixture_plan(&plan));
-    crate::plan_fixture::edit(&mut plan, |plan| plan.insights = Some(insights));
-    let redacted = crate::redact_plan_in(crate::fixture_plan(&plan));
+    let insights = registered_insights(&plan);
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.insights = Some(insights));
+    let redacted = crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&plan));
     let context = redacted.facts().parameter_context.as_ref().unwrap();
     assert!(context.is_valid());
     assert_eq!(context.parameters[0].comparison, Comparison::DifferentRepresentation);
@@ -191,7 +191,11 @@ fn constant_redaction_preserves_only_the_safe_precomputed_comparison_and_redacts
     let json = serde_json::to_value(&redacted).unwrap();
     let text = json.to_string();
     assert!(!text.contains("private-value-canary") && !text.contains("private-database-canary"));
-    assert_eq!(json, serde_json::to_value(crate::redact_plan_in(crate::fixture_plan(&redacted))).unwrap());
+    assert_eq!(
+        json,
+        serde_json::to_value(crate::plan_boundary::redact_fixture(crate::fixture_admission::admit_plan(&redacted)))
+            .unwrap()
+    );
 }
 
 #[test]
@@ -218,7 +222,7 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
 fn parameterized_seek() -> Plan {
     use culprit_core::plan_facts::{PlanAccessRows, PlanParameterUse, PlanParameterUseKind};
     let mut plan = recorded_plan();
-    crate::plan_fixture::edit(&mut plan, |plan| {
+    crate::plan_boundary::fixture::edit(&mut plan, |plan| {
         plan.root.kind = NodeKind::Seek;
         plan.root.op = "Index Seek".into();
         plan.root.object = Some("dbo.orders".into());
@@ -250,10 +254,8 @@ fn exact_parameterized_access_mismatch_is_observed_context_with_no_automatic_sta
     assert!(insight.detail.contains(&t!("insight.relational_input.access_counts", estimated = "100", actual = "10K")));
     assert_eq!(insight.impact, 0.0);
     assert!(insight.fix_sql.is_none());
-    let misestimate = insights_in(crate::fixture_plan_input(&plan))
-        .into_iter()
-        .find(|insight| insight.rule == PortablePlanRule::Misestimate.id())
-        .unwrap();
+    let misestimate =
+        insight_items(&plan).into_iter().find(|insight| insight.rule == PortablePlanRule::Misestimate.id()).unwrap();
     assert!(misestimate.fix_sql.is_none());
     assert_eq!(misestimate.fix, t!("insight.parameter_context.access_fix"));
 }
@@ -281,7 +283,7 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
         let mut plan = parameterized_seek();
         match case {
             "healthy" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.est_rows = 10_000.0;
                     {
                         plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(10_000.0)
@@ -289,7 +291,7 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
                 });
             }
             "overestimate" => {
-                crate::plan_fixture::edit(&mut plan, |plan| {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                     plan.root.est_rows = 1_000_000.0;
                     {
                         plan.root.facts_mut().access_rows.as_mut().unwrap().estimated_per_execution = Some(1_000_000.0)
@@ -301,12 +303,14 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
                 plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].comparison =
                     Comparison::SameRepresentation
             }
-            "parallel" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_threads = Some(2)),
-            "serial-unknown" => {
-                crate::plan_fixture::edit(&mut plan, |plan| plan.root.facts_mut().serial_execution_count = None)
+            "parallel" => {
+                crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.facts_mut().parallel_threads = Some(2))
             }
-            "output-missing" => crate::plan_fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
-            "access-missing" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "serial-unknown" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
+                plan.root.facts_mut().serial_execution_count = None
+            }),
+            "output-missing" => crate::plan_boundary::fixture::edit(&mut plan, |plan| plan.root.act_rows = None),
+            "access-missing" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().access_rows.as_mut().unwrap().actual_total = None
             }),
             "wrong-node" => plan.facts_mut().parameter_context.as_mut().unwrap().uses[0].node_id = 99,
@@ -323,7 +327,7 @@ fn healthy_unbound_ambiguous_parallel_or_incomplete_access_never_acquires_parame
                 context.uses.clear();
                 context.issues.push(PlanParameterIssue::UseLimit);
             }
-            "relational-input" => crate::plan_fixture::edit(&mut plan, |plan| {
+            "relational-input" => crate::plan_boundary::fixture::edit(&mut plan, |plan| {
                 plan.root.facts_mut().relational_input = Some(culprit_core::plan_facts::RelationalInput {
                     kind: culprit_core::plan_facts::RelationalInputKind::Unknown,
                     provenance: culprit_core::plan_facts::RelationalInputProvenance::Unresolved,

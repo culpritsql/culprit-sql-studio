@@ -1,4 +1,4 @@
-use culprit_model::{PortablePlan as Plan, PortablePlan};
+use culprit_core::{Plan, PortablePlan};
 
 /// Build a new checked pair when a synthetic fixture changes its owner or tree.
 pub(crate) fn edit<R>(plan: &mut Plan, edit: impl FnOnce(&mut PortablePlan) -> R) -> R {
@@ -6,7 +6,8 @@ pub(crate) fn edit<R>(plan: &mut Plan, edit: impl FnOnce(&mut PortablePlan) -> R
     let result = edit(&mut portable);
     let originals = plan.nodes().into_iter().map(|node| (node.id, node)).collect();
     fixture_names(&mut portable.root, &originals);
-    *plan = Plan::from_parts(portable, plan.native().cloned()).expect("coherent test fixture");
+    let native = (portable.engine == plan.engine).then(|| plan.native().cloned()).flatten();
+    *plan = Plan::from_parts(portable, native).expect("coherent test fixture");
     result
 }
 
@@ -25,8 +26,8 @@ pub(crate) fn relation(fixture_name: &str) -> Option<culprit_model::PlanRelation
 
 /// Keep deliberately edited synthetic labels and their typed fixture names in step.
 fn fixture_names(
-    node: &mut culprit_model::PlanNode,
-    original: &std::collections::BTreeMap<u32, &culprit_model::PlanNode>,
+    node: &mut culprit_core::PlanNode,
+    original: &std::collections::BTreeMap<u32, &culprit_core::PlanNode>,
 ) {
     let old = original.get(&node.id);
     if old.is_none_or(|old| node.object != old.object && node.names.relation == old.names.relation) {
@@ -38,7 +39,8 @@ fn fixture_names(
             culprit_model::SqlIdent::new(parts.last()?.as_str()).ok()
         });
     }
-    if node.names.alias.is_none() {
+    if old.is_none_or(|old| node.facts().table_alias != old.facts().table_alias && node.names.alias == old.names.alias)
+    {
         node.names.alias =
             node.facts().table_alias.as_deref().and_then(|alias| culprit_model::SqlIdent::new(alias).ok());
     }
@@ -47,6 +49,56 @@ fn fixture_names(
     }
 }
 
-pub(crate) fn set_names(root: &mut culprit_model::PlanNode) {
+pub(crate) fn set_names(root: &mut culprit_core::PlanNode) {
     fixture_names(root, &std::collections::BTreeMap::new());
+}
+
+/// Set the requested values on a real admitted snapshot before projecting its catalog onto the plan.
+pub(super) fn mark_parallel_settings(plan: &mut Plan, owner: &culprit_core::EngineId, settings: &[(&str, String)]) {
+    use culprit_checks::plan_catalog::{COST_THRESHOLD, DATABASE_MAXDOP, SERVER_MAXDOP};
+    use culprit_core::{Snapshot, engine_ids};
+    let json = if owner == &engine_ids::MSSQL {
+        include_str!("../../../../fixtures/mssql-demo.json")
+    } else {
+        assert_eq!(owner, &engine_ids::POSTGRES);
+        include_str!("../../../../fixtures/postgres-demo.json")
+    };
+    let mut snapshot: Snapshot = serde_json::from_str(json).unwrap();
+    let names = crate::fixture_admission::fixture_engine(engine_ids::MSSQL)
+        .plan_policy()
+        .catalog_numbers()
+        .parallel_settings
+        .unwrap();
+    snapshot.settings = settings
+        .iter()
+        .map(|(key, value)| {
+            let (name, scope) = match *key {
+                COST_THRESHOLD => (names.cost_threshold, "server"),
+                DATABASE_MAXDOP => (names.database_max_degree, "database"),
+                SERVER_MAXDOP => (names.server_max_degree, "server"),
+                _ => panic!("unknown setting {key}"),
+            };
+            culprit_core::model::Setting {
+                name: name.into(),
+                value: value.clone(),
+                default_value: None,
+                scope: scope.into(),
+            }
+        })
+        .collect();
+    let rows = &mut snapshot.workload.as_mut().unwrap().queries;
+    rows.truncate(1);
+    rows[0].plan = Some(plan.clone());
+    rows[0].text = plan.statement.clone().unwrap_or_default();
+    let checked = crate::fixture_admission::admit_snapshot(&snapshot);
+    let mut projection = culprit_checks::plan_catalog::mark_snapshot_in(checked).unwrap();
+    if plan.engine_id() == owner {
+        *plan = projection.remove(0).expect("fixture carries a plan");
+    } else {
+        // A foreign catalog can annotate table availability, but cannot stamp owner-specific settings.
+        let projected = projection[0].as_ref().unwrap();
+        assert_eq!(projected.facts().server_maxdop, plan.facts().server_maxdop);
+        assert_eq!(projected.facts().database_maxdop, plan.facts().database_maxdop);
+        assert_eq!(projected.facts().cost_threshold_for_parallelism, plan.facts().cost_threshold_for_parallelism);
+    }
 }

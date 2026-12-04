@@ -1,6 +1,14 @@
 //! Tests that exercise the composed codec set rather than a single portable owner.
+mod comparison;
+mod comparison_scenarios;
 mod deadlocks;
+mod depth;
+mod exports;
+mod facts;
 mod failures;
+mod fixture;
+mod insight_cases;
+mod saved;
 mod scoped;
 mod shares;
 
@@ -23,3 +31,13 @@ pub(super) fn portable_input(plan: &Plan) -> culprit_plans::insights::PlanInput<
 }
 
 mod availability;
+
+fn insight_items(plan: &Plan) -> Vec<culprit_core::PlanInsight> {
+    let checked = crate::fixture_admission::admit_plan(plan);
+    let input = culprit_checks::plan_presentation::PlanInput::from_view(checked);
+    culprit_checks::plan_presentation::insights_in(input).unwrap().items
+}
+
+fn redact_fixture(view: culprit_core::engines::PlanView<'_>) -> Plan {
+    culprit_checks::plan_presentation::redact_plan_in(view).unwrap()
+}

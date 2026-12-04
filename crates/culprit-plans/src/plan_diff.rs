@@ -1045,3 +1045,21 @@ fn export_types() {
     <PlanDiff as ts_rs::TS>::export(&config).unwrap();
     <HypotheticalIndexVerification<NoNativePlanFacts> as ts_rs::TS>::export(&config).unwrap();
 }
+
+#[cfg(test)]
+#[test]
+fn access_verbs_without_an_index_name_are_literal() {
+    let fixture = |kind, op| {
+        serde_json::from_value::<PlanNode>(serde_json::json!({
+            "id": 0, "kind": kind, "op": op, "object": "orders",
+            "est_rows": 1, "est_executions": 1, "subtree_cost": 1, "self_cost": 1,
+            "warnings": [], "props": {}, "facts": culprit_model::plan::PlanNodeFacts::default(), "children": []
+        }))
+        .unwrap()
+    };
+    culprit_model::i18n::scope("en", || {
+        assert_eq!(verb(&fixture(NodeKind::Seek, "Index Seek"), &[]), "seeks into orders");
+        assert_eq!(verb(&fixture(NodeKind::Lookup, "Key Lookup"), &[]), "looks up rows in orders");
+        assert_eq!(verb(&fixture(NodeKind::Other, "Bitmap Heap Scan"), &[]), "uses Bitmap Heap Scan on orders");
+    });
+}

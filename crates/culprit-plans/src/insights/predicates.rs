@@ -964,3 +964,113 @@ pub(super) fn wildcard_at(filter: &str) -> Option<usize> {
     let lower = filter.to_ascii_lowercase();
     ["like n'%", "like '%", "~~ '%", "~~* '%", "ilike '%", "like _utf8mb4'%"].iter().find_map(|p| lower.find(p))
 }
+
+#[cfg(test)]
+mod relocated_predicate_tests {
+    use super::*;
+    use culprit_model::plan::condition_count;
+
+    fn wrapped_column(sql: &str, cast: DateCastIndexUse) -> Option<(String, String)> {
+        column_wrapping(sql, cast).unwrap()
+    }
+    #[test]
+    fn identifiers_skip_literals_types_and_parameters() {
+        assert_eq!(identifiers("[db].[shop].[orders].[status]=[@P1]"), vec!["status"]);
+        assert_eq!(
+            identifiers("(date_trunc('day'::text, orders.created_at) = '2026-03-01'::timestamp)"),
+            vec!["created_at"]
+        );
+        assert_eq!(identifiers("(`shop`.`o`.`promo_code` = 'SPRING3')"), vec!["promo_code"]);
+        assert_eq!(filter_columns("(status = 'paid') AND (created_at > now())"), vec!["status", "created_at"]);
+    }
+
+    #[test]
+    fn only_conditions_an_index_can_seek_on_give_keys() {
+        for filter in [
+            "((status = 'x'::text) OR (region = 'eu'::text))",
+            "(status <> 'done'::text)",
+            "(shipped_at > created_at)",
+            "((price * 1.1) > '100'::numeric)",
+            "((created_at + '30 days'::interval) > now())",
+            "((created_at)::date = $1)",
+            "PROBE([Opt_Bitmap1005],[db].[shop].[orders].[customer_id],N'[IN ROW]')",
+        ] {
+            assert!(seekable_columns(filter).is_empty(), "{filter}: {:?}", seekable_columns(filter));
+        }
+        assert_eq!(
+            seekable_columns("((status)::text = 'paid'::text) AND (created_at > (now() - '1 day'::interval))"),
+            vec!["status", "created_at"]
+        );
+        assert_eq!(seekable_columns("((kind = 'a'::text) OR (kind = 'b'::text))"), vec!["kind"]);
+        assert_eq!(seekable_columns("(amount BETWEEN 10 AND 20) AND (status = 'x')"), vec!["status", "amount"]);
+        assert_eq!(seekable_columns("[db].[shop].[orders].[status]=[@P1]"), vec!["status"]);
+    }
+
+    #[test]
+    fn a_conversion_of_a_value_hides_no_column() {
+        assert_eq!(
+            wrapped_column("[orders].[created_at]>=CONVERT(datetime,[@from],0)", DateCastIndexUse::MaySeek),
+            None
+        );
+        assert_eq!(
+            wrapped_column("(`orders`.`created_at` >= <cache>(cast(? as datetime)))", DateCastIndexUse::TreatAsWrapped),
+            None
+        );
+        assert!(
+            wrapped_column("CONVERT(varchar(10),[orders].[created_at],120)=[@d]", DateCastIndexUse::MaySeek).is_some()
+        );
+    }
+
+    #[test]
+    fn wrapped_columns_are_found_on_every_engine() {
+        assert_eq!(
+            wrapped_column("datepart(year,[db].[shop].[orders].[created_at])=(2026)", DateCastIndexUse::MaySeek),
+            Some(("DATEPART".into(), "created_at".into()))
+        );
+        assert_eq!(
+            wrapped_column(
+                "(date_trunc('day'::text, orders.created_at) = '2026-03-01')",
+                DateCastIndexUse::TreatAsWrapped
+            ),
+            Some(("DATE_TRUNC".into(), "created_at".into()))
+        );
+        assert_eq!(
+            wrapped_column(
+                "(cast(`shop`.`orders`.`created_at` as date) = '2026-03-01')",
+                DateCastIndexUse::TreatAsWrapped
+            ),
+            Some(("CAST".into(), "created_at".into()))
+        );
+        assert_eq!(
+            wrapped_column("((o.total)::integer = 5)", DateCastIndexUse::TreatAsWrapped),
+            Some(("::integer".into(), "total".into()))
+        );
+        // varchar → text casts are how Postgres prints varchar comparisons; the index still works.
+        assert_eq!(wrapped_column("((c.email)::text = 'x'::text)", DateCastIndexUse::TreatAsWrapped), None);
+        // A conversion of the parameter, not the column.
+        assert_eq!(
+            wrapped_column("[db].[shop].[orders].[status]=CONVERT(varchar(20),[@P1],0)", DateCastIndexUse::MaySeek),
+            None
+        );
+        // SQL Server seeks through a cast of a datetime column to date (a dynamic seek): nothing blocks the index.
+        let to_date = "CONVERT(date,[db].[shop].[orders].[created_at],0)=CONVERT_IMPLICIT(date,[@1],0)";
+        assert_eq!(wrapped_column(to_date, DateCastIndexUse::MaySeek), None);
+        assert!(
+            wrapped_column("CONVERT(varchar(10),[db].[shop].[orders].[created_at],120)='x'", DateCastIndexUse::MaySeek)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn prefixed_string_literals_and_quoted_conjunctions_do_not_confuse_predicate_columns() {
+        assert_eq!(
+            seekable_columns("[dbo].[orders].[status]=N'open' AND [dbo].[orders].[note]=N'red and blue'"),
+            vec!["status", "note"]
+        );
+        assert_eq!(
+            filter_columns("[dbo].[orders].[status]=N'open' AND [dbo].[orders].[created_at]>='2026-01-01'"),
+            vec!["status", "created_at"]
+        );
+        assert_eq!(condition_count("(orders.note = 'a and b' and orders.status = 'open')"), 2);
+    }
+}

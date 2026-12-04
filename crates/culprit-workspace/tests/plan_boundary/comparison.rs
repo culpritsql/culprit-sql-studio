@@ -1,14 +1,13 @@
-#[cfg(test)]
-pub(crate) fn fixture_diff(a: &Plan, b: &Plan) -> PlanDiff {
-    let roster = culprit_portable_roster::builtin_roster();
-    let [a, b] = [a, b].map(|plan| PlanView::resolve(plan, &roster).unwrap());
-    compare(
-        a.wire(),
-        &PlanName { inline: &t!("core.plan_diff.name.plan_a"), initial: &t!("core.plan_diff.name.plan_a_initial") },
-        b.wire(),
-        &PlanName { inline: &t!("core.plan_diff.name.plan_b"), initial: &t!("core.plan_diff.name.plan_b_initial") },
-        crate::plan_compare::ScenarioCatalogs::default(),
-        [a.policy(), b.policy()],
+use culprit_core::{AnyNativePlan, NodeKind, Plan, PlanNode, PlanWarning, engines::ids, t};
+use culprit_plans::verify_hypothetical_index_in;
+use culprit_plans::{ChangeKind, HypotheticalIndexVerification, PlanDiff, plan_diff::plan_cost_basis};
+
+fn fixture_diff(a: &Plan, b: &Plan) -> PlanDiff {
+    crate::fixture_admission::fixture_plan_diff(
+        a,
+        &t!("core.plan_diff.name.plan_a"),
+        b,
+        &t!("core.plan_diff.name.plan_b"),
     )
 }
 
@@ -60,8 +59,8 @@ mod tests {
             n.children.iter_mut().for_each(|c| number(c, next));
         }
         number(&mut root, &mut 0);
-        crate::plan_fixture::set_names(&mut root);
-        let mut plan = culprit_model::Plan::new(culprit_model::PortablePlan {
+        crate::plan_boundary::fixture::set_names(&mut root);
+        let mut plan = Plan::new(culprit_core::PortablePlan {
             facts: Default::default(),
             view: None,
             engine,
@@ -117,8 +116,8 @@ mod tests {
             n.act_executions = Some(1.0);
             n.children.iter_mut().for_each(|c| visit(c, ms / 2.0));
         }
-        crate::plan_fixture::edit(&mut p, |fixture| visit(&mut fixture.root, ms));
-        crate::plan_fixture::edit(&mut p, |p| p.kind = PlanKind::Actual);
+        crate::plan_boundary::fixture::edit(&mut p, |fixture| visit(&mut fixture.root, ms));
+        crate::plan_boundary::fixture::edit(&mut p, |p| p.kind = PlanKind::Actual);
         p
     }
 
@@ -192,22 +191,22 @@ mod tests {
             ),
         );
         let mut warned = seek_plan();
-        crate::plan_fixture::edit(&mut warned, |warned| {
+        crate::plan_boundary::fixture::edit(&mut warned, |warned| {
             {
                 warned.root.children[0].warnings = vec![PlanWarning::ImplicitConversion, PlanWarning::Spill]
             };
             warned.warnings = vec![PlanWarning::NoJoinPredicate];
         });
         let mut one_warning = seek_plan();
-        crate::plan_fixture::edit(&mut one_warning, |one_warning| {
+        crate::plan_boundary::fixture::edit(&mut one_warning, |one_warning| {
             one_warning.warnings = vec![PlanWarning::MissingStatistics]
         });
         let mut rows = seek_plan();
-        crate::plan_fixture::edit(&mut rows, |rows| rows.root.children[0].est_rows = 5_000.0);
+        crate::plan_boundary::fixture::edit(&mut rows, |rows| rows.root.children[0].est_rows = 5_000.0);
         let mut acted = timed(seek_plan(), 40.0);
-        crate::plan_fixture::edit(&mut acted, |acted| acted.root.children[0].act_rows = Some(4_000.0));
+        crate::plan_boundary::fixture::edit(&mut acted, |acted| acted.root.children[0].act_rows = Some(4_000.0));
         let mut cheap = seek_plan();
-        crate::plan_fixture::edit(&mut cheap, |cheap| {
+        crate::plan_boundary::fixture::edit(&mut cheap, |cheap| {
             cheap.root.children[1].self_cost = 0.0;
             cheap.root.children[0].op = "Index Seek (minor)".into();
         });
@@ -250,37 +249,24 @@ mod tests {
         ] {
             out.push(format!("## {name}\n{}", said(&fixture_diff(&a, &b))));
         }
-        let named = crate::fixture_diff_named(&seek_plan(), "staging", &scan(), "query 7");
+        let named = crate::fixture_admission::fixture_plan_diff(&seek_plan(), "staging", &scan(), "query 7");
         out.push(format!("## named\n{}", said(&named)));
-        let verified =
-            verify_hypothetical_index_in(scan(), seek_plan(), &culprit_portable_roster::builtin_roster()).unwrap();
-        out.push(format!("## hypothetical\n{}", said(&verified.diff)));
-        // A different shape whose every change is too small to tell.
-        let (a, b) = (seek_plan(), seek_plan());
-        let mut minor = fixture_diff(&a, &b);
-        minor.same_shape = false;
-        let (fa, fb) = (Flat::new(&a), Flat::new(&b));
-        out.push(format!(
-            "## minor steps\n{}",
-            headlines(
-                &minor,
-                &a,
-                &b,
-                &fa,
-                &fb,
-                [&PlanName::supplied("plan A"), &PlanName::supplied("Plan B")],
-                [crate::fixture_plan(&a).policy(), crate::fixture_plan(&b).policy()]
-            )
-            .join("\n")
-        ));
-        // How each kind of step reads its table.
-        for (op, kind, index) in [
-            ("Index Seek", NodeKind::Seek, None),
-            ("Key Lookup", NodeKind::Lookup, Some("pk")),
-            ("Bitmap Heap Scan", NodeKind::Other, None),
-        ] {
-            out.push(verb(&node(op, kind, Some("dbo.orders"), index, 1.0, vec![]), &[]));
-        }
+        let verified = verify_hypothetical_index_in(
+            scan(),
+            seek_plan(),
+            crate::plan_io::scope(crate::fixture_admission::fixture_roster()),
+        )
+        .unwrap();
+        out.push(format!("## hypothetical\n{}", said(verified.diff())));
+        // A different tree whose change is too small to lead a headline.
+        let a = seek_plan();
+        let mut b = a.clone();
+        crate::plan_boundary::fixture::edit(&mut b, |b| {
+            let mut minor = node("Compute Scalar", NodeKind::Other, None, None, 0.0, vec![]);
+            minor.id = 99;
+            b.root.children.push(minor);
+        });
+        out.push(format!("## minor steps\n{}", fixture_diff(&a, &b).headlines.join("\n")));
         let got = out.join("\n");
         assert_eq!(
             got,
@@ -418,10 +404,7 @@ With virtual index is estimated 6.7× cheaper because it seeks ix_orders_custome
   Added: Only in B: Nested Loops and Index Seek on orders | 50% of that plan's cost
   ? Index: Different indexes on orders. | orders: Current plan uses pk_orders, With virtual index uses ix_orders_customer and pk_orders. If an index was added, dropped or rebuilt between the two plans, that explains it; otherwise the optimizer chose differently because it expected a different number of rows.
 ## minor steps
-Plan B differs from plan A only in minor steps.
-seeks into orders
-looks up rows in orders
-uses Bitmap Heap Scan on orders"#
+Plan B differs from plan A only in minor steps."#
         );
     }
 
@@ -439,7 +422,7 @@ uses Bitmap Heap Scan on orders"#
             ids::MSSQL,
             node("Clustered Index Scan", NodeKind::Scan, Some("shop.orders"), Some("pk_orders"), 4.0, vec![]),
         );
-        let diff = crate::fixture_diff_named(&seek_plan(), "Plan 815", &scan, "Plan 685");
+        let diff = crate::fixture_admission::fixture_plan_diff(&seek_plan(), "Plan 815", &scan, "Plan 685");
         assert_eq!(
             diff.headlines[0],
             "Plan 685 is estimated 6.7× more expensive because it scans orders (100% of its cost) where Plan 815 seeks \
@@ -489,18 +472,18 @@ uses Bitmap Heap Scan on orders"#
             ids::YUGABYTE,
             node("Index Scan", NodeKind::Seek, Some("public.orders"), Some("orders_pkey"), 0.0, vec![]),
         );
-        crate::plan_fixture::edit(&mut cached, |cached| {
+        crate::plan_boundary::fixture::edit(&mut cached, |cached| {
             cached.root.est_rows = 0.0;
             cached.root.facts_mut().estimated_rows_unavailable = true;
         });
         cached.facts_mut().estimated_cost_unavailable = true;
         let mut current = cached.clone();
-        crate::plan_fixture::edit(&mut current, |current| {
+        crate::plan_boundary::fixture::edit(&mut current, |current| {
             current.root.est_rows = 5_000.0;
             current.root.facts_mut().estimated_rows_unavailable = false;
         });
         current.facts_mut().estimated_cost_unavailable = false;
-        crate::plan_fixture::edit(&mut current, |current| {
+        crate::plan_boundary::fixture::edit(&mut current, |current| {
             current.root.self_cost = 100.0;
             current.root.subtree_cost = 100.0;
             current.total_cost = 100.0;
@@ -509,7 +492,7 @@ uses Bitmap Heap Scan on orders"#
         assert!(diff.same_shape && diff.comparable && diff.cost_ratio.is_none());
         assert!(diff.cost_a.is_none() && diff.cost_b == Some(100.0));
         assert!(diff.changes.is_empty(), "{:?}", diff.changes);
-        assert!(diff.scenarios.iter().all(|s| s.kind != crate::plan_compare::ScenarioKind::Estimates));
+        assert!(diff.scenarios.iter().all(|s| s.kind != culprit_plans::ScenarioKind::Estimates));
     }
 
     #[test]
@@ -525,7 +508,7 @@ uses Bitmap Heap Scan on orders"#
                 vec![node("Seq Scan", NodeKind::Scan, Some("orders"), None, 1000.0, vec![])],
             ),
         );
-        crate::plan_fixture::edit(&mut limited, |limited| {
+        crate::plan_boundary::fixture::edit(&mut limited, |limited| {
             limited.root.subtree_cost = 5.0;
             limited.total_cost = 5.0;
         });
@@ -549,13 +532,17 @@ uses Bitmap Heap Scan on orders"#
             ),
         );
         hypothetical.facts_mut().virtual_indexes = vec!["<13542>btree_orders_customer_id".into()];
-        let verified =
-            verify_hypothetical_index_in(baseline, hypothetical, &culprit_portable_roster::builtin_roster()).unwrap();
+        let verified = verify_hypothetical_index_in(
+            baseline,
+            hypothetical,
+            crate::plan_io::scope(crate::fixture_admission::fixture_roster()),
+        )
+        .unwrap();
         assert!(verified.uses_virtual_index);
         assert_eq!(verified.virtual_indexes, vec!["<13542>btree_orders_customer_id"]);
         assert_eq!(verified.used_virtual_indexes, vec!["<13542>btree_orders_customer_id"]);
-        assert!(!verified.diff.same_shape);
-        assert!(verified.diff.cost_ratio.is_some_and(|r| r < 0.05));
+        assert!(!verified.diff().same_shape);
+        assert!(verified.diff().cost_ratio.is_some_and(|r| r < 0.05));
 
         // If the planner keeps scanning an existing index whose name is a substring of the virtual index name,
         // `uses_virtual_index` must remain false.
@@ -565,9 +552,12 @@ uses Bitmap Heap Scan on orders"#
         );
         let mut hyp_unchanged = base_idx.clone();
         hyp_unchanged.facts_mut().virtual_indexes = vec!["<13542>btree_orders_customer_id".into()];
-        let ignored =
-            verify_hypothetical_index_in(base_idx.clone(), hyp_unchanged, &culprit_portable_roster::builtin_roster())
-                .unwrap();
+        let ignored = verify_hypothetical_index_in(
+            base_idx.clone(),
+            hyp_unchanged,
+            crate::plan_io::scope(crate::fixture_admission::fixture_roster()),
+        )
+        .unwrap();
         assert!(!ignored.uses_virtual_index);
         assert!(ignored.used_virtual_indexes.is_empty());
 
@@ -577,8 +567,12 @@ uses Bitmap Heap Scan on orders"#
             node("Index Scan", NodeKind::Seek, Some("public.orders"), Some("ix_orders_status"), 9.0, vec![]),
         );
         hyp_qualified.facts_mut().virtual_indexes = vec!["public.\"ix_orders_status\"".into()];
-        let matched =
-            verify_hypothetical_index_in(base_idx, hyp_qualified, &culprit_portable_roster::builtin_roster()).unwrap();
+        let matched = verify_hypothetical_index_in(
+            base_idx,
+            hyp_qualified,
+            crate::plan_io::scope(crate::fixture_admission::fixture_roster()),
+        )
+        .unwrap();
         assert!(matched.uses_virtual_index);
         assert_eq!(matched.used_virtual_indexes, vec!["public.\"ix_orders_status\""]);
     }
@@ -597,15 +591,19 @@ mod reply_admission_tests {
         }
         impl<T: ?Sized> AmbiguousIfDeserializable<()> for T {}
         impl<T: serde::de::DeserializeOwned> AmbiguousIfDeserializable<u8> for T {}
-        let _ = <HypotheticalIndexVerification as AmbiguousIfDeserializable<_>>::check;
+        let _ = <HypotheticalIndexVerification<AnyNativePlan> as AmbiguousIfDeserializable<_>>::check;
 
-        let plan = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
-        let reply =
-            verify_hypothetical_index_in(plan.clone(), plan, &culprit_portable_roster::builtin_roster()).unwrap();
+        let plan = crate::fixture_admission::parse_plan_fixture("QUERY PLAN\n`--SCAN orders").unwrap();
+        let reply = verify_hypothetical_index_in(
+            plan.clone(),
+            plan,
+            crate::plan_io::scope(crate::fixture_admission::fixture_roster()),
+        )
+        .unwrap();
         let wire = serde_json::to_value(&reply).unwrap();
         assert_eq!(wire["baseline"], serde_json::to_value(reply.baseline()).unwrap());
         assert_eq!(wire["hypothetical"], serde_json::to_value(reply.hypothetical()).unwrap());
-        let actual = crate::fixture_diff_named(
+        let actual = crate::fixture_admission::fixture_plan_diff(
             reply.baseline(),
             &t!("core.plan_diff.name.current"),
             reply.hypothetical(),
@@ -622,7 +620,7 @@ mod reply_admission_tests {
         use culprit_model::{EngineRefusal, Roster};
 
         let fixtures: serde_json::Value =
-            serde_json::from_str(include_str!("../../../fixtures/plan-view.sample.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../fixtures/plan-view.sample.json")).unwrap();
         let roster = builtin_roster();
         let plan = |id: &str| {
             let item = fixtures.as_array().unwrap().iter().find(|item| item["plan"]["engine"] == id).unwrap();
@@ -631,12 +629,10 @@ mod reply_admission_tests {
         let postgres = plan("postgres");
         let mssql = plan("mssql");
         let compare = |a: &Plan, roster_for_comparison: &Roster| {
-            crate::compare_plans_in(
-                PlanView::resolve(a, &roster).unwrap(),
-                "before",
-                PlanView::resolve(&mssql, &roster).unwrap(),
-                "after",
-                crate::CompareCatalogs::default(),
+            crate::plan_io::compare(
+                (a, "before"),
+                (&mssql, "after"),
+                culprit_plans::CompareCatalogs::default(),
                 roster_for_comparison,
             )
         };
