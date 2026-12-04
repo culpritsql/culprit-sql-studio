@@ -1,4 +1,4 @@
-//! Thin Workspace/Collector adapter over pure `culprit_synthesis::ChecksSynthesizer`.
+//! Bind the portable retained-analysis entry to the workspace’s concrete evidence and report adapter.
 #[cfg(feature = "collector")]
 use culprit_collector::synthesis::{SynthesisInput, Synthesizer};
 #[cfg(not(test))]
@@ -7,15 +7,16 @@ use culprit_core::{ComponentVersion, DerivedContextIssue, DerivedDiagnosis, Deri
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::original_projection::OriginalProjection;
+use culprit_synthesis::checks_synthesis::{self as synthesis, SynthesisRequest};
 use std::sync::Arc;
 
 #[cfg(any(feature = "store-adx", feature = "store-clickhouse", test))]
-pub(crate) use culprit_synthesis::checks_synthesis::BUILTIN_RULES_VERSION;
+pub(crate) use culprit_core::retained_synthesis::checks_synthesis::BUILTIN_RULES_VERSION;
 #[cfg(test)]
-pub(super) use culprit_synthesis::checks_synthesis::{evaluation, incidents, queries};
+pub(super) use culprit_core::retained_synthesis::checks_synthesis::{evaluation, incidents, queries};
 
 pub struct ChecksSynthesizer {
-    inner: culprit_synthesis::ChecksSynthesizer,
+    inner: culprit_core::retained_synthesis::ChecksSynthesizer,
     roster: Arc<Roster>,
 }
 
@@ -25,9 +26,13 @@ impl ChecksSynthesizer {
         rules_version: impl Into<String>,
         roster: Arc<Roster>,
     ) -> Result<Self> {
-        let mut meaning = culprit_synthesis::collected_evidence::native_operations::NativeMeaning::default();
-        culprit_synthesis::collected_evidence::native_operations::register_clickhouse(&mut meaning, roster.clone())?;
-        let inner = culprit_synthesis::ChecksSynthesizer::new(pipeline.clone(), rules_version)?
+        let mut meaning =
+            culprit_core::retained_synthesis::collected_evidence::native_operations::NativeMeaning::default();
+        culprit_core::retained_synthesis::collected_evidence::native_operations::register_declared(
+            &mut meaning,
+            roster.clone(),
+        )?;
+        let inner = culprit_core::retained_synthesis::ChecksSynthesizer::new(pipeline.clone(), rules_version)?
             .with_native_meaning(meaning)
             .with_report_builder(pipeline);
         Ok(Self { inner, roster })
@@ -36,8 +41,8 @@ impl ChecksSynthesizer {
     /// Install the host's lower pipeline and the meaning for its registered captures.
     pub fn with_registered_meaning(
         mut self,
-        meaning: culprit_synthesis::collected_evidence::native_operations::NativeMeaning,
-        report_builder: Arc<dyn culprit_synthesis::report_parts::ReportPartsBuilder>,
+        meaning: culprit_core::retained_synthesis::collected_evidence::native_operations::NativeMeaning,
+        report_builder: Arc<dyn culprit_core::retained_synthesis::report_parts::ReportPartsBuilder>,
     ) -> Self {
         self.inner = self.inner.with_native_meaning(meaning).with_report_builder(report_builder);
         self
@@ -50,7 +55,10 @@ impl ChecksSynthesizer {
         recorded_at: &str,
         display: &DerivedDisplayContext,
     ) -> Result<DerivedDiagnosis> {
-        self.inner.synthesize_captures_in(primary, context, recorded_at, display, &self.roster)
+        synthesis::synthesize_captures_in(primary, context, EvidenceCapture::verified_original, |originals| {
+            let borrowed = originals.iter().map(|original| original as &dyn OriginalProjection).collect::<Vec<_>>();
+            self.analyze_originals(&borrowed, recorded_at, display, Vec::new())
+        })
     }
 
     pub fn analyze_originals(
@@ -60,7 +68,10 @@ impl ChecksSynthesizer {
         display: &DerivedDisplayContext,
         context_issues: Vec<DerivedContextIssue>,
     ) -> Result<DerivedDiagnosis> {
-        self.inner.analyze_originals_in(originals, recorded_at, display, context_issues, &self.roster)
+        synthesis::analyze_originals_in(
+            &self.inner,
+            SynthesisRequest { originals, recorded_at, display, context_issues, roster: &self.roster },
+        )
     }
 
     pub fn analyzer(&self) -> ComponentVersion {
@@ -95,9 +106,9 @@ impl Synthesizer for ChecksSynthesizer {
 #[cfg(test)]
 mod explanations {
     pub use super::ChecksSynthesizer;
+    pub use culprit_core::retained_synthesis::checks_synthesis::explanations::*;
     pub use culprit_core::{LocalCaptureAnalysisKind as Kind, telemetry::*, *};
     pub use culprit_evidence::original_projection::OriginalProjection;
-    pub use culprit_synthesis::checks_synthesis::explanations::*;
     pub use std::sync::Arc;
     mod context_tests;
 }

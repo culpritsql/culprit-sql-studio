@@ -89,11 +89,8 @@ impl<'s> Scan<'s> {
     /// Contributions must originate in the paired acquisition before a check can see them.
     pub fn open(base: &'s SnapshotBase, engine: Engine, contributions: &'s Contributions) -> Result<Self> {
         let claims = OwnerVisitor::collect(contributions).map_err(|_| EngineRefusal::InvalidSource)?;
-        let scan = Self { base, engine, contributions };
-        if !contributions.measurements_are_valid()
-            || !scan.origins().all(|origin| scan.matches_origin(origin))
-            || scan.server().engine != engine.id()
-        {
+        Self::check_origins(base, contributions)?;
+        if base.fields().server.engine != engine.id() {
             return Err(EngineRefusal::InvalidSource.into());
         }
         let owner = engine.id();
@@ -101,11 +98,20 @@ impl<'s> Scan<'s> {
             |id| if *id == owner { Ok(()) } else { Err(EngineRefusal::InvalidSource) },
             || EngineRefusal::InvalidSource,
         )?;
-        Ok(scan)
+        Ok(Self { base, engine, contributions })
     }
 
-    fn origins(&self) -> impl Iterator<Item = &SectionProvenance> {
-        let slots = self.contributions;
+    /// Check acquisition structure before resolving any engine named in the input.
+    pub fn check_origins(base: &SnapshotBase, contributions: &Contributions) -> Result<()> {
+        if !contributions.measurements_are_valid()
+            || !Self::origins(contributions).all(|origin| Self::matches_origin(base, origin))
+        {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        Ok(())
+    }
+
+    fn origins(slots: &Contributions) -> impl Iterator<Item = &SectionProvenance> {
         slots
             .config_cases
             .iter()
@@ -115,8 +121,8 @@ impl<'s> Scan<'s> {
             .chain(slots.sections.iter().map(|section| &section.header.provenance))
     }
 
-    fn matches_origin(&self, origin: &SectionProvenance) -> bool {
-        let fields = self.base.fields();
+    fn matches_origin(base: &SnapshotBase, origin: &SectionProvenance) -> bool {
+        let fields = base.fields();
         origin.engine == fields.server.engine
             && origin.scan_id == fields.id
             && origin.database == fields.identity

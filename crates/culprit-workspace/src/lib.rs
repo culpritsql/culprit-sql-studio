@@ -13,7 +13,7 @@ pub mod cloud;
 #[cfg(any(test, feature = "auth-azure", feature = "auth-aws"))]
 mod cloud_process;
 #[cfg(all(test, feature = "evidence"))]
-pub(crate) use culprit_synthesis::collected_context;
+pub(crate) use culprit_core::retained_synthesis::collected_context;
 #[cfg(feature = "evidence")]
 pub mod collected_evidence;
 #[cfg(feature = "evidence")]

@@ -1,5 +1,5 @@
 //! Re-exports pure historical capture analysis from `culprit-synthesis` alongside workspace integration tests.
-pub use culprit_synthesis::collected_evidence::*;
+pub use culprit_core::retained_synthesis::collected_evidence::*;
 
 #[cfg(test)]
 use culprit_core::{SnapshotDraft as Snapshot, collected_analysis::*, telemetry::DeliveryProblem};

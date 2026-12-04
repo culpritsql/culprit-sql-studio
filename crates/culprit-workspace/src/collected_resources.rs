@@ -1,9 +1,9 @@
-//! Re-exports pure resource-observation interpreters from `culprit-synthesis` plus local Outbox compilation adapter.
+//! Expose the concrete resource interpreters and the local Outbox compilation adapter.
 #[cfg(feature = "collector")]
 use culprit_core::Result;
+pub use culprit_core::retained_synthesis::collected_resources::*;
 #[cfg(any(test, feature = "collector"))]
 use culprit_core::telemetry::*;
-pub use culprit_synthesis::collected_resources::*;
 
 #[cfg(feature = "collector")]
 mod mssql;
