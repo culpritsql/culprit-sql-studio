@@ -115,7 +115,7 @@ async fn malformed_native_authority_is_not_hidden_as_an_unavailable_action() {
 #[tokio::test]
 async fn direct_provider_actions_still_refuse_production_before_any_native_work() {
     let spec = culprit_core::ConnectionSpec {
-        engine: Some(culprit_core::Engine::Mssql),
+        engine: Some(culprit_core::engine_ids::MSSQL),
         host: "fixture.invalid".into(),
         user: Some("fixture".into()),
         password: Some("fixture".into()),

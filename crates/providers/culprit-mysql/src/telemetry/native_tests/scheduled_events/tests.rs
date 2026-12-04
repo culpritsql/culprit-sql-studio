@@ -112,7 +112,7 @@ async fn successful_create_is_dropped_by_the_same_retained_owner_on_a_later_case
 fn actual_owned_control_and_buffered_source_futures_remain_bounded_without_a_native_server() {
     const MAX_FUTURE_BYTES: usize = 4096;
     let specification = culprit_core::ConnectionSpec {
-        engine: Some(culprit_core::Engine::Mysql),
+        engine: Some(culprit_core::engine_ids::MYSQL),
         host: "fixture.invalid".into(),
         port: Some(3306),
         database: Some("culprit_smoke".into()),

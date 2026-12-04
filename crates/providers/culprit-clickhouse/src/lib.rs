@@ -18,7 +18,7 @@ mod timeline;
 mod workload;
 use async_trait::async_trait;
 use culprit_core::{
-    ConnectionSpec, Engine, Environment, ExplainMode, LiveState, Plan, Provider, ProviderReadContext, Result,
+    ConnectionSpec, EngineId, Environment, ExplainMode, LiveState, Plan, Provider, ProviderReadContext, Result,
     ResultSet, ServerInfo, Snapshot, SnapshotOptions, telemetry::*,
 };
 pub use telemetry::telemetry_recipes;
@@ -29,6 +29,18 @@ pub fn component_version() -> culprit_core::ComponentVersion {
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )
+}
+
+fn native_roster() -> culprit_core::Roster {
+    culprit_core::Roster::new([&culprit_clickhouse_portable::PROFILE], &[&culprit_clickhouse_portable::ID])
+        .expect("one native profile has one engine id")
+}
+
+fn native_owner() -> culprit_core::ResolvedEngine {
+    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+    *OWNER.get_or_init(|| {
+        native_roster().require(&culprit_clickhouse_portable::ID).expect("the native profile admits its own id")
+    })
 }
 
 pub struct ClickHouseProvider {
@@ -91,8 +103,8 @@ impl Provider for ClickHouseProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> Engine {
-        Engine::Clickhouse
+    fn engine(&self) -> EngineId {
+        culprit_clickhouse_portable::ID
     }
     fn collector_version(&self) -> culprit_core::ComponentVersion {
         component_version()

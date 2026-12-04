@@ -434,7 +434,7 @@ impl Files {
             || frame.native().database_writable.is_none()
             || frame.native().scope != culprit_core::MeasurementScope::Database
             || original.source.target.database().is_none()
-            || original.source.target.engine() != culprit_core::Engine::Mssql
+            || original.source.target.engine() != culprit_core::engine_ids::MSSQL
             || original.source.source != culprit_core::source_id::SESSIONS
         {
             return Err(locate_error!(culprit_core::Error::new(

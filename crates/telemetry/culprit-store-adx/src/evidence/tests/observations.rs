@@ -1,8 +1,8 @@
 use super::*;
 
 fn mssql_fixture_grammar() -> &'static culprit_core::dialect::GrammarProfile {
-    let id = culprit_core::Engine::Mssql;
-    culprit_core::Roster::new([id]).unwrap().require(&id).unwrap().grammar()
+    let id = culprit_core::engine_ids::MSSQL;
+    culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap().require(&id).unwrap().grammar()
 }
 
 #[tokio::test]

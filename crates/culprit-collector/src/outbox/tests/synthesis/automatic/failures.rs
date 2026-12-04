@@ -55,8 +55,8 @@ async fn a_roster_only_change_keeps_committed_analysis_and_does_not_run_new_asse
         )
         .unwrap()
     };
-    let full = worker(culprit_core::builtin_roster(), true);
-    let narrow = worker(culprit_core::Roster::new([owner]).unwrap(), false);
+    let full = worker(culprit_portable_roster::builtin_roster(), true);
+    let narrow = worker(culprit_portable_roster::builtin_subset(std::slice::from_ref(&owner)).unwrap(), false);
     assert_ne!(full.registration().key().unwrap(), narrow.registration().key().unwrap());
     install(&mut outbox, &full).await;
     complete(&mut outbox).await;

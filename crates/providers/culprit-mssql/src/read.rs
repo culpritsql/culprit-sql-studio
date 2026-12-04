@@ -244,7 +244,8 @@ impl ReadSession {
     }
     pub(crate) fn new(pool: Arc<Pool>, budget: CollectionBudget) -> Self {
         let deadline = Instant::now() + Duration::from_millis(budget.total_timeout_ms.into());
-        let observation = pool.observation.is_observed().then(|| pool.observation.reader(culprit_core::Engine::Mssql));
+        let observation =
+            pool.observation.is_observed().then(|| pool.observation.reader(culprit_core::engine_ids::MSSQL));
         let observed = observation.is_some();
         let grammar = pool.engine().grammar();
         Self {

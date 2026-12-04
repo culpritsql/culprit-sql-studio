@@ -37,7 +37,7 @@ impl Population<'_> {
             Self::Shared => specs().iter().find(|spec| spec.matches(object, name, instance)),
             Self::InstanceInvestigation => {
                 specs().iter().find(|spec| spec.matches(object, name, instance)).or_else(|| {
-                    let profile = culprit_core::native_spec(culprit_core::Engine::Mssql).performance_counters()?;
+                    let profile = culprit_core::native_spec(crate::native_owner()).performance_counters()?;
                     profile
                         .common_field(object, name, instance)
                         .or_else(|| profile.detailed_field(object, name, instance))
@@ -47,9 +47,7 @@ impl Population<'_> {
                 if instance != Some(owner.activity.database.database.as_str()) {
                     return None;
                 }
-                culprit_core::native_spec(culprit_core::Engine::Mssql)
-                    .performance_counters()?
-                    .database_field(object, name)
+                culprit_core::native_spec(crate::native_owner()).performance_counters()?.database_field(object, name)
             }
         }
     }
@@ -62,7 +60,7 @@ impl Population<'_> {
 }
 
 fn specs() -> &'static [PerformanceCounterSpec] {
-    culprit_core::native_spec(culprit_core::Engine::Mssql)
+    culprit_core::native_spec(crate::native_owner())
         .performance_counters()
         .map(|profile| profile.fields)
         .unwrap_or_default()

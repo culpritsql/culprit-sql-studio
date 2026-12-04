@@ -9,7 +9,7 @@ use culprit_evidence::analytical::test_support::worker_starvation_basis;
 
 /// Controlled original capture with an independently observed FakeRead owner. No native acceptance or cost claim.
 fn request_in_context(context: NativeReadContext) -> CollectionRequest {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let shared = matches!(context.target, CollectionTarget::Shared(_));
     let (mut source, mut records) = worker_starvation_basis(shared);
     source.target = context.target.clone();

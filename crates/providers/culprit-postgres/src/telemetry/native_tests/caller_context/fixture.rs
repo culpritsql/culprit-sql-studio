@@ -52,7 +52,7 @@ impl Fixture {
         assert!(cleanup, "the same native actor generations must have exited before success");
     }
     async fn open() -> Self {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let cancellation = CollectionCancellation::default();
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = case::admitted(&cancellation, async {
@@ -61,7 +61,7 @@ impl Fixture {
         .await
         .unwrap();
         let connector = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
         }
         .unwrap();

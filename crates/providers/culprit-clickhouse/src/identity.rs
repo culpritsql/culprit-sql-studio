@@ -3,7 +3,8 @@ use crate::{
     queries,
 };
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
-use culprit_core::{DatabaseIdentity, Engine, Result, ServerInfo};
+use culprit_core::engine_ids;
+use culprit_core::{DatabaseIdentity, Result, ServerInfo};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -35,7 +36,8 @@ impl Identity {
         parse_utc(&self.observed_at)
     }
     pub fn target(&self, host: &str, port: u16) -> DatabaseIdentity {
-        let mut id = DatabaseIdentity::server(Engine::Clickhouse, &self.database, host, port, Some(self.node.clone()));
+        let mut id =
+            DatabaseIdentity::server(engine_ids::CLICKHOUSE, &self.database, host, port, Some(self.node.clone()));
         id.incarnation =
             (self.database_uuid != "00000000-0000-0000-0000-000000000000").then(|| self.database_uuid.clone());
         id
@@ -43,7 +45,7 @@ impl Identity {
     pub fn node_identity(&self) -> culprit_core::telemetry::SharedResourceIdentity {
         use culprit_core::telemetry::{NativeIdentity, SharedResourceIdentity, SharedResourceKind};
         SharedResourceIdentity {
-            engine: Engine::Clickhouse,
+            engine: engine_ids::CLICKHOUSE,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("clickhouse-server"),
             native: NativeIdentity::new(&self.server_uuid).qualified("node", &self.node),
@@ -51,7 +53,7 @@ impl Identity {
     }
     pub fn server(&self) -> ServerInfo {
         ServerInfo {
-            engine: Engine::Clickhouse,
+            engine: engine_ids::CLICKHOUSE,
             product: "ClickHouse".into(),
             version: self.version.clone(),
             edition: None,

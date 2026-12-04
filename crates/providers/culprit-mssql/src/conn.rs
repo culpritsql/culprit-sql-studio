@@ -4,8 +4,7 @@ use std::time::Duration;
 use crate::read::connection_work::{core_phase, native_phase};
 use culprit_core::telemetry::{ReadConnectionAttemptRecorder, ReadConnectionStage, ReadConnectionUse};
 use culprit_core::{
-    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, ResolvedEngine,
-    Result, t,
+    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Error, ErrorCode, ResolvedEngine, Result, t,
 };
 use futures_util::future::BoxFuture;
 use tiberius::{AuthMethod, Client, Config, EncryptionLevel};
@@ -70,10 +69,7 @@ pub(crate) enum SessionKind {
 }
 
 pub(crate) fn standalone_owner() -> ResolvedEngine {
-    culprit_core::Roster::new([Engine::Mssql])
-        .expect("SQL Server roster")
-        .require(&Engine::Mssql)
-        .expect("SQL Server owner")
+    crate::native_owner()
 }
 
 pub(crate) fn invalid_port() -> Error {
@@ -607,6 +603,7 @@ pub(crate) fn map_error(err: tiberius::error::Error) -> Error {
 mod tests {
     use super::*;
     use crate::statement_origin::{MONITORING_QUERY_MARKER, OWN_QUERY_MARKER};
+    use culprit_core::engine_ids;
 
     #[test]
     fn the_actual_native_connection_open_future_has_bounded_inline_storage_without_connecting() {
@@ -659,7 +656,7 @@ mod tests {
 
     #[test]
     fn monitoring_marks_identify_every_recorded_statement_without_changing_literal_text() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         for (sql, count) in [
             ("DECLARE @x int=1;SELECT a FROM t", 1),
             ("WITH s AS(SELECT 1 AS a)SELECT a FROM s", 2),
@@ -671,7 +668,7 @@ mod tests {
             let marked = crate::statement_origin::monitoring_batch(sql);
             let comments = culprit_core::sql::block_comments_for_grammar(
                 &marked,
-                roster.require(&Engine::Mssql).unwrap().grammar(),
+                roster.require(&engine_ids::MSSQL).unwrap().grammar(),
             )
             .unwrap()
             .unwrap();

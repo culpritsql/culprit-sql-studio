@@ -42,7 +42,7 @@ fn source(rows: Vec<ReadResult<Vec<Rec>>>, request: &CollectionRequest) -> State
 
 #[tokio::test]
 async fn mi_current_settings_preserve_database_and_server_scopes_in_eighteen_total_phases() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for major in [12, 16] {
         let requested = request();
         let mut source = source(responses(major), &requested);

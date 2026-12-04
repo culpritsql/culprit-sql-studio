@@ -52,7 +52,7 @@ async fn instance(provider: &MssqlProvider) -> SharedResourceIdentity {
 #[tokio::test]
 #[ignore = "requires the owned loopback SQL Server provider fixture"]
 async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_scheduler_facts() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let fixture = OwnedSourceFixture::open("culprit").await.unwrap();
     let master = provider(fixture.port, "master", fixture.password().expose_secret());
     let member = provider(fixture.port, &fixture.database, fixture.password().expose_secret());
@@ -165,7 +165,7 @@ async fn shared_instance_capture_and_scan_use_the_same_native_memory_and_schedul
                         }
                         if source == crate::sources::PERFORMANCE_COUNTERS.name && !resource_governor_counter_set(&set) {
                             let profile =
-                                culprit_core::native_spec(culprit_core::Engine::Mssql).performance_counters().unwrap();
+                                culprit_core::native_spec(crate::native_owner()).performance_counters().unwrap();
                             profile.validate(&set).unwrap();
                             assert!(profile.common_requested(&set), "the real investigation reader must select Common");
                             for name in [

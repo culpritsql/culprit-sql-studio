@@ -82,7 +82,7 @@ fn counter(record: &TelemetryRecord) -> &StatementCounterSample {
 }
 #[tokio::test]
 async fn same_held_counter_reader_uses_six_charges_exact_native_entries_and_no_text_or_page_dispatch() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for writable in [true, false] {
         let request = counter_request();
         let (reader, _) = counter_reader(&request, writable).await;
@@ -292,7 +292,7 @@ fn counter_recipe_bounds_intersect_every_caller_limit_and_never_make_definitions
 
 #[tokio::test]
 async fn expanded_counter_records_repage_through_the_shared_byte_owner_with_emitted_cursors() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut request = counter_request();
     request.budget.page_rows = 20;
     request.budget.max_snapshot_rows = 20;

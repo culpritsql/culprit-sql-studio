@@ -3,6 +3,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::engine_ids;
 pub(crate) fn selection() -> MssqlFullTextPopulationTarget {
     MssqlFullTextPopulationTarget {
         table: MssqlObjectIdentity {
@@ -55,17 +56,10 @@ pub(crate) fn empty_row() -> Rec {
 }
 fn context() -> NativeReadContext {
     NativeReadContext {
-        target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
-            "db",
-            "original.invalid",
-            1433,
-            None,
-        )
-        .into(),
+        target: culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "db", "original.invalid", 1433, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("machine"),
                 native: NativeIdentity::new("instance"),

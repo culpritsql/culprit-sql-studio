@@ -1,4 +1,4 @@
-use culprit_core::{Capability, Engine, Error, Result, ServerInfo, t};
+use culprit_core::{Capability, Error, Result, ServerInfo, t};
 #[cfg(test)]
 use tokio_postgres::Client;
 #[cfg(test)]
@@ -65,7 +65,7 @@ pub(crate) struct Probe {
 impl Probe {
     pub fn server(&self) -> ServerInfo {
         ServerInfo {
-            engine: Engine::Yugabyte,
+            engine: culprit_core::engine_ids::YUGABYTE,
             product: format!(
                 "YugabyteDB {} (YSQL PostgreSQL {})",
                 self.version,

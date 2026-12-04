@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::Engine;
+use culprit_core::engine_ids;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -16,7 +16,7 @@ fn native_provider_selection_uses_metadata_without_authentication_or_network_wor
         ("fixture.invalid", false),
     ] {
         assert_eq!(
-            services.recognizes(&test_support::connection("fixture", Engine::Mssql, host, Some("shop"))),
+            services.recognizes(&test_support::connection("fixture", engine_ids::MSSQL, host, Some("shop"))),
             expected
         );
     }
@@ -25,24 +25,24 @@ fn native_provider_selection_uses_metadata_without_authentication_or_network_wor
 fn built_in_recognizers_preserve_the_host_matrix_for_all_engines() {
     let azure = test_support::azure();
     let aws = test_support::aws();
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
         let cases = [
-            (" Shop.database.windows.net. ", Some("orders"), Some(Engine::Mssql), false),
-            ("shop.database.windows.net .", Some("orders"), Some(Engine::Mssql), false),
-            ("shop.database.usgovcloudapi.net", Some("orders"), Some(Engine::Mssql), false),
-            ("shop.database.chinacloudapi.cn", Some("orders"), Some(Engine::Mssql), false),
+            (" Shop.database.windows.net. ", Some("orders"), Some(engine_ids::MSSQL), false),
+            ("shop.database.windows.net .", Some("orders"), Some(engine_ids::MSSQL), false),
+            ("shop.database.usgovcloudapi.net", Some("orders"), Some(engine_ids::MSSQL), false),
+            ("shop.database.chinacloudapi.cn", Some("orders"), Some(engine_ids::MSSQL), false),
             ("shop.database.windows.net", Some("o'rders"), None, false),
             ("shop.database.windows.net", None, None, false),
             ("database.windows.net", Some("orders"), None, false),
             ("shop.database.windows.net.invalid", Some("orders"), None, false),
             ("shop.sql.azuresynapse.net", Some("orders"), None, false),
             ("shop.datawarehouse.fabric.microsoft.com", Some("orders"), None, false),
-            ("shop.postgres.database.azure.com", None, Some(Engine::Postgres), false),
-            ("shop.postgres.database.usgovcloudapi.net", None, Some(Engine::Postgres), false),
-            ("shop.postgres.database.chinacloudapi.cn", None, Some(Engine::Postgres), false),
-            ("shop.mysql.database.azure.com", None, Some(Engine::Mysql), false),
-            ("shop.mysql.database.usgovcloudapi.net", None, Some(Engine::Mysql), false),
-            ("shop.mysql.database.chinacloudapi.cn", None, Some(Engine::Mysql), false),
+            ("shop.postgres.database.azure.com", None, Some(engine_ids::POSTGRES), false),
+            ("shop.postgres.database.usgovcloudapi.net", None, Some(engine_ids::POSTGRES), false),
+            ("shop.postgres.database.chinacloudapi.cn", None, Some(engine_ids::POSTGRES), false),
+            ("shop.mysql.database.azure.com", None, Some(engine_ids::MYSQL), false),
+            ("shop.mysql.database.usgovcloudapi.net", None, Some(engine_ids::MYSQL), false),
+            ("shop.mysql.database.chinacloudapi.cn", None, Some(engine_ids::MYSQL), false),
             ("not_valid.postgres.database.azure.com", None, None, false),
             ("shop.notpostgres.database.azure.com", None, None, false),
             ("shop.abc.us-east-1.rds.amazonaws.com", None, None, true),
@@ -54,8 +54,8 @@ fn built_in_recognizers_preserve_the_host_matrix_for_all_engines() {
             ("shop.invalid", None, None, false),
         ];
         for (host, database, azure_owner, rds) in cases {
-            let connection = test_support::connection("fixture", engine, host, database);
-            let azure_expected = azure_owner == Some(engine);
+            let connection = test_support::connection("fixture", engine.clone(), host, database);
+            let azure_expected = azure_owner.as_ref() == Some(&engine);
             assert_eq!(MetricsProvider::recognizes(&azure, &connection), azure_expected, "{engine:?} {host}");
             assert_eq!(PostureProvider::recognizes(&azure, &connection), azure_expected, "{engine:?} {host}");
             assert_eq!(MetricsProvider::recognizes(&aws, &connection), rds, "{engine:?} {host}");
@@ -69,7 +69,7 @@ fn azure_resource_types_are_matched_without_ascii_case_and_unknown_types_are_dec
     let azure = test_support::azure();
     let aws = test_support::aws();
     let mut connection =
-        test_support::connection("fixture", Engine::Postgres, "shop.postgres.database.azure.com", None);
+        test_support::connection("fixture", engine_ids::POSTGRES, "shop.postgres.database.azure.com", None);
     connection.host_policy.azure_resource_type = Some("microsoft.dbforpostgresql/flexibleservers");
     assert!(MetricsProvider::recognizes(&azure, &connection));
     assert!(PostureProvider::recognizes(&azure, &connection));
@@ -104,7 +104,7 @@ async fn scoped_cloud_services_filter_extension_rows_before_returning_them() {
         }
         async fn discover(&self, _: &DiscoveryRequest) -> Result<DiscoveryResult> {
             Ok(DiscoveryResult {
-                items: [Engine::Mssql, Engine::Postgres]
+                items: [engine_ids::MSSQL, engine_ids::POSTGRES]
                     .into_iter()
                     .map(|engine| DiscoveredDatabase {
                         engine,
@@ -133,12 +133,17 @@ async fn scoped_cloud_services_filter_extension_rows_before_returning_them() {
 
     let registry = CloudServices::default().with_discovery_provider(Arc::new(Extension));
     let request = DiscoveryRequest::default();
-    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let scoped = registry.discover_in(Cloud::Azure, &request, &roster).await.unwrap();
     assert_eq!(scoped.items.len(), 1);
-    assert_eq!(scoped.items[0].engine, Engine::Postgres);
+    assert_eq!(scoped.items[0].engine, engine_ids::POSTGRES);
     assert_eq!(
-        registry.discover_in(Cloud::Azure, &request, &culprit_core::builtin_roster()).await.unwrap().items.len(),
+        registry
+            .discover_in(Cloud::Azure, &request, &culprit_portable_roster::builtin_roster())
+            .await
+            .unwrap()
+            .items
+            .len(),
         2
     );
 }
@@ -196,7 +201,7 @@ async fn injected_roles_are_independent_and_cached_metadata_is_owned_by_the_metr
         .with_discovery_provider(Arc::new(Discovery(discoveries.clone())))
         .with_metrics_provider(first.clone());
     let cache = Cache::default();
-    let connection = test_support::connection("fixture", Engine::Sqlite, "external-provider", None);
+    let connection = test_support::connection("fixture", engine_ids::SQLITE, "external-provider", None);
     let end = chrono::Utc::now().timestamp() as f64;
     let start = end - 3600.0;
     services.signals(&cache, &connection, start, end, false).await.unwrap();
@@ -208,7 +213,7 @@ async fn injected_roles_are_independent_and_cached_metadata_is_owned_by_the_metr
         .discover_in(
             Cloud::Azure,
             &DiscoveryRequest { terms: vec!["fixture".into()], regions: vec![] },
-            &culprit_core::builtin_roster(),
+            &culprit_portable_roster::builtin_roster(),
         )
         .await
         .unwrap();

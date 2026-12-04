@@ -68,7 +68,13 @@ impl Workloads {
             .chain(self.populations.iter().map(|(_, part)| part))
             .filter_map(|part| part.database.as_ref());
         let Some(context) = contexts.next() else {
-            return Ok(culprit_core::DatabaseIdentity::server(Engine::Mssql, database, host, port, None));
+            return Ok(culprit_core::DatabaseIdentity::server(
+                culprit_core::engine_ids::MSSQL,
+                database,
+                host,
+                port,
+                None,
+            ));
         };
         if context.database != database || contexts.any(|other| other != context) {
             return Err(CollectionStop::SourceChanged.error());

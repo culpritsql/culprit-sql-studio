@@ -5,7 +5,7 @@ use crate::{
     vars,
 };
 use culprit_core::i18n::Message;
-use culprit_core::{Capability, Engine, Error, MissingCapability, Platform, Result, ServerInfo, t};
+use culprit_core::{Capability, Error, MissingCapability, Platform, Result, ServerInfo, t};
 use mysql_async::Value;
 
 /// What the probe learned about the server, shared by every collector.
@@ -168,7 +168,7 @@ impl Probe {
             capabilities.push(Capability::SlowLog);
         }
         ServerInfo {
-            engine: Engine::Mysql,
+            engine: culprit_core::engine_ids::MYSQL,
             product: self.product(),
             version: self.version.clone(),
             edition: Some(self.comment.clone()).filter(|c| !c.is_empty()),
@@ -461,7 +461,7 @@ mod tests {
         assert!(missing(&probe(Flavor::Mysql, true)).is_empty());
 
         let connector = Connector::new(&culprit_core::ConnectionSpec {
-            engine: Some(Engine::Mysql),
+            engine: Some(culprit_core::engine_ids::MYSQL),
             host: "db.example.com".into(),
             user: Some("reader".into()),
             ..Default::default()

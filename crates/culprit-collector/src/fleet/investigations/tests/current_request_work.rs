@@ -9,7 +9,8 @@ use crate::fleet::scheduler::Outcome;
 use crate::outbox::DiagnosticInputState;
 use crate::outbox::DiagnosticUpdate;
 use crate::outbox::Outbox;
-use culprit_core::{DatabaseIdentity, Engine, telemetry::*};
+use culprit_core::engine_ids;
+use culprit_core::{DatabaseIdentity, telemetry::*};
 use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_read::cancellation::CollectionCancellation;
 use std::sync::atomic::Ordering;
@@ -18,10 +19,10 @@ fn activity() -> Frame {
     let original = investigation_fixture();
     let mut source = original.baseline_source;
     let mut record = original.baseline_record.record;
-    source.target = DatabaseIdentity::server(Engine::Mysql, "app", "fixture.invalid", 3306, None).into();
+    source.target = DatabaseIdentity::server(engine_ids::MYSQL, "app", "fixture.invalid", 3306, None).into();
     source.partition = SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Mysql,
+            engine: engine_ids::MYSQL,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new("synthetic-native-system"),
             native: NativeIdentity::new("synthetic-native-member"),

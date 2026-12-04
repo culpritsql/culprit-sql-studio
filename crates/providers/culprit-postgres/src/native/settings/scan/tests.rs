@@ -1,6 +1,7 @@
 //! These scripted dispatch controls establish no native CPU/load or source safety qualification.
 use super::*;
 use crate::{progress::test_support, read::QueryRead};
+use culprit_core::engine_ids;
 use std::collections::VecDeque;
 
 const FROM: &str = "2026-11-23T10:00:00Z";
@@ -127,7 +128,7 @@ async fn initial_member_denial_preserves_raw_settings_but_a_later_member_cannot_
         collected
             .read
             .configuration(Some(&culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Postgres,
+                engine_ids::POSTGRES,
                 "shop",
                 "fixture.invalid",
                 5432,
@@ -205,7 +206,7 @@ async fn final_cancel_or_unconfirmed_failure_retains_already_observed_rows_witho
             collected
                 .read
                 .configuration(Some(&culprit_core::DatabaseIdentity::server(
-                    culprit_core::Engine::Postgres,
+                    engine_ids::POSTGRES,
                     "shop",
                     "fixture.invalid",
                     5432,

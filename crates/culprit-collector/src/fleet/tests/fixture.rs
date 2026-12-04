@@ -4,7 +4,8 @@ use super::{
     *,
 };
 use chrono::Timelike;
-use culprit_core::{DatabaseIdentity, Engine};
+use culprit_core::DatabaseIdentity;
+use culprit_core::engine_ids;
 use std::sync::Mutex;
 
 pub(super) struct Backend {
@@ -25,7 +26,13 @@ impl Backend {
             requests: Mutex::new(vec![]),
             discoveries: Mutex::new(0),
             failure: Mutex::new(None),
-            database: Mutex::new(DatabaseIdentity::server(Engine::Mssql, "fixture", "loopback.invalid", 1433, None)),
+            database: Mutex::new(DatabaseIdentity::server(
+                engine_ids::MSSQL,
+                "fixture",
+                "loopback.invalid",
+                1433,
+                None,
+            )),
             target_override: Mutex::new(None),
             resource_bounds: Mutex::new(None),
             status: Mutex::new(CollectionStatus::Complete),
@@ -213,7 +220,7 @@ pub(super) fn database_and_pool_inventory() -> FleetInventory {
     pool.id = "pool-owner".into();
     pool.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("fixture-server"),
             native: NativeIdentity::new("fixture-pool"),

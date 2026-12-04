@@ -4,7 +4,7 @@
 //! coverage note so downstream checks report `Insufficient` rather than a false clean bill of health.
 
 use crate::{AwsCloud, AzureCloud, CloudConnection, discovery as discover, metrics};
-use culprit_core::{Engine, Error, ErrorCode, PostureSnapshot, Result, t};
+use culprit_core::{EngineId, Error, ErrorCode, PostureSnapshot, Result, t};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -12,7 +12,7 @@ pub(crate) async fn read_azure_posture(client: &AzureCloud, connection: &CloudCo
     match metrics::target(connection) {
         Some(metrics::Target::AzureSql { server, database }) => azure_sql_posture(client, &server, &database).await,
         Some(metrics::Target::AzureFlexible { engine, server }) => {
-            azure_flexible_posture(client, engine, &server).await
+            azure_flexible_posture(client, &engine, &server).await
         }
         _ => Err(Error::new(ErrorCode::Unsupported, t!("engine.cloud.not_cloud", name = &connection.name))),
     }
@@ -76,14 +76,14 @@ async fn azure_sql_posture(client: &AzureCloud, server: &str, database: &str) ->
     })
 }
 
-async fn azure_flexible_posture(client: &AzureCloud, engine: Engine, server: &str) -> Result<PostureSnapshot> {
+async fn azure_flexible_posture(client: &AzureCloud, engine: &EngineId, server: &str) -> Result<PostureSnapshot> {
     #[derive(Deserialize)]
     struct FlexRow {
         public_network: Option<String>,
         password_auth: Option<String>,
         retention_days: Option<u32>,
     }
-    let kind = if engine == Engine::Postgres { "dbforpostgresql" } else { "dbformysql" };
+    let kind = crate::metrics::azure::flexible_provider(engine).ok_or_else(crate::invalid)?;
     let query = format!(
         "resources | where type =~ 'microsoft.{kind}/flexibleservers' and name =~ '{server}' \
          | project public_network = tostring(properties.network.publicNetworkAccess), \
@@ -187,7 +187,8 @@ pub(crate) async fn read_aws_posture(client: &AwsCloud, connection: &CloudConnec
 mod tests {
     use crate::{CloudConnection, CloudHttp, CloudServices, JsonReply, PostureProvider, providers::*};
     use async_trait::async_trait;
-    use culprit_core::{Engine, PostureSnapshot, Result};
+    use culprit_core::engine_ids;
+    use culprit_core::{PostureSnapshot, Result};
     use serde_json::json;
     use std::sync::Arc;
 
@@ -262,7 +263,7 @@ mod tests {
 
         let rds_conn = crate::test_support::connection(
             "orders",
-            Engine::Postgres,
+            engine_ids::POSTGRES,
             "orders-db.abc123.eu-west-1.rds.amazonaws.com",
             Some("orders"),
         );
@@ -278,14 +279,14 @@ mod tests {
         assert!(!p.coverage_notes.is_empty());
         assert_eq!(p.tls_enforced, None, "unobserved RDS parameter-group setting must stay None");
 
-        let corp_conn = crate::test_support::connection("corp", Engine::Mssql, "sql01.corp.internal", Some("erp"));
+        let corp_conn = crate::test_support::connection("corp", engine_ids::MSSQL, "sql01.corp.internal", Some("erp"));
         let corp = services.posture(&corp_conn).await.unwrap();
         assert_eq!(corp.backup_retention_days, Some(35));
 
         let azure = AzureCloud::new(Arc::new(MockAzureCommands), Arc::new(MockAzureTokens), Arc::new(MockAzureHttp));
         assert!(PostureProvider::recognizes(
             &azure,
-            &crate::test_support::connection("az", Engine::Mssql, "myserver.database.windows.net", Some("app")),
+            &crate::test_support::connection("az", engine_ids::MSSQL, "myserver.database.windows.net", Some("app")),
         ));
     }
 }

@@ -1,10 +1,11 @@
 use super::*;
+use culprit_core::engine_ids;
 use culprit_read::cancellation::CollectionCancellation;
 
 fn local_partition() -> SourcePartition {
     SourcePartition::InstanceLocal {
         member: Some(SharedResourceIdentity {
-            engine: Engine::Postgres,
+            engine: engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("controlled-native-postgres-lineage"),
             native: NativeIdentity::new("controlled-native-postgres-member"),
@@ -15,7 +16,11 @@ fn local_partition() -> SourcePartition {
 fn original(qualified: bool) -> Frame {
     let mut waiter = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT id FROM orders",
-        culprit_core::Roster::new([Engine::Postgres]).unwrap().require(&Engine::Postgres).unwrap().grammar(),
+        culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES])
+            .unwrap()
+            .require(&engine_ids::POSTGRES)
+            .unwrap()
+            .grammar(),
     ));
     waiter.key = ActivityKey {
         session: NativeActivityIdentity { id: "42".into(), generation: "2020-01-01T11:00:00Z".into() },
@@ -41,7 +46,7 @@ fn original(qualified: bool) -> Frame {
     });
     let mut frame = baseline(0, vec![waiter]);
     frame.source.target =
-        culprit_core::DatabaseIdentity::server(Engine::Postgres, "db", "fixture.invalid", 5432, None).into();
+        culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "db", "fixture.invalid", 5432, None).into();
     frame.source.partition = if qualified { local_partition() } else { SourcePartition::Target };
     frame.source.source = "pg_stat_activity".into();
     let SourceObservation::Activity { snapshot: native, header: None, scope: None } = &mut frame.source.observation

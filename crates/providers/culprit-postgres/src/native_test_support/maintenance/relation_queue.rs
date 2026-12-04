@@ -1,6 +1,7 @@
 //! Fixture-only native locks, layered on the existing nonce, control, actor and cleanup owners.
 use super::super::actor::Actor;
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::*;
 use tokio_postgres::types::ToSql;
 
@@ -390,15 +391,15 @@ impl MaintenanceFixture {
 impl MaintenanceFixture {
     /// A storage-only constructor: no client, runtime, native owner proof or database is created.
     pub(crate) fn unconnected_relation_future_fixture() -> Self {
-        let roster = culprit_core::builtin_roster();
+        let roster = crate::native_roster();
         let specification = ConnectionSpec {
-            engine: Some(culprit_core::Engine::Postgres),
+            engine: Some(engine_ids::POSTGRES),
             host: "never-contact.invalid".into(),
             port: Some(9),
             ..Default::default()
         };
         let connector = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
         }
         .unwrap();

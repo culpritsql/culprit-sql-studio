@@ -3,7 +3,7 @@
 //! This is not a proven physical-host UUID. Unix sockets or denied control access produce an explicit error,
 //! never a connection-name, role, PID, timeline or start-time fallback.
 use super::*;
-use culprit_core::{Engine, telemetry::*};
+use culprit_core::telemetry::*;
 
 pub(crate) struct Instance {
     pub identity: SharedResourceIdentity,
@@ -44,7 +44,7 @@ pub(super) fn endpoint(address: &str, port: &str, system: &str) -> Result<Shared
     // The control file's signed bigint preserves the native identifier's bits.
     let system = system.parse::<i64>().ok().filter(|id| *id != 0).ok_or_else(invalid)?;
     let identity = SharedResourceIdentity {
-        engine: Engine::Postgres,
+        engine: culprit_core::engine_ids::POSTGRES,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new(system.to_string()).qualified("kind", "postgres-system-identifier"),
         native: NativeIdentity::new(address).qualified("port", port.to_string()),

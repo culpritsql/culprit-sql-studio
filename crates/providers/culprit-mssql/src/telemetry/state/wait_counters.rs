@@ -27,7 +27,7 @@ pub(in crate::telemetry) fn bounded_budget(caller: &CollectionBudget) -> Collect
 pub(super) fn instance_selected(request: &CollectionRequest) -> bool {
     request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Mssql(MssqlDataset::WaitCounters))
         && matches!(&request.subject, CollectionSubject::Shared { resource }
-            if resource.engine == culprit_core::Engine::Mssql && resource.kind == SharedResourceKind::Instance)
+            if resource.engine == culprit_core::engine_ids::MSSQL && resource.kind == SharedResourceKind::Instance)
 }
 
 pub(super) fn check_transport(original: Option<u64>, current: Option<u64>) -> Result<()> {

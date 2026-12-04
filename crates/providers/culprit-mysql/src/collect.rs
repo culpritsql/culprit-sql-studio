@@ -6,9 +6,9 @@ use crate::{
     sources,
     workload::collect_workload,
 };
+use culprit_core::engine_ids;
 use culprit_core::{
-    Capability, Coverage, Engine, Environment, Result, SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions,
-    WorkloadKind,
+    Capability, Coverage, Environment, Result, SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions, WorkloadKind,
 };
 use std::time::Instant;
 
@@ -47,10 +47,10 @@ pub async fn snapshot(
     // What the sources could read, starting from what the probe found (`culprit_core::Coverage`).
     let mut coverage = Coverage::with(std::mem::take(&mut server.capabilities), std::mem::take(&mut server.missing));
     if options.collect_shared_resources {
-        coverage.shared_resource_details_unavailable_in(&Engine::Mysql.to_string());
+        coverage.shared_resource_details_unavailable_in(connector.owner.label());
     }
     if options.collect_request_memory {
-        coverage.request_memory_unavailable_in(&Engine::Mysql.to_string());
+        coverage.request_memory_unavailable_in(connector.owner.label());
     }
 
     let mut source_waits = Vec::new();
@@ -177,7 +177,7 @@ pub async fn snapshot(
     snapshot.set_statement_work(Some(statement_work));
     snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
     snapshot.bind_identity(culprit_core::DatabaseIdentity::server(
-        Engine::Mysql,
+        engine_ids::MYSQL,
         &snapshot.server.database,
         &connector.host,
         connector.port,

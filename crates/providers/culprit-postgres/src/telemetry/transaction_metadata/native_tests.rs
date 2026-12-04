@@ -1,6 +1,7 @@
 //! Genuine owned direct-API correctness, not a manufactured SLRU wait, controller admission or cost receipt.
 use super::*;
 use crate::native_test_support::{self as owned, MaintenanceFixture, TransactionMetadataRole as Role, case};
+use culprit_core::engine_ids;
 use culprit_read::cancellation::CollectionCancellation;
 use std::future::Future;
 
@@ -97,8 +98,8 @@ async fn observe_phase(
     Ok(Box::new(Observed { context: completed.context, full, partial, retainers }))
 }
 async fn capture_phase(fixture: &mut MaintenanceFixture, phase: &Phase) -> Box<Captured> {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     fixture.begin_transaction_probe();
     let budget = bounded_budget(&CollectionBudget::upper_limits());
     let mut reader = Box::new(ReadSession::new(

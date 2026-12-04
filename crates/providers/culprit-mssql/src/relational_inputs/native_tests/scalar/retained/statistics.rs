@@ -113,7 +113,7 @@ async fn changed_statistics(fixture: &OwnedSourceFixture, database: &str) {
     assert!(lookup_reads >= 1000.0 && scan_reads < lookup_reads);
     let counterpart_name = "After statistics and explicit recompile";
     let comparison = {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[])
             .open_pair(&original.plan, &counterpart.plan)
             .unwrap();

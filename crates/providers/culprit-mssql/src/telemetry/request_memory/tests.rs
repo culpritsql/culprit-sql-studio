@@ -52,7 +52,7 @@ fn source(final_context: crate::value::Rec) -> MemorySource<FakeRead> {
 
 #[tokio::test]
 async fn explicit_request_memory_pages_export_the_same_typed_participants_and_guarded_sql_as_scans() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = source(context());
     let description = source.describe().await.unwrap();
     let snapshot = description.observation.snapshot().unwrap();

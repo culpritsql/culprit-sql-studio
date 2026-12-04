@@ -32,7 +32,7 @@ async fn total_lock_counts_and_average_inputs_share_the_existing_dispatch_withou
     assert!(application(&read.sample.counters).is_empty());
     assert_eq!(average(&read).issues(&read.sample), [CounterRatioIssue::IntervalRequired]);
     assert!(average(&read).percent(&read.sample).is_none());
-    for field in culprit_core::native_spec(culprit_core::Engine::Mssql)
+    for field in culprit_core::native_spec(crate::native_owner())
         .performance_counters()
         .unwrap()
         .detailed_fields

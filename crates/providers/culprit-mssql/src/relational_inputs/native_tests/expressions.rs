@@ -139,7 +139,7 @@ pub(super) fn has_statement(xml: &str, hash: &str) -> bool {
 }
 
 fn assert_native_evidence(case: Probe, plan: &Plan) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(plan.kind, PlanKind::Actual);
     assert_eq!(plan.root.act_rows, Some(1.0), "COUNT_BIG returns one result row, not the TVP population");
     let inputs = plan.nodes().into_iter().filter(|node| node.facts().relational_input.is_some()).collect::<Vec<_>>();

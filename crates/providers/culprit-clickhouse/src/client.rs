@@ -1,7 +1,8 @@
 //! One outstanding native request per source. Losing its HTTP response leaves settlement unconfirmed.
 use culprit_core::Secret;
+use culprit_core::engine_ids;
 use culprit_core::{
-    AuthKind, ConnectionSpec, Engine, Error, ErrorCode, ProviderReadContext, Result,
+    AuthKind, ConnectionSpec, Error, ErrorCode, ProviderReadContext, Result,
     error::{DatabaseCode, DatabaseFailure},
     limits, message,
     telemetry::{CollectionStop, SourceShutdown},
@@ -72,15 +73,13 @@ impl Client {
             return Err(Error::invalid(message!("provider.clickhouse.auth")));
         }
         let invalid = || Error::invalid(message!("provider.clickhouse.endpoint"));
-        if spec.transport.is_some() || spec.ssh.is_some() || spec.engine != Some(Engine::Clickhouse) {
+        if spec.transport.is_some() || spec.ssh.is_some() || spec.engine != Some(engine_ids::CLICKHOUSE) {
             return Err(invalid());
         }
         let engine = match context.admitted_engine() {
-            Some(engine) if engine.id() == Engine::Clickhouse => engine,
+            Some(engine) if engine.id() == engine_ids::CLICKHOUSE => engine,
             Some(_) => return Err(invalid()),
-            None => culprit_core::Roster::new([Engine::Clickhouse])
-                .expect("ClickHouse roster")
-                .require(&Engine::Clickhouse)?,
+            None => crate::native_owner(),
         };
         let host = authority(&spec.host).ok_or_else(invalid)?;
         let security = engine.spec().connection_security().ok_or_else(invalid)?;
@@ -221,7 +220,7 @@ impl Client {
                 client.endpoint.outstanding.store(false, Ordering::Release);
                 return Err(error);
             }
-            let reader = client.endpoint.context.reader(Engine::Clickhouse);
+            let reader = client.endpoint.context.reader(engine_ids::CLICKHOUSE);
             reader.setup_not_applicable();
             reader.checkpoint(1, None);
             let (settled, reply) = client.request(&sql, params, &id, output);
@@ -270,7 +269,8 @@ pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> Result<bool> {
 fn configured_ca_replaces_bundled_roots_in_clickhouse_tls_options() {
     use ureq::tls::RootCerts;
 
-    let mut spec = ConnectionSpec { host: "db.example".into(), engine: Some(Engine::Clickhouse), ..Default::default() };
+    let mut spec =
+        ConnectionSpec { host: "db.example".into(), engine: Some(engine_ids::CLICKHOUSE), ..Default::default() };
     let default = Client::new(&spec, ProviderReadContext::unobserved()).unwrap();
     assert!(matches!(default.endpoint.agent.config().tls_config().root_certs(), RootCerts::WebPki));
 

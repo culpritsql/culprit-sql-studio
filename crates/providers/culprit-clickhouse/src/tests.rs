@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::TelemetryProvider;
+use culprit_core::engine_ids;
 #[test]
 fn collector_declares_valid_database_recipes() {
     assert!(recipe_catalog_is_valid(&telemetry_recipes()));
@@ -9,10 +10,10 @@ fn collector_declares_valid_database_recipes() {
 #[tokio::test]
 #[ignore = "dev/smoke-clickhouse-source.py supplies a disposable HTTP endpoint"]
 async fn disposable_http_source() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use std::env;
     let spec = ConnectionSpec {
-        engine: Some(Engine::Clickhouse),
+        engine: Some(engine_ids::CLICKHOUSE),
         host: "127.0.0.1".into(),
         port: Some(env::var("CULPRIT_TEST_CLICKHOUSE_PORT").unwrap().parse().unwrap()),
         user: Some("source_reader".into()),
@@ -92,7 +93,7 @@ async fn disposable_http_source() {
     verify_interrupted_read(&provider).await;
     let statement = "SELECT n FROM events ORDER BY n DESC";
     let unlimited = provider.explain(statement, ExplainMode::Estimated).await.unwrap();
-    assert_eq!(unlimited.engine, Engine::Clickhouse);
+    assert_eq!(unlimited.engine, engine_ids::CLICKHOUSE);
     assert!(!unlimited.nodes().iter().any(|node| node.op == "Limit"));
     let pruning = provider.explain("SELECT sum(n) FROM events WHERE n < 2", ExplainMode::Estimated).await.unwrap();
     assert!(pruning.nodes().iter().any(|node| node.props.keys().any(|key| key.ends_with("Granules"))));

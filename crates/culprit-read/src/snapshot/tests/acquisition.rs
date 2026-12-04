@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::engine_ids;
 
 struct Acquired {
     inner: Reader,
@@ -8,10 +9,10 @@ struct Acquired {
 }
 fn execution() -> NativeReadContext {
     NativeReadContext {
-        target: DatabaseIdentity::server(Engine::Postgres, "fixture", "fixture.invalid", 5432, None).into(),
+        target: DatabaseIdentity::server(engine_ids::POSTGRES, "fixture", "fixture.invalid", 5432, None).into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("42"),
                 native: NativeIdentity::new("127.0.0.1").qualified("port", "5432"),

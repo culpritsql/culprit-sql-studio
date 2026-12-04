@@ -1,5 +1,6 @@
 //! Original native focus evidence is retained verbatim; its journal bytes also remain part of the quota.
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::InvestigationFixture;
 use culprit_evidence::analytical::test_support::compiler_admission_evidence;
@@ -15,9 +16,9 @@ fn statement(bytes: usize) -> DefinitionPayload {
     assert!(bytes >= prefix.len());
     DefinitionPayload::sql_with_grammar(
         &format!("{prefix}{}", " ".repeat(bytes - prefix.len())),
-        culprit_core::Roster::new([culprit_core::Engine::Mssql])
+        culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL])
             .unwrap()
-            .require(&culprit_core::Engine::Mssql)
+            .require(&engine_ids::MSSQL)
             .unwrap()
             .grammar(),
     )

@@ -3,7 +3,8 @@ use crate::{connect::Connector, read::NativeRead, rows::quote_ident};
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::capture::collect_once;
 use culprit_core::TelemetryProvider;
-use culprit_core::{ConnectionSpec, Engine, Provider, SourceState};
+use culprit_core::engine_ids;
+use culprit_core::{ConnectionSpec, Provider, SourceState};
 use culprit_read::admission::SourceGate;
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
@@ -59,9 +60,9 @@ struct Control {
 }
 impl Control {
     async fn open(specification: &ConnectionSpec) -> Self {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let connector = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
         }
         .unwrap();
@@ -154,7 +155,7 @@ impl Fixture {
             let port = std::env::var(variable).unwrap().parse::<u16>().unwrap();
             assert!(port >= 1024 && port != 5432, "owned ephemeral loopback port only");
             ConnectionSpec {
-                engine: Some(Engine::Postgres),
+                engine: Some(engine_ids::POSTGRES),
                 host: "127.0.0.1".into(),
                 port: Some(port),
                 database: Some(DATABASE.into()),
@@ -260,10 +261,10 @@ impl Fixture {
         &mut self,
         specification: &ConnectionSpec,
     ) -> (ReplicationSnapshot, Vec<culprit_core::Replica>, bool) {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         self.observers.push(ReadSession::new(
             {
-                let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+                let owner = roster.require(&engine_ids::POSTGRES).unwrap();
                 Connector::new_in(culprit_core::ResolvedConnection::open(specification, owner).unwrap())
             }
             .unwrap(),
@@ -297,7 +298,7 @@ impl Fixture {
         specification: &ConnectionSpec,
         limits: CollectionBudget,
     ) -> (CollectionManifest, Vec<ExportedRecord>) {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let expected_queries = if limits.max_queries >= 6 { 6 } else { 4 };
         self.providers.push(crate::PostgresProvider::new(specification).unwrap());
         let provider = self.providers.last().unwrap();

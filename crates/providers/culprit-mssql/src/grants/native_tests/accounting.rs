@@ -77,7 +77,7 @@ mod tests {
     }
     fn metrics() -> ReadWorkMetrics {
         let recorder = ReadMetricsRecorder::with_grammar(
-            culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         );
         for (_, sql) in templates(3, 2) {
             let template = recorder.begin(&sql);

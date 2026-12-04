@@ -1,7 +1,8 @@
 //! Native hosting identity shared by explicit instance readers. A route alias never establishes resource ownership.
 use super::{flag, integer, invalid, one, text};
 use crate::{connect::Flavor, read::QueryRead, rows::Rec};
-use culprit_core::{Engine, Result, telemetry::*};
+use culprit_core::engine_ids;
+use culprit_core::{Result, telemetry::*};
 
 pub(crate) struct Platform {
     pub version: String,
@@ -91,7 +92,7 @@ pub(crate) fn resource(flavor: Flavor, value: &str) -> Result<SharedResourceIden
                 return Err(invalid());
             }
             SharedResourceIdentity {
-                engine: Engine::Mysql,
+                engine: engine_ids::MYSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("mysql-server").qualified("server_uuid", &uuid),
                 native: NativeIdentity::new(uuid),
@@ -105,7 +106,7 @@ pub(crate) fn resource(flavor: Flavor, value: &str) -> Result<SharedResourceIden
                 return Err(invalid());
             }
             SharedResourceIdentity {
-                engine: Engine::Mysql,
+                engine: engine_ids::MYSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE),
                 native: NativeIdentity::new(value),

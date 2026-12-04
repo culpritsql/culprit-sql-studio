@@ -5,6 +5,7 @@ use crate::{
     read::{NativeRead, invalid_data},
     resources::pool,
 };
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, telemetry::*};
 
@@ -243,7 +244,7 @@ pub(super) fn is_shared(subject: &CollectionSubject) -> Result<bool> {
     match subject {
         CollectionSubject::Database => Ok(false),
         CollectionSubject::Shared { resource }
-            if resource.engine == culprit_core::Engine::Mssql
+            if resource.engine == engine_ids::MSSQL
                 && matches!(resource.kind, SharedResourceKind::Instance | SharedResourceKind::Pool) =>
         {
             Ok(true)
@@ -257,7 +258,7 @@ pub(super) fn validate_dataset(subject: &CollectionSubject, dataset: SnapshotDat
     if matches!(
         dataset,
         SnapshotDataset::Mssql(MssqlDataset::NumaNodes) | SnapshotDataset::Mssql(MssqlDataset::ProcessCpu)
-    ) && !matches!(subject,CollectionSubject::Shared{resource} if resource.engine==culprit_core::Engine::Mssql && resource.kind==SharedResourceKind::Instance)
+    ) && !matches!(subject,CollectionSubject::Shared{resource} if resource.engine==engine_ids::MSSQL && resource.kind==SharedResourceKind::Instance)
     {
         return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")));
     }

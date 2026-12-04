@@ -4,11 +4,11 @@ use crate::{
     read::test_support::Read,
     rows::Rec,
 };
-use culprit_core::{ConnectionSpec, Engine};
+use culprit_core::ConnectionSpec;
 
 pub(in crate::telemetry) fn specification() -> ConnectionSpec {
     ConnectionSpec {
-        engine: Some(Engine::Mysql),
+        engine: Some(culprit_core::engine_ids::MYSQL),
         host: "127.0.0.1".into(),
         port: Some(1),
         database: Some("shop".into()),

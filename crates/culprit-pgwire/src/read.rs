@@ -8,7 +8,7 @@ use crate::{
 };
 pub use application::ApplicationReadScope;
 use culprit_core::{
-    Engine, Result,
+    EngineId, Result,
     telemetry::{CollectionBudget, CollectionStop, ReadMetricsRecorder, ReadWorkMetrics, SourceShutdown},
 };
 use culprit_read::{ReadBatch, RowOutput, SettledSession, StreamingCursor, next_stream_batch};
@@ -127,11 +127,12 @@ impl ReadSession {
     }
 
     pub fn new(connector: Connector, budget: CollectionBudget) -> Self {
-        Self::for_engine(connector, budget, Engine::Postgres)
+        let id = connector.owner().id();
+        Self::for_engine(connector, budget, id)
     }
     /// Shared wire ownership only. The caller supplies its engine for SQL redaction/accounting and owns every
     /// source query, scope, identity and counter interpretation; this never selects PostgreSQL collectors.
-    pub fn for_engine(connector: Connector, budget: CollectionBudget, engine: Engine) -> Self {
+    pub fn for_engine(connector: Connector, budget: CollectionBudget, engine: EngineId) -> Self {
         let grammar = connector.owner().grammar();
         let fence = connector.fence.clone();
         let observation = connector.observation.is_observed().then(|| connector.observation.reader(engine));
@@ -165,13 +166,14 @@ impl ReadSession {
     /// Normal acquisition keeps its existing native SET batch and per-query retention; only the explicitly
     /// shared query/time allowance is new. Collector and YSQL setup policies are unchanged.
     pub fn application(connector: Connector, limits: SessionLimits, scope: ApplicationReadScope) -> Self {
-        Self::application_for_engine(connector, limits, scope, Engine::Postgres)
+        let id = connector.owner().id();
+        Self::application_for_engine(connector, limits, scope, id)
     }
     pub fn application_for_engine(
         connector: Connector,
         limits: SessionLimits,
         scope: ApplicationReadScope,
-        engine: Engine,
+        engine: EngineId,
     ) -> Self {
         let budget = CollectionBudget {
             max_queries: application::APPLICATION_QUERY_LIMIT,

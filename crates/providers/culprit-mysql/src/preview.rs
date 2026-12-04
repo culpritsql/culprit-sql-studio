@@ -42,7 +42,7 @@ mod tests {
     ) -> Result<ResultSet> {
         crate::read::preview_with_clients(connector, client, control, sql, limit, setting, cancellation).await
     }
-    use culprit_core::{ConnectionSpec, Engine, ErrorCode};
+    use culprit_core::{ConnectionSpec, ErrorCode};
 
     #[tokio::test]
     async fn a_late_native_timeout_confirms_completion_after_an_idle_process_list() {
@@ -77,7 +77,7 @@ mod tests {
     fn connector() -> Arc<Connector> {
         Arc::new(
             Connector::new(&ConnectionSpec {
-                engine: Some(Engine::Mysql),
+                engine: Some(culprit_core::engine_ids::MYSQL),
                 host: "127.0.0.1".into(),
                 port: Some(
                     std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("set the disposable MySQL port").parse().unwrap(),

@@ -36,7 +36,7 @@ fn request() -> CollectionRequest {
     }
 }
 fn prerequisite(original: &ActivityRequestFocus) -> CompilationAdmissionReport {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let waiter = CompilerWaiterObservation { observed_at: FIRST.into(), request: original.original.clone() };
     let source_name = crate::sources::COMPILATION_GATEWAYS.name.to_owned();
     let native = culprit_core::Observation::sample(

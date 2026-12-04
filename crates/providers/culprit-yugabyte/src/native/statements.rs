@@ -1,7 +1,7 @@
 //! Node-native cumulative counters, separate from QPM's independently evictable cache and from SQL definitions.
 use super::metadata::Metadata;
 use super::*;
-use culprit_core::{Engine, Error, ErrorCode, MeasurementScope, ResetMarker};
+use culprit_core::{Error, ErrorCode, MeasurementScope, ResetMarker};
 use std::collections::{BTreeMap, BTreeSet};
 mod temporary;
 pub(crate) use temporary::{Projection as TemporaryProjection, projection as temporary_projection, temporary_work};
@@ -123,7 +123,7 @@ fn identity(row: &Row, meta: &Metadata) -> Result<NativeQueryIdentity> {
         qualifiers.insert("toplevel".into(), value);
     }
     let identity = NativeQueryIdentity { query_id, qualifiers };
-    if culprit_core::native_spec(Engine::Yugabyte).statement_counter_member(&identity).is_none() {
+    if culprit_core::native_spec(crate::native_owner()).statement_counter_member(&identity).is_none() {
         return Err(invalid());
     }
     Ok(identity)

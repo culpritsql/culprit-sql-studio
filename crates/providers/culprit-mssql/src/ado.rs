@@ -1,9 +1,9 @@
-use culprit_core::{AuthKind, ConnectionSpec, Engine, Error, Result, t};
+use culprit_core::{AuthKind, ConnectionSpec, Error, Result, t};
 
 /// Parses an ADO.NET connection string (`Server=host,port;Database=…;User ID=…;Password=…;…`) into a spec.
 /// Keys the spec has no field for are kept as driver options.
 pub fn parse_ado(ado: &str) -> Result<ConnectionSpec> {
-    let mut spec = ConnectionSpec { engine: Some(Engine::Mssql), ..ConnectionSpec::default() };
+    let mut spec = ConnectionSpec { engine: Some(culprit_core::engine_ids::MSSQL), ..ConnectionSpec::default() };
     for segment in ado.split(';') {
         let Some((key, value)) = segment.split_once('=') else { continue };
         let key = key.trim();

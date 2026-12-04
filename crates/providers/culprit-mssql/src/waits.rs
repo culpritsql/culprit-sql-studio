@@ -7,7 +7,7 @@ use culprit_core::{
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) fn mechanism(wait_type: &str) -> Option<WaitMechanism> {
-    culprit_core::native_spec(culprit_core::Engine::Mssql).native_wait_mechanism(wait_type)
+    culprit_core::native_spec(crate::native_owner()).native_wait_mechanism(wait_type)
 }
 
 pub(crate) type WaitTotals = HashMap<String, (f64, f64, f64)>;
@@ -70,7 +70,8 @@ WHERE waiting_tasks_count > 0 OR wait_time_ms > 0 OR signal_wait_time_ms > 0 OR 
                 signal_wait_time_ms: integer(row, "signal_wait_time_ms")?.to_string(),
                 max_wait_time_ms: integer(row, "max_wait_time_ms")?.to_string(),
             };
-            if !observation.is_valid_for(culprit_core::Engine::Mssql) || !seen.insert(observation.wait_type.clone()) {
+            if !observation.is_valid_for(culprit_core::engine_ids::MSSQL) || !seen.insert(observation.wait_type.clone())
+            {
                 return Err(invalid_data().into());
             }
             Ok(observation)
@@ -262,10 +263,7 @@ pub(crate) fn is_lock_wait_type(wait_type: &str) -> bool {
     culprit_core::telemetry::mssql_lock_wait_type(wait_type)
 }
 pub(crate) fn wait_type_category(wait_type: &str) -> &'static str {
-    culprit_core::native_spec(culprit_core::Engine::Mssql)
-        .native_wait_class(wait_type)
-        .unwrap_or(WaitClass::Other)
-        .category()
+    culprit_core::native_spec(crate::native_owner()).native_wait_class(wait_type).unwrap_or(WaitClass::Other).category()
 }
 
 /// Native execution-grant admission only; compiler gateways and allocator waits have different owners.

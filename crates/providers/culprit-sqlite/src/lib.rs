@@ -12,12 +12,13 @@ mod telemetry;
 #[cfg(test)]
 mod words;
 
+use culprit_core::engine_ids;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use culprit_core::{
-    Ability, ConnectionSpec, Engine, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
+    Ability, ConnectionSpec, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, Provider, Result, ResultSet,
     ServerInfo, Snapshot, SnapshotOptions, t,
 };
 #[cfg(test)]
@@ -37,6 +38,18 @@ pub fn component_version() -> culprit_core::ComponentVersion {
     )
 }
 
+fn native_roster() -> culprit_core::Roster {
+    culprit_core::Roster::new([&culprit_sqlite_portable::PROFILE], &[&culprit_sqlite_portable::ID])
+        .expect("one native profile has one engine id")
+}
+
+fn native_owner() -> culprit_core::ResolvedEngine {
+    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+    *OWNER.get_or_init(|| {
+        native_roster().require(&culprit_sqlite_portable::ID).expect("the native profile admits its own id")
+    })
+}
+
 pub struct SqliteProvider {
     path: PathBuf,
     environment: culprit_core::Environment,
@@ -47,7 +60,7 @@ pub struct SqliteProvider {
 impl SqliteProvider {
     pub fn with_read_context(mut self, context: culprit_core::ProviderReadContext) -> Result<Self> {
         if let Some(engine) = context.admitted_engine() {
-            culprit_core::EngineAccess::admitted(engine).require_owner(Engine::Sqlite)?;
+            culprit_core::EngineAccess::admitted(engine).require_owner(engine_ids::SQLITE)?;
             self.engine = engine;
         }
         self.reader = self.reader.with_read_context(context);
@@ -61,11 +74,11 @@ impl SqliteProvider {
     pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
         let engine = match context.admitted_engine() {
             Some(engine) => {
-                culprit_core::EngineAccess::admitted(engine).require_owner(Engine::Sqlite)?;
+                culprit_core::EngineAccess::admitted(engine).require_owner(engine_ids::SQLITE)?;
                 culprit_core::ResolvedConnection::open(spec, engine)?;
                 engine
             }
-            None => culprit_core::Roster::new([Engine::Sqlite]).expect("SQLite roster").require(&Engine::Sqlite)?,
+            None => native_owner(),
         };
         if spec.ssh.is_some() || spec.transport.is_some() {
             return Err(Error::new(ErrorCode::Unsupported, t!("provider.sqlite.open.no_ssh")));
@@ -167,8 +180,8 @@ impl Provider for SqliteProvider {
         component_version()
     }
 
-    fn engine(&self) -> Engine {
-        Engine::Sqlite
+    fn engine(&self) -> EngineId {
+        culprit_sqlite_portable::ID
     }
 
     fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
@@ -190,10 +203,10 @@ impl Provider for SqliteProvider {
             .await?;
         let mut coverage = culprit_core::Coverage::default();
         if options.collect_shared_resources {
-            coverage.shared_resource_details_unavailable_in(&Engine::Sqlite.to_string());
+            coverage.shared_resource_details_unavailable_in(self.engine.label());
         }
         if options.collect_request_memory {
-            coverage.request_memory_unavailable_in(&Engine::Sqlite.to_string());
+            coverage.request_memory_unavailable_in(self.engine.label());
         }
         coverage.append_to(&mut snapshot);
         Ok(snapshot)
@@ -230,6 +243,7 @@ impl Provider for SqliteProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::engine_ids;
 
     #[test]
     fn bundled_sqlite_comment_boundaries() {
@@ -292,7 +306,7 @@ mod tests {
         drop(conn);
         let original = std::fs::read(&path).unwrap();
         let provider = SqliteProvider::new(&ConnectionSpec {
-            engine: Some(Engine::Sqlite),
+            engine: Some(engine_ids::SQLITE),
             database: Some(path.to_str().unwrap().into()),
             ..Default::default()
         })
@@ -418,7 +432,7 @@ mod tests {
         drop(connection);
         let original = std::fs::read(&path).unwrap();
         let provider = SqliteProvider::new(&ConnectionSpec {
-            engine: Some(Engine::Sqlite),
+            engine: Some(engine_ids::SQLITE),
             database: Some(path.to_str().unwrap().into()),
             ..Default::default()
         })
@@ -691,9 +705,9 @@ mod tests {
 
     #[test]
     fn index_fixes_execute_in_main_and_attached_schemas() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
         let conn = Connection::open_in_memory().unwrap();
-        let dialect = roster.require(&Engine::Sqlite).unwrap().spec().dialect();
+        let dialect = roster.require(&engine_ids::SQLITE).unwrap().spec().dialect();
         let attached = "audit.\"logs";
         conn.execute_batch(&format!("ATTACH ':memory:' AS {};", dialect.quote(attached))).unwrap();
         let table = "or.\"ders";

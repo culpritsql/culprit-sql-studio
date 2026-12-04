@@ -106,7 +106,8 @@ pub(super) fn project(session: &str, captured: Captured, with_plan: bool) -> Que
     if let Some(independent) = independent {
         return independent.project(session, snapshot.context);
     }
-    let mut progress = QueryProgress::unobserved(session, Engine::Mysql, snapshot.context.observed_until.clone());
+    let mut progress =
+        QueryProgress::unobserved(session, culprit_core::engine_ids::MYSQL, snapshot.context.observed_until.clone());
     progress.running = running;
     progress.current_work = Some(Box::new(snapshot));
     let Some(point) = point else {

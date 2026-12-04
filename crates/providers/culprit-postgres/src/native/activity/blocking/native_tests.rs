@@ -5,7 +5,8 @@ use crate::{
     read::{NativeRead, ReadSession},
     rows::quote_ident,
 };
-use culprit_core::{ConnectionSpec, Engine};
+use culprit_core::ConnectionSpec;
+use culprit_core::engine_ids;
 use futures_util::FutureExt;
 use std::{panic::AssertUnwindSafe, time::Duration};
 use tokio::task::JoinHandle;
@@ -51,7 +52,7 @@ struct Fixture {
 }
 impl Fixture {
     async fn open() -> Self {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let nonce = std::env::var("CULPRIT_PG_ACTIVITY_FIXTURE_NONCE").expect("owned native fixture nonce");
         assert!(nonce.len() == 24 && nonce.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_eq!(std::env::var("CULPRIT_SMOKE_ENGINE").unwrap(), "postgres");
@@ -60,7 +61,7 @@ impl Fixture {
         let port = std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap();
         assert!(port >= 1024 && port != 5432, "owned ephemeral loopback port only");
         let specification = ConnectionSpec {
-            engine: Some(Engine::Postgres),
+            engine: Some(engine_ids::POSTGRES),
             host: "127.0.0.1".into(),
             port: Some(port),
             database: Some(database),
@@ -70,7 +71,7 @@ impl Fixture {
             ..Default::default()
         };
         let admin = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
         }
         .unwrap()
@@ -114,18 +115,18 @@ impl Fixture {
     }
 
     async fn prepare(&mut self) {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let started = std::time::Instant::now();
         self.admin.batch_execute(&format!("CREATE DATABASE {}", quote_ident(&self.selected))).await.unwrap();
         self.admin.batch_execute(&format!("CREATE DATABASE {}", quote_ident(&self.peer))).await.unwrap();
         self.admin.batch_execute(&format!("CREATE ROLE {} NOLOGIN", quote_ident(&self.role))).await.unwrap();
         let selected = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(&self.route(&self.selected), owner).unwrap())
         }
         .unwrap();
         let peer = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(&self.route(&self.peer), owner).unwrap())
         }
         .unwrap();
@@ -171,7 +172,7 @@ impl Fixture {
     }
 
     async fn prove_scope_and_blocking(&mut self) {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
         let actor = self.actor.as_ref().unwrap();
         let waiter_pid: i32 = actor.query_one("SELECT pg_backend_pid()", &[]).await.unwrap().get(0);
         let owner_pid: i32 =
@@ -277,7 +278,7 @@ impl Fixture {
         );
         let sessions = blocked.records.iter().map(project).collect::<Vec<_>>();
         let blocking = culprit_core::blocking::analyze_in(
-            roster.require(&Engine::Postgres).unwrap().spec(),
+            roster.require(&engine_ids::POSTGRES).unwrap().spec(),
             &sessions,
             &blocked.locks,
             &unqualified_owner_ids(&blocked),

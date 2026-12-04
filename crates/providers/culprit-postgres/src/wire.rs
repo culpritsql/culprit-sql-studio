@@ -4,7 +4,7 @@ pub use culprit_pgwire::*;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{ConnectionSpec, Engine, ExplainMode, Provider};
+    use culprit_core::{ConnectionSpec, ExplainMode, Provider};
 
     #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL database and CULPRIT_PREVIEW_PG_PORT / DATABASE / PASSWORD"]
@@ -73,7 +73,7 @@ mod tests {
         .await;
         admin.batch_execute(&tagged(&format!("DROP SCHEMA {schema} CASCADE; DROP ROLE {role}"))).await.unwrap();
         let (plan, parameterized, refused, failed, plain, real) = observed.unwrap();
-        assert_eq!(plan.engine, Engine::Postgres);
+        assert_eq!(plan.engine, culprit_core::engine_ids::POSTGRES);
         assert!(plan.props.contains_key("VirtualIndexes"));
         assert!(plan.nodes().iter().any(|n| n.index.as_deref().is_some_and(|name| name.contains("btree"))));
         assert!(plan.nodes().iter().any(|n| n.table_rows == Some(5000.0)));

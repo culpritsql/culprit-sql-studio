@@ -26,9 +26,10 @@ mod wire_tests;
 mod workload;
 
 use async_trait::async_trait;
+use culprit_core::engine_ids;
 use culprit_core::limits::OBSERVE_TIMEOUT;
 use culprit_core::{
-    AuthKind, ConnectionSpec, Engine, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
+    AuthKind, ConnectionSpec, EngineId, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
     Snapshot, SnapshotOptions, t,
 };
 use culprit_pgwire::{Connector, INTERACTIVE, SqlExecutor, query_one};
@@ -46,9 +47,21 @@ pub fn component_version() -> culprit_core::ComponentVersion {
     )
 }
 
+fn native_roster() -> culprit_core::Roster {
+    culprit_core::Roster::new([&culprit_yugabyte_portable::PROFILE], &[&culprit_yugabyte_portable::ID])
+        .expect("one native profile has one engine id")
+}
+
+fn native_owner() -> culprit_core::ResolvedEngine {
+    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+    *OWNER.get_or_init(|| {
+        native_roster().require(&culprit_yugabyte_portable::ID).expect("the native profile admits its own id")
+    })
+}
+
 #[cfg(test)]
 fn fixture_owner() -> culprit_core::ResolvedEngine {
-    culprit_core::Roster::new([Engine::Yugabyte]).unwrap().require(&Engine::Yugabyte).unwrap()
+    native_owner()
 }
 
 pub struct YugabyteProvider {
@@ -77,15 +90,12 @@ impl YugabyteProvider {
 
     fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
         let defaults = match owner {
-            Some(owner) if owner.id() == Engine::Yugabyte => owner,
+            Some(owner) if owner.id() == engine_ids::YUGABYTE => owner,
             Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
-            None => culprit_core::builtin_roster().require(&Engine::Yugabyte)?,
+            None => native_owner(),
         };
         let spec = Self::connection_spec(spec, defaults.spec())?;
-        let connector = match owner {
-            Some(owner) => Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner)?)?,
-            None => Connector::new(&spec)?,
-        };
+        let connector = Connector::new_in(culprit_core::ResolvedConnection::open(&spec, defaults)?)?;
         Ok(Self {
             execution: SqlExecutor::with_connector(&spec, connector.clone()),
             connector,
@@ -94,14 +104,14 @@ impl YugabyteProvider {
     }
 
     fn connection_spec(spec: &ConnectionSpec, profile: &culprit_core::Profile) -> Result<ConnectionSpec> {
-        if spec.engine.is_some_and(|e| e != Engine::Yugabyte) {
+        if spec.engine.as_ref().is_some_and(|e| e != &engine_ids::YUGABYTE) {
             return Err(Error::invalid(t!("provider.yugabyte.error.other_engine")));
         }
         if !matches!(spec.auth, AuthKind::Password | AuthKind::None) {
             return Err(Error::invalid(t!("provider.yugabyte.error.auth")));
         }
         let mut spec = spec.copy_with_credentials();
-        spec.engine = Some(Engine::Yugabyte);
+        spec.engine = Some(engine_ids::YUGABYTE);
         spec.port = Some(spec.port.or_else(|| profile.default_port()).ok_or_else(|| {
             Error::new(culprit_core::ErrorCode::Unsupported, t!("core.connection.network_port_unavailable"))
         })?);
@@ -177,8 +187,8 @@ impl Provider for YugabyteProvider {
     fn as_telemetry(&self) -> Option<&dyn culprit_core::TelemetryProvider> {
         Some(self)
     }
-    fn engine(&self) -> Engine {
-        Engine::Yugabyte
+    fn engine(&self) -> EngineId {
+        culprit_yugabyte_portable::ID
     }
     fn collector_version(&self) -> culprit_core::ComponentVersion {
         component_version()

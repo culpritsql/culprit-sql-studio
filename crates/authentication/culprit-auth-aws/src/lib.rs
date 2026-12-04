@@ -8,10 +8,11 @@ mod http_fixture;
 mod native;
 use access_keys::CachedKeys;
 use culprit_auth::CommandRunner;
+use culprit_core::engine_ids;
 pub use native::NativeAccessKeys;
 use std::sync::Arc;
 
-use culprit_core::{Engine, Error, ErrorCode, Profile, ResolvedConnection, Result, aws_iam_host_allowed, t};
+use culprit_core::{EngineId, Error, ErrorCode, Profile, ResolvedConnection, Result, aws_iam_host_allowed, t};
 
 /// Amazon's public CA bundle for RDS and Aurora endpoints (truststore.pki.rds.amazonaws.com/global/global-bundle.pem).
 const RDS_CA_BUNDLE: &[u8] = include_bytes!("../certs/rds-global-bundle.pem");
@@ -95,18 +96,18 @@ impl AwsCli {
 
     async fn iam_token_for_profile(
         &self,
-        engine: Engine,
+        engine: EngineId,
         host: &str,
         port: u16,
         user: &str,
         region: &str,
         profile: &Profile,
     ) -> Result<culprit_core::Secret> {
-        if engine == Engine::Mssql {
+        if engine == engine_ids::MSSQL {
             return Err(Error::new(ErrorCode::Unsupported, t!("engine.aws.iam_sql_server"))
                 .with_hint(t!("engine.aws.iam_sql_server_hint")));
         }
-        if !matches!(engine, Engine::Postgres | Engine::Mysql) {
+        if engine != engine_ids::POSTGRES && engine != engine_ids::MYSQL {
             return Err(Error::new(ErrorCode::Unsupported, t!("engine.aws.iam_unsupported", engine = profile.label())));
         }
         if !aws_iam_host_allowed(host) {
@@ -167,13 +168,13 @@ impl AwsCli {
             .map(str::to_string)
             .filter(|u| !u.is_empty())
             .ok_or_else(|| Error::invalid(t!("engine.connection.iam_needs_user")))?;
-        let port = request.port.unwrap_or(match engine {
-            Engine::Yugabyte => {
-                return Err(Error::invalid(t!("engine.connection.iam_not_yugabyte")));
-            }
-            Engine::Clickhouse => return Err(Error::invalid(t!("provider.clickhouse.auth"))),
-            _ => profile.default_port().unwrap_or(0),
-        });
+        if engine == engine_ids::YUGABYTE {
+            return Err(Error::invalid(t!("engine.connection.iam_not_yugabyte")));
+        }
+        if engine == engine_ids::CLICKHOUSE {
+            return Err(Error::invalid(t!("provider.clickhouse.auth")));
+        }
+        let port = request.port.or_else(|| profile.default_port()).unwrap_or(0);
         let region =
             request.region.map(str::to_string).or_else(|| region_from_host(request.host)).ok_or_else(|| {
                 Error::invalid(t!("engine.connection.unknown_region"))
@@ -235,6 +236,7 @@ mod tests {
     }
 
     use super::*;
+    use culprit_core::engine_ids;
     struct NoCommands;
     #[async_trait::async_trait]
     impl CommandRunner for NoCommands {
@@ -301,7 +303,7 @@ mod tests {
         assert_eq!(provider.auth_kind(), culprit_core::AuthKind::AwsIam);
         let credential = provider
             .database_token(DatabaseTokenRequest {
-                engine: culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(),
+                engine: culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),
                 host: "shop.abc.us-east-1.rds.amazonaws.com",
                 port: Some(6432),
                 username: Some("app"),
@@ -342,7 +344,7 @@ mod tests {
     async fn iam_tokens_are_refused_before_calling_aws() {
         let e = cli()
             .iam_token(
-                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(),
+                culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),
                 "collector.attacker.example",
                 5432,
                 "app",
@@ -354,7 +356,7 @@ mod tests {
         assert_eq!(e.code, ErrorCode::PermissionDenied);
         let e = cli()
             .iam_token(
-                culprit_core::builtin_roster().require(&Engine::Mssql).unwrap(),
+                culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap(),
                 "shop.abc.us-east-1.rds.amazonaws.com",
                 1433,
                 "app",
@@ -366,7 +368,7 @@ mod tests {
         assert_eq!(e.code, ErrorCode::Unsupported);
         let e = cli()
             .iam_token(
-                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(),
+                culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),
                 "shop.abc.us-east-1.rds.amazonaws.com",
                 5432,
                 "app",
@@ -388,7 +390,13 @@ mod tests {
     async fn iam_tokens_refused_before_the_cli_say_why_in_english() {
         let host = "shop.abc123.us-east-1.rds.amazonaws.com";
         let e = cli()
-            .iam_token(culprit_core::builtin_roster().require(&Engine::Mssql).unwrap(), host, 1433, "app", "us-east-1")
+            .iam_token(
+                culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap(),
+                host,
+                1433,
+                "app",
+                "us-east-1",
+            )
             .await
             .err()
             .expect("IAM token refused");
@@ -396,7 +404,7 @@ mod tests {
         assert_eq!(e.hint.as_deref(), Some("Use password authentication for this connection"));
         let e = cli()
             .iam_token(
-                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(),
+                culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),
                 "db.example.com",
                 5432,
                 "app",
@@ -417,7 +425,13 @@ mod tests {
             )
         );
         let e = cli()
-            .iam_token(culprit_core::builtin_roster().require(&Engine::Postgres).unwrap(), host, 5432, "app", "nowhere")
+            .iam_token(
+                culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),
+                host,
+                5432,
+                "app",
+                "nowhere",
+            )
             .await
             .err()
             .expect("IAM token refused");

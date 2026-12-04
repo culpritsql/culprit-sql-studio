@@ -1,5 +1,6 @@
 //! Explicit unattended Azure credentials. No CLI, device-code, refresh-token or keychain fallback.
-use culprit_core::{Engine, Error, ErrorCode, Result, t};
+use culprit_core::engine_ids;
+use culprit_core::{EngineId, Error, ErrorCode, Result, t};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -46,7 +47,7 @@ impl IdentityConfig {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Audience(String);
 impl Audience {
-    pub fn database(engine: Engine) -> Result<Self> {
+    pub fn database(engine: EngineId) -> Result<Self> {
         database_resource(engine).map(|value| Self(value.into())).ok_or_else(configuration_error)
     }
     pub fn storage() -> Self {
@@ -62,11 +63,13 @@ impl Audience {
         &self.0
     }
 }
-pub fn database_resource(engine: Engine) -> Option<&'static str> {
-    match engine {
-        Engine::Mssql => Some("https://database.windows.net/"),
-        Engine::Postgres | Engine::Mysql => Some("https://ossrdbms-aad.database.windows.net"),
-        Engine::Yugabyte | Engine::Sqlite | Engine::Clickhouse => None,
+pub fn database_resource(engine: EngineId) -> Option<&'static str> {
+    if engine == engine_ids::MSSQL {
+        Some("https://database.windows.net/")
+    } else if engine == engine_ids::POSTGRES || engine == engine_ids::MYSQL {
+        Some("https://ossrdbms-aad.database.windows.net")
+    } else {
+        None
     }
 }
 
@@ -245,7 +248,7 @@ pub fn is_guid(text: &str) -> bool {
 pub mod entra;
 pub mod interactive_http;
 
-fn database_credential(engine: Engine, token: culprit_core::Secret) -> culprit_auth::DatabaseCredential {
-    let username = if engine == Engine::Mssql { None } else { entra::token_user(token.expose_secret()) };
+fn database_credential(engine: EngineId, token: culprit_core::Secret) -> culprit_auth::DatabaseCredential {
+    let username = if engine == engine_ids::MSSQL { None } else { entra::token_user(token.expose_secret()) };
     culprit_auth::DatabaseCredential { token, username }
 }

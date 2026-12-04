@@ -38,7 +38,7 @@ fn outbox() -> (tempfile::TempDir, Outbox) {
 }
 
 async fn collected(outbox: &mut Outbox, factory: &dyn SourceFactory, request: CollectionRequest) -> Captured {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut lease = outbox.reserve("maintenance", &request).await.unwrap();
     let identity = lease.identity().clone();
     let output = lease.directory().to_owned();

@@ -280,7 +280,7 @@ async fn constructor_refuses_foreign_engine_node_or_pool_before_any_native_sourc
         let mut request = request().await;
         let CollectionSubject::Shared { resource } = &mut request.subject else { panic!() };
         match case {
-            "foreign-engine" => resource.engine = culprit_core::Engine::Postgres,
+            "foreign-engine" => resource.engine = culprit_core::engine_ids::POSTGRES,
             "node" => resource.kind = SharedResourceKind::Node,
             "pool" => resource.kind = SharedResourceKind::Pool,
             _ => unreachable!(),

@@ -20,7 +20,7 @@ pub(super) fn completed_counts() -> String {
 
 #[test]
 fn a_native_count_aggregate_preserves_qualified_consumed_filtered_and_final_output_populations() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let plan = parse(COUNTED, &counted(COUNTED), Some(&read));
     let input = &plan.root.children[0];
@@ -41,7 +41,7 @@ fn a_native_count_aggregate_preserves_qualified_consumed_filtered_and_final_outp
 
 #[test]
 fn reported_runtime_rows_and_a_completed_scan_do_not_supply_missing_serial_ancestor_proof() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     for xml in [
         counted(COUNTED).replacen("Parallel=\"0\"", "Parallel=\"1\"", 1),
@@ -69,7 +69,7 @@ fn reported_runtime_rows_and_a_completed_scan_do_not_supply_missing_serial_ances
 
 #[test]
 fn count_expressions_do_not_repair_unknown_function_scope_or_a_changed_native_statement() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     for (requested, observed) in [
         (COUNTED, COUNTED.replace("COUNT_BIG(*)", "dbo.hidden(r.id)")),
@@ -91,7 +91,7 @@ fn count_expressions_do_not_repair_unknown_function_scope_or_a_changed_native_st
 
 #[test]
 fn original_native_count_binding_survives_bounded_definition_redaction_and_refuses_module_substitution() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use culprit_core::telemetry::*;
     let xml = counted(COUNTED);
     let row = crate::cached_definitions::tests::module_row(COUNTED, &xml);

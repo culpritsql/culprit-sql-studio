@@ -1,16 +1,17 @@
 use super::*;
+use culprit_core::ConnectionSpec;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MysqlDataset;
-use culprit_core::{ConnectionSpec, Engine};
 
 fn connector() -> Connector {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     {
-        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         Connector::new_in(
             culprit_core::ResolvedConnection::open(
                 &ConnectionSpec {
-                    engine: Some(Engine::Postgres),
+                    engine: Some(engine_ids::POSTGRES),
                     host: "fixture.invalid".into(),
                     port: Some(9),
                     ..Default::default()
@@ -28,7 +29,7 @@ fn subject(kind: RecipeSubject) -> CollectionSubject {
         RecipeSubject::Database => CollectionSubject::Database,
         RecipeSubject::Shared(kind) => CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: engine_ids::POSTGRES,
                 kind,
                 namespace: NativeIdentity::new("native-network"),
                 native: NativeIdentity::new("native-instance"),
@@ -57,7 +58,7 @@ fn request(registration: &Registration, budget: CollectionBudget) -> CollectionR
             ),
             Route::ReadableSecondaryRecovery => {
                 let original =
-                    culprit_evidence::analytical::test_support::readable_secondary_original(Engine::Postgres);
+                    culprit_evidence::analytical::test_support::readable_secondary_original(engine_ids::POSTGRES);
                 CollectionSelection::SourceRead {
                     focus: Box::new(original.focus),
                     execution: Box::new(original.execution),
@@ -138,7 +139,7 @@ fn unsupported_collections_and_subjects_cannot_construct_an_inherited_native_sou
     }
     let mut wrong_engine = subject(RecipeSubject::Shared(SharedResourceKind::Instance));
     let CollectionSubject::Shared { resource } = &mut wrong_engine else { panic!() };
-    resource.engine = Engine::Yugabyte;
+    resource.engine = engine_ids::YUGABYTE;
     let request = CollectionRequest {
         subject: wrong_engine,
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::Operational),
@@ -286,7 +287,7 @@ fn shared_resource_discovery_uses_the_same_native_subject_registrations() {
     unsupported.kind = SharedResourceKind::Pool;
     assert!(collections_for(&unsupported).is_empty());
     unsupported = resource;
-    unsupported.engine = Engine::Yugabyte;
+    unsupported.engine = engine_ids::YUGABYTE;
     assert!(collections_for(&unsupported).is_empty());
 }
 

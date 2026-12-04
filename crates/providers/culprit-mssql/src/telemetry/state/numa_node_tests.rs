@@ -151,7 +151,7 @@ fn node_recipe_does_not_accept_database_or_pool_and_intersects_every_caller_limi
         CollectionSubject::Database,
         CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Pool,
                 namespace: NativeIdentity::new("pool-space"),
                 native: NativeIdentity::new("pool"),

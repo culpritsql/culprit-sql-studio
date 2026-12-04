@@ -18,7 +18,7 @@ fn framed(row: &Rec) -> Rec {
 }
 
 pub(crate) fn assert_row_contract(context: &NativeReadContext, values: &[SettingObservation], name: &str) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let description = CollectionDescription {
         source: "settings-state".into(),
         target: context.target.clone(),

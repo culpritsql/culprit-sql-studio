@@ -1,15 +1,16 @@
 //! Opt-in YSQL wire execution test against `dev/yugabyte`'s disposable loopback database.
 use crate::YugabyteProvider;
+use culprit_core::engine_ids;
 use culprit_core::{ConnectionSpec, ExplainMode, Provider};
 use culprit_pgwire::{Connector, INTERACTIVE, query_one, tagged};
 
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boundaries() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     let port = std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap();
     let mut spec = ConnectionSpec {
-        engine: Some(culprit_core::Engine::Yugabyte),
+        engine: Some(engine_ids::YUGABYTE),
         host: "127.0.0.1".into(),
         port: Some(port),
         database: Some("culprit_yugabyte".into()),
@@ -19,7 +20,7 @@ async fn live_ysql_execution_retains_native_metrics_notices_and_transaction_boun
     };
     spec.options.insert("sslmode".into(), "disable".into());
     let session = {
-        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
         Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
     }
     .unwrap()

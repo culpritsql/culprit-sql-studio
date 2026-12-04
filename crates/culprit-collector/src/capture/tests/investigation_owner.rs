@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_read::cancellation::CollectionCancellation;
@@ -260,9 +261,9 @@ async fn the_bounded_initial_manifest_rejects_an_oversized_admitted_envelope_bef
     // Structural validity is not native/cost authority. This exercises an oversized supplied question, not SQL execution.
     factory.intent.focus.activity_participant_mut().unwrap().original.statement = DefinitionPayload::sql_with_grammar(
         &format!("SELECT {} FROM fixture_metadata", "column_identifier".repeat(10_000)),
-        culprit_core::Roster::new([culprit_core::Engine::Mssql])
+        culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL])
             .unwrap()
-            .require(&culprit_core::Engine::Mssql)
+            .require(&engine_ids::MSSQL)
             .unwrap()
             .grammar(),
     );

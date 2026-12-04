@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::Secret;
+use culprit_core::engine_ids;
 use std::{collections::VecDeque, sync::Mutex};
 
 #[derive(Default)]
@@ -48,7 +49,7 @@ fn deadline() -> Instant {
 #[tokio::test]
 async fn an_azure_roster_without_supported_resources_returns_an_empty_inventory() {
     let fake = Fake::default();
-    let roster = Roster::new([Engine::Sqlite]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
     let result = azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&roster)).await.unwrap();
     assert!(result.items.is_empty());
     assert!(result.warnings.is_empty());
@@ -62,7 +63,7 @@ fn region() -> Vec<String> {
 
 #[tokio::test]
 async fn inventory_marks_excluded_rds_matches_and_unknown_databases_but_skips_known_nonmatches() {
-    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     for (database, incomplete) in [(Some("orders"), true), (None, true), (Some("other"), false)] {
         let fake = Fake::default();
         let mut reader = json!({
@@ -86,14 +87,14 @@ async fn inventory_marks_excluded_rds_matches_and_unknown_databases_but_skips_kn
             .unwrap();
         assert_eq!(result.has_more, incomplete, "database={database:?}");
         assert_eq!(result.items.len(), 1);
-        assert_eq!(result.items[0].engine, Engine::Postgres);
+        assert_eq!(result.items[0].engine, engine_ids::POSTGRES);
         assert!(result.warnings.is_empty());
     }
 }
 
 #[tokio::test]
 async fn inventory_treats_the_children_of_an_excluded_azure_flexible_server_as_unknown() {
-    let roster = Roster::new([Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     let sql = json!({"server": "sql-other", "database": "other", "location":"west","resourceGroup":"rg","subscriptionId":"s"});
     let server = json!({
         "id": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.DBforMySQL/flexibleServers/mysql-other",
@@ -116,7 +117,7 @@ async fn inventory_treats_the_children_of_an_excluded_azure_flexible_server_as_u
 
 #[tokio::test]
 async fn discovery_keeps_matching_endpoints_owned_by_different_engines_or_accounts() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let azure = Fake::default();
     let original = sql(0);
     let mut other_account = original.clone();
@@ -144,8 +145,8 @@ async fn discovery_keeps_matching_endpoints_owned_by_different_engines_or_accoun
         Ok(json!({"DBClusters":[]})),
     ]);
     let result = aws_with(&aws, &region(), &[], deadline(), DiscoveryScope::Inventory(&roster)).await.unwrap();
-    let engines: Vec<_> = result.items.iter().map(|row| row.engine).collect();
-    assert_eq!(engines, [Engine::Postgres, Engine::Mysql]);
+    let engines: Vec<_> = result.items.iter().map(|row| row.engine.clone()).collect();
+    assert_eq!(engines, [engine_ids::POSTGRES, engine_ids::MYSQL]);
     assert_eq!(result.items[0].host, result.items[1].host);
     assert!(!result.has_more);
 }
@@ -157,9 +158,15 @@ async fn aws_stops_after_one_bounded_page_when_twenty_matches_are_available() {
         identity(),
         Ok(json!({"DBInstances":(0..PAGE_SIZE).map(instance).collect::<Vec<_>>(),"NextToken":"later"})),
     ]);
-    let result = aws_with(&fake, &region(), &[], deadline(), DiscoveryScope::Preview(&culprit_core::builtin_roster()))
-        .await
-        .unwrap();
+    let result = aws_with(
+        &fake,
+        &region(),
+        &[],
+        deadline(),
+        DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster()),
+    )
+    .await
+    .unwrap();
     assert_eq!(result.items.len(), DISCOVERY_LIMIT);
     assert!(result.has_more && result.warnings.is_empty());
     let calls = fake.aws_calls.lock().unwrap();
@@ -185,7 +192,7 @@ async fn aws_search_can_find_a_match_in_the_ten_thousandth_record() {
         &region(),
         &["db-9999".into()],
         deadline(),
-        DiscoveryScope::Preview(&culprit_core::builtin_roster()),
+        DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster()),
     )
     .await
     .unwrap();
@@ -206,9 +213,15 @@ async fn repeated_tokens_preserve_partial_results_instead_of_looping() {
         Ok(json!({"DBInstances":[instance(1)],"NextToken":"same"})),
         Ok(json!({"DBClusters":[]})),
     ]);
-    let result = aws_with(&fake, &region(), &[], deadline(), DiscoveryScope::Preview(&culprit_core::builtin_roster()))
-        .await
-        .unwrap();
+    let result = aws_with(
+        &fake,
+        &region(),
+        &[],
+        deadline(),
+        DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster()),
+    )
+    .await
+    .unwrap();
     assert_eq!(result.items.len(), 1, "Resources must be deduplicated");
     assert!(result.has_more && result.warnings[0].contains("repeated"));
 }
@@ -221,7 +234,9 @@ async fn azure_follows_graph_tokens_and_stops_without_loading_flexible_servers()
         Ok(json!({"data":(0..PAGE_SIZE).map(sql).collect::<Vec<_>>()})),
     ]);
     let result =
-        azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&culprit_core::builtin_roster())).await.unwrap();
+        azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster()))
+            .await
+            .unwrap();
     assert_eq!(result.items.len(), DISCOVERY_LIMIT);
     assert!(result.has_more && result.warnings.is_empty());
     assert_eq!(*fake.graph_calls.lock().unwrap(), vec![None, Some("sql-page-2".into())]);
@@ -233,7 +248,9 @@ async fn a_missing_azure_continuation_is_reported_and_preserves_collected_rows()
     let fake = Fake::default();
     fake.graph.lock().unwrap().push_back(Ok(json!({"data":[sql(1)],"resultTruncated":"true"})));
     let result =
-        azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&culprit_core::builtin_roster())).await.unwrap();
+        azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster()))
+            .await
+            .unwrap();
     assert_eq!(result.items.len(), 1);
     assert!(result.has_more && result.warnings[0].contains("continuation"));
 }
@@ -256,10 +273,14 @@ async fn flexible_server_and_database_pages_reach_later_matches() {
         Ok(json!({"value":[{"name":"postgres"},{"name":"other"}],"nextLink":next})),
         Ok(json!({"value":[{"name":"needle"}]})),
     ]);
-    let result =
-        azure_with(&fake, &["needle".into()], deadline(), DiscoveryScope::Preview(&culprit_core::builtin_roster()))
-            .await
-            .unwrap();
+    let result = azure_with(
+        &fake,
+        &["needle".into()],
+        deadline(),
+        DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster()),
+    )
+    .await
+    .unwrap();
     assert_eq!(result.items.len(), 1);
     assert_eq!(result.items[0].database, "needle");
     assert_eq!(result.items[0].auth, AuthKind::Entra);
@@ -277,7 +298,9 @@ async fn a_foreign_continuation_never_receives_the_bearer_token() {
         .unwrap()
         .push_back(Ok(json!({"value":[{"name":"found"}],"nextLink":"https://attacker.invalid/databases"})));
     let result =
-        azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&culprit_core::builtin_roster())).await.unwrap();
+        azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster()))
+            .await
+            .unwrap();
     assert_eq!(result.items.len(), 1);
     assert!(result.has_more && !result.warnings.is_empty());
     assert_eq!(fake.arm_calls.lock().unwrap().len(), 1);
@@ -302,7 +325,7 @@ fn continuation_validation_rejects_other_collections_and_authorities() {
 
 #[tokio::test]
 async fn exhausted_budgets_launch_no_more_work_and_keep_partial_status() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
     search.success = true;
     search.requests = MAX_REQUESTS;
@@ -319,7 +342,7 @@ async fn exhausted_budgets_launch_no_more_work_and_keep_partial_status() {
     assert!(!touched.load(std::sync::atomic::Ordering::SeqCst));
     let result = search.finish().unwrap();
     assert!(result.has_more && !result.warnings.is_empty());
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert!(
         Search::new(&[], Instant::now(), DiscoveryScope::Preview(&roster)).request(async { Ok(()) }).await.is_err()
     );
@@ -334,9 +357,15 @@ async fn failed_sources_do_not_become_an_empty_complete_inventory() {
         Err(Error::new(ErrorCode::PermissionDenied, "No cluster permission")),
     ]);
     assert!(
-        aws_with(&fake, &region(), &[], deadline(), DiscoveryScope::Preview(&culprit_core::builtin_roster()))
-            .await
-            .is_err()
+        aws_with(
+            &fake,
+            &region(),
+            &[],
+            deadline(),
+            DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster())
+        )
+        .await
+        .is_err()
     );
 }
 
@@ -349,9 +378,15 @@ async fn an_empty_aws_page_with_a_cursor_does_not_end_the_search() {
         Ok(json!({"DBInstances":[instance(4)]})),
         Ok(json!({"DBClusters":[]})),
     ]);
-    let result = aws_with(&fake, &region(), &[], deadline(), DiscoveryScope::Preview(&culprit_core::builtin_roster()))
-        .await
-        .unwrap();
+    let result = aws_with(
+        &fake,
+        &region(),
+        &[],
+        deadline(),
+        DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster()),
+    )
+    .await
+    .unwrap();
     assert_eq!(result.items[0].database, "db-4");
     assert!(!result.has_more);
 }
@@ -362,7 +397,9 @@ async fn known_servers_remain_available_when_their_database_listing_is_denied() 
     fake.graph.lock().unwrap().extend([Ok(json!({"data":[]})), Ok(json!({"data":[flexible()]}))]);
     fake.arm.lock().unwrap().push_back(Err(Error::new(ErrorCode::PermissionDenied, "Cannot list databases")));
     let result =
-        azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&culprit_core::builtin_roster())).await.unwrap();
+        azure_with(&fake, &[], deadline(), DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster()))
+            .await
+            .unwrap();
     assert_eq!(result.items.len(), 1);
     assert_eq!(result.items[0].database, "postgres");
     assert_eq!(result.items[0].auth, AuthKind::Entra);
@@ -372,12 +409,12 @@ async fn known_servers_remain_available_when_their_database_listing_is_denied() 
 #[test]
 fn database_case_is_preserved_and_provider_sized_pages_are_enforced() {
     let server: FlexibleServer = serde_json::from_value(flexible()).unwrap();
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
-    let profile = roster.require(&Engine::Postgres).unwrap().spec();
+    let profile = roster.require(&engine_ids::POSTGRES).unwrap().spec();
     search.accept([
-        flexible_database(&server, Engine::Postgres, profile, "Reports".into(), true),
-        flexible_database(&server, Engine::Postgres, profile, "reports".into(), true),
+        flexible_database(&server, engine_ids::POSTGRES, profile, "Reports".into(), true),
+        flexible_database(&server, engine_ids::POSTGRES, profile, "reports".into(), true),
     ]);
     assert_eq!(search.result.items.len(), 2, "Distinct PostgreSQL databases must not collapse");
     assert!(graph_entries(&json!({"data":vec![Value::Null;PAGE_SIZE+1]})).is_err());
@@ -389,7 +426,7 @@ fn database_case_is_preserved_and_provider_sized_pages_are_enforced() {
 
 #[tokio::test(start_paused = true)]
 async fn an_inflight_request_has_a_deadline() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
     let error = search
         .request(async {
@@ -414,7 +451,7 @@ async fn a_search_that_cannot_finish_says_why_in_english() {
             &crate::test_support::aws(),
             &["nowhere".into()],
             &[],
-            DiscoveryScope::Preview(&culprit_core::builtin_roster())
+            DiscoveryScope::Preview(&culprit_portable_roster::builtin_roster())
         )
         .await
         .unwrap_err()
@@ -442,7 +479,7 @@ async fn a_search_that_cannot_finish_says_why_in_english() {
         cursor.advance(Some("a".into())).unwrap_err().message,
         "The cloud returned an invalid or repeated continuation token"
     );
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut search = Search::new(&[], Instant::now(), DiscoveryScope::Preview(&roster));
     assert_eq!(
         search.request(async { Ok(()) }).await.unwrap_err().message,
@@ -450,7 +487,7 @@ async fn a_search_that_cannot_finish_says_why_in_english() {
     );
     search.success = true;
     assert_eq!(search.finish().unwrap().warnings, ["Discovery reached its search budget; more matches may exist"]);
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut search = Search::new(&[], deadline(), DiscoveryScope::Preview(&roster));
     let slow = search.request(async {
         tokio::time::sleep(REQUEST_TIMEOUT * 2).await;

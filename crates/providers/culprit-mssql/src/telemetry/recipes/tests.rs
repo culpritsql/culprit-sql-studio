@@ -1,5 +1,6 @@
 use super::*;
 use crate::read::ReadSession;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::telemetry::MysqlDataset;
@@ -88,7 +89,7 @@ fn subject(kind: RecipeSubject) -> CollectionSubject {
         RecipeSubject::Database => CollectionSubject::Database,
         RecipeSubject::Shared(kind) => CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: engine_ids::MSSQL,
                 kind,
                 namespace: NativeIdentity::new("native-namespace"),
                 native: NativeIdentity::new("native-resource"),
@@ -901,7 +902,7 @@ async fn declared_node_followup_does_not_open_an_ordinary_or_foreign_provider_so
     let subject = subject(RecipeSubject::Shared(SharedResourceKind::Node));
     let mut request = super::super::worker_starvation::tests::request_for_subject(&subject).await;
     let CollectionSubject::Shared { resource } = &mut request.subject else { panic!() };
-    resource.engine = culprit_core::Engine::Postgres;
+    resource.engine = engine_ids::POSTGRES;
     assert!(!REGISTRATIONS.iter().any(|entry| entry.accepts(&request)));
     assert!(
         open(Arc::new(Pool::new(tiberius::Config::new(), None)), &request, "fixture.invalid".into(), 1433).is_err()

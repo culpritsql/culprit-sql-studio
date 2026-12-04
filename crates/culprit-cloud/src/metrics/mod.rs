@@ -10,12 +10,13 @@ mod tests;
 
 use crate::{CloudConnection, MetricsCache, MetricsProvider};
 use azure::DatabaseKind;
+use culprit_core::engine_ids;
 use serde_json::Value;
 use std::time::Duration;
 
 use culprit_core::changes::{epoch, short_time};
 use culprit_core::cloud::{CloudProvider, CloudSeries, CloudSignals, ThrottleEpisode, summarize};
-use culprit_core::{Engine, Error, ErrorCode, Result, format, t};
+use culprit_core::{EngineId, Error, ErrorCode, Result, format, t};
 use serde::{Deserialize, Serialize};
 
 use culprit_core::cloud::aws as aws_cli;
@@ -44,7 +45,7 @@ pub enum Target {
         database: String,
     },
     AzureFlexible {
-        engine: Engine,
+        engine: EngineId,
         server: String,
     },
 }
@@ -74,8 +75,8 @@ pub fn target(info: &CloudConnection) -> Option<Target> {
             return Some(Target::AzureSql { server: first.to_string(), database });
         }
         DatabaseKind::Sql => return None,
-        DatabaseKind::PostgresFlexible => Engine::Postgres,
-        DatabaseKind::MysqlFlexible => Engine::Mysql,
+        DatabaseKind::PostgresFlexible => engine_ids::POSTGRES,
+        DatabaseKind::MysqlFlexible => engine_ids::MYSQL,
     };
     Some(Target::AzureFlexible { engine, server: first.to_string() })
 }

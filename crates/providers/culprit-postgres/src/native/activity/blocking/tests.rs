@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::Engine;
+use culprit_core::engine_ids;
 use std::collections::VecDeque;
 
 const AT: &str = "2020-01-01T06:00:00Z";
@@ -210,7 +210,7 @@ async fn only_reached_cross_database_blockers_join_the_same_native_frame_and_gua
 
 #[tokio::test]
 async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_statement() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
     for observed in [
         absent(),
         context(changed(metadata(20, "42", false), "backend_start", "2020-01-01T05:30:00Z"), &[10]),
@@ -231,7 +231,7 @@ async fn missing_recycled_or_replaced_owner_context_never_inherits_the_original_
             "preserve the original observed session row"
         );
         let blocking = culprit_core::blocking::analyze_in(
-            roster.require(&Engine::Postgres).unwrap().spec(),
+            roster.require(&engine_ids::POSTGRES).unwrap().spec(),
             &sessions,
             &frame.locks,
             &unqualified_owner_ids(&frame),

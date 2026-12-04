@@ -1,5 +1,6 @@
 use super::*;
 use crate::collection_files::ObservationFiles;
+use culprit_core::engine_ids;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::RecoveryRead as _;
 mod attempts;
@@ -23,7 +24,7 @@ pub(super) fn request() -> CollectionRequest {
 }
 pub(super) fn source() -> CollectionDescription {
     let mut database =
-        culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "fixture", "fixture.invalid", 1433, None);
+        culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "fixture", "fixture.invalid", 1433, None);
     database.incarnation = Some("native-fixture-guid".into());
     CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
@@ -130,9 +131,9 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
             source_text_bytes: Some("100".into()),
             sql: DefinitionPayload::sql_with_grammar(
                 "SELECT N'private-value'",
-                culprit_core::Roster::new([culprit_core::Engine::Mssql])
+                culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL])
                     .unwrap()
-                    .require(&culprit_core::Engine::Mssql)
+                    .require(&engine_ids::MSSQL)
                     .unwrap()
                     .grammar(),
             ),
@@ -157,9 +158,9 @@ pub(super) fn records(stream: TelemetryStream) -> Vec<TelemetryRecord> {
             source_text_bytes: Some("200".into()),
             plan: DefinitionPayload::plan_in(
                 "<ShowPlanXML><StmtSimple StatementText=\"SELECT 'private-value'\" /></ShowPlanXML>",
-                culprit_core::Roster::new([culprit_core::Engine::Mssql])
+                culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL])
                     .unwrap()
-                    .require(&culprit_core::Engine::Mssql)
+                    .require(&engine_ids::MSSQL)
                     .unwrap()
                     .plan_policy(),
             ),

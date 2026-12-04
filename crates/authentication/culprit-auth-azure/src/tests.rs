@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::engine_ids;
 use endpoint::{IdentityReply, IdentityRequest};
 use std::collections::VecDeque;
 
@@ -44,7 +45,7 @@ async fn token_refresh_reopens_rotated_assertions_and_keeps_audience_caches_sepa
     let endpoint =
         Script::new(vec![reply("sql-token-one", 100), reply("storage-token", 100), reply("sql-token-two", 100)]);
     let credential = AzureCredential::with_endpoint(workload(&path), endpoint.clone()).unwrap();
-    let sql = Audience::database(Engine::Mssql).unwrap();
+    let sql = Audience::database(engine_ids::MSSQL).unwrap();
     let (a, b) = tokio::join!(credential.token(&sql), credential.token(&sql));
     assert!(a.unwrap().expose_secret() == "sql-token-one", "credential did not match the fixture");
     assert!(b.unwrap().expose_secret() == "sql-token-one", "credential did not match the fixture");
@@ -104,7 +105,7 @@ async fn hostile_database_hosts_are_rejected_before_any_identity_request() {
         AzureCredential::with_endpoint(IdentityConfig::ManagedIdentity { client_id: None }, endpoint.clone()).unwrap();
     let error = credential
         .database_token(
-            culprit_core::builtin_roster().require(&Engine::Mssql).unwrap(),
+            culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap(),
             "database.windows.net.attacker.example",
         )
         .await

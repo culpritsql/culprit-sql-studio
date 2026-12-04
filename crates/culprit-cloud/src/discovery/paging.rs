@@ -1,5 +1,6 @@
 //! Inventory is consumed in bounded pages. Only matched rows survive the current provider page.
 use culprit_core::Secret;
+use culprit_core::engine_ids;
 use std::{collections::BTreeSet, future::Future, time::Duration};
 
 use culprit_core::{error::FailureClass, locate_error, t};
@@ -78,7 +79,7 @@ struct Search<'a> {
     terms: &'a [String],
     scope: DiscoveryScope<'a>,
     result: DiscoveryResult,
-    seen: BTreeSet<(Engine, String, String, Option<u16>, String)>,
+    seen: BTreeSet<(EngineId, String, String, Option<u16>, String)>,
     requests: usize,
     deadline: Instant,
     success: bool,
@@ -120,8 +121,13 @@ impl<'a> Search<'a> {
             if !self.matches(&row.server, Some(&row.database)) {
                 continue;
             }
-            let key =
-                (row.engine, row.subscription.clone(), row.host.to_ascii_lowercase(), row.port, row.database.clone());
+            let key = (
+                row.engine.clone(),
+                row.subscription.clone(),
+                row.host.to_ascii_lowercase(),
+                row.port,
+                row.database.clone(),
+            );
             if !self.seen.insert(key) {
                 continue;
             }
@@ -141,7 +147,7 @@ impl<'a> Search<'a> {
 
     fn rds_profile(
         &mut self,
-        engine: Engine,
+        engine: &EngineId,
         server: &str,
         database: Option<&str>,
         host: &str,
@@ -376,13 +382,13 @@ async fn flexible_children(
     transport: &impl AzureTransport,
     search: &mut Search<'_>,
     server: &FlexibleServer,
-    (engine, profile): (Engine, &Profile),
+    (engine, profile): (&EngineId, &Profile),
     bearer: &Secret,
 ) -> Result<()> {
     let kind = profile.connection.azure_resource_type.expect("flexible servers declare their resource type");
     let url = flexible_server_url(&server.id, "databases", engine, kind)
         .ok_or_else(|| Error::new(ErrorCode::QueryFailed, t!("engine.discover.bad_flexible_id")))?;
-    let entra = if engine == Engine::Postgres {
+    let entra = if engine == &engine_ids::POSTGRES {
         server.entra.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("enabled"))
     } else if let Some(admins) = flexible_server_url(&server.id, "administrators", engine, kind) {
         match mysql_entra(transport, search, &admins, bearer).await {
@@ -406,7 +412,8 @@ async fn flexible_children(
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or_else(|| Error::new(ErrorCode::QueryFailed, t!("engine.discover.unreadable_database_name")))?;
-            if system_database(engine, profile, database) || (engine == Engine::Postgres && database == "postgres") {
+            if system_database(engine, profile, database) || (engine == &engine_ids::POSTGRES && database == "postgres")
+            {
                 continue;
             }
             application_database = true;
@@ -464,9 +471,9 @@ async fn azure_flexible(transport: &impl AzureTransport, search: &mut Search<'_>
             }
             if server.state.as_deref().is_some_and(|v| !v.eq_ignore_ascii_case("ready")) {
                 search.warning(Error::new(ErrorCode::QueryFailed, t!("engine.discover.servers_not_ready")))?;
-                let entra = engine == Engine::Postgres
+                let entra = engine == engine_ids::POSTGRES
                     && server.entra.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("enabled"));
-                search.accept([flexible_database(&server, engine, profile, profile.default_database().into(), entra)]);
+                search.accept([flexible_database(&server, &engine, profile, profile.default_database().into(), entra)]);
             } else {
                 if bearer.is_none() {
                     bearer = Some(search.request(transport.token()).await?);
@@ -476,18 +483,18 @@ async fn azure_flexible(transport: &impl AzureTransport, search: &mut Search<'_>
                     transport,
                     search,
                     &server,
-                    (engine, profile),
+                    (&engine, profile),
                     bearer.as_ref().expect("token acquired"),
                 )
                 .await
                 {
                     search.warning(error)?;
                     if search.result.items.len() == before {
-                        let entra = engine == Engine::Postgres
+                        let entra = engine == engine_ids::POSTGRES
                             && server.entra.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("enabled"));
                         search.accept([flexible_database(
                             &server,
-                            engine,
+                            &engine,
                             profile,
                             profile.default_database().into(),
                             entra,

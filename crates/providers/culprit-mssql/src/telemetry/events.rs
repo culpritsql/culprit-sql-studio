@@ -69,7 +69,7 @@ fn bounded_request(request: &CollectionRequest) -> Result<CollectionRequest> {
     let mut request = request.clone();
     match &request.subject {
         CollectionSubject::Shared { resource } => {
-            if resource.engine != culprit_core::Engine::Mssql || resource.kind != SharedResourceKind::Instance {
+            if resource.engine != culprit_core::engine_ids::MSSQL || resource.kind != SharedResourceKind::Instance {
                 return Err(culprit_core::Error::new(
                     culprit_core::ErrorCode::Unsupported,
                     culprit_core::t!("collection.unsupported"),
@@ -520,7 +520,7 @@ mod tests {
     }
     #[tokio::test]
     async fn bounded_event_pages_recheck_native_membership_and_never_claim_complete_retention() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let mut source = EventSource::with_io(
             replies(vec![event(1), event(2)], vec![event(1), event(2)]),
             &request(),

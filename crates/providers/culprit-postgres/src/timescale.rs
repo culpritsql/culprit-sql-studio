@@ -248,14 +248,15 @@ fn apply_hypertables(snapshot: &mut Snapshot, rows: &[Hypertable]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::engine_ids;
 
     #[tokio::test]
     #[ignore = "requires dev/timescale and CULPRIT_TIMESCALE_TEST_PORT"]
     async fn live_disappeared_relations_leave_measurements_unknown_and_collection_succeeds() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-        use culprit_core::{ConnectionSpec, Engine, Provider, SnapshotOptions};
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+        use culprit_core::{ConnectionSpec, Provider, SnapshotOptions};
         let spec = ConnectionSpec {
-            engine: Some(Engine::Postgres),
+            engine: Some(engine_ids::POSTGRES),
             host: "127.0.0.1".into(),
             port: Some(std::env::var("CULPRIT_TIMESCALE_TEST_PORT").unwrap().parse().unwrap()),
             user: Some("postgres".into()),
@@ -269,7 +270,7 @@ mod tests {
         let client = provider.connector.connect_unsettled_for_test(crate::connect::COLLECTOR).await.unwrap();
         let probe = crate::probe::probe(&mut &client, &spec.host, provider.connector.owner()).await.unwrap();
         let api = roster
-            .require(&Engine::Postgres)
+            .require(&engine_ids::POSTGRES)
             .unwrap()
             .spec()
             .dialect()

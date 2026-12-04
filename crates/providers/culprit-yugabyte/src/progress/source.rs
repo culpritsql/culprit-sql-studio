@@ -1,6 +1,7 @@
 //! Focused capture uses the same explicit index-progress reader as Live, with one native owner and budget.
 use super::*;
 use crate::native;
+use culprit_core::engine_ids;
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 
 struct Reader<R = ReadSession> {
@@ -23,7 +24,7 @@ pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Resul
     else {
         return Err(native::invalid());
     };
-    if focus.target.engine() != Engine::Yugabyte {
+    if focus.target.engine() != engine_ids::YUGABYTE {
         return Err(native::invalid());
     }
     if focus.original.key.session.id.split_once('/').is_none() {
@@ -34,7 +35,7 @@ pub(crate) fn source(connector: Connector, request: &CollectionRequest) -> Resul
     let reader = Reader {
         host: connector.host.clone(),
         port: connector.port,
-        io: ReadSession::for_engine(connector, request.budget.clone(), Engine::Yugabyte),
+        io: ReadSession::for_engine(connector, request.budget.clone(), engine_ids::YUGABYTE),
         verified: None,
     };
     Ok(Box::new(FrozenSource::new(reader, &request)?))

@@ -1,6 +1,7 @@
 use super::*;
 use crate::synthesis::{AutomaticSynthesis, SynthesisContextIssue, SynthesisDeferral, SynthesisTurn};
 use culprit_core::DerivedFindingEvaluations;
+use culprit_core::engine_ids;
 
 #[derive(Clone, Debug)]
 struct Seen {
@@ -177,12 +178,11 @@ impl Synthesizer for JobChangeAnalysis {
 
 #[tokio::test]
 async fn scoped_worker_rejects_a_foreign_analyzer_reply_before_reserving_output() {
-    use culprit_core::{Engine, Roster};
     use culprit_evidence::analytical::test_support::{JobExecutionCase, job_execution_evidence};
     for foreign in [true, false] {
         let temp = tempfile::tempdir().unwrap();
         let (root, mut outbox) = box_at(&temp);
-        let roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
         let automatic = AutomaticSynthesis::new_in(
             Arc::new(JobChangeAnalysis { foreign }),
             CompletedCaptureBudget::default(),
@@ -196,7 +196,7 @@ async fn scoped_worker_rejects_a_foreign_analyzer_reply_before_reserving_output(
         match turn(&outbox, &automatic).await {
             SynthesisTurn::Failed { primary, code } if foreign => {
                 assert_eq!(primary, expected);
-                assert_eq!(code, roster.require(&Engine::Mssql).unwrap_err().code);
+                assert_eq!(code, roster.require(&engine_ids::MSSQL).unwrap_err().code);
                 assert_eq!(counts(&outbox).await, (0, 1, 0, 0));
                 assert_eq!(outbox.status(20, None).await.unwrap().entries.len(), 1);
             }
@@ -311,13 +311,17 @@ impl Synthesizer for IncidentCallerAnalysis {
 
 #[tokio::test]
 async fn scoped_worker_binds_incident_callers_to_authenticated_activity() {
-    use culprit_core::{Engine, EngineRefusal, Roster};
+    use culprit_core::EngineRefusal;
     use culprit_evidence::analytical::test_support::blocking_evidence_with_backend_context;
 
     for (narrow, mismatched) in [(false, false), (true, false), (false, true), (true, true)] {
         let temp = tempfile::tempdir().unwrap();
         let (root, mut outbox) = box_at(&temp);
-        let roster = if narrow { Roster::new([Engine::Postgres]).unwrap() } else { culprit_core::builtin_roster() };
+        let roster = if narrow {
+            culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()
+        } else {
+            culprit_portable_roster::builtin_roster()
+        };
         let budget = CompletedCaptureBudget::default();
         let worker =
             AutomaticSynthesis::new_in(Arc::new(IncidentCallerAnalysis { mismatched }), budget, Arc::new(roster))

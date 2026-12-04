@@ -98,7 +98,7 @@ impl PostgresLogRecord {
     /// Consume private parser output into the safe export contract. Free-form diagnostics and client labels are
     /// deliberately omitted, and retained SQL uses the same redaction boundary as ordinary collected definitions.
     pub fn into_observation(self) -> culprit_core::Result<PostgresLogFailureObservation> {
-        let owner = culprit_core::builtin_roster().require(&culprit_core::Engine::Postgres)?;
+        let owner = crate::native_owner();
         let grammar = owner.grammar();
         let statement = statement_payload(self.statement.as_deref(), grammar);
         self.export(statement, |sql| Some(culprit_core::redact::redact_sql_for_grammar(sql, grammar)))

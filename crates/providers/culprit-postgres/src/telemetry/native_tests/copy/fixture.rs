@@ -54,12 +54,12 @@ impl Fixture {
     }
 
     async fn open(case: &str) -> Self {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         assert!(matches!(case, "observed" | "limits" | "cancelled"));
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = owned_fixture::specification(&database, CollectionBudget::default()).await;
         let connector = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
         }
         .unwrap();

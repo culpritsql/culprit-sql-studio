@@ -3,7 +3,7 @@ use crate::{
     connect::Scope,
     read::{QueryRead, ReadSession},
 };
-use culprit_core::{ConnectionSpec, Engine};
+use culprit_core::ConnectionSpec;
 use mysql_async::{Conn, prelude::Queryable};
 
 pub(super) struct Topology {
@@ -109,7 +109,7 @@ fn specification(port: &str, user: String, password: String) -> ConnectionSpec {
     let port = environment(port).parse::<u16>().expect("owned moving fixture port");
     assert!(port > 0);
     ConnectionSpec {
-        engine: Some(Engine::Mysql),
+        engine: Some(culprit_core::engine_ids::MYSQL),
         host: "127.0.0.1".into(),
         port: Some(port),
         user: Some(user),

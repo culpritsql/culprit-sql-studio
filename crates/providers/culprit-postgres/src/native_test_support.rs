@@ -10,13 +10,26 @@ pub use output_consumer::OutputConsumerFixture;
 mod readable_secondary;
 mod txmeta_interventions;
 #[cfg(debug_assertions)]
-pub use culprit_pgwire::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
+pub fn parsed_tls_mode(spec: &ConnectionSpec) -> culprit_core::Result<&'static str> {
+    culprit_pgwire::connect::parsed_tls_mode(spec, &culprit_postgres_portable::PROFILE)
+}
+
+#[cfg(debug_assertions)]
+pub fn parsed_tls_uses_configured_ca(spec: &ConnectionSpec) -> culprit_core::Result<bool> {
+    culprit_pgwire::connect::parsed_tls_uses_configured_ca(spec, &culprit_postgres_portable::PROFILE)
+}
+
+#[cfg(debug_assertions)]
+pub fn parsed_tls_verification(spec: &ConnectionSpec) -> culprit_core::Result<(bool, bool, bool)> {
+    culprit_pgwire::connect::parsed_tls_verification(spec, &culprit_postgres_portable::PROFILE)
+}
 
 use crate::{
     connect::Connector,
     read::{NativeRead, QueryRead, ReadSession},
 };
-use culprit_core::{ConnectionSpec, Engine, telemetry::*};
+use culprit_core::engine_ids;
+use culprit_core::{ConnectionSpec, telemetry::*};
 pub use maintenance::{
     AutomaticCase, MaintenanceFixture, RelationQueueCase, RelationQueueRole, TransactionMetadataRole,
 };
@@ -29,7 +42,7 @@ pub fn connection_spec() -> ConnectionSpec {
     let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
     assert!(matches!(database.as_str(), "culprit_smoke" | "culprit_timescale"));
     ConnectionSpec {
-        engine: Some(Engine::Postgres),
+        engine: Some(engine_ids::POSTGRES),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(database),
@@ -46,8 +59,8 @@ pub fn owner() -> String {
 }
 
 pub async fn specification(database: &str, budget: CollectionBudget) -> ConnectionSpec {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-    let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+    let roster = crate::native_roster();
+    let engine = roster.require(&engine_ids::POSTGRES).unwrap();
     let specification = connection_spec();
     assert_eq!(specification.database.as_deref(), Some(database));
     assert!(specification.port.is_some_and(|port| port >= 1024 && port != 5432));

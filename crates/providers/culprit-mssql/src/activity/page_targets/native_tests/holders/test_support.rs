@@ -67,7 +67,7 @@ impl RetainedScenario {
     }
 
     pub(super) fn rebind_originals(&mut self) {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let SourceObservation::Activity { snapshot: native, .. } = &mut self.activity_source.observation else {
             panic!()
         };
@@ -119,7 +119,7 @@ impl RetainedScenario {
     }
 
     pub(super) fn plan(&self, receipts: bool) -> DiagnosticFocusPlan {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let capture = CaptureIdentity {
             observation_id: "controlled-identity-witness-page".into(),
             revision: Some(CaptureRevision {

@@ -64,7 +64,7 @@ fn operational(rows: &[TelemetryRecord]) -> Vec<culprit_core::Observation> {
 
 #[tokio::test]
 async fn boxed_and_mi_log_io_and_version_families_share_the_existing_native_readers_and_local_owner() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for (edition, writable) in [(2, true), (3, true), (4, true), (8, true), (3, false), (8, false)] {
         let mut source = file_source(full_replies(edition, writable), &full_request());
         let description = source.describe().await.unwrap();

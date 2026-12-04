@@ -28,11 +28,11 @@ pub(crate) fn ownership_failure(error: Error, cause: &crate::durable_fs::Ownersh
 }
 
 pub(crate) fn sqlite_failure(error: Error, cause: &rusqlite::Error) -> Error {
-    let rusqlite::Error::SqliteFailure(code, message) = cause else { return error };
-    let Some((kind, code_value)) = StorageCode::classify_native("sqlite", code.extended_code) else { return error };
+    let rusqlite::Error::SqliteFailure(result, message) = cause else { return error };
+    let Some((kind, code)) = StorageCode::classify_native("sqlite", result.extended_code) else { return error };
     error
-        .with_class(FailureClass::Io { kind, code: Some(code_value) })
-        .attach_storage_detail(message.clone().unwrap_or_else(|| code.to_string()), None)
+        .with_class(FailureClass::Io { kind, code: Some(code) })
+        .attach_storage_detail(message.clone().unwrap_or_else(|| result.to_string()), None)
 }
 
 #[cfg(test)]

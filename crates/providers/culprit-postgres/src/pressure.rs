@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::read::QueryRead;
 use culprit_core::{
-    CleanupHolder, Coverage, Engine, Pressure, Result, Signal, SignalScope, SignalUnit, WaitSample, WaitStat, t,
+    CleanupHolder, Coverage, Pressure, Result, Signal, SignalScope, SignalUnit, WaitSample, WaitStat, t,
 };
 
 use crate::probe::Probe;
@@ -440,7 +440,7 @@ pub async fn sample(client: &mut impl QueryRead, seconds: u32) -> Result<WaitSam
         notes.push(t!("provider.postgres.sample.idle"));
     }
     Ok(WaitSample {
-        engine: Engine::Postgres,
+        engine: culprit_core::engine_ids::POSTGRES,
         taken_at,
         seconds: elapsed,
         method: t!("provider.postgres.sample.method", seconds = seconds.to_string()),

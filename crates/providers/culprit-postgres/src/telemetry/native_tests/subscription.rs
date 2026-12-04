@@ -127,11 +127,11 @@ impl FixtureFailure {
 }
 
 async fn retry_failure(spec: &culprit_core::ConnectionSpec, failure: FixtureFailure, baseline: u64) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::connect::{Connector, INTERACTIVE};
     use crate::native_test_support::{actor::Actor, owner};
     let connector = {
-        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
         Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner).unwrap())
     }
     .unwrap();

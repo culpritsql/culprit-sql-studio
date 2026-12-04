@@ -25,7 +25,13 @@ fn metadata() -> Metadata {
         },
         node: NODE.into(),
         backend: 42,
-        database: culprit_core::DatabaseIdentity::server(Engine::Yugabyte, "shop", "fixture.invalid", 5433, None),
+        database: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::YUGABYTE,
+            "shop",
+            "fixture.invalid",
+            5433,
+            None,
+        ),
     }
 }
 

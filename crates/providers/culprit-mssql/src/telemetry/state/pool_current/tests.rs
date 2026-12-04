@@ -8,8 +8,8 @@ use crate::{
     },
     value::{Rec, Val},
 };
+use culprit_core::SourceState;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Engine, SourceState};
 const BEFORE: &str = "2020-01-01T06:00:00Z";
 const FROM: &str = "2020-01-01T06:00:01Z";
 const UNTIL: &str = "2020-01-01T06:00:02Z";
@@ -63,7 +63,7 @@ fn request(total: u32) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Pool,
                 namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
                 native: NativeIdentity::new("fixture-pool"),

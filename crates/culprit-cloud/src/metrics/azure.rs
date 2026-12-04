@@ -2,7 +2,8 @@ use crate::AzureCloud;
 use culprit_core::cloud::{
     CloudPoint, CloudProvider, CloudSeries, CloudSignals, CloudUnit, Rule, ThrottleKind, episodes,
 };
-use culprit_core::{Engine, Error, ErrorCode, Result, format, key, t};
+use culprit_core::engine_ids;
+use culprit_core::{EngineId, Error, ErrorCode, Result, format, key, t};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -37,7 +38,7 @@ pub(crate) async fn resolve_azure_sql(client: &AzureCloud, server: &str, databas
     })
 }
 
-pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: Engine, server: &str) -> Result<Resource> {
+pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: &EngineId, server: &str) -> Result<Resource> {
     #[derive(Deserialize)]
     struct Row {
         id: String,
@@ -47,7 +48,7 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: Engine, 
         iops: Option<f64>,
         size: Option<f64>,
     }
-    let kind = if engine == Engine::Postgres { "dbforpostgresql" } else { "dbformysql" };
+    let kind = flexible_provider(engine).ok_or_else(crate::invalid)?;
     let query = format!(
         "resources | where type =~ 'microsoft.{kind}/flexibleservers' and name =~ '{server}' \
          | project id, name, sku = tostring(sku.name), tier = tostring(sku.tier), \
@@ -60,7 +61,7 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: Engine, 
     Ok(Resource {
         service: format!(
             "Azure Database for {} flexible server",
-            if engine == Engine::Postgres { "PostgreSQL" } else { "MySQL" }
+            if engine == &engine_ids::POSTGRES { "PostgreSQL" } else { "MySQL" }
         ),
         name: row.name,
         azure_id: Some(row.id),
@@ -70,6 +71,16 @@ pub(crate) async fn resolve_azure_flexible(client: &AzureCloud, engine: Engine, 
         allocated_gb: row.size,
         ..Default::default()
     })
+}
+
+pub(crate) fn flexible_provider(engine: &EngineId) -> Option<&'static str> {
+    if engine == &engine_ids::POSTGRES {
+        Some("dbforpostgresql")
+    } else if engine == &engine_ids::MYSQL {
+        Some("dbformysql")
+    } else {
+        None
+    }
 }
 
 /// Azure's resource families, recognized from the resource type a connection declares.
@@ -110,7 +121,7 @@ fn azure_metrics(target: &Target) -> &'static [(&'static str, &'static str, Clou
             ("workers_percent", key!("engine.cloud.azure.series.workers"), CloudUnit::Percent),
             ("sessions_percent", key!("engine.cloud.azure.series.sessions"), CloudUnit::Percent),
         ],
-        Target::AzureFlexible { engine: Engine::Postgres, .. } => &[
+        Target::AzureFlexible { engine, .. } if engine == &engine_ids::POSTGRES => &[
             ("cpu_percent", key!("engine.cloud.series.cpu"), CloudUnit::Percent),
             ("memory_percent", key!("engine.cloud.azure.series.memory"), CloudUnit::Percent),
             ("disk_iops_consumed_percentage", key!("engine.cloud.azure.series.iops_used"), CloudUnit::Percent),
@@ -187,6 +198,9 @@ pub(crate) async fn azure_signals(
 ) -> Result<CloudSignals> {
     let id = resource.azure_id.clone().ok_or_else(|| Error::internal(t!("engine.cloud.azure.no_id")))?;
     let period = period_for(end - start);
+    if let Target::AzureFlexible { engine, .. } = target {
+        flexible_provider(engine).ok_or_else(crate::invalid)?;
+    }
     let wanted = azure_metrics(target);
     let names: Vec<&str> = wanted.iter().map(|(m, _, _)| *m).collect();
     // A metric this resource doesn't publish fails the whole call; fall back to the ones every tier has.

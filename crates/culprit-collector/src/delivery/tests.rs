@@ -28,7 +28,7 @@ fn prepared_database(root: &std::path::Path, sequence: u64, database: &str) -> P
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             database,
             "fixture.invalid",
             1433,

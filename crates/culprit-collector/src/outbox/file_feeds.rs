@@ -216,7 +216,7 @@ mod tests {
 
     fn original_fixture() -> (CollectionRequest, CollectionDescription, FileFeedRange) {
         let resource = SharedResourceIdentity {
-            engine: culprit_core::Engine::Postgres,
+            engine: culprit_core::engine_ids::POSTGRES,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("fixture-cluster"),
             native: NativeIdentity::new("fixture-node"),

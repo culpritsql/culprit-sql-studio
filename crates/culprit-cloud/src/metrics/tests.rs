@@ -2,8 +2,9 @@ use super::aws::rds_judge;
 use super::azure::azure_judge;
 use super::*;
 use culprit_core::cloud::{CloudPoint, ThrottleKind};
+use culprit_core::engine_ids;
 
-fn info(engine: Engine, host: &str, database: Option<&str>) -> CloudConnection {
+fn info(engine: EngineId, host: &str, database: Option<&str>) -> CloudConnection {
     crate::test_support::connection("x", engine, host, database)
 }
 
@@ -31,7 +32,7 @@ fn a_fetch_said_in_another_language_is_not_reused() {
 
 #[test]
 fn the_azure_adapter_knows_every_declared_resource_type() {
-    for engine in culprit_core::builtin_roster().engines() {
+    for engine in culprit_portable_roster::builtin_roster().engines() {
         if let Some(resource_type) = engine.spec().connection.azure_resource_type {
             assert!(
                 super::azure::DatabaseKind::from_resource_type(resource_type).is_some(),
@@ -45,25 +46,25 @@ fn the_azure_adapter_knows_every_declared_resource_type() {
 #[test]
 fn hosts_map_to_cloud_resources() {
     assert_eq!(
-        target(&info(Engine::Postgres, "shop-db.abc123.us-east-1.rds.amazonaws.com", None)),
+        target(&info(engine_ids::POSTGRES, "shop-db.abc123.us-east-1.rds.amazonaws.com", None)),
         Some(Target::Rds { region: "us-east-1".into(), id: "shop-db".into(), cluster: false, reader: false })
     );
     assert_eq!(
-        target(&info(Engine::Mysql, "shop.cluster-ro-abc.eu-central-1.rds.amazonaws.com", None)),
+        target(&info(engine_ids::MYSQL, "shop.cluster-ro-abc.eu-central-1.rds.amazonaws.com", None)),
         Some(Target::Rds { region: "eu-central-1".into(), id: "shop".into(), cluster: true, reader: true })
     );
-    assert_eq!(target(&info(Engine::Postgres, "p.proxy-abc.us-east-1.rds.amazonaws.com", None)), None);
+    assert_eq!(target(&info(engine_ids::POSTGRES, "p.proxy-abc.us-east-1.rds.amazonaws.com", None)), None);
     assert_eq!(
-        target(&info(Engine::Mssql, "contoso.database.windows.net", Some("orders"))),
+        target(&info(engine_ids::MSSQL, "contoso.database.windows.net", Some("orders"))),
         Some(Target::AzureSql { server: "contoso".into(), database: "orders".into() })
     );
-    assert_eq!(target(&info(Engine::Mssql, "contoso.database.windows.net", Some("o'rders"))), None);
+    assert_eq!(target(&info(engine_ids::MSSQL, "contoso.database.windows.net", Some("o'rders"))), None);
     assert_eq!(
-        target(&info(Engine::Postgres, "pg1.postgres.database.azure.com", Some("app"))),
-        Some(Target::AzureFlexible { engine: Engine::Postgres, server: "pg1".into() })
+        target(&info(engine_ids::POSTGRES, "pg1.postgres.database.azure.com", Some("app"))),
+        Some(Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "pg1".into() })
     );
-    assert_eq!(target(&info(Engine::Postgres, "localhost", None)), None);
-    assert_eq!(target(&info(Engine::Postgres, "db.example.com", None)), None);
+    assert_eq!(target(&info(engine_ids::POSTGRES, "localhost", None)), None);
+    assert_eq!(target(&info(engine_ids::POSTGRES, "db.example.com", None)), None);
 }
 
 fn points(values: &[f64]) -> Vec<CloudPoint> {
@@ -126,7 +127,7 @@ fn azure_sql_at_its_log_rate_limit() {
 
 #[test]
 fn azure_allocated_memory_is_visible_without_asserting_a_shortage() {
-    let target = Target::AzureFlexible { engine: Engine::Postgres, server: "shop".into() };
+    let target = Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "shop".into() };
     let mut raw = std::collections::BTreeMap::new();
     raw.insert("memory_percent".to_string(), points(&[100.0, 100.0, 100.0]));
     let s = azure_judge(&target, &Resource::default(), raw, vec![], 1_791_720_000.0, 1_791_720_900.0, 300);
@@ -258,7 +259,7 @@ fn azure_cases() -> Vec<CloudSignals> {
             300,
         ),
         azure_judge(
-            &Target::AzureFlexible { engine: Engine::Postgres, server: "shop".into() },
+            &Target::AzureFlexible { engine: engine_ids::POSTGRES, server: "shop".into() },
             &flexible,
             flexible_raw,
             vec![],
@@ -267,7 +268,7 @@ fn azure_cases() -> Vec<CloudSignals> {
             300,
         ),
         azure_judge(
-            &Target::AzureFlexible { engine: Engine::Mysql, server: "shop".into() },
+            &Target::AzureFlexible { engine: engine_ids::MYSQL, server: "shop".into() },
             &Resource::default(),
             mysql_raw,
             vec![],
@@ -422,7 +423,7 @@ async fn a_database_outside_the_cloud_says_which_ones_have_metrics_in_english() 
         fn write(&self, _: &[u8]) {}
     }
     let e = crate::CloudServices::default()
-        .signals(&NoCache, &info(Engine::Postgres, "db.example.com", None), 0.0, 3600.0, false)
+        .signals(&NoCache, &info(engine_ids::POSTGRES, "db.example.com", None), 0.0, 3600.0, false)
         .await
         .unwrap_err();
     assert_eq!(e.message, "'x' isn't a cloud database Culprit can read metrics for");

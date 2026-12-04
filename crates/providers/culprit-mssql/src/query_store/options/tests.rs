@@ -4,7 +4,8 @@ use crate::{
     resources::test_support::replace,
     value::{Rec, Val},
 };
-use culprit_core::{Engine, telemetry::StatementOrigin};
+use culprit_core::engine_ids;
+use culprit_core::telemetry::StatementOrigin;
 
 pub(crate) fn row(wait_capture: bool, capture_policy: bool) -> Rec {
     let layout = crate::telemetry::history_tests::options(3, false);
@@ -74,7 +75,7 @@ fn public_optional_cohorts_are_independently_visible_and_absence_is_typed_null()
 
 #[test]
 fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_escaping() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let ordinary = query("", "");
     let native_flags = Rec::of(&[("engine_internal", Val::Int(0)), ("cloud_internal", Val::Int(0))]);
     for waits in [false, true] {
@@ -86,7 +87,7 @@ fn each_complete_dynamic_select_has_real_monitoring_provenance_before_literal_es
             assert!(provenance.template_id.is_some());
             let comments = culprit_core::sql::block_comments_for_grammar(
                 &inner,
-                roster.require(&Engine::Mssql).unwrap().grammar(),
+                roster.require(&engine_ids::MSSQL).unwrap().grammar(),
             )
             .unwrap()
             .unwrap();

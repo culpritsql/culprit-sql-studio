@@ -2,7 +2,7 @@ use super::*;
 
 fn source(second: u32, count: u32, complete: bool) -> CollectionDescription {
     let identity = SharedResourceIdentity {
-        engine: culprit_core::Engine::Mysql,
+        engine: culprit_core::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new(MARIADB_SERVER_UID_NAMESPACE),
         native: NativeIdentity::new("iFL88RG7XPipmQ5HOnA9iLqJw6w="),

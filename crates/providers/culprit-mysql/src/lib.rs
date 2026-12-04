@@ -36,7 +36,7 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use culprit_core::{
-    ConnectionSpec, Engine, Error, ErrorCode, ExplainMode, LiveState, Plan, PlanKind, Provider, Result, ResultSet,
+    ConnectionSpec, EngineId, Error, ErrorCode, ExplainMode, LiveState, Plan, PlanKind, Provider, Result, ResultSet,
     ServerInfo, Session, SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot, SnapshotOptions, WaitStat,
     format, t,
 };
@@ -67,9 +67,21 @@ pub fn telemetry_profile_selectors() -> Vec<culprit_core::telemetry::RecipeSelec
     telemetry::profile_selectors()
 }
 
+fn native_roster() -> culprit_core::Roster {
+    culprit_core::Roster::new([&culprit_mysql_portable::PROFILE], &[&culprit_mysql_portable::ID])
+        .expect("one native profile has one engine id")
+}
+
+fn native_owner() -> culprit_core::ResolvedEngine {
+    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+    *OWNER.get_or_init(|| {
+        native_roster().require(&culprit_mysql_portable::ID).expect("the native profile admits its own id")
+    })
+}
+
 #[cfg(test)]
 fn fixture_owner() -> culprit_core::ResolvedEngine {
-    culprit_core::Roster::new([Engine::Mysql]).unwrap().require(&Engine::Mysql).unwrap()
+    native_owner()
 }
 
 pub struct MysqlProvider {
@@ -87,8 +99,8 @@ impl MysqlProvider {
     }
 
     fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
-        if let Some(engine) = spec.engine
-            && engine != Engine::Mysql
+        if let Some(engine) = &spec.engine
+            && engine != &culprit_core::engine_ids::MYSQL
         {
             return Err(not_mysql(engine));
         }
@@ -258,8 +270,8 @@ impl Provider for MysqlProvider {
         component_version()
     }
 
-    fn engine(&self) -> Engine {
-        Engine::Mysql
+    fn engine(&self) -> EngineId {
+        culprit_mysql_portable::ID
     }
 
     fn source_shutdown(&self) -> culprit_core::telemetry::SourceShutdown {
@@ -553,7 +565,7 @@ fn progress_label(state: String, progress: Option<f64>, stage: Option<f64>, max:
     }
 }
 
-fn not_mysql(engine: Engine) -> Error {
+fn not_mysql(engine: &EngineId) -> Error {
     Error::invalid(t!("provider.mysql.not_mysql", engine = engine.to_string()))
 }
 
@@ -769,6 +781,7 @@ mod tests {
     }
 
     use super::*;
+    use culprit_core::engine_ids;
 
     use culprit_core::ErrorCode;
 
@@ -797,7 +810,7 @@ mod tests {
 
     #[test]
     fn rejects_other_engines() {
-        let spec = ConnectionSpec { engine: Some(Engine::Postgres), host: "h".into(), ..Default::default() };
+        let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), host: "h".into(), ..Default::default() };
         assert_eq!(MysqlProvider::new(&spec).err().unwrap().code, ErrorCode::InvalidInput);
     }
 
@@ -809,8 +822,8 @@ mod tests {
     // What explaining, running and watching a statement say, word for word: its messages come from locales/en.json.
     #[test]
     fn explain_errors_say_why_in_english() {
-        let spec = ConnectionSpec { engine: Some(Engine::Postgres), host: "h".into(), ..Default::default() };
-        assert_eq!(MysqlProvider::new(&spec).err().unwrap().message, "This connection is for PostgreSQL, not MySQL");
+        let spec = ConnectionSpec { engine: Some(engine_ids::POSTGRES), host: "h".into(), ..Default::default() };
+        assert_eq!(MysqlProvider::new(&spec).err().unwrap().message, "This connection is for postgres, not MySQL");
         assert_eq!(
             said(cant_explain(Flavor::Mariadb, "do")),
             (

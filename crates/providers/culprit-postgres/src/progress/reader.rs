@@ -213,7 +213,7 @@ async fn read_progress<R: QueryRead>(
 }
 
 fn validate_original(original: Option<&ActivityRequestFocus>) -> Result<()> {
-    if original.is_some_and(|focus| !focus.is_valid() || focus.target.engine() != culprit_core::Engine::Postgres) {
+    if original.is_some_and(|focus| !focus.is_valid() || focus.target.engine() != culprit_core::engine_ids::POSTGRES) {
         return Err(native::invalid());
     }
     Ok(())

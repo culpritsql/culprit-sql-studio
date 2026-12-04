@@ -147,6 +147,7 @@ mod tests {
 #[cfg(test)]
 mod history_completion_tests {
     use super::*;
+    use culprit_core::engine_ids;
     struct Reader {
         source: CollectionDescription,
         unchanged: bool,
@@ -174,20 +175,15 @@ mod history_completion_tests {
         }
     }
     fn source(owner: bool, unchanged: bool) -> FrozenSource<Reader> {
-        let mut database = culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
-            "controlled-db",
-            "fixture.invalid",
-            1433,
-            None,
-        );
+        let mut database =
+            culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "controlled-db", "fixture.invalid", 1433, None);
         database.incarnation = Some("controlled-logical-database".into());
         let target = CollectionTarget::Database(database);
         let context = NativeReadContext {
             target: target.clone(),
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: culprit_core::Engine::Mssql,
+                    engine: engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("controlled-server"),
                     native: NativeIdentity::new("controlled-member"),

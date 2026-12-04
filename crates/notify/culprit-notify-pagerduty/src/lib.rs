@@ -164,7 +164,7 @@ mod tests {
                 category: AlertCategory::Incident,
                 transition,
                 severity,
-                engine: Some(culprit_core::Engine::Mssql),
+                engine: Some(culprit_core::engine_ids::MSSQL),
                 resource_alias: "payments-prod".into(),
                 database_name: Some("payments".into()),
                 environment: Some("production".into()),
@@ -178,7 +178,7 @@ mod tests {
                 observed_at: "2026-11-25T12:00:00Z".into(),
                 deep_link: None,
             }
-            .sanitized()
+            .sanitized_in(&culprit_portable_roster::builtin_roster())
         };
         let accepted = OutboundHttpResponse {
             status: 202,
@@ -215,7 +215,13 @@ mod tests {
         .unwrap();
         let transport = RecordedTransport::with_observed_replies([Ok(response)]);
         let result = PagerDutySink::new()
-            .deliver(&event.sanitized(), &config, &Creds, &transport, &CollectionCancellation::default())
+            .deliver(
+                &event.sanitized_in(&culprit_portable_roster::builtin_roster()),
+                &config,
+                &Creds,
+                &transport,
+                &CollectionCancellation::default(),
+            )
             .await;
         assert_eq!(transport.calls().len(), 1);
         result

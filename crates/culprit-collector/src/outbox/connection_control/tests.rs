@@ -1,6 +1,7 @@
 use super::*;
 use crate::capture::{self, SourceFactory};
 use crate::collection_files::ObservationFiles;
+use culprit_core::engine_ids;
 use culprit_read::{admission::SourceGate, cancellation::CollectionCancellation};
 use std::sync::{
     Arc,
@@ -86,7 +87,7 @@ impl TelemetrySource for AttemptSource {
     } // This source-boundary stub performs no native SQL or connection work.
     fn read_metrics(&self) -> Option<ReadWorkMetrics> {
         let mut metrics = ReadMetricsRecorder::with_grammar(
-            culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap().grammar(),
         )
         .snapshot()
         .unwrap();
@@ -121,7 +122,7 @@ async fn attempt(outbox: &mut Outbox, case: Case) -> (CaptureIdentity, Arc<Calls
     let factory = AttemptFactory { case, calls: calls.clone() };
     let request = original_request();
     let mut lease = outbox
-        .reserve_connection("configured-route", &request, &digest(b"exact-route"), culprit_core::Engine::Mssql)
+        .reserve_connection("configured-route", &request, &digest(b"exact-route"), engine_ids::MSSQL)
         .await
         .unwrap();
     let identity = lease.identity().clone();
@@ -197,7 +198,7 @@ async fn interrupted_original_without_manifest_freezes_unknown_once_and_replays_
     let path = root.path().join("outbox");
     let mut outbox = Outbox::create(&path, OutboxLimits::default()).unwrap();
     let mut lease = outbox
-        .reserve_connection("configured-route", &original_request(), &digest(b"route"), culprit_core::Engine::Mssql)
+        .reserve_connection("configured-route", &original_request(), &digest(b"route"), engine_ids::MSSQL)
         .await
         .unwrap();
     let original = lease.identity().clone();
@@ -280,7 +281,7 @@ async fn live_capture_is_not_recovered_by_delivery_and_unconfirmed_settlement_st
     outbox.recover().await.unwrap();
     let delivery = outbox.delivery();
     let mut lease = outbox
-        .reserve_connection("configured-route", &original_request(), &digest(b"route"), culprit_core::Engine::Mssql)
+        .reserve_connection("configured-route", &original_request(), &digest(b"route"), engine_ids::MSSQL)
         .await
         .unwrap();
     lease.source_started().await.unwrap();
@@ -339,7 +340,7 @@ async fn output_headroom_refuses_before_native_open_and_pending_metadata_remains
     let path = root.path().join("outbox");
     let mut outbox = Outbox::create(&path, OutboxLimits { max_captures: 1, ..Default::default() }).unwrap();
     let error = outbox
-        .reserve_connection("configured-route", &original_request(), &digest(b"route"), culprit_core::Engine::Mssql)
+        .reserve_connection("configured-route", &original_request(), &digest(b"route"), engine_ids::MSSQL)
         .await
         .err()
         .unwrap();
@@ -373,10 +374,8 @@ async fn cancelled_baseline_records_the_existing_stop_without_opening_any_native
     let calls = Arc::new(Calls::default());
     let factory = AttemptFactory { case: Case::FactoryFailure, calls: calls.clone() };
     let request = original_request();
-    let mut lease = outbox
-        .reserve_connection("configured-route", &request, &digest(b"route"), culprit_core::Engine::Mssql)
-        .await
-        .unwrap();
+    let mut lease =
+        outbox.reserve_connection("configured-route", &request, &digest(b"route"), engine_ids::MSSQL).await.unwrap();
     let identity = lease.identity().clone();
     let directory = lease.directory().to_owned();
     let cancelled = CollectionCancellation::default();

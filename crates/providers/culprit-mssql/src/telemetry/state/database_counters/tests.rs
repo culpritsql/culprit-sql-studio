@@ -48,7 +48,7 @@ async fn page(source: &mut StateSource<Reader>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn original_database_counter_state_uses_one_family_full_native_header_and_exact_final_owner() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = source(replies(), &request());
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()).is_ok());

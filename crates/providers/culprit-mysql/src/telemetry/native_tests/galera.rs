@@ -109,7 +109,7 @@ async fn actual_native_work_futures_are_small_at_owned_query_capture_and_receipt
     let mut reader = crate::read::test_support::Read::with(galera::tests::context_rows("2026-11-13T10:00:00.123456Z"));
     let context = galera::context(&mut reader).await.unwrap();
     let provider = crate::MysqlProvider::new(&ConnectionSpec {
-        engine: Some(Engine::Mysql),
+        engine: Some(culprit_core::engine_ids::MYSQL),
         host: "127.0.0.1".into(),
         port: Some(1),
         user: Some("unused".into()),

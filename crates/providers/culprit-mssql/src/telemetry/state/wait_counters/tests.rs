@@ -60,7 +60,7 @@ async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
 
 #[tokio::test]
 async fn boxed_and_mi_instance_waits_reuse_server_reader_and_seal_exact_scope_and_unknown_reset() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for edition in [2, 3, 4, 8] {
         let mut source = source(replies(edition), 8);
         let original = source.describe().await.unwrap();

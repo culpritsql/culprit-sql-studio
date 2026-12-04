@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::engine_ids;
 use culprit_core::{
     Error, ErrorCode, MeasurementScope, ResetMarker, SourceState,
     telemetry::{CollectionStop, ObservationReadContext, SourceShutdown},
@@ -30,7 +31,7 @@ async fn the_existing_wait_read_retains_benign_nondominant_exact_inputs_without_
         probe.engine_edition = if azure { 5 } else { 3 };
         let captured = project_history(&probe, history);
         let read = captured.pressure.wait_counters.as_ref().unwrap();
-        assert!(read.is_valid_for(Engine::Mssql));
+        assert!(read.is_valid_for(engine_ids::MSSQL));
         assert_eq!(read.context.as_ref(), Some(&context));
         assert!(matches!(context, ObservationReadContext::Collector { .. }));
         assert_eq!(read.sources[0].records, 4);
@@ -68,7 +69,7 @@ async fn permissions_empty_and_unconfirmed_shutdown_keep_independent_truthful_so
         let history = history_from(&mut reader, false).await;
         let captured = project_history(&lifetimes::probe(None), history);
         let read = captured.pressure.wait_counters.unwrap();
-        assert!(read.is_valid_for(Engine::Mssql));
+        assert!(read.is_valid_for(engine_ids::MSSQL));
         assert_eq!(read.sources[0].state, expected);
         assert!(read.observations.is_empty());
         assert_eq!(read.sources[0].records, 0);
@@ -114,7 +115,7 @@ async fn an_inconsistent_original_total_is_retained_and_short_sample_reset_guard
     assert_eq!(read.observations[0].wait_time_ms, "1");
     assert_eq!(read.observations[0].signal_wait_time_ms, "2");
     assert_eq!(read.observations[0].resource_wait_time_ms(), None);
-    assert!(read.is_valid_for(Engine::Mssql));
+    assert!(read.is_valid_for(engine_ids::MSSQL));
     let mut changed = read.observations.clone();
     changed[0].reset = ResetMarker::Generation("changed-native-counter-generation".into());
     assert_eq!(

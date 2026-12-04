@@ -1,12 +1,13 @@
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MysqlQuestion;
 use culprit_core::telemetry::{MssqlDataset, MysqlDataset};
-use culprit_core::{ConnectionSpec, Engine};
+use culprit_core::{ConnectionSpec, EngineId};
 
 fn connector() -> Arc<Connector> {
     Arc::new(
         Connector::new(&ConnectionSpec {
-            engine: Some(Engine::Mysql),
+            engine: Some(engine_ids::MYSQL),
             host: "127.0.0.1".into(),
             port: Some(1),
             database: Some("shop".into()),
@@ -17,7 +18,7 @@ fn connector() -> Arc<Connector> {
         .unwrap(),
     )
 }
-fn resource(kind: SharedResourceKind, engine: Engine) -> SharedResourceIdentity {
+fn resource(kind: SharedResourceKind, engine: EngineId) -> SharedResourceIdentity {
     SharedResourceIdentity {
         engine,
         kind,
@@ -53,7 +54,7 @@ async fn request(registration: &Registration) -> CollectionRequest {
                 CollectionSubject::Shared { resource: crate::native::galera::tests::resource() }
             }
             RecipeSubject::Database => CollectionSubject::Database,
-            RecipeSubject::Shared(kind) => CollectionSubject::Shared { resource: resource(kind, Engine::Mysql) },
+            RecipeSubject::Shared(kind) => CollectionSubject::Shared { resource: resource(kind, engine_ids::MYSQL) },
         },
         selection,
         budget: CollectionBudget::default(),
@@ -215,7 +216,7 @@ async fn shared_native_sources_never_fall_through_to_database_or_other_resource_
         let mut wrong = original.clone();
         wrong.subject = match original.subject {
             CollectionSubject::Database => {
-                CollectionSubject::Shared { resource: resource(SharedResourceKind::Instance, Engine::Mysql) }
+                CollectionSubject::Shared { resource: resource(SharedResourceKind::Instance, engine_ids::MYSQL) }
             }
             CollectionSubject::Shared { .. } => CollectionSubject::Database,
             CollectionSubject::ConfiguredConnection { .. } => {
@@ -232,9 +233,10 @@ async fn shared_native_sources_never_fall_through_to_database_or_other_resource_
         assert!(crate::telemetry::source(connector(), &wrong).is_err(), "{}", registration.id);
     }
     let registration = REGISTRATIONS.iter().find(|recipe| recipe.id == "mysql.native-failures").unwrap();
-    for shared in
-        [resource(SharedResourceKind::Pool, Engine::Mysql), resource(SharedResourceKind::Instance, Engine::Postgres)]
-    {
+    for shared in [
+        resource(SharedResourceKind::Pool, engine_ids::MYSQL),
+        resource(SharedResourceKind::Instance, engine_ids::POSTGRES),
+    ] {
         let mut wrong = request(registration).await;
         wrong.subject = CollectionSubject::Shared { resource: shared };
         assert!(crate::telemetry::source(connector(), &wrong).is_err());
@@ -281,7 +283,7 @@ async fn current_request_work_requires_its_database_subject_and_exact_source_sta
         {
             let mut request = valid.clone();
             request.subject =
-                CollectionSubject::Shared { resource: resource(SharedResourceKind::Instance, Engine::Mysql) };
+                CollectionSubject::Shared { resource: resource(SharedResourceKind::Instance, engine_ids::MYSQL) };
             request
         },
         {
@@ -303,7 +305,8 @@ async fn current_request_work_requires_its_database_subject_and_exact_source_sta
             };
             **focus = crate::progress::test_support::original_focus_in(SourcePartition::Target);
             focus.target =
-                culprit_core::DatabaseIdentity::server(Engine::Postgres, "shop", "fixture.invalid", 5432, None).into();
+                culprit_core::DatabaseIdentity::server(engine_ids::POSTGRES, "shop", "fixture.invalid", 5432, None)
+                    .into();
             assert!(focus.is_valid(), "a structurally valid other-engine focus is not a MySQL event selector");
             request
         },
@@ -323,9 +326,10 @@ fn galera_is_an_explicit_shared_investigation_with_one_original_point_and_no_cos
     assert_eq!(recipe.admission, RecipeAdmission::Unqualified);
     assert_eq!(recipe.subjects, [RecipeSubject::Shared(SharedResourceKind::Instance)]);
     assert_eq!((recipe.budget.max_queries, recipe.budget.max_snapshot_rows), (17, 1));
-    for wrong in
-        [resource(SharedResourceKind::Pool, Engine::Mysql), resource(SharedResourceKind::Instance, Engine::Postgres)]
-    {
+    for wrong in [
+        resource(SharedResourceKind::Pool, engine_ids::MYSQL),
+        resource(SharedResourceKind::Instance, engine_ids::POSTGRES),
+    ] {
         let request = CollectionRequest {
             subject: CollectionSubject::Shared { resource: wrong },
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::Galera)),

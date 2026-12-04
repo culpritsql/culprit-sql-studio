@@ -42,7 +42,7 @@ enum ParameterValues {
     Different,
 }
 fn assert_context(run: &RecordedRun, expected: ParameterValues) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let different = matches!(expected, ParameterValues::Different);
     let context = run.plan.facts().parameter_context.as_ref().expect("selected actual native parameter context");
     let [parameter] = context.parameters.as_slice() else { panic!("one exact scalar native parameter") };
@@ -143,7 +143,7 @@ async fn owned_large_to_small_scalar_reuse_and_same_input_fresh_compilation_keep
 }
 
 async fn healthy(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut probe = Probe::new(fixture, database, IndexCoverage::Covering).await;
     let original = probe.record(2, CacheExpectation::New).await;
     let different_value = probe.record(3, CacheExpectation::Reused(&original.context)).await;
@@ -176,7 +176,7 @@ async fn owned_healthy_scalar_same_plan_different_values_input_volume_and_call_c
 }
 
 async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut probe = Probe::counted(fixture, database, IndexCoverage::LookupRequired).await;
     let original = probe.record(2, CacheExpectation::New).await;
     let affected = probe.record_native(1, CacheExpectation::Reused(&original.context)).await;
@@ -256,7 +256,7 @@ async fn counted_lookup(fixture: &OwnedSourceFixture, database: &str) {
     let pair = culprit_plans::mssql::runtime_input_pair(&affected.plan, &scan_run.plan);
     assert_eq!(pair.relation(), culprit_plans::plan_compare::NativeRuntimeInputRelation::Same);
     let comparison = {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let [a, b] =
             culprit_plans::admission::PlanRoster::new(&roster, &[]).open_pair(&affected.plan, &scan_run.plan).unwrap();
         culprit_plans::plan_compare::compare_native_pair_in(pair, a, b, "Reused", "Scan", Default::default()).unwrap()

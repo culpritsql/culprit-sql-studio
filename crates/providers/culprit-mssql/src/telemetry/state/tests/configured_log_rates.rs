@@ -16,7 +16,7 @@ fn configured_identity() -> Rec {
 
 #[tokio::test]
 async fn governance_configuration_is_a_separate_point_in_the_existing_identity_query_and_close_owner() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = source_initial(true, false, configured_identity(), identity());
     let description = source.describe().await.unwrap();
     let header = description.observation.snapshot().unwrap();

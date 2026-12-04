@@ -11,6 +11,7 @@ use super::tests::contract;
 use crate::collection_files::ObservationFiles;
 use crate::delivery::evidence::PreparedRange;
 use async_trait::async_trait;
+use culprit_core::engine_ids;
 use culprit_core::{Result, telemetry::*};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::*;
@@ -147,14 +148,7 @@ pub(super) fn quiet_activity(root: &Path) -> PreparedRange {
     };
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
-            "db",
-            "fixture.invalid",
-            1433,
-            None,
-        )
-        .into(),
+        target: culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
         source: "activity".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::plain_activity(ActivitySnapshotDescription {
@@ -191,14 +185,7 @@ fn empty_query_history(root: &Path) -> PreparedRange {
     };
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
-            "db",
-            "fixture.invalid",
-            1433,
-            None,
-        )
-        .into(),
+        target: culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
         source: "query-store".into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::QueryHistory(QueryHistoryDescription {
@@ -254,14 +241,7 @@ pub(super) fn empty_diagnostics_for_version(
     };
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
-        target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
-            "db",
-            "fixture.invalid",
-            1433,
-            None,
-        )
-        .into(),
+        target: culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "db", "fixture.invalid", 1433, None).into(),
         source: DIAGNOSTICS_SOURCE.into(),
         continuity: SourceContinuity::Unverified,
         observation: SourceObservation::Diagnostics(DiagnosticCaptureDescription {

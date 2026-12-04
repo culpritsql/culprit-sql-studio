@@ -13,6 +13,7 @@ doctest = false
 test-support = ["culprit-evidence/test-support"]
 
 [dependencies]
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-read.workspace = true

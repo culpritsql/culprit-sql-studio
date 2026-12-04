@@ -54,8 +54,13 @@ async fn boxed_authority_reuses_single_native_platform_and_process_projection_wi
     assert!(authority.is_qualified());
     let context = authority.capture_context().unwrap();
     assert!(context.database.incarnation.is_none(), "local native GUID is not a global database namespace");
-    let other_host =
-        culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "shop", "another-host.invalid", 1433, None);
+    let other_host = culprit_core::DatabaseIdentity::server(
+        culprit_core::engine_ids::MSSQL,
+        "shop",
+        "another-host.invalid",
+        1433,
+        None,
+    );
     assert_ne!(context.database.telemetry_id().unwrap(), other_host.telemetry_id().unwrap());
     assert!(context.epoch.is_some());
     assert_eq!(context.at, "2020-01-01T06:00:00.000000000Z");

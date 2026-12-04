@@ -40,14 +40,14 @@ impl Fixture {
     pub(super) async fn with_admin<T>(
         body: for<'a> fn(Self, &'a mut ReadSession, &'a CollectionCancellation) -> LocalBoxFuture<'a, T>,
     ) -> T {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let admin = owned_spec("culprit_timescale").await;
         // Fixture-oracle work has its own existing case deadline; the source retains its five-second budget.
         let admin_budget =
             CollectionBudget { total_timeout_ms: CASE_TIMEOUT.as_millis().try_into().unwrap(), ..request().budget };
         let mut reader = ReadSession::new(
             {
-                let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+                let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
                 Connector::new_in(culprit_core::ResolvedConnection::open(&admin, owner).unwrap())
             }
             .unwrap(),

@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::Engine;
 use culprit_core::{DatabaseIdentity, MeasurementScope};
 
 fn columns() -> BTreeSet<String> {
@@ -23,7 +22,7 @@ fn row(errors: Value, warnings: Value) -> Rec {
 }
 
 fn database(name: &str) -> DatabaseIdentity {
-    DatabaseIdentity::server(Engine::Mysql, name, "fixture.invalid", 3306, None)
+    DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, name, "fixture.invalid", 3306, None)
 }
 
 #[test]

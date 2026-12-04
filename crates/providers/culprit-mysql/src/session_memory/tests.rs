@@ -97,7 +97,7 @@ async fn opt_in_spec_scan_projection_preserves_shared_native_identity_exact_allo
     let outcomes = coverage.outcomes();
     assert_eq!(
         outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-        culprit_core::native_spec(culprit_core::Engine::Mysql)
+        culprit_core::native_spec(crate::native_owner())
             .snapshot_opt_in_sources(culprit_core::SnapshotOptIn::SessionMemory)
     );
     assert_eq!(coverage.outcomes()[0].state, SourceState::Collected);

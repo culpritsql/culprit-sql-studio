@@ -91,7 +91,7 @@ async fn drain(source: &mut ReplicationSource<FakeRead>) -> Vec<TelemetryRecord>
 
 #[tokio::test]
 async fn boxed_and_managed_instance_snapshots_export_the_same_native_ag_reader_with_exact_scope_and_receipts() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for edition in [3, 8] {
         let hadr = if edition == 8 { Val::Null } else { Val::Int(1) };
         let mut data = vec![Ok(vec![layout(hadr, 1)]), Ok(vec![primary(), availability()])];
@@ -138,7 +138,7 @@ async fn boxed_and_managed_instance_snapshots_export_the_same_native_ag_reader_w
 
 #[tokio::test]
 async fn azure_geo_uses_its_original_member_and_pressure_guard_without_ag_sql_or_primary_role_fabrication() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let secondary =
         replace(&geo(), &[("role", Val::Int(1)), ("lag_seconds", Val::Null), ("last_replication_at", Val::Null)]);
     let mut source = source(5, vec![Ok(vec![secondary])]);

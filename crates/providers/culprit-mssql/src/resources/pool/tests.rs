@@ -64,7 +64,7 @@ fn pool_fields_preserve_unknown_values_shared_scope_and_native_aggregation_limit
     assert_eq!(metric("workers").statistic, ResourceStatistic::Maximum);
     assert!(record.metrics.iter().all(|metric| metric.period_ms.is_none()));
     let pool = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Pool,
         namespace: NativeIdentity::new("fixture-server"),
         native: NativeIdentity::new("fixture-pool"),

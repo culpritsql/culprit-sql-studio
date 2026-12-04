@@ -1,11 +1,11 @@
 //! These tests run only inside dev/smoke-providers.py's owned loopback fixture.
 use super::*;
-use culprit_core::{ConnectionSpec, Engine};
+use culprit_core::ConnectionSpec;
 
 fn connector() -> Arc<Connector> {
     Arc::new(
         Connector::new(&ConnectionSpec {
-            engine: Some(Engine::Mysql),
+            engine: Some(culprit_core::engine_ids::MYSQL),
             host: "127.0.0.1".into(),
             port: Some(std::env::var("CULPRIT_MYSQL_TEST_PORT").expect("use the owned MySQL fixture").parse().unwrap()),
             user: Some(std::env::var("CULPRIT_MYSQL_TEST_USER").unwrap_or("root".into())),

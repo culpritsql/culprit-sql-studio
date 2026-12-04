@@ -23,7 +23,7 @@ impl FileIdentity {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         handle.hash(&mut hash);
         let mut database = DatabaseIdentity::file(
-            culprit_core::Engine::Sqlite,
+            culprit_core::engine_ids::SQLITE,
             path.file_name().and_then(|s| s.to_str()).ok_or_else(|| CollectionStop::InvalidPage.error())?,
             path.to_string_lossy().into_owned(),
         );

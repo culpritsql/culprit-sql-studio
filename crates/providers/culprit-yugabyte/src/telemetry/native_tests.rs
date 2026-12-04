@@ -1,10 +1,11 @@
 use super::*;
 use culprit_core::TelemetryProvider;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{ConnectionSpec, Environment, MeasurementScope, Provider};
 fn spec() -> ConnectionSpec {
     let mut spec = ConnectionSpec {
-        engine: Some(Engine::Yugabyte),
+        engine: Some(engine_ids::YUGABYTE),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_YSQL_TEST_PORT").expect("use owned Yugabyte fixture").parse().unwrap()),
         database: Some("culprit_yugabyte".into()),
@@ -18,7 +19,7 @@ fn spec() -> ConnectionSpec {
 #[test]
 fn construction_is_offline_and_does_not_advertise_unimplemented_native_sources() {
     let provider = crate::YugabyteProvider::new(&ConnectionSpec {
-        engine: Some(Engine::Yugabyte),
+        engine: Some(engine_ids::YUGABYTE),
         host: "fixture.invalid".into(),
         port: Some(9),
         ..Default::default()
@@ -251,7 +252,7 @@ async fn node_baseline_preserves_idle_and_waiting_context_without_docdb_lock_or_
 #[tokio::test]
 #[ignore = "requires the owned YugabyteDB fixture"]
 async fn retained_plan_payloads_use_the_common_inventory_and_restricted_logins_never_touch_the_unsafe_view() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use culprit_pgwire::INTERACTIVE;
     let provider = crate::YugabyteProvider::new(&spec()).unwrap();
     let client = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();

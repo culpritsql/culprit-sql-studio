@@ -51,7 +51,7 @@ fn focus(request: &CollectionRequest) -> Result<&ActivityRequestFocus> {
         CollectionSelection::SourceRead { focus, .. } => focus.metadata_lock_request().ok_or_else(native::invalid)?,
         _ => return Err(native::invalid()),
     };
-    if focus.target.engine() != culprit_core::Engine::Mysql
+    if focus.target.engine() != culprit_core::engine_ids::MYSQL
         || focus.source != native::activity::SOURCE
         || !focus.is_blocking_focus()
     {

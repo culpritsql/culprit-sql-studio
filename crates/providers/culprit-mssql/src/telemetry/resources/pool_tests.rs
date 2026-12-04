@@ -5,13 +5,14 @@ use crate::resources::{
 };
 use crate::value::{Rec, Val};
 use culprit_core::TelemetryProvider;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: engine_ids::MSSQL,
                 kind: SharedResourceKind::Pool,
                 namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
                 native: NativeIdentity::new("fixture-pool"),
@@ -31,7 +32,7 @@ fn edition() -> crate::read::ReadResult<Vec<Rec>> {
 #[tokio::test]
 async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_connection() {
     let provider = crate::MssqlProvider::new(&culprit_core::ConnectionSpec {
-        engine: Some(culprit_core::Engine::Mssql),
+        engine: Some(engine_ids::MSSQL),
         host: "never-connect.fixture.invalid".into(),
         database: Some("fixture".into()),
         user: Some("reader".into()),
@@ -66,7 +67,7 @@ async fn the_provider_admits_only_its_supported_shared_route_without_opening_a_c
     assert!(provider.telemetry_source(&wanted).is_err());
     wanted = request();
     let CollectionSubject::Shared { resource } = &mut wanted.subject else { unreachable!() };
-    resource.engine = culprit_core::Engine::Postgres;
+    resource.engine = engine_ids::POSTGRES;
     assert!(provider.telemetry_source(&wanted).is_err());
     assert_eq!(
         provider
@@ -87,7 +88,7 @@ fn source(replies: Vec<crate::read::ReadResult<Vec<Rec>>>) -> ResourceSource<Fak
 
 #[tokio::test]
 async fn explicit_pool_capture_uses_the_common_lifecycle_without_a_synthetic_database_or_replica() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = source(vec![
         edition(),
         Ok(vec![identity_row()]),

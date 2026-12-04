@@ -428,7 +428,7 @@ impl Family {
                 let Some(super::subject::Identity::LocalDatabase(owner)) = owner else {
                     return Err(crate::read::invalid_data());
                 };
-                let profile = culprit_core::native_spec(culprit_core::Engine::Mssql)
+                let profile = culprit_core::native_spec(crate::native_owner())
                     .performance_counters()
                     .ok_or_else(crate::read::invalid_data)?;
                 let facts = crate::performance::read_current(reader, profile.database_field_ids.len(), owner).await?;

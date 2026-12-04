@@ -1,6 +1,7 @@
 use super::*;
 use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
 use culprit_core::Secret;
+use culprit_core::engine_ids;
 use std::collections::BTreeMap;
 
 #[tokio::test]
@@ -139,7 +140,7 @@ impl NotificationSink for CustomSink {
 
 fn sample_incident(revision: &str, lifecycle: &str, first_obs: &str, obs_until: &str) -> IncidentAlertInput {
     IncidentAlertInput {
-        engine: Some(culprit_core::Engine::Mssql),
+        engine: Some(engine_ids::MSSQL),
         target_id: "db:mssql:orders".into(),
         original_scope_id: "scope-1".into(),
         original_source: "mssql.activity".into(),
@@ -168,7 +169,7 @@ fn incident_sql_is_withheld_without_an_admitted_owner() {
         incidents: vec![sample_incident("1", "active", at, at)],
         ..Default::default()
     };
-    let roster = std::sync::Arc::new(culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap());
+    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
     let evaluator = AlertEvaluator::new_in(AlertEvaluationPolicy::default(), roster).unwrap();
     let events = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap();
     assert_eq!(events.len(), 1);
@@ -251,7 +252,7 @@ fn incident_deduplication_ignores_revision_updates_suppresses_backfill_and_emits
 
 fn sample_finding(title: &str, until: &str) -> FindingAlertInput {
     FindingAlertInput {
-        engine: Some(culprit_core::Engine::Mssql),
+        engine: Some(engine_ids::MSSQL),
         resource_id: "res-1".into(),
         finding_id: "missing-index:dbo.Orders(CustomerId)".into(),
         check_id: "missing-index".into(),
@@ -273,7 +274,7 @@ fn sample_finding(title: &str, until: &str) -> FindingAlertInput {
 
 fn sample_regression(until: &str) -> RegressionAlertInput {
     RegressionAlertInput {
-        engine: Some(culprit_core::Engine::Mssql),
+        engine: Some(engine_ids::MSSQL),
         resource_id: "res-1".into(),
         regression_id: "query-regression:q99".into(),
         observed_until: until.into(),
@@ -577,8 +578,9 @@ fn an_unversioned_or_invalid_journal_is_replaced_as_a_whole() {
         let mut raw = serde_json::to_value(&item.event).unwrap();
         raw["category"] = json!(category);
         raw["transition"] = json!(transition);
-        item.event =
-            serde_json::from_value::<RedactedAlertEvent>(raw).unwrap().sanitized_in(&culprit_core::builtin_roster());
+        item.event = serde_json::from_value::<RedactedAlertEvent>(raw)
+            .unwrap()
+            .sanitized_in(&culprit_portable_roster::builtin_roster());
         item.opening_ended = true;
         assert!(store.save(&bad).is_err());
         assert_eq!(store.load().unwrap().state, state);

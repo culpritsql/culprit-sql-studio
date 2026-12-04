@@ -4,7 +4,8 @@ use crate::native::error_log::{
     tests::{AT, row},
 };
 use crate::read::test_support::Read;
-use culprit_core::{Engine, SourceState, telemetry::CollectionRead};
+use culprit_core::engine_ids;
+use culprit_core::{SourceState, telemetry::CollectionRead};
 use mysql_async::Value;
 
 fn request() -> CollectionRequest {
@@ -29,7 +30,7 @@ fn reader(count: usize) -> Reader<Read> {
 async fn constructing_a_native_failure_capture_does_not_connect_or_run_setup() {
     let connector = Arc::new(
         Connector::new(&culprit_core::ConnectionSpec {
-            engine: Some(culprit_core::Engine::Mysql),
+            engine: Some(engine_ids::MYSQL),
             host: "127.0.0.1".into(),
             port: Some(1),
             user: Some("unused".into()),
@@ -141,7 +142,7 @@ async fn unknown_subjects_and_mismatched_native_owners_fail_before_the_error_log
             resource: SharedResourceIdentity { kind: SharedResourceKind::Pool, ..context_rows::resource() },
         },
         CollectionSubject::Shared {
-            resource: SharedResourceIdentity { engine: Engine::Postgres, ..context_rows::resource() },
+            resource: SharedResourceIdentity { engine: engine_ids::POSTGRES, ..context_rows::resource() },
         },
     ] {
         requested.subject = subject;

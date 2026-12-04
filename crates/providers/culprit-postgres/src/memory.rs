@@ -69,7 +69,7 @@ async fn read_snapshot<R: NativeRead>(reader: &mut R, host: &str, port: u16) -> 
 mod tests {
     use super::*;
     use crate::progress::test_support::{Reader, metadata_with, row};
-    use culprit_core::{Engine, SnapshotOptIn, SourceState};
+    use culprit_core::{SnapshotOptIn, SourceState};
 
     #[tokio::test]
     async fn opt_in_spec_matches_shared_memory_scan_coverage() {
@@ -93,7 +93,7 @@ mod tests {
         let outcomes = coverage.outcomes();
         assert_eq!(
             outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-            culprit_core::native_spec(Engine::Postgres).snapshot_opt_in_sources(SnapshotOptIn::SharedResources)
+            culprit_core::native_spec(crate::native_owner()).snapshot_opt_in_sources(SnapshotOptIn::SharedResources)
         );
         assert_eq!(outcomes[0].state, SourceState::Collected);
     }

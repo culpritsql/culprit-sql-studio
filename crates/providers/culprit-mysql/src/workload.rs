@@ -7,7 +7,7 @@ use crate::{
     slowlog,
 };
 use culprit_core::i18n::{Message, MessageValue};
-use culprit_core::{Engine, Plan, PlanKind, QueryStat, Result, SnapshotOptions, Spread, WaitStat, Workload, key};
+use culprit_core::{Plan, PlanKind, QueryStat, Result, SnapshotOptions, Spread, WaitStat, Workload, key};
 use mysql_async::Value;
 use std::collections::{BTreeSet, HashMap};
 
@@ -88,7 +88,13 @@ pub(crate) async fn collect_workload(
     let statement_work = crate::native::statements::outcome_snapshot(
         &rows,
         &available,
-        culprit_core::DatabaseIdentity::server(Engine::Mysql, &probe.database, &connector.host, connector.port, None),
+        culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MYSQL,
+            &probe.database,
+            &connector.host,
+            connector.port,
+            None,
+        ),
     )?;
     let all: Vec<Digest> = rows.iter().map(|r| digest(r, has("SUM_CPU_TIME"), &available)).collect::<Result<_>>()?;
     drop(rows);
@@ -1048,7 +1054,7 @@ mod tests {
 
     #[test]
     fn a_sample_keeps_the_count_its_digests_limit_hides() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let json = r#"{"query_block":{"select_id":1,"cost_info":{"query_cost":"50000.20"},"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":500000,"rows_produced_per_join":50000,"filtered":"10.00","cost_info":{"read_cost":"45000.00","eval_cost":"5000.20","prefix_cost":"50000.20","data_read_per_join":"106M"},"used_columns":["id","promo_code"],"attached_condition":"(`shop`.`orders`.`promo_code` = 'SPRING-7')"}}}"#;
         let sample = "SELECT id FROM orders WHERE promo_code = 'SPRING-7' LIMIT 50";
         let digest = "SELECT `id` FROM `orders` WHERE `promo_code` = ? LIMIT ?";

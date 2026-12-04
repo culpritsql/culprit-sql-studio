@@ -19,7 +19,7 @@ impl SourceFactory for Factory {
 }
 #[tokio::test]
 async fn one_pool_original_reopens_to_eof_and_feeds_existing_scan_views_without_native_recollection() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (_directory, outbox, manifest, factory) = capture_source(scripted_source(replies(), 22)).await;
     assert_eq!(manifest.status, CollectionStatus::Complete);
     assert_eq!(manifest.source_queries, 21);
@@ -165,7 +165,7 @@ fn empty_scan() -> culprit_core::Snapshot {
         taken_at: "2020-01-01T07:00:00Z".into(),
         duration_ms: 0.0,
         server: ServerInfo {
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             product: "scripted".into(),
             version: "16".into(),
             edition: None,

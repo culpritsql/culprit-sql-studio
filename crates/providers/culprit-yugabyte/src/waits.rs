@@ -1,6 +1,6 @@
 use crate::read::query;
 use crate::{global, probe};
-use culprit_core::{Engine, Result, WaitSample, WaitStat, t};
+use culprit_core::{Result, WaitSample, WaitStat, t};
 use culprit_pgwire::{Connector, ReadSession};
 use std::{collections::BTreeMap, time::Duration};
 use tokio::time::{Instant, sleep_until};
@@ -105,7 +105,7 @@ async fn observe(session: &mut ReadSession, requested: u32) -> Result<WaitSample
         });
     }
     Ok(WaitSample {
-        engine: Engine::Yugabyte,
+        engine: culprit_core::engine_ids::YUGABYTE,
         taken_at: p.now,
         seconds: elapsed,
         method: if p.global {

@@ -7,7 +7,7 @@ use crate::connect::Connector;
 #[cfg(debug_assertions)]
 pub use crate::connect::{parsed_tls_mode, parsed_tls_uses_configured_ca, parsed_tls_verification};
 use actor::Actor;
-use culprit_core::{ConnectionSpec, Engine, Result, telemetry::*};
+use culprit_core::{ConnectionSpec, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, path::PathBuf, sync::Arc, time::Duration};
@@ -92,7 +92,7 @@ impl BlockingFixture {
         let port = std::env::var("CULPRIT_SMOKE_PORT").unwrap().parse::<u16>().unwrap();
         assert!(port >= 1024 && port != 3306, "fixture must be the explicitly published loopback endpoint");
         let specification = ConnectionSpec {
-            engine: Some(Engine::Mysql),
+            engine: Some(culprit_core::engine_ids::MYSQL),
             host: "127.0.0.1".into(),
             port: Some(port),
             database: Some("culprit_smoke".into()),

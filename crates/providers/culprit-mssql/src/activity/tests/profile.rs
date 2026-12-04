@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::TelemetryProvider;
+use culprit_core::engine_ids;
 use culprit_evidence::analytical::test_support::baseline_profile_expectation;
 use culprit_read::SourceProfileGuard;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -182,7 +183,7 @@ async fn retired_builtin_profile_starts_no_authentication_setup_or_native_source
     let flag = active.clone();
     let admission = baseline_profile_expectation(&request(), &context(true), move || flag.load(Ordering::Acquire));
     let provider = crate::MssqlProvider::new(&culprit_core::ConnectionSpec {
-        engine: Some(Engine::Mssql),
+        engine: Some(engine_ids::MSSQL),
         host: "no-native-dispatch.invalid".into(),
         database: Some("shop".into()),
         user: Some("monitor".into()),
@@ -228,7 +229,7 @@ async fn retirement_while_resolving_the_route_stops_before_tcp_login_or_set_with
     let admission = baseline_profile_expectation(&request(), &context(true), move || flag.load(Ordering::Acquire));
     let calls = Arc::new(AtomicUsize::new(0));
     let provider = crate::MssqlProvider::new(&culprit_core::ConnectionSpec {
-        engine: Some(Engine::Mssql),
+        engine: Some(engine_ids::MSSQL),
         host: "no-native-dispatch.invalid".into(),
         database: Some("shop".into()),
         user: Some("monitor".into()),

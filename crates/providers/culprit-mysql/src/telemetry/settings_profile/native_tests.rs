@@ -100,7 +100,7 @@ async fn owned_settings_profile_seals_eighteen_actual_phases_with_current_member
     assert_eq!(source.partition, SourcePartition::Target);
     assert!(source.target.database().unwrap().incarnation.is_none());
     let metadata = source.observation.snapshot_settings_context().unwrap().clone();
-    assert!(metadata.is_valid_for(culprit_core::Engine::Mysql));
+    assert!(metadata.is_valid_for(culprit_core::engine_ids::MYSQL));
     let metrics = manifest.read_metrics.as_ref().unwrap();
     assert!(metrics.is_valid() && !metrics.has_unconfirmed_work());
     assert_eq!((metrics.active_tasks, metrics.untracked_tasks), (0, 0));

@@ -33,7 +33,7 @@ pub(crate) fn bounded_budget(caller: &CollectionBudget) -> CollectionBudget {
 }
 pub(super) fn selected(request: &CollectionRequest) -> bool {
     request.selection == CollectionSelection::plain_snapshot(SnapshotDataset::Operational)
-        && matches!(&request.subject, CollectionSubject::Shared { resource } if resource.engine == culprit_core::Engine::Mssql && resource.kind == SharedResourceKind::Pool)
+        && matches!(&request.subject, CollectionSubject::Shared { resource } if resource.engine == culprit_core::engine_ids::MSSQL && resource.kind == SharedResourceKind::Pool)
 }
 pub(crate) struct Read {
     pub read: MssqlPoolOperationalRead,

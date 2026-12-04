@@ -7,7 +7,8 @@ use crate::{
     rows::quote_ident,
 };
 use culprit_core::TelemetryProvider;
-use culprit_core::{ConnectionSpec, Engine, Provider, telemetry::*};
+use culprit_core::engine_ids;
+use culprit_core::{ConnectionSpec, Provider, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::{FutureExt, future::LocalBoxFuture};
 use std::{panic::AssertUnwindSafe, time::Duration};
@@ -72,8 +73,8 @@ impl ReadableSecondaryFixture {
         receipt.unwrap();
     }
     async fn open(receipt_case: &'static str) -> Self {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let roster = crate::native_roster();
+        let engine = roster.require(&engine_ids::POSTGRES).unwrap();
         assert_eq!(std::env::var("CULPRIT_PG_RECOVERY_FIXTURE").as_deref(), Ok("owned-physical-standby"));
         let nonce = std::env::var("CULPRIT_PG_REPLICATION_NONCE").unwrap();
         assert_eq!(nonce, super::owner());
@@ -81,7 +82,7 @@ impl ReadableSecondaryFixture {
             let port = std::env::var(variable).unwrap().parse::<u16>().unwrap();
             assert!(port >= 1024 && port != 5432);
             ConnectionSpec {
-                engine: Some(Engine::Postgres),
+                engine: Some(engine_ids::POSTGRES),
                 host: "127.0.0.1".into(),
                 port: Some(port),
                 database: Some(DATABASE.into()),
@@ -146,8 +147,8 @@ impl ReadableSecondaryFixture {
         }
     }
     pub async fn verify_native_reader_retirement(&self) -> (ReadWorkMetrics, ReadWorkMetrics) {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let roster = crate::native_roster();
+        let engine = roster.require(&engine_ids::POSTGRES).unwrap();
         case::require_active(&self.cancellation).unwrap();
         let connector =
             Connector::new_in(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap()).unwrap();
@@ -157,8 +158,8 @@ impl ReadableSecondaryFixture {
         (timeout, cancellation)
     }
     pub async fn prepare(&mut self) {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let roster = crate::native_roster();
+        let engine = roster.require(&engine_ids::POSTGRES).unwrap();
         self.primary.execute("SET statement_timeout='1s';SET lock_timeout='1s'").await.unwrap();
         self.schema_created = true;
         self.primary
@@ -289,8 +290,8 @@ impl ReadableSecondaryFixture {
         &self,
         original: &ActivityRequestFocus,
     ) -> (Box<PostgresRecoveryEndpoint>, ReadWorkMetrics, u32) {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let roster = crate::native_roster();
+        let engine = roster.require(&engine_ids::POSTGRES).unwrap();
         case::require_active(&self.cancellation).unwrap();
         let connector =
             Connector::new_in(culprit_core::ResolvedConnection::open(&self.specification, engine).unwrap()).unwrap();

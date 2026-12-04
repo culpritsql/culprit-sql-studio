@@ -562,7 +562,7 @@ async fn foreign_key_versions_require_complete_metadata_and_seal_the_definition_
 
 #[tokio::test]
 async fn catalog_sql_bodies_obey_the_capture_budget_and_the_export_boundary_redacts_injected_text() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::telemetry::columns::Columns;
     let budget = CollectionBudget { max_sql_bytes: 1024, ..Default::default() };
     let row =
@@ -660,7 +660,7 @@ async fn statistics_capture_keeps_unreadable_properties_explicit_after_native_st
 
 #[tokio::test]
 async fn index_capture_uses_native_column_identities_and_preserves_counter_availability() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::telemetry::indexes::Indexes;
     let mut source = catalog_source(Indexes, crate::indexes::tests::row(), true, true, Default::default());
     let initial = source.describe().await.unwrap();
@@ -757,7 +757,7 @@ async fn retiring_a_page_future_requires_native_close_before_any_more_work() {
 
 #[tokio::test]
 async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared_decoder() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::telemetry::compilation::QueryCompilation;
     let mut source =
         catalog_source(QueryCompilation, crate::query_store::tests::compilation_row(), true, true, Default::default());
@@ -798,7 +798,7 @@ async fn compilation_capture_streams_retained_lifetime_totals_through_the_shared
 
 #[tokio::test]
 async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_native_counters() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::telemetry::cached_runtime::CachedRuntime;
     for measured in [true, false] {
         let row = if measured {
@@ -849,7 +849,7 @@ async fn cached_runtime_uses_the_shared_identity_and_exports_only_qualified_nati
 
 #[tokio::test]
 async fn unknown_trigger_events_remain_definitions_with_partial_scope_after_the_stream_is_drained() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::telemetry::triggers::Triggers;
     for known in [true, false] {
         let row = if known {
@@ -888,7 +888,7 @@ async fn unknown_trigger_events_remain_definitions_with_partial_scope_after_the_
 
 #[tokio::test]
 async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_scope_partial() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::telemetry::objects::Objects;
     for final_visible in [true, false] {
         let mut source =
@@ -934,7 +934,7 @@ async fn object_metadata_uses_versioned_definitions_and_losing_visibility_keeps_
 
 #[tokio::test]
 async fn partition_exports_keep_native_dates_after_redaction_and_qualify_missing_value_fingerprints() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::telemetry::partitions::Partitions;
     for fingerprint in [true, false] {
         let row = if fingerprint {
@@ -967,7 +967,7 @@ async fn partition_exports_keep_native_dates_after_redaction_and_qualify_missing
 
 #[tokio::test]
 async fn cached_definitions_export_two_bounded_payloads_without_duplicating_the_native_read() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use crate::telemetry::cached_definitions::CachedDefinitions;
     let row = crate::cached_definitions::tests::row();
     let proof = crate::relational_inputs::tests::binding_row(&crate::cached_statements::context(&row).unwrap());

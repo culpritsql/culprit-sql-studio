@@ -1,11 +1,12 @@
 //! Snapshot orchestration: collect independent sources concurrently and account for their coverage once.
 
+use culprit_core::engine_ids;
 use std::future::Future;
 use std::time::Instant;
 
 use culprit_core::{
-    Capability, ColumnInfo, Coverage, Engine, ForeignKey, IndexStat, MissingCapability, MissingIndex, ResourceSample,
-    Result, SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions, StatisticsInfo, TableStat, WaitStat, Workload,
+    Capability, ColumnInfo, Coverage, ForeignKey, IndexStat, MissingCapability, MissingIndex, ResourceSample, Result,
+    SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions, StatisticsInfo, TableStat, WaitStat, Workload,
 };
 
 use crate::{
@@ -508,7 +509,7 @@ async fn collect_misc(
     let settings = crate::settings::collect(
         provider.pool.clone(),
         culprit_core::DatabaseIdentity::server(
-            Engine::Mssql,
+            engine_ids::MSSQL,
             &probe.database,
             &provider.endpoint_host,
             provider.endpoint_port,
@@ -680,7 +681,7 @@ async fn acquire(
         provider.pool.clone(),
         &probe,
         culprit_core::DatabaseIdentity::server(
-            Engine::Mssql,
+            engine_ids::MSSQL,
             &probe.database,
             &provider.endpoint_host,
             provider.endpoint_port,

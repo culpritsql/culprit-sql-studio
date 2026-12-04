@@ -147,7 +147,7 @@ async fn actors(fixture: &OwnedSourceFixture, database: &str) -> (MsClient, Arc<
 }
 
 async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut application, pool) = actors(fixture, database).await;
     batch(&mut application, "CREATE TYPE dbo.WideRows AS TABLE(id int NOT NULL,pad varchar(2048) NOT NULL)").await;
     batch(
@@ -196,7 +196,7 @@ async fn compare_grant_after_fresh_compilation(fixture: &OwnedSourceFixture, dat
 }
 
 async fn compare_equal_input_different_distribution(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut application, pool) = actors(fixture, database).await;
     batch(&mut application, "CREATE TYPE dbo.RowsType AS TABLE(id int NOT NULL)").await;
     batch(
@@ -269,7 +269,7 @@ fn trace_loop_populations(plan: &Plan) {
 }
 
 async fn compare_wrapped_loop_after_fresh_compilation(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut application, pool) = actors(fixture, database).await;
     batch(&mut application, "CREATE TYPE dbo.RowsType AS TABLE(id int NOT NULL);CREATE TABLE dbo.Items(group_id int NOT NULL);CREATE CLUSTERED INDEX IX_Items_group ON dbo.Items(group_id)").await;
     // Two hundred equal indexed keys make each seek genuinely material without returning a large client result.
@@ -407,7 +407,7 @@ fn assert_hash_input(run: &RecordedRun, estimated: usize) -> &culprit_core::Plan
 }
 
 async fn compare_complete_hash_build_after_fresh_compilation(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let (mut application, pool) = actors(fixture, database).await;
     batch(
         &mut application,

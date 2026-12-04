@@ -1,7 +1,8 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, MeasurementScope};
+use culprit_core::engine_ids;
+use culprit_core::{DatabaseIdentity, EngineId, MeasurementScope};
 
-fn source(engine: Engine, input: &str, physical: &str, second: u32, rows: u32) -> CollectionDescription {
+fn source(engine: EngineId, input: &str, physical: &str, second: u32, rows: u32) -> CollectionDescription {
     let member = SharedResourceIdentity {
         engine,
         kind: SharedResourceKind::Instance,
@@ -24,7 +25,7 @@ fn source(engine: Engine, input: &str, physical: &str, second: u32, rows: u32) -
         observed_from: snapshot.observed_from.clone(),
         observed_until: snapshot.observed_until.clone(),
     };
-    let observation = if engine == Engine::Mssql {
+    let observation = if engine == engine_ids::MSSQL {
         SourceObservation::plain_snapshot(snapshot)
     } else {
         SourceObservation::snapshot_acquisition(snapshot, execution, None)
@@ -67,7 +68,7 @@ fn channel(name: &str, applier: &str, error: u64) -> TelemetryRecord {
 
 #[test]
 fn channel_incident_requires_positive_failure_and_positive_recovery_on_the_same_channel() {
-    let input = |at, rows| source(Engine::Mysql, "mysql-replication-channels", "replication-channels", at, rows);
+    let input = |at, rows| source(engine_ids::MYSQL, "mysql-replication-channels", "replication-channels", at, rows);
     let failure = [channel("", "No", 1062)];
     let opened = observe(&input(0, 1), &failure, None, "channel-failure");
     let failed = &opened.revisions[0].episode;
@@ -93,7 +94,7 @@ fn channel_incident_requires_positive_failure_and_positive_recovery_on_the_same_
 
 #[test]
 fn slot_loss_requires_the_observed_slot_and_wal_verdict() {
-    let header = source(Engine::Postgres, "postgres-replication", "pg_replication_slots", 0, 1);
+    let header = source(engine_ids::POSTGRES, "postgres-replication", "pg_replication_slots", 0, 1);
     for (status, observed_at, expected) in [
         ("lost", "2020-01-01T12:00:00.1Z", true),
         ("unreserved", "2020-01-01T12:00:00.1Z", false),
@@ -132,7 +133,7 @@ fn slot_loss_requires_the_observed_slot_and_wal_verdict() {
 
 #[test]
 fn availability_group_requires_a_local_database_replica_with_suspended_movement() {
-    let header = source(Engine::Mssql, "replication-state", "availability-group-state", 0, 1);
+    let header = source(engine_ids::MSSQL, "replication-state", "availability-group-state", 0, 1);
     for (local, suspended, expected) in
         [(true, Some(true), true), (false, Some(true), false), (true, None, false), (true, Some(false), false)]
     {
@@ -159,7 +160,7 @@ type Captured = (CollectionDescription, Vec<TelemetryRecord>);
 pub(super) fn channel_lifecycle() -> (Captured, Option<Captured>) {
     let frame = |second, status| {
         (
-            source(Engine::Mysql, "mysql-replication-channels", "replication-channels", second, 1),
+            source(engine_ids::MYSQL, "mysql-replication-channels", "replication-channels", second, 1),
             vec![channel("", status, 1062)],
         )
     };
@@ -184,7 +185,7 @@ fn postgres_failure(database: bool, count: u64, at: &str) -> Captured {
     } else {
         ("pg_stat_archiver", "failed_count", "last_failed_time", "postgres-instance-state", MeasurementScope::Server)
     };
-    let mut header = source(Engine::Postgres, collector, relation, 0, 1);
+    let mut header = source(engine_ids::POSTGRES, collector, relation, 0, 1);
     let snapshot = header.observation.snapshot().unwrap().clone();
     header.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,
@@ -250,7 +251,7 @@ fn delayed_channel(second: u32, lag: u64, upstream: &str) -> Frame {
     }
     **point = NativeReplicationSample::new(data).unwrap();
     Frame {
-        source: source(Engine::Mysql, "mysql-replication-channels", "replication-channels", second, 1),
+        source: source(engine_ids::MYSQL, "mysql-replication-channels", "replication-channels", second, 1),
         records: vec![record],
     }
 }

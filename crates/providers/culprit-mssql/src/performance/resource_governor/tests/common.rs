@@ -36,7 +36,7 @@ async fn common_inputs_share_one_native_dispatch_with_exact_type_scope_and_real_
     assert_eq!(reader.calls.len(), 1);
     assert_eq!(reader.calls[0].limit, MAX_COUNTERS + 1);
     assert_eq!(read.native_rows, 7);
-    let profile = culprit_core::native_spec(culprit_core::Engine::Mssql).performance_counters().unwrap();
+    let profile = culprit_core::native_spec(crate::native_owner()).performance_counters().unwrap();
     assert!(profile.common_requested(&read.sample));
     let free = read.sample.counters.iter().find(|counter| counter.native_name == "Free Space in tempdb (KB)").unwrap();
     assert_eq!(free.value.integer(), Some(9007199254740993));
@@ -115,7 +115,7 @@ async fn foreign_instance_object_duplicate_or_changed_native_owner_refuses_witho
 async fn default_selection_has_no_common_extension_and_suffix_does_not_authorize_meaning() {
     let mut reader = FakeRead::new(vec![Ok(vec![super::super::super::tests::row()])]);
     let baseline = super::super::super::read(&mut reader, MAX_COUNTERS).await.unwrap();
-    let profile = culprit_core::native_spec(culprit_core::Engine::Mssql).performance_counters().unwrap();
+    let profile = culprit_core::native_spec(crate::native_owner()).performance_counters().unwrap();
     assert!(!profile.common_requested(&baseline.sample));
     for field in profile.common_fields {
         assert!(!reader.calls[0].sql.contains(&format!("N'{}'", field.native_name)), "{}", field.native_name);

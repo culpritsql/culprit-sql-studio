@@ -50,7 +50,7 @@ impl ManagedInstanceResourceSource {
 impl<R: NativeStreamRead> ManagedInstanceResourceSource<R> {
     fn with_io(io: R, request: &CollectionRequest) -> Result<Self> {
         request.validate()?;
-        if !matches!(&request.subject,CollectionSubject::Shared {resource} if resource.engine==culprit_core::Engine::Mssql && resource.kind==SharedResourceKind::Instance)
+        if !matches!(&request.subject,CollectionSubject::Shared {resource} if resource.engine==culprit_core::engine_ids::MSSQL && resource.kind==SharedResourceKind::Instance)
             || request.collection() != TelemetryCollection::ResourceHistory
         {
             return Err(invalid_data());

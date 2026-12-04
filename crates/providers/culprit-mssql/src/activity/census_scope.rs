@@ -16,7 +16,8 @@ impl CensusScope {
         match &request.subject {
             CollectionSubject::Database => Ok(Self::Database),
             CollectionSubject::Shared { resource }
-                if resource.engine == culprit_core::Engine::Mssql && resource.kind == SharedResourceKind::Instance =>
+                if resource.engine == culprit_core::engine_ids::MSSQL
+                    && resource.kind == SharedResourceKind::Instance =>
             {
                 Ok(Self::Instance(Box::new(resource.clone())))
             }

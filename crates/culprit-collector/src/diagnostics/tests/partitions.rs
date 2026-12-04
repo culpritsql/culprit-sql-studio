@@ -3,7 +3,7 @@ use crate::outbox::DiagnosticInputState;
 
 fn member() -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Node,
         namespace: NativeIdentity::new("native-database-namespace"),
         native: NativeIdentity::new("native-compute-member"),

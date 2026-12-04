@@ -271,7 +271,7 @@ mod tests {
             category: AlertCategory::HighFinding,
             transition,
             severity,
-            engine: Some(culprit_core::Engine::Postgres),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
             resource_alias: "orders-prod".into(),
             database_name: Some("orders".into()),
             environment: Some("production".into()),
@@ -285,7 +285,7 @@ mod tests {
             observed_at: "2026-11-25T12:00:00Z".into(),
             deep_link: Some("https://archive.example.org/item) [link](else".into()),
         }
-        .sanitized()
+        .sanitized_in(&culprit_portable_roster::builtin_roster())
     }
 
     #[test]

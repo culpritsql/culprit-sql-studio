@@ -5,6 +5,7 @@ use crate::{
     native_test_support::case,
     read::{ApplicationReadScope, NativeRead, QueryRead, ReadSession},
 };
+use culprit_core::engine_ids;
 use culprit_core::telemetry::*;
 use culprit_read::cancellation::CollectionCancellation;
 use std::time::Duration;
@@ -24,11 +25,11 @@ async fn owned_normal_factory_probe_and_snapshot_settle_their_original_native_re
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_original_session() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let cancel = CollectionCancellation::default();
     let specification = specification(&cancel).await;
     let connection = {
-        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
     }
     .unwrap();
@@ -90,11 +91,11 @@ async fn owned_normal_native_parameters_sqlstate_and_trust_cleanup_keep_one_orig
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_login() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let cancel = CollectionCancellation::default();
     let specification = specification(&cancel).await;
     let connection = {
-        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
     }
     .unwrap();
@@ -133,7 +134,7 @@ async fn owned_normal_dropped_query_retains_its_owner_without_a_replacement_logi
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PostgreSQL supervisor fixture"]
 async fn owned_parameterized_native_rows_obey_each_original_row_and_value_byte_bound() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let cancel = CollectionCancellation::default();
     let specification = specification(&cancel).await;
     for (values, limit, expected) in [
@@ -144,7 +145,7 @@ async fn owned_parameterized_native_rows_obey_each_original_row_and_value_byte_b
         let scope = ApplicationReadScope::until(tokio::time::Instant::now() + Duration::from_secs(10));
         let mut reader = ReadSession::new(
             {
-                let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+                let owner = roster.require(&engine_ids::POSTGRES).unwrap();
                 Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
             }
             .unwrap(),

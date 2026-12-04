@@ -296,6 +296,7 @@ mod changes_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::engine_ids;
 
     #[tokio::test]
     #[ignore = "requires a disposable SQL Server and CULPRIT_PREVIEW_MSSQL_PORT / PASSWORD"]
@@ -367,17 +368,15 @@ mod tests {
 
     #[test]
     fn measuring_always_rolls_back() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
         let batch = measured_batch("UPDATE shop.orders SET note = '' WHERE id = 1");
         assert!(batch.starts_with("SET XACT_ABORT ON; BEGIN TRANSACTION;"));
         assert!(batch.contains("\nUPDATE shop.orders SET note = '' WHERE id = 1\n"));
         assert!(batch.ends_with("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;"));
         assert_eq!(measured_batch(&batch), batch, "wrapping is idempotent");
-        let error = culprit_core::sql::read_only_statement_for_grammar(
-            &batch,
-            roster.require(&culprit_core::Engine::Mssql).unwrap(),
-        )
-        .unwrap_err();
+        let error =
+            culprit_core::sql::read_only_statement_for_grammar(&batch, roster.require(&engine_ids::MSSQL).unwrap())
+                .unwrap_err();
         assert_eq!(
             error.detail,
             Some(culprit_core::ErrorDetail::Statement(culprit_core::sql::StatementProblem::Multiple))

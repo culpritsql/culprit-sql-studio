@@ -204,7 +204,7 @@ mod tests {
         let arm = AzureCliCredential::new(runner.clone());
         let archive =
             AzureCliCredential::for_audience(runner.clone(), "https://storage.azure.com/".into(), None).unwrap();
-        let interactive = crate::entra::azure_cli_token(runner.as_ref(), culprit_core::Engine::Mssql).await;
+        let interactive = crate::entra::azure_cli_token(runner.as_ref(), culprit_core::engine_ids::MSSQL).await;
         for result in [
             arm.bearer_token("https://management.azure.com/").await,
             archive.bearer_token("https://storage.azure.com/").await,

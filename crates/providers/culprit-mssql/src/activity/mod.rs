@@ -27,7 +27,7 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, ReadSession, integer, invalid_data, stops_remaining_reads, text},
     value::Rec,
 };
-use culprit_core::{DatabaseIdentity, Engine, Error, ErrorCode, Result, telemetry::*};
+use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, telemetry::*};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -89,7 +89,8 @@ impl ActivityContext {
             return Err(Error::new(ErrorCode::Unsupported, culprit_core::t!("collection.azure_sql_only")));
         }
         let database_wide = crate::read::boolean(row, "database_wide")?;
-        let mut database = DatabaseIdentity::server(Engine::Mssql, &text(row, "database_name")?, host, port, None);
+        let mut database =
+            DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, &text(row, "database_name")?, host, port, None);
         let replica_id = crate::replica::id(row, "replica_id")?;
         let epoch = if identity == IdentityDetail::AzureDatabase {
             database.incarnation = Some(text(row, "incarnation")?);

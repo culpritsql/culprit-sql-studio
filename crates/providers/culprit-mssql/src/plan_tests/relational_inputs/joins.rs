@@ -66,7 +66,7 @@ fn kinds(plan: &Plan) -> Vec<Kind> {
 
 #[test]
 fn original_module_and_captured_database_bind_a_tvp_beside_an_exact_named_join_input() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let xml = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let plan = parse(SQL, &xml, Some(&read));
@@ -158,7 +158,7 @@ fn expanded_missing_extra_or_ambiguous_objects_cannot_borrow_an_outer_parameter_
 
 #[test]
 fn healthy_cardinality_and_competing_native_tvf_keep_their_own_evidence() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let base = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     let healthy = base
@@ -183,7 +183,7 @@ fn healthy_cardinality_and_competing_native_tvf_keep_their_own_evidence() {
 
 #[test]
 fn a_proven_tvp_does_not_suppress_native_cartesian_evidence_or_establish_full_input_size() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let sql = "SELECT r.id FROM @Rows r CROSS JOIN dbo.Items i";
     let xml = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "")
@@ -202,7 +202,7 @@ fn a_proven_tvp_does_not_suppress_native_cartesian_evidence_or_establish_full_in
 
 #[test]
 fn pre_redaction_bindings_restore_cached_and_retained_named_joins_without_current_namespace_inference() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use culprit_core::telemetry::*;
     for sql in [
         "SELECT r.id FROM @Rows r CROSS JOIN dbo.Items i",
@@ -358,7 +358,7 @@ fn native_conversion_join(expression: &str) -> String {
 
 #[test]
 fn native_conversion_of_a_bound_tvp_column_uses_its_structured_type_contract() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let expression = "CONVERT_IMPLICIT(nvarchar(64),[r].[id],0)=[i].[id]";
     let plan = parse(SQL, &native_conversion_join(expression), Some(&read));
@@ -379,7 +379,7 @@ fn native_conversion_of_a_bound_tvp_column_uses_its_structured_type_contract() {
 
 #[test]
 fn native_missing_or_foreign_input_proof_keeps_generic_conversion_advice() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let expression = "CONVERT_IMPLICIT(nvarchar(64),[r].[id],0)=[i].[id]";
     for read in [None, Some(culprit_plans::mssql::test_support::test_read_context("other"))] {
         let plan = parse(SQL, &native_conversion_join(expression), read.as_ref());
@@ -406,7 +406,7 @@ fn native_missing_or_foreign_input_proof_keeps_generic_conversion_advice() {
 
 #[test]
 fn native_tvp_conversion_as_format_keeps_only_a_complete_plain_same_input_reference() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     for (suffix, qualified) in [
         ("[r].[id]", true),
@@ -448,7 +448,7 @@ fn native_counterpart_join(expression: &str, warning: &str) -> String {
 
 #[test]
 fn native_named_column_conversion_uses_only_the_originally_bound_tvp_counterpart() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let comparison = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[r].[id]";
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     for warning in [comparison, "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)"] {
@@ -482,7 +482,7 @@ fn native_named_column_conversion_uses_only_the_originally_bound_tvp_counterpart
 
 #[test]
 fn native_counterpart_missing_foreign_or_scalar_proof_cannot_select_structured_tvp_advice() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let comparison = "CONVERT_IMPLICIT(nvarchar(64),[i].[id],0)=[r].[id]";
     for read in [None, Some(culprit_plans::mssql::test_support::test_read_context("other"))] {
         let plan = parse(SQL, &native_counterpart_join(comparison, comparison), read.as_ref());

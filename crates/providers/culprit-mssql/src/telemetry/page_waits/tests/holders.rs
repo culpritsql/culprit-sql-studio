@@ -74,7 +74,7 @@ async fn holder_recipe_is_selector_required_investigation_only_lazy_and_respects
 
 #[tokio::test]
 async fn one_partial_aggregate_exports_exact_task_holder_identity_and_is_verified_on_the_same_native_owner() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let request = request().await;
     let mut source = PageWaitSource::from_reader(reader(with_verify()), &request).unwrap();
     let description = source.describe().await.unwrap();

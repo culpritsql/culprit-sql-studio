@@ -23,7 +23,8 @@ fn status(second: u32, count: u64, age: Option<u64>, instance: &str) -> Frame {
             Some(TelemetryRecord::Operational(culprit_core::Observation::from_counters(SOURCE, set).unwrap()))
         })
         .collect();
-    let mut header = source(Engine::Mysql, "mysql-global-status", SOURCE, second, records.len() as u32);
+    let mut header =
+        source(culprit_core::engine_ids::MYSQL, "mysql-global-status", SOURCE, second, records.len() as u32);
     header.partition = SourcePartition::Target;
     header.observation = SourceObservation::plain_snapshot(StateSnapshotDescription {
         dataset: SnapshotDataset::Operational,

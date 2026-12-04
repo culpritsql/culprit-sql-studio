@@ -79,7 +79,7 @@ async fn default_and_unsupported_profiles_execute_no_source_queries() {
 #[tokio::test]
 async fn opt_in_spec_matches_error_log_and_scheduled_event_scan_coverage() {
     use crate::native::scheduled_events::test_support as events;
-    use culprit_core::{Engine, SnapshotOptIn};
+    use culprit_core::SnapshotOptIn;
 
     let mut log = Read::with(frame(rows(2)));
     let (capture, mut coverage) = collect_from(&mut log, true, error_log::Availability::Available).await;
@@ -92,7 +92,7 @@ async fn opt_in_spec_matches_error_log_and_scheduled_event_scan_coverage() {
     let outcomes = coverage.outcomes();
     assert_eq!(
         outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-        culprit_core::native_spec(Engine::Mysql).snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
+        culprit_core::native_spec(crate::native_owner()).snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
     );
 }
 

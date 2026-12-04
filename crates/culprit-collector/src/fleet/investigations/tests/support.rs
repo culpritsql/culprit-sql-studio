@@ -15,7 +15,7 @@ use crate::fleet::FleetSourceAdmission;
 use crate::outbox::Outbox;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::{MssqlQuestion, MysqlQuestion, PostgresQuestion};
-use culprit_core::{ComponentVersion, Engine, MeasurementScope, Result, telemetry::*};
+use culprit_core::{ComponentVersion, MeasurementScope, Result, telemetry::*};
 use culprit_evidence::analytical::test_support::investigation_fixture;
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_read::cancellation::CollectionCancellation;
@@ -714,7 +714,7 @@ impl Harness {
 
 fn shared_frame() -> Frame {
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("fixture-native-instance-namespace"),
         native: NativeIdentity::new("fixture-native-instance"),

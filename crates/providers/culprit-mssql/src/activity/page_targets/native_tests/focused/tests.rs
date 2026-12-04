@@ -41,7 +41,7 @@ fn ended_control_requires_the_same_original_and_known_source_without_current_row
 }
 #[test]
 fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later_context() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let focus = focus();
     let expected = match &focus.participant.original.statement {
         DefinitionPayload::Available { text, .. } => DefinitionPayload::sql_with_grammar(
@@ -67,7 +67,7 @@ fn retained_original_expectation_redacts_only_original_sql_and_refuses_any_later
 #[test]
 fn unavailable_template_previews_never_become_a_zero_enrichment_or_native_cost_claim() {
     let recorder = culprit_core::telemetry::ReadMetricsRecorder::with_grammar(
-        culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     );
     let id = recorder.begin("SELECT 1");
     recorder.finish(id.as_deref(), Duration::ZERO, &Default::default(), &Default::default());

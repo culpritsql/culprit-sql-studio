@@ -53,7 +53,11 @@ async fn statement_points_replay_exact_native_node_populations_counts_and_missin
                 panic!("node points require native member and process qualification")
             };
             assert_eq!(
-                culprit_core::native_spec(source.target.engine()).statement_counter_member(&native.identity).as_ref(),
+                culprit_core::native_spec(
+                    culprit_portable_roster::builtin_roster().require(&source.target.engine()).unwrap()
+                )
+                .statement_counter_member(&native.identity)
+                .as_ref(),
                 Some(member)
             );
             assert_eq!(native.reset, ResetMarker::Unknown);

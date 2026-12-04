@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::engine_ids;
 use culprit_pgwire::{BorrowedRead, COLLECTOR};
 use culprit_pgwire::{INTERACTIVE, query_one, tagged};
 
@@ -10,7 +11,7 @@ fn unqualified_action_target() -> culprit_core::SessionActionTarget {
     use culprit_core::telemetry::*;
     culprit_core::SessionActionTarget {
         context: NativeReadContext {
-            target: culprit_core::DatabaseIdentity::server(Engine::Yugabyte, "shop", "invalid.example", 5433, None)
+            target: culprit_core::DatabaseIdentity::server(engine_ids::YUGABYTE, "shop", "invalid.example", 5433, None)
                 .into(),
             partition: SourcePartition::Target,
             observed_from: "2020-01-01T00:00:00Z".into(),
@@ -118,8 +119,8 @@ async fn live_hypothetical_indexes_use_native_plans_without_persistent_indexes_o
     }
     admin.batch_execute(&tagged(&format!("DROP SCHEMA {schema}"))).await.unwrap();
     let (plan, parameterized, invalid, multiple, sql_error, unmodified, persistent) = observed.unwrap();
-    assert_eq!(plan.engine, Engine::Yugabyte);
-    assert_eq!(parameterized.engine, Engine::Yugabyte);
+    assert_eq!(plan.engine, engine_ids::YUGABYTE);
+    assert_eq!(parameterized.engine, engine_ids::YUGABYTE);
     assert_eq!(parameterized.kind, culprit_core::PlanKind::Generic);
     assert!(plan.props.get("VirtualIndexes").is_some_and(|names| names.contains("hypo") || names.contains("lsm")));
     assert!(plan.nodes().iter().any(|n| n.index.as_deref().is_some_and(|i| i.contains("lsm"))));
@@ -497,7 +498,7 @@ async fn live_terminations_preserve_visibility_period_nodes_and_omit_raw_sql() {
 #[tokio::test]
 async fn invalid_retained_plan_identifiers_are_rejected_before_connecting() {
     let provider = YugabyteProvider::new(&ConnectionSpec {
-        engine: Some(Engine::Yugabyte),
+        engine: Some(engine_ids::YUGABYTE),
         host: "invalid.example".into(),
         ..Default::default()
     })
@@ -536,7 +537,7 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
     assert!(q.plans.iter().all(|p| p.executions > 0.0 && p.first_seen.is_some() && p.last_seen.is_some()));
     for variant in &q.plans {
         let plan = provider.stored_plan(&q.id, &variant.id).await.unwrap().unwrap();
-        assert_eq!(plan.engine, Engine::Yugabyte);
+        assert_eq!(plan.engine, engine_ids::YUGABYTE);
         assert_eq!(plan.kind, culprit_core::PlanKind::Estimated);
         assert!(plan.facts().constants_redacted);
         assert!(plan.nodes().iter().all(|n| n.act_rows.is_none() && n.act_time_ms.is_none()));
@@ -597,7 +598,7 @@ async fn live_qpm_history_retains_independent_periods_and_redacted_plans() {
 
 fn local_spec() -> ConnectionSpec {
     let mut spec = ConnectionSpec {
-        engine: Some(Engine::Yugabyte),
+        engine: Some(engine_ids::YUGABYTE),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap()),
         user: Some("yugabyte".into()),
@@ -689,7 +690,7 @@ async fn live_ash_history_has_its_own_weights_period_bounds_and_role_scope() {
 #[test]
 fn provider_rejects_foreign_engines_and_cloud_bearer_credentials() {
     let mut spec =
-        ConnectionSpec { host: "db.example.com".into(), engine: Some(Engine::Yugabyte), ..Default::default() };
+        ConnectionSpec { host: "db.example.com".into(), engine: Some(engine_ids::YUGABYTE), ..Default::default() };
     for auth in [AuthKind::Entra, AuthKind::AwsIam] {
         spec.auth = auth;
         spec.token = Some("never-send-this-token".into());
@@ -704,7 +705,7 @@ fn provider_rejects_foreign_engines_and_cloud_bearer_credentials() {
     let resolved = YugabyteProvider::connection_spec(&spec, fixture_owner().spec()).unwrap();
     assert_eq!(resolved.user.as_deref(), Some("yugabyte"));
     assert_eq!(resolved.database.as_deref(), Some("yugabyte"));
-    spec.engine = Some(Engine::Postgres);
+    spec.engine = Some(engine_ids::POSTGRES);
     assert!(YugabyteProvider::new(&spec).is_err());
 }
 
@@ -712,9 +713,9 @@ fn provider_rejects_foreign_engines_and_cloud_bearer_credentials() {
 #[tokio::test]
 async fn refusals_before_connecting_in_english() {
     let mut spec =
-        ConnectionSpec { host: "invalid.example".into(), engine: Some(Engine::Postgres), ..Default::default() };
+        ConnectionSpec { host: "invalid.example".into(), engine: Some(engine_ids::POSTGRES), ..Default::default() };
     assert_eq!(YugabyteProvider::new(&spec).err().unwrap().message, "This connection does not select YugabyteDB");
-    spec.engine = Some(Engine::Yugabyte);
+    spec.engine = Some(engine_ids::YUGABYTE);
     spec.auth = AuthKind::Entra;
     assert_eq!(
         YugabyteProvider::new(&spec).err().unwrap().message,
@@ -753,7 +754,7 @@ async fn refusals_before_connecting_in_english() {
 #[tokio::test]
 async fn production_measurements_reject_native_mutations_before_connecting() {
     let provider = YugabyteProvider::new(&ConnectionSpec {
-        engine: Some(Engine::Yugabyte),
+        engine: Some(engine_ids::YUGABYTE),
         host: "invalid.example".into(),
         environment: culprit_core::Environment::Production,
         ..Default::default()
@@ -773,7 +774,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let probe = provider.probe().await.unwrap();
-    assert_eq!(probe.engine, Engine::Yugabyte);
+    assert_eq!(probe.engine, engine_ids::YUGABYTE);
     assert!(probe.database_size_bytes.is_none());
     let snapshot = provider
         .snapshot(
@@ -797,7 +798,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert_eq!(unsupported.state, culprit_core::SourceState::Unavailable);
     assert!(unsupported.reason.as_ref().and_then(culprit_core::LocalizedText::source).is_some());
     assert!(snapshot.pressure.as_ref().is_none_or(|pressure| pressure.resource_counters.is_none()));
-    assert_eq!(snapshot.identity.as_ref().unwrap().engine, Engine::Yugabyte);
+    assert_eq!(snapshot.identity.as_ref().unwrap().engine, engine_ids::YUGABYTE);
     assert!(matches!(snapshot.workload_measurement().unwrap().database.location,
         culprit_core::DatabaseLocation::Server { port, .. } if port == provider.connector.port));
     let orders = snapshot.tables.iter().find(|t| t.name == "orders").unwrap();
@@ -812,7 +813,7 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
     assert!(snapshot.server.has(culprit_core::Capability::PgStatStatements));
     assert!(!snapshot.server.has(culprit_core::Capability::IndexUsage));
     assert!(workload.counter_set.as_ref().unwrap().epochs_known());
-    assert!(workload.queries.iter().any(|q| q.plan.as_ref().is_some_and(|p| p.engine == Engine::Yugabyte)));
+    assert!(workload.queries.iter().any(|q| q.plan.as_ref().is_some_and(|p| p.engine == engine_ids::YUGABYTE)));
     assert!(
         workload
             .queries
@@ -887,11 +888,11 @@ async fn live_native_catalog_workload_sessions_and_stale_identity_guards() {
         progress
             .plan
             .as_ref()
-            .is_some_and(|plan| plan.engine == Engine::Yugabyte && plan.kind != culprit_core::PlanKind::Actual)
+            .is_some_and(|plan| plan.engine == engine_ids::YUGABYTE && plan.kind != culprit_core::PlanKind::Actual)
     );
     assert!(progress.nodes.is_empty() && progress.percent.is_none());
     let sample = provider.wait_sample(1).await.unwrap();
-    assert_eq!(sample.engine, Engine::Yugabyte);
+    assert_eq!(sample.engine, engine_ids::YUGABYTE);
     assert!(sample.seconds >= 1.0 && sample.active_sessions.is_some_and(|n| n >= 1.0));
     assert_eq!(
         provider
@@ -1009,7 +1010,7 @@ async fn live_docdb_blocking_links_native_transaction_ids_to_scoped_sessions() {
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_relocated_statement_extension_keeps_native_statistics_and_planning() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
@@ -1024,7 +1025,7 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
     for sql in [
         format!(
             "ALTER EXTENSION pg_stat_statements SET SCHEMA {}",
-            roster.require(&Engine::Yugabyte).unwrap().spec().dialect().quote(&before)
+            roster.require(&engine_ids::YUGABYTE).unwrap().spec().dialect().quote(&before)
         ),
         format!("DROP SCHEMA {schema}"),
     ] {
@@ -1040,13 +1041,13 @@ async fn live_relocated_statement_extension_keeps_native_statistics_and_planning
     let workload = snapshot.workload.unwrap();
     assert!(!workload.queries.is_empty());
     assert!(workload.counter_set.unwrap().epochs_known());
-    assert!(workload.queries.iter().any(|q| q.plan.as_ref().is_some_and(|p| p.engine == Engine::Yugabyte)));
+    assert!(workload.queries.iter().any(|q| q.plan.as_ref().is_some_and(|p| p.engine == engine_ids::YUGABYTE)));
 }
 
 #[tokio::test]
 #[ignore = "requires dev/yugabyte and CULPRIT_YSQL_TEST_PORT"]
 async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     let _fixture = LIVE.lock().await;
     let provider = YugabyteProvider::new(&local_spec()).unwrap();
     let admin = provider.connector.connect_unsettled_for_test(INTERACTIVE).await.unwrap();
@@ -1070,7 +1071,7 @@ async fn live_deferred_checks_and_foreign_keys_are_collected_until_validation() 
         let invalid_rows = admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT \"Positive amount\""))).await.is_err();
         admin.batch_execute(&tagged(&format!("DELETE FROM {schema}.child"))).await.map_err(map_error)?;
         for name in ["Positive amount", "Parent FK"] {
-            admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT {}", roster.require(&Engine::Yugabyte).unwrap().spec().dialect().quote(name)))).await.map_err(map_error)?;
+            admin.batch_execute(&tagged(&format!("ALTER TABLE {schema}.child VALIDATE CONSTRAINT {}", roster.require(&engine_ids::YUGABYTE).unwrap().spec().dialect().quote(name)))).await.map_err(map_error)?;
         }
         let after = provider.snapshot("validated-constraint-test", &options).await?;
         Ok::<_, Error>((before, after, invalid_rows))

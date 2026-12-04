@@ -8,7 +8,7 @@ use culprit_core::telemetry::MssqlQuestion;
 use std::sync::atomic::Ordering;
 
 async fn source_focus_result(origin: StatementOrigin, defect: Option<&str>) -> Result<Option<SourceReadFocus>> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut request = current::focus().await;
     request.original.elapsed_ms = Some("60000".into());
     request.original.wait = Some(ActivityWait {

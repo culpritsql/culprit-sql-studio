@@ -51,7 +51,7 @@ fn open(
     let CollectionSelection::Activity { focus: Some(focus) } = &request.selection else {
         return Err(native::invalid());
     };
-    if focus.target.engine() != culprit_core::Engine::Postgres {
+    if focus.target.engine() != culprit_core::engine_ids::POSTGRES {
         return Err(native::invalid());
     }
     pid(&focus.original.key.session.id)?;

@@ -391,7 +391,7 @@ impl Outbox {
         label: &str,
         request: &CollectionRequest,
         route_revision: &str,
-        engine: culprit_core::Engine,
+        engine: culprit_core::EngineId,
     ) -> Result<CaptureLease<'_>> {
         self.reserve_bound(label, request, None, Some((route_revision, engine))).await
     }
@@ -402,7 +402,7 @@ impl Outbox {
         request: &CollectionRequest,
         route: super::CaptureRoute<'_>,
         native_revision: &str,
-        engine: culprit_core::Engine,
+        engine: culprit_core::EngineId,
     ) -> Result<CaptureLease<'_>> {
         self.reserve_bound(label, request, Some(route), Some((native_revision, engine))).await
     }
@@ -422,7 +422,7 @@ impl Outbox {
         label: &str,
         request: &CollectionRequest,
         route: Option<super::CaptureRoute<'_>>,
-        control: Option<(&str, culprit_core::Engine)>,
+        control: Option<(&str, culprit_core::EngineId)>,
     ) -> Result<CaptureLease<'_>> {
         let label = label.to_owned();
         let request = request.clone();

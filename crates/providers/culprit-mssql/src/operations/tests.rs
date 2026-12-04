@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::FakeRead,
     value::Rec,
 };
+use culprit_core::engine_ids;
 use culprit_core::{SourceState, telemetry::*};
 fn fresh_snapshot() -> Snapshot {
     let mut snapshot: Snapshot =
@@ -15,7 +16,7 @@ fn fresh_snapshot() -> Snapshot {
     snapshot
 }
 fn target() -> CollectionTarget {
-    culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "sample", "fixture.invalid", 1433, None).into()
+    culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "sample", "fixture.invalid", 1433, None).into()
 }
 fn replies() -> Vec<crate::read::ReadResult<Vec<Rec>>> {
     vec![
@@ -127,7 +128,7 @@ async fn scan_retained_history(active: i64, retained: i64, at: &str) -> Snapshot
 
 #[tokio::test]
 async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_events_between_scans() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let check = culprit_checks::all()
         .into_iter()
         .find(|check| check.info_in(culprit_core::check::CheckEngines::Admitted(&roster)).id == "operational-errors")
@@ -148,7 +149,7 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
             check
                 .run_in(
                     &previous,
-                    culprit_core::EngineAccess::admitted(roster.require(&culprit_core::Engine::Mssql).unwrap()),
+                    culprit_core::EngineAccess::admitted(roster.require(&engine_ids::MSSQL).unwrap()),
                     culprit_core::check::CheckEngines::Admitted(&roster).plans()
                 )
                 .is_empty()
@@ -157,7 +158,7 @@ async fn retained_history_edits_deletions_and_repaired_rows_cannot_become_new_ev
             check
                 .run_in(
                     &current,
-                    culprit_core::EngineAccess::admitted(roster.require(&culprit_core::Engine::Mssql).unwrap()),
+                    culprit_core::EngineAccess::admitted(roster.require(&engine_ids::MSSQL).unwrap()),
                     culprit_core::check::CheckEngines::Admitted(&roster).plans()
                 )
                 .is_empty()

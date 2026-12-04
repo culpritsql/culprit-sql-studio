@@ -131,7 +131,7 @@ fn database_and_pool_jobs_on_one_connection_keep_independent_health() {
     pool.id = "pool-owner".into();
     pool.subject = culprit_core::telemetry::CollectionSubject::Shared {
         resource: culprit_core::telemetry::SharedResourceIdentity {
-            engine: culprit_core::Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: culprit_core::telemetry::SharedResourceKind::Pool,
             namespace: culprit_core::telemetry::NativeIdentity::new("fixture-server"),
             native: culprit_core::telemetry::NativeIdentity::new("fixture-pool"),

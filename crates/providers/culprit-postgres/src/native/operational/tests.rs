@@ -4,7 +4,7 @@ use super::*;
 fn metadata(version: u32, extension_info: bool) -> Metadata {
     Metadata {
         database: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Postgres,
+            culprit_core::engine_ids::POSTGRES,
             "fixture",
             "fixture.invalid",
             5432,

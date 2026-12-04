@@ -1,10 +1,10 @@
 use super::*;
 use crate::read::test_support::Read;
-use culprit_core::{ConnectionSpec, Engine};
+use culprit_core::ConnectionSpec;
 pub(crate) fn connector() -> std::sync::Arc<Connector> {
     std::sync::Arc::new(
         Connector::new(&ConnectionSpec {
-            engine: Some(Engine::Mysql),
+            engine: Some(culprit_core::engine_ids::MYSQL),
             host: "127.0.0.1".into(),
             port: Some(1),
             database: Some("shop".into()),

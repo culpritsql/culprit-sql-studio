@@ -1,6 +1,7 @@
 //! Error-only diagnostics for owned native fixtures. Raw SQL/XML, handles, hashes and error prose stay private.
 use super::*;
 use culprit_core::Error;
+use culprit_core::engine_ids;
 use serde_json::{Value, json};
 
 pub(crate) fn report(
@@ -20,8 +21,8 @@ fn summary(
     definition: Option<&MssqlRetainedPlanDefinition>,
     error: &Error,
 ) -> Value {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     let context = cached_statements::context(row).ok();
     let raw_text = crate::read::optional_text(row, "text_prefix").ok().flatten();
     let statement = context.as_ref().and_then(|context| {

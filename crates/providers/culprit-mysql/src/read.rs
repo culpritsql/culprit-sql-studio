@@ -15,7 +15,7 @@ use crate::{
     connect::{Connector, Scope},
     rows::Rec,
 };
-use culprit_core::{Engine, Result, telemetry::*};
+use culprit_core::{Result, telemetry::*};
 use culprit_read::{ReadBatch, RowOutput, SettledSession, StreamingCursor, confirm_shutdown, next_stream_batch};
 use mysql_async::{Conn, Value, prelude::Queryable};
 use std::{
@@ -124,7 +124,8 @@ impl ReadSession {
         Self::new(connector, culprit_read::application_budget(window), scope)
     }
     pub(crate) fn new(connector: Arc<Connector>, budget: CollectionBudget, scope: Scope) -> Self {
-        let observation = connector.observation.is_observed().then(|| connector.observation.reader(Engine::Mysql));
+        let observation =
+            connector.observation.is_observed().then(|| connector.observation.reader(culprit_core::engine_ids::MYSQL));
         if let Some(observer) = &observation {
             observer.setup_included();
         }

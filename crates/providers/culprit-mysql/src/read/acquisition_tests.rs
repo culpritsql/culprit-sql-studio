@@ -5,7 +5,7 @@ use culprit_core::{
 };
 fn connector() -> Connector {
     Connector::new(&ConnectionSpec {
-        engine: Some(Engine::Mysql),
+        engine: Some(culprit_core::engine_ids::MYSQL),
         host: "no-native-dispatch.invalid".into(),
         user: Some("monitor".into()),
         ..Default::default()

@@ -7,7 +7,7 @@ use culprit_core::{
 };
 
 pub(super) fn assert_own_metadata(definition: &MssqlRetainedPlanDefinition, plan: &Plan) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let context = plan.facts().parameter_context.as_ref().expect("retained source parameter context");
     assert!(context.is_valid());
     assert_eq!(context, &definition.parameter_context_proof.as_ref().unwrap().context);

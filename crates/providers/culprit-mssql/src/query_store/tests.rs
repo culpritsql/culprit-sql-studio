@@ -4,6 +4,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::engine_ids;
 use culprit_core::telemetry::*;
 pub(crate) fn summary_row() -> Rec {
     Rec::of(&[
@@ -174,7 +175,7 @@ pub(crate) fn variant_definition_row(sql: &str) -> Rec {
 }
 #[tokio::test]
 async fn definitions_read_complete_bounded_native_text_and_keep_private_literals_until_export() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let sql = "SELECT N'private-definition-canary'";
     let mut reader = Reader::new(FakeRead::new(vec![
         Ok(vec![Rec::of(&[("id", Val::Int(3)), ("source_bytes", Val::Int((sql.encode_utf16().count() * 2) as i64))])]),
@@ -185,7 +186,7 @@ async fn definitions_read_complete_bounded_native_text_and_keep_private_literals
     assert_eq!(definition.query.unwrap().query_id, "3");
     let redacted = DefinitionPayload::sql_with_grammar(
         definition.payload.text().unwrap(),
-        roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        roster.require(&engine_ids::MSSQL).unwrap().grammar(),
     );
     let DefinitionPayload::Available { text, .. } = redacted else { panic!("safe SQL") };
     assert!(!text.contains("private-definition-canary"));

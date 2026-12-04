@@ -9,7 +9,7 @@ use crate::native::{
     metadata::{self, Metadata},
     schema, statements,
 };
-use culprit_core::{Engine, Error, ErrorCode, Result, telemetry::*};
+use culprit_core::{Error, ErrorCode, Result, telemetry::*};
 use culprit_pgwire::{Connector, NativeRead, ReadSession, Row, catalog};
 use culprit_read::{ReadBatch, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
 pub(crate) use recipes::{declarations, open as source};
@@ -102,7 +102,7 @@ fn snapshot_source(
         Reader {
             host: connector.host.clone(),
             port: connector.port,
-            io: ReadSession::for_engine(connector, request.budget.clone(), Engine::Yugabyte),
+            io: ReadSession::for_engine(connector, request.budget.clone(), culprit_core::engine_ids::YUGABYTE),
             recipe,
             metadata: None,
             layout: None,

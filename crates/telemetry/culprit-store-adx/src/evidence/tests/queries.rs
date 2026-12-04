@@ -239,7 +239,7 @@ async fn truncated_sql_and_plan_payloads_remain_explicit_recovery_gaps_with_refe
     for large_sql in [true, false] {
         let (source, mut records) = test_support::query_evidence();
         let id = source.target.engine();
-        let owner = culprit_core::Roster::new([id]).unwrap().require(&id).unwrap();
+        let owner = culprit_portable_roster::builtin_subset(std::slice::from_ref(&id)).unwrap().require(&id).unwrap();
         let (record, stream) = if large_sql {
             let TelemetryRecord::QueryDefinition(query) = &mut records[0] else { panic!() };
             query.sql = DefinitionPayload::sql_with_grammar(

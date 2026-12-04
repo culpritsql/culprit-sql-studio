@@ -197,7 +197,7 @@ mod tests {
             category: AlertCategory::Regression,
             transition: AlertTransition::Triggered,
             severity: AlertSeverity::High,
-            engine: Some(culprit_core::Engine::Mssql),
+            engine: Some(culprit_core::engine_ids::MSSQL),
             resource_alias: "shop-prod".into(),
             database_name: Some("shop".into()),
             environment: Some("production".into()),
@@ -211,7 +211,7 @@ mod tests {
             observed_at: "2026-11-25T12:00:00Z".into(),
             deep_link: Some("https://archives.example.com/?resource=shop-prod".into()),
         }
-        .sanitized();
+        .sanitized_in(&culprit_portable_roster::builtin_roster());
         let transport = RecordedTransport::with_replies([Ok(OutboundHttpResponse { status: 202, body: Vec::new() })]);
         let receipt = sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(receipt.status_code, 202);
@@ -239,7 +239,13 @@ mod tests {
         .unwrap();
         let transport = RecordedTransport::with_observed_replies([Ok(response)]);
         let result = TeamsSink::new()
-            .deliver(&event.sanitized(), &config, &Creds, &transport, &CollectionCancellation::default())
+            .deliver(
+                &event.sanitized_in(&culprit_portable_roster::builtin_roster()),
+                &config,
+                &Creds,
+                &transport,
+                &CollectionCancellation::default(),
+            )
             .await;
         assert_eq!(transport.calls().len(), 1);
         result

@@ -208,7 +208,7 @@ fn enrichment_observed(metrics: &ReadWorkMetrics) -> Option<bool> {
     complete.then_some(false)
 }
 fn require_original_incident(focus: &ActivityWaitFocus, report: &PageWaitReport) -> Result<()> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let Some(incident) = &report.recorded_incident else {
         return Err(invalid("sealed original incident was lost after retirement"));
     };

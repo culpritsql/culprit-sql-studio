@@ -120,7 +120,8 @@ impl Capture {
     }
 
     pub(super) fn project(self, session: &str, context: NativeReadContext) -> QueryProgress {
-        let mut progress = QueryProgress::unobserved(session, Engine::Mysql, context.observed_until.clone());
+        let mut progress =
+            QueryProgress::unobserved(session, culprit_core::engine_ids::MYSQL, context.observed_until.clone());
         progress.running = None;
         let Some(point) = self.point else {
             progress.note = Some(t!("provider.mysql.progress.unavailable"));

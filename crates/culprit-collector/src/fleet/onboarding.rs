@@ -8,7 +8,7 @@
 
 use culprit_core::locate_error;
 use culprit_core::{
-    AuthKind, Engine, Environment, Error, Result, Roster, t,
+    AuthKind, EngineId, Environment, Error, Result, Roster, t,
     telemetry::{
         CollectionBudget, CollectionSubject, FleetInventory, FleetSchedule, FleetTarget, MonitoringPolicy,
         ScheduledCollection,
@@ -23,7 +23,7 @@ pub const MAX_ONBOARDING_SHARDS: u32 = 256;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OnboardingCandidate {
     pub alias: String,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub environment: Environment,
     /// Shared compute boundary (server, elastic pool, managed instance, or RDS/Aurora cluster).
     pub server_group: String,
@@ -56,7 +56,7 @@ impl Default for OnboardingOptions {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OnboardedConnection {
     pub name: String,
-    pub engine: Engine,
+    pub engine: EngineId,
     pub environment: Environment,
     pub host: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,20 +132,9 @@ fn deterministic_shard_name(prefix: &str, admission_group: &str, shard_count: u3
     if shard_count > 100 { format!("{prefix}-{bucket:03}") } else { format!("{prefix}-{bucket:02}") }
 }
 
-fn engine_slug(engine: Engine) -> &'static str {
-    match engine {
-        Engine::Mssql => "mssql",
-        Engine::Postgres => "postgres",
-        Engine::Yugabyte => "yugabyte",
-        Engine::Mysql => "mysql",
-        Engine::Sqlite => "sqlite",
-        Engine::Clickhouse => "clickhouse",
-    }
-}
-
 #[cfg(test)]
 fn plan_inventory(candidates: &[OnboardingCandidate], options: &OnboardingOptions) -> Result<OnboardingPlan> {
-    plan_inventory_in(candidates, options, &culprit_core::builtin_roster())
+    plan_inventory_in(candidates, options, &culprit_portable_roster::builtin_roster())
 }
 
 pub fn plan_inventory_in(
@@ -192,8 +181,8 @@ fn plan_inventory_with(
     }
 
     sorted.sort_by(|a, b| {
-        (engine_slug(a.engine), &a.server_group, &a.host, &a.database, &a.alias).cmp(&(
-            engine_slug(b.engine),
+        (a.engine.as_str(), &a.server_group, &a.host, &a.database, &a.alias).cmp(&(
+            b.engine.as_str(),
             &b.server_group,
             &b.host,
             &b.database,
@@ -210,7 +199,7 @@ fn plan_inventory_with(
 
     for candidate in sorted {
         let endpoint_key = (
-            candidate.engine,
+            candidate.engine.clone(),
             candidate.host.to_ascii_lowercase(),
             candidate.port,
             candidate.database.to_ascii_lowercase(),
@@ -222,7 +211,7 @@ fn plan_inventory_with(
         let group_source =
             if candidate.server_group.trim().is_empty() { &candidate.host } else { &candidate.server_group };
         let group_slug = slug_identifier(group_source, "server");
-        let admission_group = format!("{}-{group_slug}", engine_slug(candidate.engine));
+        let admission_group = format!("{}-{group_slug}", candidate.engine.as_str());
         let shard = deterministic_shard_name(prefix, &admission_group, options.shard_count);
 
         let raw_alias = if candidate.alias.trim().is_empty() {
@@ -235,7 +224,7 @@ fn plan_inventory_with(
 
         let schedules = if options.explicit_query_history {
             vec![FleetSchedule {
-                id: format!("{}.query-history", engine_slug(candidate.engine)),
+                id: format!("{}.query-history", candidate.engine.as_str()),
                 every_seconds: 900,
                 jitter_seconds: 60,
                 collection: ScheduledCollection::QueryHistory { lookback_seconds: 3_600, reconcile_seconds: 900 },
@@ -248,7 +237,7 @@ fn plan_inventory_with(
         let database = (!candidate.database.trim().is_empty()).then(|| candidate.database.clone());
         let connection = OnboardedConnection {
             name: conn_name.clone(),
-            engine: candidate.engine,
+            engine: candidate.engine.clone(),
             environment: candidate.environment,
             host: candidate.host.clone(),
             port: candidate.port,
@@ -297,8 +286,9 @@ fn plan_inventory_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::engine_ids;
 
-    fn sample_candidate(alias: &str, engine: Engine, server: &str, host: &str, db: &str) -> OnboardingCandidate {
+    fn sample_candidate(alias: &str, engine: EngineId, server: &str, host: &str, db: &str) -> OnboardingCandidate {
         OnboardingCandidate {
             alias: alias.into(),
             engine,
@@ -316,17 +306,17 @@ mod tests {
     #[test]
     fn scoped_inventory_refuses_an_excluded_engine_before_using_transport_facts() {
         let options = OnboardingOptions::default();
-        let candidates = [sample_candidate("orders", Engine::Mssql, "orders", "orders.example.test", "orders")];
+        let candidates = [sample_candidate("orders", engine_ids::MSSQL, "orders", "orders.example.test", "orders")];
         let saved = plan_inventory(&candidates, &options).unwrap();
-        let scoped = plan_inventory_in(&candidates, &options, &culprit_core::builtin_roster()).unwrap();
+        let scoped = plan_inventory_in(&candidates, &options, &culprit_portable_roster::builtin_roster()).unwrap();
         assert_eq!(serde_json::to_vec(&saved).unwrap(), serde_json::to_vec(&scoped).unwrap());
 
-        let roster = Roster::new([Engine::Sqlite]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
         let error = plan_inventory_in(&candidates, &options, &roster).unwrap_err();
         let expected = roster.require(&candidates[0].engine).unwrap_err();
         assert_eq!((error.code, error.message, error.hint), (expected.code, expected.message, expected.hint));
 
-        let blank = [sample_candidate("orders", Engine::Mssql, "orders", "  ", "orders")];
+        let blank = [sample_candidate("orders", engine_ids::MSSQL, "orders", "  ", "orders")];
         let error = plan_inventory_in(&blank, &options, &roster).unwrap_err();
         assert_eq!(error.message, t!("onboarding.no_targets"));
         assert!(error.hint.is_none());
@@ -335,18 +325,30 @@ mod tests {
     #[test]
     fn shared_server_databases_always_stay_in_one_admission_group_and_shard() {
         let candidates = vec![
-            sample_candidate("orders", Engine::Mssql, "sql-pool-east", "sql-pool-east.database.windows.net", "orders"),
+            sample_candidate(
+                "orders",
+                engine_ids::MSSQL,
+                "sql-pool-east",
+                "sql-pool-east.database.windows.net",
+                "orders",
+            ),
             sample_candidate(
                 "billing",
-                Engine::Mssql,
+                engine_ids::MSSQL,
                 "sql-pool-east",
                 "sql-pool-east.database.windows.net",
                 "billing",
             ),
-            sample_candidate("ledger", Engine::Mssql, "sql-pool-east", "sql-pool-east.database.windows.net", "ledger"),
+            sample_candidate(
+                "ledger",
+                engine_ids::MSSQL,
+                "sql-pool-east",
+                "sql-pool-east.database.windows.net",
+                "ledger",
+            ),
             sample_candidate(
                 "analytics",
-                Engine::Postgres,
+                engine_ids::POSTGRES,
                 "pg-flex-west",
                 "pg-flex-west.postgres.database.azure.com",
                 "analytics",
@@ -376,11 +378,11 @@ mod tests {
 
     #[test]
     fn duplicate_aliases_deduplicate_and_production_filter_counts_skipped() {
-        let mut staging = sample_candidate("app", Engine::Postgres, "pg-stg", "pg-stg.internal", "app");
+        let mut staging = sample_candidate("app", engine_ids::POSTGRES, "pg-stg", "pg-stg.internal", "app");
         staging.environment = Environment::Staging;
-        let mut dev = sample_candidate("app", Engine::Postgres, "pg-dev", "pg-dev.internal", "app");
+        let mut dev = sample_candidate("app", engine_ids::POSTGRES, "pg-dev", "pg-dev.internal", "app");
         dev.environment = Environment::Development;
-        let prod = sample_candidate("app", Engine::Postgres, "pg-prd", "pg-prd.internal", "app");
+        let prod = sample_candidate("app", engine_ids::POSTGRES, "pg-prd", "pg-prd.internal", "app");
 
         let plan = plan_inventory(
             &[staging, dev, prod],

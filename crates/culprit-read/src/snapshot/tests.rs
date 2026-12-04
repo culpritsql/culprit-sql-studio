@@ -1,6 +1,6 @@
 //! Every provider uses this lifecycle; native fixtures separately prove protocol completion and source semantics.
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, MeasurementScope, SourceState};
+use culprit_core::{DatabaseIdentity, MeasurementScope, SourceState};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -51,7 +51,14 @@ impl SnapshotReader for Reader {
         self.called("describe");
         Ok(CollectionDescription {
             partition: culprit_core::telemetry::SourcePartition::Target,
-            target: DatabaseIdentity::server(Engine::Postgres, "fixture", "fixture.invalid", 5432, None).into(),
+            target: DatabaseIdentity::server(
+                culprit_core::engine_ids::POSTGRES,
+                "fixture",
+                "fixture.invalid",
+                5432,
+                None,
+            )
+            .into(),
             source: "scripted-native-source".into(),
             continuity: SourceContinuity::Unverified,
             observation: SourceObservation::paged(PagedSnapshotDescription {

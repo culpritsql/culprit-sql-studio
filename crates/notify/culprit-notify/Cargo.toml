@@ -20,5 +20,6 @@ serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::native::activity::transaction_metadata::tests::cache_row_at;
 use crate::progress::test_support::{self as fixture, AT, BACKEND};
+use culprit_core::engine_ids;
 use culprit_core::telemetry::PostgresDataset;
 use culprit_core::telemetry::PostgresQuestion;
 use std::sync::{
@@ -348,7 +349,7 @@ fn actual_concrete_source_futures_and_output_stay_bounded_without_polling_or_a_d
 const FRESH_AT: &str = "2026-11-15T10:01:10.000003Z";
 const SECOND_AT: &str = "2026-11-15T10:01:11.000003Z";
 async fn continuation_request() -> CollectionRequest {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let first_request = request().await;
     let first =
         capture_with_grammar(&mut scripted(), "fixture.invalid", 9, &first_request, crate::fixture_owner().grammar())
@@ -403,7 +404,7 @@ async fn continuation_request() -> CollectionRequest {
 }
 #[tokio::test]
 async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_original_proof() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let request = continuation_request().await;
     let mut source = frozen(scripted_at(SECOND_AT), &request);
     let description = source.describe().await.unwrap();
@@ -431,11 +432,11 @@ async fn continuation_uses_the_same_native_reader_query_envelope_and_completed_o
     assert_eq!(source.query_count(), 9);
     assert_eq!(source.close().await, SourceShutdown::Quiescent);
     let connector = {
-        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         Connector::new_in(
             culprit_core::ResolvedConnection::open(
                 &culprit_core::ConnectionSpec {
-                    engine: Some(culprit_core::Engine::Postgres),
+                    engine: Some(engine_ids::POSTGRES),
                     host: "fixture.invalid".into(),
                     port: Some(9),
                     ..Default::default()

@@ -4,7 +4,7 @@ pub(super) mod sample;
 
 use super::*;
 use crate::read::one;
-use culprit_core::{Engine, source_id};
+use culprit_core::source_id;
 
 mod current;
 pub(crate) mod native;
@@ -90,7 +90,7 @@ fn decode_known_membership(row: &Rec) -> Result<(Membership, String)> {
     };
     let context = Context {
         identity: SharedResourceIdentity {
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new(text(row, "server_name")?).qualified("kind", "azure-sql-logical-server"),
             native: NativeIdentity::new(pool_name),

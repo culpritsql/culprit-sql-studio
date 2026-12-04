@@ -14,13 +14,13 @@ struct IncidentWithOwner<'a> {
 
 impl IncidentWithOwner<'_> {
     fn enclosing_owner(&self) -> Option<EngineId> {
-        Some(self.owner)
+        Some(self.owner.clone())
     }
 }
 
 impl AuthenticatedRows {
     fn owner(&self, reference: &DiagnosticEvidenceRef) -> Result<EngineId> {
-        self.0.get(&reference.key()?).copied().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
+        self.0.get(&reference.key()?).cloned().ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))
     }
 
     pub(crate) fn admit_diagnosis(&self, diagnosis: &DerivedDiagnosis, roster: &Roster) -> Result<()> {

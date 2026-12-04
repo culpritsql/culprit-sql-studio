@@ -1,6 +1,7 @@
 //! A witnessed exact absence keeps its original failure. A conditional current point is diagnostic only.
 use super::*;
 use crate::{read::NativeRead, test_support::save_cost_receipt};
+use culprit_core::engine_ids;
 use culprit_core::{ErrorCode, ErrorDetail, Result, telemetry::*};
 use serde::Serialize;
 use serde_json::json;
@@ -30,10 +31,10 @@ enum CurrentModule {
 }
 
 pub(super) fn save_completed(directory: &Path, plans: &[String]) -> Result<()> {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     let plans = plans
         .iter()
-        .map(|raw| DefinitionPayload::plan_in(raw, roster.require(&culprit_core::Engine::Mssql).unwrap().plan_policy()))
+        .map(|raw| DefinitionPayload::plan_in(raw, roster.require(&engine_ids::MSSQL).unwrap().plan_policy()))
         .collect::<Vec<_>>();
     save_cost_receipt(
         directory,

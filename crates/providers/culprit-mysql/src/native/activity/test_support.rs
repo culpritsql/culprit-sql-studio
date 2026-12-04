@@ -8,7 +8,7 @@ use culprit_core::DatabaseIdentity;
 pub(crate) fn metadata() -> Metadata {
     Metadata {
         connection: ConnectionContext {
-            database: DatabaseIdentity::server(culprit_core::Engine::Mysql, "shop", "fixture.invalid", 3306, None),
+            database: DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, "shop", "fixture.invalid", 3306, None),
             database_name: "shop".into(),
             server_id: 1,
             server_name: "fixture".into(),

@@ -30,7 +30,7 @@ pub(crate) use owned_source::verify_owned_source;
 pub(crate) fn assert_opt_in_sources(opt_in: culprit_core::SnapshotOptIn, coverage: &culprit_core::Coverage) {
     let outcomes = coverage.outcomes();
     let mut actual = outcomes.iter().map(|outcome| outcome.source.as_str()).collect::<Vec<_>>();
-    let mut declared = culprit_core::native_spec(culprit_core::Engine::Mssql).snapshot_opt_in_sources(opt_in).to_vec();
+    let mut declared = culprit_core::native_spec(crate::native_owner()).snapshot_opt_in_sources(opt_in).to_vec();
     actual.sort_unstable();
     declared.sort_unstable();
     assert_eq!(actual, declared, "{opt_in:?}");

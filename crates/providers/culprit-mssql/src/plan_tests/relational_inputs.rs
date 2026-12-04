@@ -99,7 +99,7 @@ fn missing_or_invalid_execution_and_access_counters_cannot_become_actual_access_
 
 #[test]
 fn variable_reference_and_parameter_data_type_do_not_distinguish_tvp_from_typed_local() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let xml = document(&statement(
         r#"<TableScan><Object Table="[@rows]" /></TableScan>"#,
         r#"<ParameterList><ColumnReference Column="@rows" ParameterDataType="[dbo].[RowsType]" /></ParameterList>"#,
@@ -194,7 +194,7 @@ fn only_native_tvf_or_qualified_tempdb_object_establishes_those_kinds() {
 
 #[test]
 fn filter_output_and_repeated_operator_executions_are_not_input_cardinality() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let base = document(&statement(r#"<TableScan><Object Table="[@rows]" /></TableScan>"#, ""));
     let filtered = base.replace(
         "ActualRows=\"10000\" ActualExecutions=\"1\"",

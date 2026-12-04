@@ -77,7 +77,7 @@ pub(crate) async fn focus_for_statement(
     focus_for_original(writable, Some((statement, text))).await
 }
 async fn focus_for_original(writable: bool, statement: Option<(&NativeIdentity, &str)>) -> ActivityRequestFocus {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let role = if writable { "READ_WRITE" } else { "READ_ONLY" };
     let mut reader =
         io(vec![Ok(vec![metadata()]), Ok(vec![epoch(100)]), Ok(vec![authority("2020-01-01T06:00:00Z", Some(role))])]);
@@ -100,8 +100,10 @@ async fn focus_for_original(writable: bool, statement: Option<(&NativeIdentity, 
     if let Some((identity, text)) = statement {
         focus.statement_identity = identity.clone();
         focus.original.statement_identity = Some(identity.clone());
-        focus.original.statement =
-            DefinitionPayload::sql_with_grammar(text, roster.require(&Engine::Mssql).unwrap().grammar());
+        focus.original.statement = DefinitionPayload::sql_with_grammar(
+            text,
+            roster.require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
+        );
     }
     let parent = CollectionDescription {
         target: focus.target.clone(),

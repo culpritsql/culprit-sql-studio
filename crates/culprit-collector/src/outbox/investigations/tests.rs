@@ -62,7 +62,7 @@ pub(super) fn baseline(
     let source = CollectionDescription {
         partition: culprit_core::telemetry::SourcePartition::Target,
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             "db",
             "fixture.invalid",
             1433,

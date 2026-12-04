@@ -1,7 +1,7 @@
 use super::*;
 use crate::{read::test_support::Read, rows::Rec};
 use culprit_core::telemetry::MysqlDataset;
-use culprit_core::{ConnectionSpec, Engine, SourceState};
+use culprit_core::{ConnectionSpec, SourceState};
 use mysql_async::Value;
 
 const DIGEST: &str = "0123456789abcdef0123456789abcdef";
@@ -9,7 +9,7 @@ const DIGEST: &str = "0123456789abcdef0123456789abcdef";
 fn connector() -> Arc<Connector> {
     Arc::new(
         Connector::new(&ConnectionSpec {
-            engine: Some(Engine::Mysql),
+            engine: Some(culprit_core::engine_ids::MYSQL),
             host: "127.0.0.1".into(),
             port: Some(1),
             database: Some("db".into()),

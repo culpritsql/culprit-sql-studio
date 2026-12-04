@@ -4,7 +4,7 @@ pub(super) const SQL: &str = "SELECT d.id FROM (SELECT * FROM @Rows AS r) AS d J
 
 #[test]
 fn a_closed_derived_input_uses_the_original_inner_alias_and_captured_namespace() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let xml = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     let plan = parse(SQL, &xml, Some(&read));

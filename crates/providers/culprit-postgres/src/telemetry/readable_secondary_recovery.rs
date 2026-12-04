@@ -43,7 +43,7 @@ fn selection(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceRe
         return Err(native::invalid());
     };
     let original = focus.readable_secondary_request().ok_or_else(native::invalid)?;
-    if original.target.engine() != culprit_core::Engine::Postgres
+    if original.target.engine() != culprit_core::engine_ids::POSTGRES
         || !execution.accepts_question(focus.question)
         || execution.database_writable() != Some(false)
         || !execution.matches_target(&focus.target)

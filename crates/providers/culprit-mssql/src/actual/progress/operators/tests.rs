@@ -1,13 +1,14 @@
 use super::*;
 use crate::activity::current_execution_profile::tests as native;
+use culprit_core::engine_ids;
 
 fn plan(xml: &str) -> MssqlCurrentRequestPlan {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     MssqlCurrentRequestPlan::Observed {
         observed_from: "2020-01-01T06:00:00.2Z".into(),
         observed_until: "2020-01-01T06:00:00.7Z".into(),
         context: Box::new(crate::cached_statements::context(&native::cache("2020-01-01T06:00:00.2Z", 4)).unwrap()),
-        plan: DefinitionPayload::plan_in(xml, roster.require(&culprit_core::Engine::Mssql).unwrap().plan_policy()),
+        plan: DefinitionPayload::plan_in(xml, roster.require(&engine_ids::MSSQL).unwrap().plan_policy()),
     }
 }
 fn rows() -> Vec<MssqlOperatorThreadProfile> {

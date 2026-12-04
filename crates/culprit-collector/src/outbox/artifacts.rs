@@ -181,9 +181,9 @@ pub(super) fn validate_authenticated_payload(
         manifest.description.as_ref().ok_or_else(|| locate_error!(integrity(), "outbox.manifest.source_exists"))?;
     source.matches_request(&manifest.request).map_err(|mismatch| integrity().with_diagnostic_from(&mismatch))?;
     let id = source.target.engine();
-    let roster = culprit_core::Roster::new([id]).expect("single stored capture target");
-    let owner = roster.require(&id)?;
-    roster.admit_value(source).map_err(|_| locate_error!(integrity(), "outbox.manifest.owner_matches_target"))?;
+    culprit_core::OwnerVisitor::walk(source, &mut |owner| owner == &id)
+        .map_err(|_| locate_error!(integrity(), "outbox.manifest.owner_matches_target"))?;
+    let owner = culprit_portable_roster::builtin_roster().require(&id)?;
     if !source.observation.covers_request() {
         return Err(locate_error!(integrity(), "outbox.manifest.observation_covers_request"));
     }

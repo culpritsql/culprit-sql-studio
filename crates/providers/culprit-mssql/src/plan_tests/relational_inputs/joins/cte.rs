@@ -5,7 +5,7 @@ pub(super) const SQL: &str =
 
 #[test]
 fn one_closed_cte_keeps_original_native_alias_module_namespace_and_measured_rows() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let xml = join(SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     let plan = parse(SQL, &xml, Some(&read));
@@ -121,7 +121,7 @@ const CHAIN_SQL: &str = "WITH seed AS (SELECT r.id FROM @Rows AS r), input AS (S
 
 #[test]
 fn two_closed_ctes_preserve_original_native_tvp_alias_counts_advice_and_a_healthy_counterexample() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     let xml = join(CHAIN_SQL, &scan(1, ROWS), &scan(2, ITEMS), "");
     let plan = parse(CHAIN_SQL, &xml, Some(&read));
@@ -292,7 +292,7 @@ fn original_cached_and_retained_chain_bindings_replay_without_current_namespace_
 
 #[test]
 fn a_second_cte_cannot_supply_missing_eof_access_or_serial_ancestor_proof() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let sql = "WITH seed AS (SELECT r.id FROM @Rows AS r), input AS (SELECT p.id FROM seed AS p) SELECT COUNT_BIG(*) FROM input AS d WHERE (d.id > 9264)";
     let original = expressions::counted(sql);
     for (xml, complete) in [

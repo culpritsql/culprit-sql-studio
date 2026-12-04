@@ -15,7 +15,7 @@ fn loop_xml() -> String {
 }
 
 fn concern(plan: &Plan) -> Option<culprit_plans::insights::PlanInsight> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
         culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
     ))

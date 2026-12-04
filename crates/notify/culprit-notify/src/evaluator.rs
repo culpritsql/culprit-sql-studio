@@ -78,7 +78,7 @@ impl AlertEvaluationPolicy {
 #[serde(deny_unknown_fields)]
 pub struct IncidentAlertInput {
     #[serde(default)]
-    pub engine: Option<culprit_core::Engine>,
+    pub engine: Option<culprit_core::EngineId>,
     pub target_id: String,
     pub original_scope_id: String,
     pub original_source: String,
@@ -118,7 +118,7 @@ impl IncidentAlertInput {
 #[serde(deny_unknown_fields)]
 pub struct FindingAlertInput {
     #[serde(default)]
-    pub engine: Option<culprit_core::Engine>,
+    pub engine: Option<culprit_core::EngineId>,
     pub resource_id: String,
     pub finding_id: String,
     pub check_id: String,
@@ -141,7 +141,7 @@ pub struct FindingAlertInput {
 #[serde(deny_unknown_fields)]
 pub struct RegressionAlertInput {
     #[serde(default)]
-    pub engine: Option<culprit_core::Engine>,
+    pub engine: Option<culprit_core::EngineId>,
     pub resource_id: String,
     pub regression_id: String,
     pub observed_until: String,
@@ -220,8 +220,9 @@ impl AlertBatchInput {
 }
 
 impl AlertEvaluator {
-    pub fn new(policy: AlertEvaluationPolicy) -> Result<Self> {
-        Self::new_in(policy, Arc::new(culprit_core::builtin_roster()))
+    #[cfg(test)]
+    pub(crate) fn new(policy: AlertEvaluationPolicy) -> Result<Self> {
+        Self::new_in(policy, Arc::new(culprit_portable_roster::builtin_roster()))
     }
 
     pub fn new_in(policy: AlertEvaluationPolicy, roster: Arc<Roster>) -> Result<Self> {
@@ -348,7 +349,7 @@ impl AlertEvaluator {
                                 category: AlertCategory::Incident,
                                 transition: AlertTransition::Triggered,
                                 severity: AlertSeverity::Critical,
-                                engine: incident.engine,
+                                engine: incident.engine.clone(),
                                 resource_alias: incident.connection_alias.clone(),
                                 database_name: incident.database_name.clone(),
                                 environment: incident.environment.clone(),
@@ -379,7 +380,7 @@ impl AlertEvaluator {
                                 category: AlertCategory::Incident,
                                 transition: AlertTransition::Resolved,
                                 severity: AlertSeverity::Info,
-                                engine: incident.engine,
+                                engine: incident.engine.clone(),
                                 resource_alias: incident.connection_alias.clone(),
                                 database_name: incident.database_name.clone(),
                                 environment: incident.environment.clone(),
@@ -452,7 +453,7 @@ impl AlertEvaluator {
                         category: AlertCategory::HighFinding,
                         transition: AlertTransition::Triggered,
                         severity: AlertSeverity::High,
-                        engine: finding.engine,
+                        engine: finding.engine.clone(),
                         resource_alias: finding.connection_alias.clone(),
                         database_name: finding.database_name.clone(),
                         environment: finding.environment.clone(),
@@ -512,7 +513,7 @@ impl AlertEvaluator {
                     category: AlertCategory::Regression,
                     transition: AlertTransition::Triggered,
                     severity: AlertSeverity::High,
-                    engine: regression.engine,
+                    engine: regression.engine.clone(),
                     resource_alias: regression.connection_alias.clone(),
                     database_name: regression.database_name.clone(),
                     environment: regression.environment.clone(),

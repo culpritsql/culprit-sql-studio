@@ -24,7 +24,7 @@ struct Episode {
 }
 
 pub(crate) async fn prove(fixture: &mut Fixture) -> culprit_core::Result<()> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let cancellation = fixture.cancellation.clone();
     let mut probe = start_scalar_probe(fixture).await?;
     let actor = probe.actor();
@@ -107,7 +107,7 @@ fn capture_episode<'a>(
     fixture: &'a mut Fixture,
     probe: &'a mut Probe,
 ) -> LocalBoxFuture<'a, culprit_core::Result<Box<Episode>>> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     Box::pin(async move {
         let cancellation = fixture.cancellation.clone();
         crate::test_support::owned_case::require_active(&cancellation)?;
@@ -553,7 +553,7 @@ fn native_grant_wait_milliseconds_fit_only_the_same_request_observed_window() {
 }
 
 fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(original.context.identity.key().unwrap(), counterpart.context.identity.key().unwrap());
     assert_eq!(original.result, counterpart.result);
     let pair = culprit_plans::mssql::runtime_input_pair(&original.plan, &counterpart.plan);
@@ -600,7 +600,7 @@ fn require_unchanged_execution(original: &RecordedRun, counterpart: &RecordedRun
         assert!(insight.fix_sql.is_none());
     }
     let compared = {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[])
             .open_pair(&original.plan, &counterpart.plan)
             .unwrap();

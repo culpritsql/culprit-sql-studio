@@ -9,7 +9,7 @@ pub(super) fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("fixture-machine").qualified("kind", "sql-server-network-machine"),
                 native: NativeIdentity::new("fixture-machine\\NATIVE").qualified("kind", "sql-server-instance"),
@@ -61,7 +61,7 @@ fn supplied_state(source: &str) -> culprit_core::SourceState {
 
 #[tokio::test]
 async fn instance_capture_reuses_native_readers_and_never_charges_the_shared_facts_to_a_database() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = source(metadata(), SourceShutdown::Quiescent);
     let description = source.describe().await.unwrap();
     assert!(matches!(description.target, CollectionTarget::Shared(_)));

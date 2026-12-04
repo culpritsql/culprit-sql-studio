@@ -1,4 +1,5 @@
 use crate::{YugabyteProvider, catalog, probe, sources, workload};
+use culprit_core::engine_ids;
 use culprit_core::{Capability, Coverage, SNAPSHOT_FORMAT, Snapshot, SnapshotOptions, StatisticsInfo};
 use culprit_pgwire::{COLLECTOR, ReadSession};
 use std::time::Instant;
@@ -23,10 +24,10 @@ async fn observe(
     let profile = session.owner().spec();
     let mut coverage = Coverage::default();
     if options.collect_shared_resources {
-        coverage.shared_resource_details_unavailable_in(&culprit_core::Engine::Yugabyte.to_string());
+        coverage.shared_resource_details_unavailable_in(session.owner().label());
     }
     if options.collect_request_memory {
-        coverage.request_memory_unavailable_in(&culprit_core::Engine::Yugabyte.to_string());
+        coverage.request_memory_unavailable_in(session.owner().label());
     }
     let tables = coverage.read_rows(&sources::TABLES, catalog::tables(session).await).unwrap_or_default();
     let indexes = coverage.read_rows(&sources::INDEXES, catalog::indexes(session, &probe).await).unwrap_or_default();
@@ -117,7 +118,7 @@ async fn observe(
     coverage.note("DocDB measurements", culprit_core::message!("provider.yugabyte.coverage.docdb_measurements"));
     coverage.append_to(&mut snapshot);
     let mut identity = culprit_core::DatabaseIdentity::server(
-        culprit_core::Engine::Yugabyte,
+        engine_ids::YUGABYTE,
         &snapshot.server.database,
         &provider.connector.host,
         provider.connector.port,

@@ -8,9 +8,9 @@ use crate::{
     sources,
     workload::collect_workload,
 };
+use culprit_core::engine_ids;
 use culprit_core::{
-    Capability, Coverage, Engine, Environment, Result, SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions,
-    StatisticsInfo,
+    Capability, Coverage, Environment, Result, SNAPSHOT_FORMAT, Setting, Snapshot, SnapshotOptions, StatisticsInfo,
 };
 use std::time::Instant;
 
@@ -45,7 +45,7 @@ pub async fn snapshot(
         async {
             let mut client = ReadSession::application(connector.clone(), COLLECTOR, scope.clone());
             let target = culprit_core::DatabaseIdentity::server(
-                Engine::Postgres,
+                engine_ids::POSTGRES,
                 &probe.database,
                 &connector.host,
                 connector.port,
@@ -96,7 +96,7 @@ pub async fn snapshot(
     // What the sources could read, starting from what the probe found (`culprit_core::Coverage`).
     let mut coverage = Coverage::with(std::mem::take(&mut server.capabilities), std::mem::take(&mut server.missing));
     if options.collect_request_memory {
-        coverage.request_memory_unavailable_in(&Engine::Postgres.to_string());
+        coverage.request_memory_unavailable_in(probe.owner.label());
     }
 
     let mut families = Vec::new();
@@ -272,7 +272,7 @@ pub async fn snapshot(
     snapshot.set_posture(posture_out);
     snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
     snapshot.bind_identity(culprit_core::DatabaseIdentity::server(
-        Engine::Postgres,
+        engine_ids::POSTGRES,
         &snapshot.server.database,
         &connector.host,
         connector.port,

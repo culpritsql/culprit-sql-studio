@@ -4,8 +4,8 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::SourceState;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Engine, SourceState};
 struct Original {
     inner: FakeRead,
     generation: Option<u64>,
@@ -176,7 +176,7 @@ fn only_boxed_mssql_instance_can_select_the_cpu_profile_without_default_or_pool_
         CollectionSubject::Database,
         CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Pool,
                 namespace: NativeIdentity::new("server"),
                 native: NativeIdentity::new("pool"),

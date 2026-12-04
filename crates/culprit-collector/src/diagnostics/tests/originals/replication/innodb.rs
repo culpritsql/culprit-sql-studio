@@ -6,7 +6,7 @@ const ENABLED: &str = "2020-01-01T08:00:00Z";
 const RESET: &str = "2020-01-01T09:00:00Z";
 
 fn metrics(second: u32, count: u64, member: &str, enabled: &str, reset: Option<&str>) -> Frame {
-    let mut header = source(Engine::Mysql, "mysql-global-status", INNODB_METRICS_SOURCE, second, 3);
+    let mut header = source(culprit_core::engine_ids::MYSQL, "mysql-global-status", INNODB_METRICS_SOURCE, second, 3);
     header.partition = SourcePartition::Target;
     let previous = header.observation.snapshot().unwrap().clone();
     let at = previous.observed_from.clone();

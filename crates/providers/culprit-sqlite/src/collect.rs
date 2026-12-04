@@ -4,13 +4,14 @@
 //! ([`whole_file_read`]), each table's and index's size and each table's rows. Every read is a SELECT or a read-only
 //! pragma.
 
+use culprit_core::engine_ids;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use culprit_core::i18n::{Message, MessageValue};
 use culprit_core::{
-    Capability, ColumnInfo, Coverage, Engine, Environment, ForeignKey, IndexStat, MissingCapability, Result, ResultSet,
+    Capability, ColumnInfo, Coverage, Environment, ForeignKey, IndexStat, MissingCapability, Result, ResultSet,
     SNAPSHOT_FORMAT, ServerInfo, Setting, Snapshot, TableStat, format, t,
 };
 use rusqlite::Connection;
@@ -199,7 +200,7 @@ fn server_info(conn: &Connection, path: &Path, have: Vec<Capability>, missing: V
     let version =
         conn.query_row("/* culprit */ SELECT sqlite_version()", [], |r| r.get::<_, String>(0)).unwrap_or_default();
     ServerInfo {
-        engine: Engine::Sqlite,
+        engine: engine_ids::SQLITE,
         product: "SQLite".into(),
         version,
         edition: None,
@@ -425,7 +426,7 @@ pub(crate) fn snapshot_with_handle(
         identity
     } else {
         culprit_core::DatabaseIdentity {
-            engine: Engine::Sqlite,
+            engine: engine_ids::SQLITE,
             database: snapshot.server.database.clone(),
             location: culprit_core::DatabaseLocation::Unknown,
             incarnation: None,

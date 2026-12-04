@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
 
 use culprit_core::{
-    CleanupHolder, Coverage, Engine, OpenTransaction, Pressure, Result, Signal, SignalScope, SignalUnit,
-    TransactionActivity, WaitSample, WaitStat, format, t,
+    CleanupHolder, Coverage, OpenTransaction, Pressure, Result, Signal, SignalScope, SignalUnit, TransactionActivity,
+    WaitSample, WaitStat, format, t,
 };
 use mysql_async::Value;
 
@@ -570,7 +570,7 @@ impl Sampled {
             notes.push(t!("provider.mysql.wait_sample.nothing_seen"));
         }
         WaitSample {
-            engine: Engine::Mysql,
+            engine: culprit_core::engine_ids::MYSQL,
             taken_at,
             seconds: elapsed,
             method,

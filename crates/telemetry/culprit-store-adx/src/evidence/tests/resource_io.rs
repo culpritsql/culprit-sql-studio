@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::engine_ids;
 use serde_json::Value;
 use std::sync::atomic::Ordering;
 
@@ -49,7 +50,10 @@ async fn real_capture_seal_restart_commit_and_projection_readback_preserve_accou
                 assert_eq!(point.reset, culprit_core::ResetMarker::Unknown);
                 assert_eq!(
                     point.mechanism,
-                    culprit_core::native_spec(culprit_core::Engine::Mssql).native_wait_mechanism(&point.wait_type)
+                    culprit_core::native_spec(
+                        culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
+                    )
+                    .native_wait_mechanism(&point.wait_type)
                 );
             }
         }
@@ -77,8 +81,10 @@ async fn changed_accounting_mechanism_exact_value_scope_or_null_projection_fails
             "mechanism" => {
                 rows[0][index("WaitMechanism")] = json!(
                     serde_json::to_string(
-                        &culprit_core::native_spec(culprit_core::Engine::Mssql)
-                            .native_wait_mechanism("RBIO_RG_REPLICA")
+                        &culprit_core::native_spec(
+                            culprit_portable_roster::builtin_roster().require(&engine_ids::MSSQL).unwrap()
+                        )
+                        .native_wait_mechanism("RBIO_RG_REPLICA")
                     )
                     .unwrap()
                 )

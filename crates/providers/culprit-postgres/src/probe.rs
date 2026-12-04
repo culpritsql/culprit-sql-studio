@@ -4,7 +4,7 @@ use crate::{
     rows::{iso, quote_ident_for},
 };
 use culprit_core::i18n::Message;
-use culprit_core::{Capability, Engine, MissingCapability, Platform, Result, ServerInfo, t};
+use culprit_core::{Capability, MissingCapability, Platform, Result, ServerInfo, t};
 
 const CREATE_STATEMENTS_EXTENSION: &str = "CREATE EXTENSION pg_stat_statements;";
 
@@ -114,7 +114,7 @@ impl Probe {
             ));
         }
         ServerInfo {
-            engine: Engine::Postgres,
+            engine: culprit_core::engine_ids::POSTGRES,
             product: self.product(),
             version: self.version.clone(),
             edition: None,

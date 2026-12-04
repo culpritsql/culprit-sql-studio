@@ -57,7 +57,7 @@ fn unsupported_native_scope_and_sources_never_borrow_a_file_recipe() {
     let mut shared = request(SnapshotDataset::Settings, CollectionBudget::default());
     shared.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: culprit_core::Engine::Sqlite,
+            engine: culprit_core::engine_ids::SQLITE,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("file-namespace"),
             native: NativeIdentity::new("not-a-server"),

@@ -22,10 +22,6 @@ pub struct SqlExecutor {
 }
 
 impl SqlExecutor {
-    pub fn new(spec: &ConnectionSpec) -> Result<Self> {
-        Ok(Self::with_connector(spec, Connector::new(spec)?))
-    }
-
     pub fn with_connector(spec: &ConnectionSpec, connector: Connector) -> Self {
         Self::from_connector(connector, spec.environment)
     }
@@ -361,7 +357,7 @@ pub fn strip_concurrently_keyword(stmt: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::Engine;
+    use culprit_core::engine_ids;
     use serde_json::Value;
 
     #[test]
@@ -375,7 +371,10 @@ mod tests {
 
     #[test]
     fn statements_are_trimmed() {
-        let owner = culprit_core::Roster::new([Engine::Postgres]).unwrap().require(&Engine::Postgres).unwrap();
+        let owner = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES])
+            .unwrap()
+            .require(&engine_ids::POSTGRES)
+            .unwrap();
         let grammar = owner.grammar();
         assert_eq!(culprit_core::sql::single_statement_for_grammar("  select 1 ;  ", grammar).unwrap(), "select 1");
         assert!(culprit_core::sql::single_statement_for_grammar(" ; ", grammar).is_err());
@@ -393,14 +392,16 @@ mod tests {
 
     #[test]
     fn extension_sql_uses_the_connectors_wire_dialect() {
-        let roster = culprit_core::Roster::new([Engine::Postgres, Engine::Yugabyte, Engine::Mysql]).unwrap();
+        let roster =
+            culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES, engine_ids::YUGABYTE, engine_ids::MYSQL])
+                .unwrap();
         let make_spec =
             |engine| ConnectionSpec { engine: Some(engine), host: "offline.invalid".into(), ..Default::default() };
         let connector = |spec: &ConnectionSpec| {
-            let owner = roster.require(&spec.engine.unwrap()).unwrap();
+            let owner = roster.require(spec.engine.as_ref().unwrap()).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner).unwrap())
         };
-        let postgres = make_spec(Engine::Postgres);
+        let postgres = make_spec(engine_ids::POSTGRES);
         let executor = SqlExecutor::with_connector(&postgres, connector(&postgres).unwrap());
         assert_eq!(executor.hypopg_statements("public").0, "SELECT public.hypopg_reset()");
         assert_eq!(
@@ -408,7 +409,7 @@ mod tests {
             r#"SELECT * FROM "system_user".hypopg_create_index($1)"#
         );
 
-        let ysql = make_spec(Engine::Yugabyte);
+        let ysql = make_spec(engine_ids::YUGABYTE);
         let executor = SqlExecutor::with_connector(&ysql, connector(&ysql).unwrap());
         assert_eq!(executor.hypopg_statements("system_user").0, "SELECT system_user.hypopg_reset()");
         assert_eq!(
@@ -416,7 +417,7 @@ mod tests {
             r#"SELECT * FROM "nonconcurrently".hypopg_create_index($1)"#
         );
 
-        let error = connector(&make_spec(Engine::Mysql)).err().unwrap();
+        let error = connector(&make_spec(engine_ids::MYSQL)).err().unwrap();
         assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
         assert_eq!(error.message, culprit_core::t!("collection.invalid_source"));
     }

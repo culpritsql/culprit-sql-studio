@@ -1,6 +1,6 @@
 use super::*;
 use crate::connect::{Connector, Flavor};
-use culprit_core::{DatabaseIdentity, Engine, telemetry::SharedResourceIdentity};
+use culprit_core::{DatabaseIdentity, telemetry::SharedResourceIdentity};
 use mysql_async::Value;
 
 #[derive(Clone, Debug)]
@@ -236,7 +236,13 @@ pub(crate) async fn connection_context<R: QueryRead>(
     let version = text(&row, "version")?;
     let flavor = Flavor::of_version(&version);
     Ok(ConnectionContext {
-        database: DatabaseIdentity::server(Engine::Mysql, &database_name, &connector.host, connector.port, None),
+        database: DatabaseIdentity::server(
+            culprit_core::engine_ids::MYSQL,
+            &database_name,
+            &connector.host,
+            connector.port,
+            None,
+        ),
         database_name,
         server_id: integer(&row, "server_id")?,
         server_name: text(&row, "server_name")?,

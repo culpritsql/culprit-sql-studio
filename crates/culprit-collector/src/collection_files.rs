@@ -146,13 +146,13 @@ impl ObservationFiles {
 
     fn check_description(&self, description: &CollectionDescription) -> Result<culprit_core::ResolvedEngine> {
         description.matches_request(&self.manifest.request)?;
-        let id = self.owner.map_or_else(|| description.target.engine(), culprit_core::ResolvedEngine::id);
+        let id = self.owner.map_or_else(|| description.target.engine(), |owner| owner.id());
         culprit_core::OwnerVisitor::walk(description, &mut |owner| *owner == id).map_err(|_| {
             locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target")
         })?;
         match self.owner {
             Some(owner) => Ok(owner),
-            None => culprit_core::Roster::new([id]).expect("single capture target").require(&id),
+            None => culprit_portable_roster::builtin_roster().require(&id),
         }
     }
 
@@ -478,6 +478,7 @@ fn file_error() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::engine_ids;
     use culprit_core::telemetry::CollectionBudget;
 
     fn request() -> CollectionRequest {
@@ -499,7 +500,7 @@ mod tests {
         assert!(rows.is_empty());
         let mut foreign = owned.clone();
         let CollectionTarget::Database(database) = &mut foreign.target else { unreachable!() };
-        database.engine = culprit_core::Engine::Postgres;
+        database.engine = engine_ids::POSTGRES;
         let request = CollectionRequest {
             subject: CollectionSubject::Database,
             selection: CollectionSelection::plain_snapshot(SnapshotDataset::Mysql(MysqlDataset::RuntimeDistributions)),
@@ -702,7 +703,7 @@ mod tests {
                 .describe(CollectionDescription {
                     partition: culprit_core::telemetry::SourcePartition::Target,
                     target: culprit_core::DatabaseIdentity::server(
-                        culprit_core::Engine::Mssql,
+                        engine_ids::MSSQL,
                         "sample",
                         "fixture.invalid",
                         1433,
@@ -814,7 +815,7 @@ mod tests {
                 .describe(CollectionDescription {
                     partition: culprit_core::telemetry::SourcePartition::Target,
                     target: culprit_core::DatabaseIdentity::server(
-                        culprit_core::Engine::Mssql,
+                        engine_ids::MSSQL,
                         "db",
                         "fixture.invalid",
                         1433,
@@ -874,7 +875,7 @@ mod tests {
             .describe(CollectionDescription {
                 partition: culprit_core::telemetry::SourcePartition::Target,
                 target: culprit_core::DatabaseIdentity::server(
-                    culprit_core::Engine::Mssql,
+                    engine_ids::MSSQL,
                     "sample",
                     "fixture.invalid",
                     1433,

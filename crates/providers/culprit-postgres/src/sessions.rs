@@ -38,7 +38,7 @@ async fn interrupt_from<R: QueryRead>(
     action: SessionAction,
     budget: &CollectionBudget,
 ) -> Result<SessionActionOutcome> {
-    if !target.is_valid_for(action) || target.context.target.engine() != culprit_core::Engine::Postgres {
+    if !target.is_valid_for(action) || target.context.target.engine() != culprit_core::engine_ids::POSTGRES {
         return Err(SessionActionTarget::unavailable());
     }
     canonical_time(&target.activity.session.generation).map_err(|_| SessionActionTarget::changed())?;

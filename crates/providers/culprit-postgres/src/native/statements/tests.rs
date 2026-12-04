@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::Engine;
+use culprit_core::engine_ids;
 use culprit_core::{DatabaseIdentity, MeasurementScope};
 use std::collections::BTreeSet;
 
@@ -32,7 +32,7 @@ fn metadata(version: u32) -> Metadata {
         columns.extend(["stats_since".into(), "minmax_stats_since".into()]);
     }
     Metadata {
-        database: DatabaseIdentity::server(Engine::Postgres, "app", "localhost", 5432, None),
+        database: DatabaseIdentity::server(engine_ids::POSTGRES, "app", "localhost", 5432, None),
         database_oid: "16384".into(),
         version,
         started_at: "2020-01-01T00:00:00Z".into(),
@@ -314,7 +314,7 @@ fn guarded_entries_preserve_saved_native_stats_since_and_independent_extrema_ins
 
 #[test]
 fn builtin_statement_definition_decoder_keeps_its_source_id_for_partial_missing_and_oversized_payloads() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let metadata = metadata(180_000);
     let raw = "SELECT value FROM items WHERE id = 9264";
     for complete in [true, false] {
@@ -470,7 +470,7 @@ fn restricted_disabled_and_culprit_tagged_definitions_preserve_honest_origin_and
         target: meta.database.clone().into(),
         partition: SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Postgres,
+                engine: engine_ids::POSTGRES,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("42").qualified("kind", "postgres-system-identifier"),
                 native: NativeIdentity::new("127.0.0.1").qualified("port", "5432"),
@@ -489,7 +489,7 @@ fn restricted_disabled_and_culprit_tagged_definitions_preserve_honest_origin_and
                 target: meta.database.clone().into(),
                 partition: SourcePartition::InstanceLocal {
                     member: Some(SharedResourceIdentity {
-                        engine: Engine::Postgres,
+                        engine: engine_ids::POSTGRES,
                         kind: SharedResourceKind::Instance,
                         namespace: NativeIdentity::new("42").qualified("kind", "postgres-system-identifier"),
                         native: NativeIdentity::new("127.0.0.1").qualified("port", "5432"),

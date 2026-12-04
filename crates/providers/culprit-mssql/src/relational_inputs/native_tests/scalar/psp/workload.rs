@@ -6,6 +6,7 @@ use crate::{
     read::{NativeRead, ReadSession},
     test_support::recorded_runtime::{RecordedRuntime, same_duration},
 };
+use culprit_core::engine_ids;
 use culprit_core::{Capability, Environment, ServerInfo, Snapshot, SnapshotOptions};
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeSet, sync::Arc};
@@ -17,7 +18,7 @@ pub(super) async fn read(
     object: i64,
     cancellation: &CollectionCancellation,
 ) -> Box<Snapshot> {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     // The complete population read owns its one reader through the final close; callers retain a pointer.
     Box::pin(async {
         assert!(!cancellation.is_cancelled());
@@ -76,7 +77,7 @@ pub(super) async fn read(
             check
                 .run_in(
                     &snapshot,
-                    culprit_core::EngineAccess::admitted(roster.require(&culprit_core::Engine::Mssql).unwrap()),
+                    culprit_core::EngineAccess::admitted(roster.require(&engine_ids::MSSQL).unwrap()),
                     culprit_core::check::CheckEngines::Admitted(&roster).plans()
                 )
                 .iter()

@@ -195,7 +195,7 @@ fn snapshot_source(
 fn shared_instance(request: &CollectionRequest, dataset: SnapshotDataset) -> Result<&SharedResourceIdentity> {
     if request.selection == CollectionSelection::plain_snapshot(dataset)
         && let CollectionSubject::Shared { resource } = &request.subject
-        && resource.engine == culprit_core::Engine::Mysql
+        && resource.engine == culprit_core::engine_ids::MYSQL
         && resource.kind == SharedResourceKind::Instance
     {
         return Ok(resource);

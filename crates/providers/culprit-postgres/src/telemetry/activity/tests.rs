@@ -215,7 +215,7 @@ async fn final_source_change_and_terminal_failures_withhold_the_frame_without_op
 
 #[tokio::test]
 async fn native_member_process_and_updateability_are_retained_from_both_original_read_bounds() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for (standby, writable) in [("f", true), ("t", false)] {
         let mut reader = reader(vec![actor("11", "active", Some("2020-01-01T05:30:00Z"))], true);
         for phase in [0, 3] {
@@ -315,7 +315,7 @@ async fn promotion_or_recovery_role_flip_on_same_process_retires_all_provisional
 
 #[tokio::test]
 async fn denied_or_unavailable_initial_native_identity_stays_partial_after_a_later_success() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for initial in [
         Err(Error::new(ErrorCode::PermissionDenied, culprit_core::t!("collection.invalid_source"))),
         Ok(vec![member(None, "2020-01-01T06:00:00.050000Z")]),

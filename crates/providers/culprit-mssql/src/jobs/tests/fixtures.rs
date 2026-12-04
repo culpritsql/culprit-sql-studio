@@ -3,7 +3,7 @@ pub(super) fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("fixture-machine").qualified("kind", "sql-server-network-machine"),
                 native: NativeIdentity::new("fixture-machine\\NATIVE").qualified("kind", "sql-server-instance"),

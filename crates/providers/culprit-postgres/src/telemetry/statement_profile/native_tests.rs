@@ -29,7 +29,7 @@ fn request() -> CollectionRequest {
 #[tokio::test]
 #[ignore = "requires the nonce-owned PG18/pgss1.12 fixture and deliberate normal counter policy promotion"]
 async fn owned_counter_profile_seals_exact_native_points_with_six_actual_phases_and_no_query_text() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let cancellation = CollectionCancellation::default();
     let spec = specification(&cancellation).await;
     let request = request();

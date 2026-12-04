@@ -21,5 +21,6 @@ ureq.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+culprit-portable-roster = { path = "../../culprit-portable-roster", default-features = false }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -159,8 +159,8 @@ fn plans() {
     use culprit_plans::sqlite::{parse_text_in, plan_from_rows_for_grammar};
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)").unwrap();
-    let roster = culprit_core::builtin_roster();
-    let owner = roster.require(&culprit_core::Engine::Sqlite).unwrap();
+    let roster = culprit_portable_roster::builtin_roster();
+    let owner = roster.require(&culprit_core::engine_ids::SQLITE).unwrap();
     let grammar = owner.grammar();
     let plan = explain(&conn, "SELECT name FROM t WHERE id = ?", grammar).unwrap();
     let reason = "Planned without parameter values: with statistics that hold value distributions, the chosen index \

@@ -33,7 +33,7 @@ async fn drain(source: &mut StreamedSnapshot<HyperscaleLogComponents, StreamingR
 }
 #[tokio::test]
 async fn one_native_stream_preserves_exact_components_and_full_eight_query_roster_before_quiet_close() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = source(layout_row());
     let initial = source.describe().await.unwrap();
     assert_eq!(source.query_count(), 4);
@@ -91,7 +91,7 @@ async fn final_schema_permission_and_profile_changes_withhold_success_without_na
 }
 
 fn log_rate_request() -> CollectionRequest {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = crate::activity::memory::focus::tests::original_focus();
     let mut actor = original.original;
     actor.wait = Some(ActivityWait {

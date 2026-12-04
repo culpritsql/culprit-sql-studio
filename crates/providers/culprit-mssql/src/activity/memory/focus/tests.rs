@@ -20,7 +20,7 @@ pub(crate) fn native_row() -> Rec {
 }
 
 pub(crate) fn original_focus() -> ActivityRequestFocus {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let row = native_row();
     let authority = crate::activity::database_context::test_azure_authority(&row).unwrap();
     let context = authority.capture_context().unwrap();

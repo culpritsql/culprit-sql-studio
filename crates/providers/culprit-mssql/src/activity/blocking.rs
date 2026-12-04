@@ -4,7 +4,7 @@ use super::{
     capture::{CompletedActivityFrame, PendingActivityFrame},
     participants::{self, RequestState},
 };
-use culprit_core::{Engine, Result, telemetry::*};
+use culprit_core::{Result, telemetry::*};
 use std::collections::BTreeSet;
 
 mod metadata_locks;
@@ -178,7 +178,7 @@ fn finish_observation(
 fn validate_focus(focus: &ActivityRequestFocus) -> Result<()> {
     if !focus.is_blocking_focus()
         || focus.source != culprit_core::source_id::SESSIONS
-        || focus.target.engine() != Engine::Mssql
+        || focus.target.engine() != culprit_core::engine_ids::MSSQL
         || !focus.original.has_session_generation_authority()
         || focus.database_writable != Some(true)
         || !focus.partition.is_qualified()

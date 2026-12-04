@@ -63,7 +63,7 @@ pub(crate) fn unconfirmed_reader(
     owner
 }
 pub(crate) async fn focus() -> ActivityRequestFocus {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut values = bound();
     values.push(Ok(vec![waiter(), owner()]));
     values.extend(bound());
@@ -232,7 +232,9 @@ async fn unknown_original_role_foreign_scope_and_unverified_native_profiles_are_
         assert_eq!(current.close().await, SourceShutdown::Quiescent);
     }
     let mut wrong = original;
-    wrong.target = culprit_core::DatabaseIdentity::server(Engine::Mssql, "shop", "foreign.invalid", 1433, None).into();
+    wrong.target =
+        culprit_core::DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "shop", "foreign.invalid", 1433, None)
+            .into();
     let mut current = reader(replies(vec![waiter()], false, false), CollectionBudget::default());
     assert!(current.capture_focused_blocking(&wrong).await.is_err());
     assert!(current.query_count() <= 4);

@@ -90,7 +90,7 @@ fn require_original_blocking(
     blocker: &NativeActivityIdentity,
     statement: &CachedStatementContext,
 ) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     capture
         .with_activity_frame(|frame| {
             assert!(frame.read_complete() && frame.context().has_qualified_local_owner());
@@ -131,7 +131,7 @@ fn require_original_blocking(
 }
 
 async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let directory = crate::test_support::receipt_directory();
     let mut probe = Probe::counted(fixture, database, IndexCoverage::LookupRequired).await;
     eprintln!("owned scalar blocking phase=prime");
@@ -196,7 +196,7 @@ async fn competing_blocking(fixture: &OwnedSourceFixture, database: &str) {
     let scan_reads = counterpart.logical_reads("Clustered Index Scan");
     assert!(lookup_reads >= 1000.0 && scan_reads < lookup_reads);
     let comparison = {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[])
             .open_pair(&original.plan, &counterpart.plan)
             .unwrap();

@@ -363,7 +363,7 @@ fn lazy_recipe_and_every_caller_dimension_remain_stricter_without_a_runtime_or_c
         assert!(profile.max_queries <= requested.max_queries);
     }
     let provider = crate::PostgresProvider::new(&culprit_core::ConnectionSpec {
-        engine: Some(culprit_core::Engine::Postgres),
+        engine: Some(culprit_core::engine_ids::POSTGRES),
         host: "fixture.invalid".into(),
         port: Some(9),
         database: Some("shop".into()),

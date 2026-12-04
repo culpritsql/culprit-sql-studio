@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{CleanupHolder, DatabaseIdentity, Engine, MeasurementScope, TransactionActivity};
+use culprit_core::{CleanupHolder, DatabaseIdentity, MeasurementScope, TransactionActivity};
 
 const OBSERVED: &str = "2020-01-01T12:00:00.5Z";
 const NATIVE: [&str; 3] = ["pg_replication_slots", "pg_stat_activity", "pg_prepared_xacts"];
@@ -65,7 +65,7 @@ fn frame(holders: Vec<RetentionObservation>, primary: bool) -> (CollectionDescri
         CollectionDescription {
             source: "postgres-cleanup".into(),
             target: CollectionTarget::Database(DatabaseIdentity::server(
-                Engine::Postgres,
+                culprit_core::engine_ids::POSTGRES,
                 "shop",
                 "route.invalid",
                 5432,

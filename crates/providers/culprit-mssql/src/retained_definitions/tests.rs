@@ -133,7 +133,7 @@ fn retained_statement_prefix_requires_known_clear_encryption() {
 
 #[test]
 fn same_read_original_module_and_selected_statement_reach_actual_tvp_analysis_without_borrowing_other_definitions() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let layout = Layout {
         maximum_bytes: 4096,
         maximum_statement_bytes: retained::MAX_STATEMENT_BYTES,

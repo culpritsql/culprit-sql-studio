@@ -8,12 +8,12 @@ use crate::{
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PG18 fixture and explicit private native receipt directory"]
 async fn ordinary_settings_keep_their_actual_read_role_and_pay_seven_dispatches_including_setup() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let base = crate::native_test_support::connection_spec();
     let specification =
         crate::native_test_support::specification(base.database.as_deref().unwrap(), CollectionBudget::default()).await;
     let connector = {
-        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let owner = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
         Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
     }
     .unwrap();

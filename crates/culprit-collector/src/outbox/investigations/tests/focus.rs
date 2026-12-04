@@ -214,9 +214,14 @@ async fn complete_recovery_range_preserves_owner_without_claiming_incomplete_nat
     };
     assert_eq!(retained.reconstruct(&result.focus.clone().into()).unwrap().key().unwrap(), intent.key().unwrap());
     let mut wrong_source = reopened.manifest().clone();
-    wrong_source.source.target =
-        culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "different", "foreign.invalid", 1433, None)
-            .into();
+    wrong_source.source.target = culprit_core::DatabaseIdentity::server(
+        culprit_core::engine_ids::MSSQL,
+        "different",
+        "foreign.invalid",
+        1433,
+        None,
+    )
+    .into();
     assert!(wrong_source.validate().is_err());
     let mut wrong_budget = manifest;
     wrong_budget.request.budget.total_timeout_ms += 1;

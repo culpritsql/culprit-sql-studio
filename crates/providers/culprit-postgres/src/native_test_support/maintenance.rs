@@ -165,8 +165,8 @@ impl MaintenanceFixture {
     }
 
     async fn open(case: &str, automatic_case: Option<AutomaticCase>) -> Self {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let roster = crate::native_roster();
+        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
         assert!(matches!(
             case,
             "waiting"
@@ -489,6 +489,7 @@ impl Drop for MaintenanceFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::engine_ids;
     #[test]
     fn every_owned_case_and_companion_keeps_the_full_nonce_without_native_identifier_truncation() {
         let owner = "0123456789abcdef01234567";
@@ -532,15 +533,15 @@ mod tests {
     }
     #[tokio::test]
     async fn unconfirmed_control_with_no_remaining_client_never_heals_or_dispatches_cleanup_sql() {
-        let roster = culprit_core::builtin_roster();
+        let roster = crate::native_roster();
         let specification = ConnectionSpec {
-            engine: Some(culprit_core::Engine::Postgres),
+            engine: Some(engine_ids::POSTGRES),
             host: "never-contact.invalid".into(),
             port: Some(9),
             ..Default::default()
         };
         let connector = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(&specification, owner).unwrap())
         }
         .unwrap();

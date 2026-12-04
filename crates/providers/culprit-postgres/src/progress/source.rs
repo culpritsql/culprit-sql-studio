@@ -110,7 +110,7 @@ fn selection(request: &CollectionRequest) -> Result<(reader::Mode, &ActivityRequ
         } if focus.is_current_request_work_focus() => (reader::Mode::CurrentWork, focus),
         _ => return Err(native::invalid()),
     };
-    if focus.target.engine() != Engine::Postgres {
+    if focus.target.engine() != culprit_core::engine_ids::POSTGRES {
         return Err(native::invalid());
     }
     Ok((mode, focus))
@@ -227,7 +227,7 @@ mod tests {
 
     #[tokio::test]
     async fn non_index_native_rows_keep_their_source_and_exact_identity_through_frozen_export() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for (empty, row, native_source) in [
             (1, test_support::vacuum_progress(180_000, &[]), vacuum::SOURCE),
             (2, test_support::analyze_progress(&[]), analyze::SOURCE),

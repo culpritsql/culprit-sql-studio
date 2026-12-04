@@ -1,4 +1,5 @@
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_read::cancellation::CollectionCancellation;
 mod blocking;
@@ -10,7 +11,7 @@ mod task_holders;
 mod transition;
 use crate::capture::SourceFactory;
 use crate::capture::collect;
-use culprit_core::{Engine, ObservedWaitResource, WaitResourceKind};
+use culprit_core::{ObservedWaitResource, WaitResourceKind};
 use culprit_evidence::analytical::test_support::activity_evidence_cases;
 use culprit_evidence::analytical::test_support::activity_observation;
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader, admission::SourceGate};
@@ -314,7 +315,11 @@ fn clock(second: u32) -> String {
 fn participant() -> ActivityObservation {
     let mut row = activity_observation(DefinitionPayload::sql_with_grammar(
         "SELECT payload FROM dbo.orders WHERE tenant_id=9264 AND token='original-private-value'",
-        culprit_core::Roster::new([Engine::Mssql]).unwrap().require(&Engine::Mssql).unwrap().grammar(),
+        culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL])
+            .unwrap()
+            .require(&engine_ids::MSSQL)
+            .unwrap()
+            .grammar(),
     ));
     row.elapsed_ms = Some("10".into());
     row.wait = Some(ActivityWait {

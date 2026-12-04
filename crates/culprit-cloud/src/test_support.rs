@@ -32,8 +32,8 @@ pub fn azure() -> AzureCloud {
     AzureCloud::new(Arc::new(NoIo), Arc::new(NoIo), Arc::new(NoIo))
 }
 
-pub fn connection(name: &str, engine: culprit_core::Engine, host: &str, database: Option<&str>) -> CloudConnection {
-    let engine = culprit_core::builtin_roster().resolve(&engine).unwrap();
+pub fn connection(name: &str, engine: culprit_core::EngineId, host: &str, database: Option<&str>) -> CloudConnection {
+    let engine = culprit_portable_roster::builtin_roster().resolve(&engine).unwrap();
     let profile = engine.spec();
     CloudConnection {
         name: name.into(),

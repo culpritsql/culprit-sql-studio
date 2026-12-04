@@ -12,8 +12,9 @@ use crate::{
 };
 use culprit_collector::capture::SourceFactory;
 use culprit_core::TelemetryProvider;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Engine, Environment, Result, telemetry::*};
+use culprit_core::{Environment, Result, telemetry::*};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
 use serde_json::{Value, json};
@@ -41,8 +42,8 @@ impl SourceFactory for Factory {
 }
 
 fn sql(database: &str, secondary_only: bool) -> String {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
-    let database = roster.require(&Engine::Mssql).unwrap().spec().dialect().quote(database);
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let database = roster.require(&engine_ids::MSSQL).unwrap().spec().dialect().quote(database);
     if secondary_only {
         format!("SELECT MAX(DATALENGTH(owner)) AS readable_secondary_only FROM {database}.dbo.culprit_ag_marker")
     } else {

@@ -4,8 +4,9 @@ use crate::{
     read::test_support::Read,
 };
 use culprit_core::TelemetryProvider;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MysqlDataset;
-use culprit_core::{ConnectionSpec, Engine, SourceState};
+use culprit_core::{ConnectionSpec, SourceState};
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared { resource: instances::resource() },
@@ -40,7 +41,7 @@ async fn pages(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
 #[tokio::test]
 async fn real_factory_construction_discovery_and_recipe_are_explicit_and_cost_unqualified() {
     let provider = crate::MysqlProvider::new(&ConnectionSpec {
-        engine: Some(Engine::Mysql),
+        engine: Some(engine_ids::MYSQL),
         host: "127.0.0.1".into(),
         port: Some(1),
         user: Some("unused".into()),
@@ -61,7 +62,7 @@ async fn real_factory_construction_discovery_and_recipe_are_explicit_and_cost_un
 }
 #[tokio::test]
 async fn original_frozen_group_read_uses_one_native_decoder_and_no_page_requery() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
     let mut source = FrozenSource::new(source_reader(), &request()).unwrap();
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()).is_ok());

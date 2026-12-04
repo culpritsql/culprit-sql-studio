@@ -13,7 +13,7 @@ use crate::{
 };
 use culprit_core::telemetry::MssqlQuestion;
 fn output_request() -> CollectionRequest {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut native = original_focus();
     native.original.wait.as_mut().unwrap().class = None;
     native.original.wait.as_mut().unwrap().native_type = Some("ASYNC_NETWORK_IO".into());
@@ -75,7 +75,7 @@ fn source(request: &CollectionRequest, rows: Vec<crate::read::ReadResult<Vec<Rec
 }
 #[tokio::test]
 async fn output_question_reuses_exact_native_memory_rows_queries_scopes_and_original_close_without_a_second_census() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let request = output_request();
     let mut source = source(&request, replies(vec![output()], true));
     let description = source.describe().await.unwrap();

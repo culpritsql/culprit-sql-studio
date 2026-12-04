@@ -26,7 +26,7 @@ fn request() -> CollectionRequest {
 #[tokio::test]
 #[ignore = "requires the existing nonce-owned PG18 fixture and deliberate normal Settings policy promotion"]
 async fn owned_settings_profile_uses_six_actual_phases_and_seals_the_original_read_context() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let cancelled = CollectionCancellation::default();
     let spec = specification(&cancelled).await;
     let request = request();

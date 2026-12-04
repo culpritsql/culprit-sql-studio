@@ -1,11 +1,11 @@
 //! Persisted synthetic stages exercise journal ownership, never source permission or production cost qualification.
 use super::*;
-use culprit_core::{Engine, MeasurementScope};
+use culprit_core::MeasurementScope;
 
 fn paired_intents() -> (DiagnosticInvestigationIntent, DiagnosticInvestigationIntent) {
     let fixture = investigation_fixture();
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("owned-native-namespace"),
         native: NativeIdentity::new("owned-native-member"),

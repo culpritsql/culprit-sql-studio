@@ -11,6 +11,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::Val,
 };
+use culprit_core::engine_ids;
 use culprit_core::{
     QueryCosts, SourceState,
     signals::CompileHistory,
@@ -61,7 +62,7 @@ async fn unsupported_or_unknown_compilation_profile_is_unavailable_without_selec
 
 #[tokio::test]
 async fn original_agreeing_population_definitions_supply_policy_only_after_quiet_native_close_without_extra_reads() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     use crate::query_store::costs::CompilationStatement;
     use culprit_core::telemetry::{DefinitionPayload, PayloadUnavailable, StatementOrigin};
     let identities = compilation_identities();
@@ -71,7 +72,7 @@ async fn original_agreeing_population_definitions_supply_policy_only_after_quiet
         origin: StatementOrigin::Application,
         statement: DefinitionPayload::sql_with_grammar(
             "SELECT id FROM dbo.orders OPTION (RECOMPILE)",
-            roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            roster.require(&engine_ids::MSSQL).unwrap().grammar(),
         ),
     };
     for outcome in ["agree", "missing", "conflict", "wrong-identity", "unconfirmed"] {
@@ -79,7 +80,7 @@ async fn original_agreeing_population_definitions_supply_policy_only_after_quiet
         if outcome == "conflict" {
             changed.statement = DefinitionPayload::sql_with_grammar(
                 "SELECT id FROM dbo.changed OPTION (RECOMPILE)",
-                roster.require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+                roster.require(&engine_ids::MSSQL).unwrap().grammar(),
             );
         }
         if outcome == "wrong-identity" {

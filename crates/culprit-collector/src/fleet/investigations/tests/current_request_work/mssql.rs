@@ -49,7 +49,7 @@ async fn mssql_current_work_uses_existing_adaptive_owner_and_pins_its_own_result
     assert!(runtime.enroll().await);
     let intent = selected_intent(&runtime).await;
     let focus = intent.focus.activity_participant().unwrap();
-    assert_eq!(focus.target.engine(), Engine::Mssql);
+    assert_eq!(focus.target.engine(), culprit_core::engine_ids::MSSQL);
     runtime.fixture.backend.current_work = Some(current_frame(focus, MssqlWorkCase::Observed));
     let original = runtime.fixture.outbox.diagnostic_evidence(&focus.parent).await.unwrap();
     let job = runtime.take_focus().await;

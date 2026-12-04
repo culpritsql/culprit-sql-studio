@@ -4,7 +4,7 @@ use crate::{
     native::{self as source_native, local_context::Context},
     read::{OwnedRead, QueryRead, ReadSession, confirmed_result},
 };
-use culprit_core::{Engine, QueryProgress, Result, session_number, telemetry::*};
+use culprit_core::{QueryProgress, Result, session_number, telemetry::*};
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 use std::sync::Arc;
 
@@ -423,7 +423,7 @@ fn changed_binding(original: FocusedRequestBinding, missing: bool) -> FocusedReq
 fn validate_selector(focus: &ActivityRequestFocus) -> Result<()> {
     let session = session_number(&focus.original.key.session.id)?;
     if !focus.is_valid()
-        || focus.target.engine() != Engine::Mysql
+        || focus.target.engine() != culprit_core::engine_ids::MYSQL
         || session == 0
         || session.to_string() != focus.original.key.session.id
         || focus

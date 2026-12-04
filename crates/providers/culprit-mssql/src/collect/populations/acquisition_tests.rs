@@ -10,6 +10,7 @@ use crate::{
     resources::test_support::{FakeRead, replace},
     value::{Rec, Val},
 };
+use culprit_core::engine_ids;
 
 fn layout() -> Rec {
     replace(&layout_row(), &[("replicas", Val::Int(1)), ("waits", Val::Int(0))])
@@ -168,7 +169,7 @@ async fn completed_query_store_identity_replaces_endpoint_only_snapshot_identity
     snapshot.options = Some(options());
     snapshot.workload = None;
     let endpoint =
-        culprit_core::DatabaseIdentity::server(Engine::Mssql, "culprit_demo", "saved-alias.invalid", 1433, None);
+        culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "culprit_demo", "saved-alias.invalid", 1433, None);
     snapshot.bind_identity(endpoint.clone());
     let identity = workloads.database_identity(&snapshot.server.database, "saved-alias.invalid", 1433).unwrap();
     assert_ne!(identity.telemetry_id().unwrap(), endpoint.telemetry_id().unwrap());
@@ -242,7 +243,7 @@ async fn completed_unknown_azure_identity_keeps_history_but_cannot_promote_an_en
     assert!(identity.incarnation.is_none());
     assert_eq!(
         identity,
-        culprit_core::DatabaseIdentity::server(Engine::Mssql, "culprit_demo", "saved-alias.invalid", 1433, None)
+        culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "culprit_demo", "saved-alias.invalid", 1433, None)
     );
     assert_eq!(reader.queries(), 14);
     assert_eq!(reader.close().await, SourceShutdown::Quiescent);

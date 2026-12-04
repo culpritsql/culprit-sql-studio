@@ -41,7 +41,7 @@ fn azure_replies(native: Rec, final_context: Rec) -> Vec<Vec<Rec>> {
 }
 
 async fn grant(source: &mut MemorySource<FakeRead>, description: &CollectionDescription) -> ExecutionGrantObservation {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let CollectionRead::Page { records, next_cursor } =
         source.read_page(TelemetryStream::OperationalSamples, None).await.unwrap()
     else {

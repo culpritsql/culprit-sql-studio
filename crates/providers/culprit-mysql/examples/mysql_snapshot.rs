@@ -2,7 +2,7 @@
 //!
 //! CULPRIT_MYSQL_URL='mysql://root:…@127.0.0.1:33306/shop' cargo run -p culprit-mysql-provider --example mysql_snapshot
 
-use culprit_core::{AuthKind, ConnectionSpec, Engine, Environment, Provider, SnapshotOptions};
+use culprit_core::{AuthKind, ConnectionSpec, Environment, Provider, SnapshotOptions};
 use culprit_mysql_provider::MysqlProvider;
 use mysql_async::Opts;
 
@@ -12,7 +12,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         std::env::var("CULPRIT_MYSQL_URL").map(culprit_core::Secret::from).map_err(|_| "set CULPRIT_MYSQL_URL")?;
     let opts = Opts::from_url(url.expose_secret())?;
     let spec = ConnectionSpec {
-        engine: Some(Engine::Mysql),
+        engine: Some(culprit_core::engine_ids::MYSQL),
         host: opts.ip_or_hostname().to_string(),
         port: Some(opts.tcp_port()),
         database: opts.db_name().map(str::to_string),

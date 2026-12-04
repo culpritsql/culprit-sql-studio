@@ -27,7 +27,7 @@ impl TelemetrySource for Source {
         Ok(CollectionDescription {
             partition: culprit_core::telemetry::SourcePartition::Target,
             target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mssql,
+                culprit_core::engine_ids::MSSQL,
                 "fixture",
                 "localhost",
                 1433,

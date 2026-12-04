@@ -35,7 +35,7 @@ pub(super) async fn attempt(
             "owned-refused-route",
             &request,
             &digest(b"owned-refused-route-revision"),
-            culprit_core::Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
         )
         .await?;
     let identity = lease.identity().clone();

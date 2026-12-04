@@ -91,7 +91,7 @@ fn database_and_pool_jobs_share_route_admission_but_have_independent_turns_and_c
     pool.id = "pool-owner".into();
     pool.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: culprit_core::Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("fixture-server"),
             native: NativeIdentity::new("fixture-pool"),

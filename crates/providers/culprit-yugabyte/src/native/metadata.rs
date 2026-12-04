@@ -1,6 +1,6 @@
 use super::*;
 use crate::probe::{self, Probe};
-use culprit_core::{DatabaseIdentity, Engine};
+use culprit_core::DatabaseIdentity;
 pub(crate) struct Metadata {
     pub probe: Probe,
     pub node: String,
@@ -52,7 +52,7 @@ pub(crate) async fn from_probe(reader: &mut impl QueryRead, host: &str, port: u1
         return Err(invalid());
     }
     Ok(Metadata {
-        database: DatabaseIdentity::server(Engine::Yugabyte, &probe.database, host, port, None),
+        database: DatabaseIdentity::server(culprit_core::engine_ids::YUGABYTE, &probe.database, host, port, None),
         probe,
         node,
         backend,

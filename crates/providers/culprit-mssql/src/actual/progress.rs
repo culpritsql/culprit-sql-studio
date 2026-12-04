@@ -7,8 +7,9 @@ use crate::{
     read::{NativeRead, Parameter, ReadError, boolean, integer, invalid_data, optional_text, text},
     value::Rec,
 };
+use culprit_core::engine_ids;
 use culprit_core::{
-    Engine, QueryProgress, Result, session_number, t,
+    QueryProgress, Result, session_number, t,
     telemetry::{CollectionStop, NativeIdentity, ObservationBounds, canonical_time},
 };
 use culprit_plans::mssql;
@@ -199,21 +200,21 @@ fn finish(point: Box<Point>, rows: Vec<Rec>) -> Result<Reading> {
 fn present(session: &str, reading: Reading) -> Result<QueryProgress> {
     let (point, profiles, verified) = match reading {
         Reading::Unknown { at, ambiguous } => {
-            let mut progress = QueryProgress::unobserved(session, Engine::Mssql, at);
+            let mut progress = QueryProgress::unobserved(session, engine_ids::MSSQL, at);
             if ambiguous {
                 progress.note = Some(t!("provider.mssql.progress.ambiguous_request"));
             }
             return Ok(progress);
         }
         Reading::Changed { at } => {
-            let mut progress = QueryProgress::unobserved(session, Engine::Mssql, at);
+            let mut progress = QueryProgress::unobserved(session, engine_ids::MSSQL, at);
             progress.note = Some(t!("provider.mssql.progress.changed_request"));
             return Ok(progress);
         }
         Reading::Observed { point, profiles, verified } => (point, profiles, verified),
     };
     let row = &point.row;
-    let mut progress = QueryProgress::unobserved(session, Engine::Mssql, point.check.at.clone());
+    let mut progress = QueryProgress::unobserved(session, engine_ids::MSSQL, point.check.at.clone());
     progress.running = Some(true);
     progress.state = row.str("status");
     progress.wait = row.str("wait_type");

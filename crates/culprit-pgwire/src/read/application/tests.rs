@@ -1,15 +1,16 @@
 use super::*;
 use crate::connect::{COLLECTOR, INTERACTIVE};
-use culprit_core::{ConnectionSpec, Engine};
+use culprit_core::ConnectionSpec;
+use culprit_core::engine_ids;
 
 fn connector() -> Connector {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     {
-        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         Connector::new_in(
             culprit_core::ResolvedConnection::open(
                 &ConnectionSpec {
-                    engine: Some(Engine::Postgres),
+                    engine: Some(engine_ids::POSTGRES),
                     host: "no-native-dispatch.invalid".into(),
                     port: Some(9),
                     database: Some("unconnected".into()),

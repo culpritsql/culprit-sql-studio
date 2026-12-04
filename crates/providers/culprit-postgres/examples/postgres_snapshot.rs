@@ -4,9 +4,10 @@
 //!
 //! Other provider calls, for poking at a server by hand: `-- probe`, `-- live`, `-- explain <sql>`, `-- analyze <sql>`, `-- run <sql>`.
 
+use culprit_core::engine_ids;
 use std::str::FromStr;
 
-use culprit_core::{ConnectionSpec, Engine, Environment, ExplainMode, Provider, SnapshotOptions};
+use culprit_core::{ConnectionSpec, Environment, ExplainMode, Provider, SnapshotOptions};
 use culprit_postgres_provider::PostgresProvider;
 use tokio_postgres::config::Host;
 
@@ -27,7 +28,7 @@ async fn main() {
         _ => "localhost".to_string(),
     };
     let mut spec = ConnectionSpec {
-        engine: Some(Engine::Postgres),
+        engine: Some(engine_ids::POSTGRES),
         host,
         port: config.get_ports().first().copied(),
         database: config.get_dbname().map(str::to_string),
@@ -38,8 +39,8 @@ async fn main() {
     };
     spec.options.insert("sslmode".into(), sslmode);
 
-    let roster = culprit_core::Roster::new([Engine::Postgres]).unwrap();
-    let owner = roster.require(&Engine::Postgres).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap();
+    let owner = roster.require(&engine_ids::POSTGRES).unwrap();
     let reads = culprit_core::ProviderReadContext::unobserved().with_admitted_template_grammar(owner);
     let provider = PostgresProvider::new_with_read_context(&spec, reads).unwrap_or_else(|e| panic!("{e}"));
     let args: Vec<String> = std::env::args().skip(1).collect();

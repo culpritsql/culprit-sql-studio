@@ -1,7 +1,7 @@
 //! The smoke supervisor owns all channel/account setup and container cleanup. These tests only read it.
 use super::*;
 use crate::{connect::Scope, native::metadata::ConnectionContext, read::ReadSession};
-use culprit_core::{ConnectionSpec, Engine};
+use culprit_core::ConnectionSpec;
 
 pub(super) enum Login {
     Monitor,
@@ -24,7 +24,7 @@ impl Fixture {
         let port = environment("CULPRIT_MYSQL_TEST_PORT").parse::<u16>().expect("owned fixture port");
         assert!(port > 0, "the supervisor must publish a loopback port");
         let specification = ConnectionSpec {
-            engine: Some(Engine::Mysql),
+            engine: Some(culprit_core::engine_ids::MYSQL),
             host: "127.0.0.1".into(),
             port: Some(port),
             database: Some("culprit_smoke".into()),

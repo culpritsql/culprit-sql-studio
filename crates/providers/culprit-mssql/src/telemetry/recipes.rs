@@ -71,7 +71,7 @@ impl Registration {
         let provider_matches = match &request.subject {
             CollectionSubject::Database => true,
             CollectionSubject::ConfiguredConnection { .. } => false,
-            CollectionSubject::Shared { resource } => resource.engine == culprit_core::Engine::Mssql,
+            CollectionSubject::Shared { resource } => resource.engine == culprit_core::engine_ids::MSSQL,
         };
         provider_matches
             && self.selector.matches(request)

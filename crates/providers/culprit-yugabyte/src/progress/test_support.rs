@@ -111,7 +111,14 @@ pub(crate) fn scripted_reader() -> Reader {
 }
 pub(crate) fn original_source() -> CollectionDescription {
     CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(Engine::Yugabyte, "shop", "fixture.invalid", 9, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::YUGABYTE,
+            "shop",
+            "fixture.invalid",
+            9,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         source: format!("ysql-activity-{NODE}"),
         continuity: SourceContinuity::Unverified,
@@ -137,7 +144,7 @@ pub(crate) fn original_focus() -> ActivityRequestFocus {
     focus_from(&original_source(), original)
 }
 pub(crate) fn focus_from(source: &CollectionDescription, original: ActivityObservation) -> ActivityRequestFocus {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let snapshot = source.observation.activity().unwrap();
     let capture = CaptureIdentity {
         observation_id: "original-maintenance".into(),

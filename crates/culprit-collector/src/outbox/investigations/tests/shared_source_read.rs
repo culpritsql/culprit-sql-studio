@@ -103,6 +103,7 @@ fn shared_worker_source_result_reuses_the_input_owner_only_with_exact_original_l
         panic!()
     };
     snapshot.dataset = SnapshotDataset::Mssql(MssqlDataset::QueryCompilation);
-    *scope = (SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).snapshot_scope(culprit_core::Engine::Mssql);
+    *scope =
+        (SourceReadQuestion::Mssql(MssqlQuestion::CompilationHistory)).snapshot_scope(culprit_core::engine_ids::MSSQL);
     assert!(eligible_source(&changed, Some(&lineage)).is_err(), "shared scope supports only its declared question");
 }

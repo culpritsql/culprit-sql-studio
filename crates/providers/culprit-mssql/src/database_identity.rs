@@ -3,7 +3,7 @@ use crate::{
     read::{NativeRead, ReadError, database_writable, integer, invalid_data, optional_text, text},
     value::Rec,
 };
-use culprit_core::{DatabaseIdentity, Engine, Result, telemetry::CollectionStop};
+use culprit_core::{DatabaseIdentity, Result, telemetry::CollectionStop};
 
 pub(crate) mod catalog;
 pub(crate) mod log_rates;
@@ -64,7 +64,7 @@ impl Context {
     }
 
     pub(crate) fn identity(&self, host: &str, port: u16) -> DatabaseIdentity {
-        let mut identity = DatabaseIdentity::server(Engine::Mssql, &self.database, host, port, None);
+        let mut identity = DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, &self.database, host, port, None);
         identity.incarnation = self.incarnation.clone();
         identity
     }

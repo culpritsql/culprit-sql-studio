@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
 
-use culprit_core::{Coverage, Engine, Pressure, Signal, SignalScope, SignalUnit, WaitSample, WaitStat, format, t};
+use culprit_core::{Coverage, Pressure, Signal, SignalScope, SignalUnit, WaitSample, WaitStat, format, t};
 
 use crate::probe::Probe;
 use crate::read::{NativeRead, ReadError, ReadSession};
@@ -379,7 +379,7 @@ pub(crate) async fn sample<R: NativeRead>(
     let signals = sampled_signals(rate, signal_total, wait_total, azure);
     let view = if azure { "sys.dm_db_wait_stats" } else { "sys.dm_os_wait_stats" };
     Ok(WaitSample {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         taken_at,
         seconds: elapsed,
         method: sample_method(view, seconds),

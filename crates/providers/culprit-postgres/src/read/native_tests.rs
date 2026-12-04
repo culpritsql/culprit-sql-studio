@@ -1,8 +1,9 @@
 //! Read safety on the existing owned loopback PostgreSQL fixture, never on a user-supplied database.
 use super::*;
 use crate::connect::Connector;
+use culprit_core::engine_ids;
 use culprit_core::{
-    ConnectionSpec, Engine,
+    ConnectionSpec,
     telemetry::{CollectionBudget, CollectionStop, SourceShutdown},
 };
 use std::time::Duration;
@@ -11,7 +12,7 @@ fn spec() -> ConnectionSpec {
     let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").expect("owned provider fixture database");
     assert!(matches!(database.as_str(), "culprit_smoke" | "culprit_timescale"));
     ConnectionSpec {
-        engine: Some(Engine::Postgres),
+        engine: Some(engine_ids::POSTGRES),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(database),
@@ -22,9 +23,9 @@ fn spec() -> ConnectionSpec {
     }
 }
 fn connector() -> Connector {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     {
-        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         Connector::new_in(culprit_core::ResolvedConnection::open(&spec(), owner).unwrap())
     }
     .unwrap()
@@ -36,7 +37,7 @@ fn session(budget: CollectionBudget) -> ReadSession {
 #[tokio::test]
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     use culprit_core::{ConnectionEndpoint, ConnectionTransport};
     use std::sync::Arc;
     struct Route(std::net::SocketAddr);
@@ -60,7 +61,7 @@ async fn interactive_transport_loss_cannot_claim_quiet_shutdown() {
         }
     });
     let routed = {
-        let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let owner = roster.require(&engine_ids::POSTGRES).unwrap();
         Connector::new_in(culprit_core::ResolvedConnection::open(&spec, owner).unwrap())
     }
     .unwrap();

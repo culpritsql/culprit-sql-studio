@@ -78,7 +78,7 @@ async fn page(source: &mut ResourceSource<FakeRead>) -> Result<Vec<TelemetryReco
 }
 #[tokio::test]
 async fn each_native_readonly_role_retains_history_without_rebinding_its_samples_to_the_current_member() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for role in [1, 2, 3] {
         let mut source = scripted_source(replies(role));
         let description = source.describe().await.unwrap();

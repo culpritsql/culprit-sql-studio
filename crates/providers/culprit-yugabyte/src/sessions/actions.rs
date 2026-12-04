@@ -1,5 +1,6 @@
 use super::{literal, text};
 use crate::{native, probe, read};
+use culprit_core::engine_ids;
 use culprit_core::{Result, SessionAction, SessionActionOutcome, SessionActionTarget, telemetry::*};
 use culprit_pgwire::{Connector, QueryRead, activity};
 use serde_json::Value;
@@ -16,8 +17,7 @@ pub(crate) async fn interrupt(
         total_timeout_ms: culprit_core::limits::OBSERVE_TIMEOUT.as_millis() as u32,
         ..Default::default()
     };
-    let mut reader =
-        culprit_pgwire::ReadSession::for_engine(connector.clone(), budget.clone(), culprit_core::Engine::Yugabyte);
+    let mut reader = culprit_pgwire::ReadSession::for_engine(connector.clone(), budget.clone(), engine_ids::YUGABYTE);
     let result = interrupt_from(&mut reader, &connector.host, connector.port, target, action, &budget).await;
     reader.finish(result).await
 }
@@ -30,7 +30,7 @@ async fn interrupt_from<R: QueryRead>(
     action: SessionAction,
     budget: &CollectionBudget,
 ) -> Result<SessionActionOutcome> {
-    if !target.is_valid_for(action) || target.context.target.engine() != culprit_core::Engine::Yugabyte {
+    if !target.is_valid_for(action) || target.context.target.engine() != engine_ids::YUGABYTE {
         return Err(SessionActionTarget::unavailable());
     }
     canonical_time(&target.activity.session.generation).map_err(|_| SessionActionTarget::changed())?;

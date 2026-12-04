@@ -229,7 +229,7 @@ mod tests {
             category: AlertCategory::Incident,
             transition: AlertTransition::Triggered,
             severity: AlertSeverity::Critical,
-            engine: Some(culprit_core::Engine::Mssql),
+            engine: Some(culprit_core::engine_ids::MSSQL),
             resource_alias: "orders-prod".into(),
             database_name: Some("orders".into()),
             environment: Some("production".into()),
@@ -243,7 +243,7 @@ mod tests {
             observed_at: "2026-11-25T12:00:00Z".into(),
             deep_link: Some("https://archives.example.com/?resource=orders-prod".into()),
         }
-        .sanitized();
+        .sanitized_in(&culprit_portable_roster::builtin_roster());
         let transport = RecordedTransport::default();
         let receipt = sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
         assert_eq!(receipt.status_code, 200);
@@ -278,7 +278,13 @@ mod tests {
         .unwrap();
         let transport = RecordedTransport::with_observed_replies([Ok(response)]);
         let result = SlackSink::new()
-            .deliver(&event.sanitized(), &config, &Creds, &transport, &CollectionCancellation::default())
+            .deliver(
+                &event.sanitized_in(&culprit_portable_roster::builtin_roster()),
+                &config,
+                &Creds,
+                &transport,
+                &CollectionCancellation::default(),
+            )
             .await;
         assert_eq!(transport.calls().len(), 1);
         result

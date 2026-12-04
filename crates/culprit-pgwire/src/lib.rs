@@ -21,7 +21,7 @@ pub use read::{
     ApplicationReadScope, NativeRead, NativeReadFailure, NativeResult, QueryRead, ReadSession, query as read_query,
     query_bounded as read_query_bounded, query_one as read_query_one,
 };
-pub use rows::{LIST_SEPARATOR, Row, TAG, iso, query, query_bounded, query_one, quote_ident, tagged};
+pub use rows::{LIST_SEPARATOR, Row, TAG, iso, query, query_bounded, query_one, tagged};
 pub use trust::{elevated as elevated_login, elevated_read, not_its_own as foreign_statement};
 
 /// Distributed native observations must carry warning counts alongside bounded wire reads.

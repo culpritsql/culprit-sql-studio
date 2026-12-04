@@ -264,7 +264,7 @@ async fn selected_boxed_tuning_does_not_admit_azure_only_plan_cache_or_shared_tu
     let mut shared = request();
     shared.subject = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: culprit_core::Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-instance"),
             native: NativeIdentity::new("native-process"),

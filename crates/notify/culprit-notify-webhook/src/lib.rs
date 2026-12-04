@@ -160,7 +160,7 @@ mod tests {
             category: AlertCategory::HighFinding,
             transition: AlertTransition::Triggered,
             severity: AlertSeverity::High,
-            engine: Some(culprit_core::Engine::Postgres),
+            engine: Some(culprit_core::engine_ids::POSTGRES),
             resource_alias: "analytics-prod".into(),
             database_name: Some("analytics".into()),
             environment: Some("production".into()),
@@ -174,7 +174,7 @@ mod tests {
             observed_at: "2026-11-25T12:00:00Z".into(),
             deep_link: None,
         }
-        .sanitized();
+        .sanitized_in(&culprit_portable_roster::builtin_roster());
         let transport = RecordedTransport::default();
         sink.deliver(&event, &cfg, &Creds, &transport, &CollectionCancellation::default()).await.unwrap();
         let call = &transport.calls()[0];
@@ -202,7 +202,13 @@ mod tests {
         .unwrap();
         let transport = RecordedTransport::with_observed_replies([Ok(response)]);
         let result = WebhookSink::new()
-            .deliver(&event.sanitized(), &config, &Creds, &transport, &CollectionCancellation::default())
+            .deliver(
+                &event.sanitized_in(&culprit_portable_roster::builtin_roster()),
+                &config,
+                &Creds,
+                &transport,
+                &CollectionCancellation::default(),
+            )
             .await;
         assert_eq!(transport.calls().len(), 1);
         result

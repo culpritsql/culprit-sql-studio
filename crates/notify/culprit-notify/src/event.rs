@@ -19,7 +19,7 @@ pub struct RedactedAlertEvent {
     pub transition: AlertTransition,
     pub severity: AlertSeverity,
     #[serde(default)]
-    pub engine: Option<culprit_core::Engine>,
+    pub engine: Option<culprit_core::EngineId>,
     pub resource_alias: String,
     pub database_name: Option<String>,
     pub environment: Option<String>,
@@ -45,17 +45,11 @@ impl RedactedAlertEvent {
         )
     }
 
-    /// Enforce redaction and bounded control-character-free text on every outbound field.
-    /// Use the built-in policy for standalone alert producers.
-    pub fn sanitized(self) -> SanitizedAlertEvent {
-        self.sanitized_in(&culprit_core::builtin_roster())
-    }
-
     /// Enforce redaction and text bounds. Withhold SQL when its owner cannot be admitted.
     pub fn sanitized_in(mut self, roster: &Roster) -> SanitizedAlertEvent {
         self.dedup_key = sanitize_correlation_key(self.dedup_key);
-        self.culprit_query = self.culprit_query.zip(self.engine).and_then(|(sql, owner)| {
-            roster.resolve(&owner).ok().map(|engine| redact_sql_for_grammar(&sql, engine.grammar()))
+        self.culprit_query = self.culprit_query.zip(self.engine.as_ref()).and_then(|(sql, owner)| {
+            roster.resolve(owner).ok().map(|engine| redact_sql_for_grammar(&sql, engine.grammar()))
         });
         self.proximity_marks.truncate(MAX_MARKS);
         self.deep_link = self.deep_link.as_deref().and_then(validate_deep_link);

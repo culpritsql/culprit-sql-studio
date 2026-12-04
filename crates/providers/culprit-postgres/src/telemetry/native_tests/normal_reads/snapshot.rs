@@ -1,6 +1,7 @@
 //! One owned child database isolates the native snapshot's one-plan positive from other tests' workload ranks.
 use super::{case, specification};
 use crate::{PostgresProvider, connect::Connector, native_test_support::actor::Actor, rows::quote_ident};
+use culprit_core::engine_ids;
 use culprit_core::{ConnectionSpec, Provider, Result, SnapshotOptions, telemetry::SourceShutdown};
 use culprit_read::cancellation::CollectionCancellation;
 use futures_util::FutureExt;
@@ -89,10 +90,10 @@ impl SnapshotDatabase {
     }
 
     async fn prepare(&mut self) -> Result<()> {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let marker = format!("culprit_owned_{}", super::owned_fixture::owner());
         let admin_connector = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(&self.base, owner).unwrap())
         }?;
         self.acquiring = true;
@@ -112,7 +113,7 @@ impl SnapshotDatabase {
         let mut selected = self.base.copy_with_credentials();
         selected.database = Some(self.database.clone());
         let workload_connector = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(&selected, owner).unwrap())
         }?;
         self.acquiring = true;

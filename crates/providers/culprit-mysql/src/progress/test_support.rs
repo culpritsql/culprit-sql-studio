@@ -134,11 +134,18 @@ pub(crate) fn original_focus() -> ActivityRequestFocus {
     })
 }
 pub(crate) fn original_focus_in(partition: SourcePartition) -> ActivityRequestFocus {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let original = source_native::activity::decode(&row(7, "Query", true), "shop", true).unwrap().unwrap();
     let epoch = source_native::local_context::process_epoch(STARTED_SECOND);
     let source = CollectionDescription {
-        target: culprit_core::DatabaseIdentity::server(Engine::Mysql, "shop", "fixture.invalid", 3306, None).into(),
+        target: culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MYSQL,
+            "shop",
+            "fixture.invalid",
+            3306,
+            None,
+        )
+        .into(),
         partition,
         source: source_native::activity::SOURCE.into(),
         continuity: SourceContinuity::Unverified,

@@ -406,13 +406,13 @@ async fn late_native_error_and_unconfirmed_shutdown_never_become_a_completed_hea
 }
 #[tokio::test]
 async fn an_actual_retired_profile_refuses_before_authentication_or_the_owned_set_batch() {
-    use culprit_core::{ConnectionSpec, Engine, Provider};
+    use culprit_core::{ConnectionSpec, Provider};
     let request = request();
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();
     let admission = baseline_profile_expectation(&request, &expected(true).await, move || flag.load(Ordering::Acquire));
     let provider = crate::PostgresProvider::new(&ConnectionSpec {
-        engine: Some(Engine::Postgres),
+        engine: Some(culprit_core::engine_ids::POSTGRES),
         host: "no-settings-auth.invalid".into(),
         database: Some("shop".into()),
         user: Some("monitor".into()),

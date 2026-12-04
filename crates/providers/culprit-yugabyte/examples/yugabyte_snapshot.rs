@@ -1,11 +1,11 @@
 //! Disposable dev/yugabyte verification; the provider itself never reads process environment credentials.
-use culprit_core::{ConnectionSpec, Engine, Environment, ExplainMode, Provider, SnapshotOptions};
+use culprit_core::{ConnectionSpec, Environment, ExplainMode, Provider, SnapshotOptions};
 use culprit_yugabyte_provider::YugabyteProvider;
 
 #[tokio::main]
 async fn main() {
     let mut spec = ConnectionSpec {
-        engine: Some(Engine::Yugabyte),
+        engine: Some(culprit_core::engine_ids::YUGABYTE),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_YSQL_TEST_PORT").expect("set CULPRIT_YSQL_TEST_PORT").parse().unwrap()),
         database: Some("culprit_yugabyte".into()),

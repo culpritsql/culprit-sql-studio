@@ -452,10 +452,14 @@ impl Reader {
 #[cfg(test)]
 mod budget_tests {
     use super::*;
-    use culprit_core::Engine;
+    use culprit_core::engine_ids;
 
     fn sqlite_grammar() -> &'static GrammarProfile {
-        culprit_core::Roster::new([Engine::Sqlite]).unwrap().require(&Engine::Sqlite).unwrap().grammar()
+        culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE])
+            .unwrap()
+            .require(&engine_ids::SQLITE)
+            .unwrap()
+            .grammar()
     }
 
     #[test]

@@ -45,8 +45,8 @@ pub struct TransactionMetadataInterventionFixture {
 
 impl TransactionMetadataInterventionFixture {
     pub async fn open() -> Self {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let roster = crate::native_roster();
+        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
         let specification = Box::pin(super::specification(DATABASE, CollectionBudget::default())).await;
         let owner = super::owner();
         let marker = format!("culprit_owned_{owner}");

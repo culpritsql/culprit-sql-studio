@@ -1,5 +1,6 @@
 use super::*;
 use culprit_core::TelemetryProvider;
+use culprit_core::engine_ids;
 use culprit_evidence::analytical::test_support::baseline_profile_expectation;
 use culprit_read::SourceProfileGuard;
 use std::sync::{
@@ -154,13 +155,12 @@ async fn held_transport_replacement_and_final_role_change_refuse_all_provisional
 
 #[tokio::test]
 async fn a_retired_actual_builtin_source_never_authenticates_or_runs_owned_set() {
-    use culprit_core::Engine;
     let active = Arc::new(AtomicBool::new(true));
     let flag = active.clone();
     let expected = context(true).await;
     let admission = baseline_profile_expectation(&request(), &expected, move || flag.load(Ordering::Acquire));
     let provider = crate::PostgresProvider::new(&culprit_core::ConnectionSpec {
-        engine: Some(Engine::Postgres),
+        engine: Some(engine_ids::POSTGRES),
         host: "no-native-dispatch.invalid".into(),
         database: Some("shop".into()),
         user: Some("monitor".into()),
@@ -176,7 +176,7 @@ async fn a_retired_actual_builtin_source_never_authenticates_or_runs_owned_set()
 
 #[tokio::test]
 async fn native_route_retirement_cannot_authenticate_or_send_the_pending_setup_batch() {
-    use culprit_core::{ConnectionEndpoint, ConnectionTransport, Engine};
+    use culprit_core::{ConnectionEndpoint, ConnectionTransport};
     use std::sync::atomic::AtomicUsize;
     struct RetiringRoute {
         active: Arc<AtomicBool>,
@@ -196,7 +196,7 @@ async fn native_route_retirement_cannot_authenticate_or_send_the_pending_setup_b
     let admission = baseline_profile_expectation(&request(), &original, move || flag.load(Ordering::Acquire));
     let calls = Arc::new(AtomicUsize::new(0));
     let provider = crate::PostgresProvider::new(&culprit_core::ConnectionSpec {
-        engine: Some(Engine::Postgres),
+        engine: Some(engine_ids::POSTGRES),
         host: "no-native-dispatch.invalid".into(),
         database: Some("shop".into()),
         user: Some("monitor".into()),

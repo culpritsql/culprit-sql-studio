@@ -4,14 +4,15 @@ use crate::{
     resources::{pool::test_support::identity_row, test_support::FakeRead},
     value::{Rec, Val},
 };
+use culprit_core::SourceState;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{Engine, SourceState};
 
 fn request() -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: engine_ids::MSSQL,
                 kind: SharedResourceKind::Pool,
                 namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
                 native: NativeIdentity::new("fixture-pool"),
@@ -184,7 +185,7 @@ fn memory_failure_subject_refusals_and_the_independent_pool_operational_route_st
             }
             "foreign-engine" => {
                 let CollectionSubject::Shared { resource } = &mut invalid.subject else { panic!() };
-                resource.engine = Engine::Postgres;
+                resource.engine = engine_ids::POSTGRES;
             }
             _ => unreachable!(),
         }

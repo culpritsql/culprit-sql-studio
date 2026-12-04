@@ -21,7 +21,7 @@ pub(crate) fn waiter_row() -> Rec {
     )
 }
 pub(crate) fn focus() -> ActivityRequestFocus {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut focus = original_focus();
     focus.original = super::super::rows::record(&waiter_row()).unwrap().unwrap().facts;
     focus.statement_identity = focus.original.statement_identity.clone().unwrap();

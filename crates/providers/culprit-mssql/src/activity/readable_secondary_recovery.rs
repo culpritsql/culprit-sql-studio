@@ -6,7 +6,7 @@ mod redo;
 
 pub(crate) fn validate_focus(focus: &ActivityRequestFocus) -> Result<()> {
     if !focus.is_readable_secondary_recovery_focus()
-        || focus.target.engine() != Engine::Mssql
+        || focus.target.engine() != culprit_core::engine_ids::MSSQL
         || focus.source != culprit_core::source_id::SESSIONS
         || RequestLocator::from_identity(&focus.statement_identity).is_none()
     {

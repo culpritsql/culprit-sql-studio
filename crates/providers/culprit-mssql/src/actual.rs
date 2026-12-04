@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn retained_runtime_rows_do_not_borrow_the_cache_counters_or_last_start_as_their_execution_identity() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let row = retained_row();
         assert_eq!(row.executions, "9007199254740993");
         assert!(row.last_start_without_offset.is_some());
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn lightweight_profile_zero_times_withdraw_typed_placeholders_and_keep_measured_fallbacks() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let snapshot: culprit_core::Snapshot =
             serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
         let mut plan = snapshot.queries()[0].plan.as_ref().unwrap().clone();

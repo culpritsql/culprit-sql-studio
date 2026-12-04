@@ -61,7 +61,7 @@ pub(super) fn registration(
     namespace: &str,
     revision: &str,
     name: &str,
-    engine: culprit_core::Engine,
+    engine: culprit_core::EngineId,
 ) -> Result<Registration> {
     Ok(Registration {
         target: ConfiguredConnectionIdentity::new(namespace, revision, name, engine)?,

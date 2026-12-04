@@ -7,7 +7,7 @@ struct OriginalQuery {
     request: CollectionRequest,
 }
 fn original_query(query_id: &str) -> OriginalQuery {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut request = request();
     let CollectionSelection::SourceRead { focus, execution } = &mut request.selection else { panic!() };
     let mut query =
@@ -97,7 +97,7 @@ fn answer(
     source: &CollectionDescription,
     records: Vec<TelemetryRecord>,
 ) -> QueryCompilationAnswer {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let capture = DiagnosticCaptureRef {
         capture: CaptureIdentity {
             observation_id: "selected-query-result".into(),

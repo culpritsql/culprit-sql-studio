@@ -230,7 +230,7 @@ async fn exercise(probe: &mut Probe, fixture: &OwnedSourceFixture, database: &st
     assert_eq!(lookup.act_executions, Some(original.result as f64));
     assert_eq!(scan.act_rows, Some(counterpart.result as f64));
     let comparison = {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[])
             .open_pair(&original.plan, &counterpart.plan)
             .unwrap();

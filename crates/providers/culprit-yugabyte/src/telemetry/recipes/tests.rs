@@ -1,16 +1,17 @@
 use super::*;
 use culprit_core::ConnectionSpec;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MysqlDataset;
 
 fn connector() -> Connector {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     {
-        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
         Connector::new_in(
             culprit_core::ResolvedConnection::open(
                 &ConnectionSpec {
-                    engine: Some(Engine::Yugabyte),
+                    engine: Some(engine_ids::YUGABYTE),
                     host: "fixture.invalid".into(),
                     port: Some(9),
                     ..Default::default()
@@ -91,7 +92,7 @@ fn unsupported_sources_and_shared_subjects_do_not_inherit_postgresql_routes() {
     }
     let shared = CollectionSubject::Shared {
         resource: SharedResourceIdentity {
-            engine: Engine::Yugabyte,
+            engine: engine_ids::YUGABYTE,
             kind: SharedResourceKind::Instance,
             namespace: NativeIdentity::new("native-network"),
             native: NativeIdentity::new("native-instance"),

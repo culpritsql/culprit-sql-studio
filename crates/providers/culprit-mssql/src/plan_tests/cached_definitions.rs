@@ -1,5 +1,6 @@
+use culprit_core::engine_ids;
 use culprit_core::telemetry::*;
-use culprit_core::{Engine, PlanKind, plan_facts::RelationalInputKind};
+use culprit_core::{PlanKind, plan_facts::RelationalInputKind};
 use culprit_plans::mssql::{parse_cached_definition, parse_retained_definition};
 
 const HASH: &str = "0x0123456789ABCDEF";
@@ -45,14 +46,14 @@ fn document(statements: &str) -> String {
 }
 
 fn sql_payload(raw: &str) -> MssqlCachedPayload {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     payload(raw, DefinitionPayload::sql_with_grammar(raw, owner.grammar()))
 }
 
 fn plan_payload(raw: &str) -> MssqlCachedPayload {
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
-    let owner = roster.require(&Engine::Mssql).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
+    let owner = roster.require(&engine_ids::MSSQL).unwrap();
     payload(raw, DefinitionPayload::plan_in(raw, owner.plan_policy()))
 }
 
@@ -169,7 +170,7 @@ fn a_missing_hash_requires_one_statement_and_nonzero_native_tokens() {
 
 #[test]
 fn cached_module_classification_does_not_manufacture_actual_rows_or_a_tvp_problem() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let definition = cached(&document(&statement(HASH, 1, false)));
     let plan = parse_cached_definition(
         &definition,
@@ -312,7 +313,7 @@ fn raw_native_namespace_requires_valid_database_read_context() {
     reversed.observed_until = "2026-11-14T11:59:59Z".into();
     let mut shared = culprit_plans::mssql::test_support::test_read_context("app");
     shared.target = CollectionTarget::Shared(SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("controlled-fixture"),
         native: NativeIdentity::new("instance"),
@@ -321,7 +322,7 @@ fn raw_native_namespace_requires_valid_database_read_context() {
     assert!(shared.is_valid());
     let mut foreign = culprit_plans::mssql::test_support::test_read_context("app");
     let CollectionTarget::Database(database) = &mut foreign.target else { panic!() };
-    database.engine = Engine::Postgres;
+    database.engine = engine_ids::POSTGRES;
     let DefinitionPayload::Available { text, .. } = &definition.estimated_plan.payload else { panic!() };
     for read in [reversed, shared, foreign] {
         assert!(

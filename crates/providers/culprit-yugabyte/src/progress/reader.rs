@@ -11,7 +11,7 @@ pub(super) async fn capture(
     focus: &ActivityRequestFocus,
     budget: &CollectionBudget,
 ) -> Result<MaintenanceProgressSnapshot> {
-    if !focus.is_valid() || focus.target.engine() != culprit_core::Engine::Yugabyte {
+    if !focus.is_valid() || focus.target.engine() != culprit_core::engine_ids::YUGABYTE {
         return Err(native::invalid());
     }
     let (node, pid) = focus.original.key.session.id.split_once('/').ok_or_else(native::invalid)?;

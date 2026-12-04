@@ -11,7 +11,7 @@ fn statements(projection: &str) -> [String; 2] {
 
 #[test]
 fn direct_projected_columns_keep_original_tvp_provenance_native_counts_and_healthy_counterexamples() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     for sql in [DERIVED_SQL, CTE_SQL] {
         let xml = join(sql, &scan(1, ROWS), &scan(2, ITEMS), "");
@@ -106,7 +106,7 @@ fn projected_local_scalar_and_unknown_inputs_do_not_borrow_tvp_parameter_metadat
 
 #[test]
 fn direct_projections_do_not_supply_missing_completed_scan_or_serial_ancestor_proof() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for sql in [
         "SELECT COUNT_BIG(*) FROM (SELECT r.id,r.Code FROM @Rows AS r) AS d WHERE (d.id > 9264)",
         "WITH input AS (SELECT r.id,r.Code FROM @Rows AS r) SELECT COUNT_BIG(*) FROM input AS d WHERE (d.id > 9264)",
@@ -170,7 +170,7 @@ fn aliased_statements() -> [String; 2] {
 
 #[test]
 fn explicit_output_column_aliases_keep_original_native_tvp_ownership_counts_and_healthy_controls() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let read = culprit_plans::mssql::test_support::test_read_context("app");
     for sql in aliased_statements() {
         let xml = join(&sql, &scan(1, ROWS), &scan(2, ITEMS), "");
@@ -297,7 +297,7 @@ fn original_cached_and_retained_alias_bindings_replay_without_reconstructing_cur
 
 #[test]
 fn explicit_column_names_do_not_supply_missing_scan_completion_or_ancestor_runtime_proof() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for sql in [
         "SELECT COUNT_BIG(*) FROM (SELECT r.id AS input_id FROM @Rows AS r) AS d WHERE (d.input_id > 9264)",
         "WITH input AS (SELECT r.id AS input_id FROM @Rows AS r) SELECT COUNT_BIG(*) FROM input AS d WHERE (d.input_id > 9264)",

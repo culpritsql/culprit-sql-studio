@@ -16,7 +16,14 @@ mod probe;
 mod progress;
 mod read;
 mod recorded;
-pub(crate) use culprit_pgwire::rows;
+pub(crate) mod rows {
+    pub(crate) use culprit_pgwire::rows::*;
+
+    #[cfg(any(test, feature = "native-test-support"))]
+    pub(crate) fn quote_ident(name: &str) -> String {
+        quote_ident_for(&culprit_postgres_portable::PROFILE, name)
+    }
+}
 mod sessions;
 mod signals;
 pub mod sources;
@@ -29,8 +36,9 @@ pub mod wire;
 mod workload;
 
 use async_trait::async_trait;
+use culprit_core::engine_ids;
 use culprit_core::{
-    ConnectionSpec, Engine, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Session,
+    ConnectionSpec, EngineId, Error, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo, Session,
     SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot, SnapshotOptions, WaitStat,
     limits::OBSERVE_TIMEOUT, t,
 };
@@ -56,9 +64,21 @@ pub fn component_version() -> culprit_core::ComponentVersion {
     )
 }
 
+fn native_roster() -> culprit_core::Roster {
+    culprit_core::Roster::new([&culprit_postgres_portable::PROFILE], &[&culprit_postgres_portable::ID])
+        .expect("one native profile has one engine id")
+}
+
+fn native_owner() -> culprit_core::ResolvedEngine {
+    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+    *OWNER.get_or_init(|| {
+        native_roster().require(&culprit_postgres_portable::ID).expect("the native profile admits its own id")
+    })
+}
+
 #[cfg(test)]
 fn fixture_owner() -> culprit_core::ResolvedEngine {
-    culprit_core::Roster::new([Engine::Postgres]).unwrap().require(&Engine::Postgres).unwrap()
+    native_owner()
 }
 
 pub struct PostgresProvider {
@@ -78,17 +98,17 @@ impl PostgresProvider {
     }
 
     fn build(spec: &ConnectionSpec, owner: Option<culprit_core::ResolvedEngine>) -> Result<Self> {
-        if let Some(engine) = spec.engine
-            && engine != Engine::Postgres
+        if let Some(engine) = &spec.engine
+            && engine != &engine_ids::POSTGRES
         {
             return Err(Error::invalid(t!("provider.postgres.error.other_engine", engine = engine.to_string())));
         }
         let connector = match owner {
-            Some(owner) if owner.id() == Engine::Postgres => {
+            Some(owner) if owner.id() == engine_ids::POSTGRES => {
                 Connector::new_in(culprit_core::ResolvedConnection::open(spec, owner)?)?
             }
             Some(_) => return Err(Error::invalid(t!("collection.invalid_source"))),
-            None => Connector::new(spec)?,
+            None => Connector::new_with_owner(spec, native_owner())?,
         };
         Ok(PostgresProvider {
             freshness: jobs::FreshnessObjectives::from_connection(spec)?,
@@ -165,8 +185,8 @@ impl Provider for PostgresProvider {
         component_version()
     }
 
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> EngineId {
+        culprit_postgres_portable::ID
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -411,10 +431,11 @@ mod tests {
 
     #[test]
     fn rejects_other_engines() {
-        let spec = ConnectionSpec { engine: Some(Engine::Mssql), host: "h".into(), ..Default::default() };
+        let spec =
+            ConnectionSpec { engine: Some(culprit_core::engine_ids::MSSQL), host: "h".into(), ..Default::default() };
         let error = PostgresProvider::new(&spec).err().unwrap();
         assert_eq!(error.code, ErrorCode::InvalidInput);
-        assert_eq!(error.message, "This connection is for SQL Server, not PostgreSQL");
+        assert_eq!(error.message, "This connection is for mssql, not PostgreSQL");
     }
 }
 

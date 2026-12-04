@@ -72,7 +72,7 @@ impl<'a> Probe<'a> {
         routing: RoutingExpectation,
         original: Option<&CachedStatementContext>,
     ) -> Run {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         // Keep application capture, exact binding and metadata close inside the same owned phase.
         Box::pin(async {
             active(self.cancellation);

@@ -1,5 +1,5 @@
 //! One query budget and native-template accounting span setup, metadata and transaction cleanup.
-use culprit_core::{Engine, Result, telemetry::*};
+use culprit_core::{Result, telemetry::*};
 use std::sync::{
     Arc,
     atomic::{AtomicU32, Ordering},
@@ -16,12 +16,7 @@ pub(crate) struct FileAccounting {
 
 impl FileAccounting {
     pub(crate) fn new(maximum: u32) -> Self {
-        Self::with_metrics(
-            maximum,
-            ReadMetricsRecorder::with_grammar(
-                culprit_core::builtin_roster().require(&Engine::Sqlite).unwrap().grammar(),
-            ),
-        )
+        Self::with_metrics(maximum, ReadMetricsRecorder::with_grammar(crate::native_owner().grammar()))
     }
     pub(super) fn with_grammar(maximum: u32, grammar: &'static culprit_core::dialect::GrammarProfile) -> Self {
         Self::with_metrics(maximum, ReadMetricsRecorder::with_grammar(grammar))
@@ -33,7 +28,7 @@ impl FileAccounting {
         mut self,
         context: &culprit_core::ProviderReadContext,
     ) -> (Self, Option<culprit_core::ProviderReaderObservation>) {
-        let owner = context.is_observed().then(|| context.reader(Engine::Sqlite));
+        let owner = context.is_observed().then(|| context.reader(culprit_core::engine_ids::SQLITE));
         if let Some(owner) = &owner {
             owner.setup_included();
             self.observer = Some(owner.observer());

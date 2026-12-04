@@ -19,7 +19,7 @@ const UNTIL: &str = "2020-01-01T06:00:03Z";
 const FINAL: &str = "2020-01-01T06:00:04Z";
 fn target() -> SharedResourceIdentity {
     SharedResourceIdentity {
-        engine: culprit_core::Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Pool,
         namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
         native: NativeIdentity::new("fixture-pool"),
@@ -76,7 +76,7 @@ async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn pool_settings_reuse_state_owner_with_nine_total_dispatches_original_header_and_no_database_projection() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = source_from_replies(replies(), &request(9));
     assert_eq!(source.query_count(), 0);
     let original = source.describe().await.unwrap();

@@ -16,8 +16,8 @@ pub struct CommitPipelineFixture {
 
 impl CommitPipelineFixture {
     pub async fn open() -> Self {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap();
-        let engine = roster.require(&culprit_core::Engine::Postgres).unwrap();
+        let roster = crate::native_roster();
+        let engine = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap();
         let database = std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap();
         let specification = Box::pin(specification(&database, CollectionBudget::default())).await;
         let connector =

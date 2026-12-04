@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Engine, StatementTemporaryWork};
+use culprit_core::StatementTemporaryWork;
 use culprit_pgwire::QueryRead;
 use std::collections::VecDeque;
 
@@ -129,7 +129,7 @@ async fn local_single_native_row_reuses_the_existing_four_reads_and_preserves_ex
     assert_eq!(identity.qualifiers["userid"], "10");
     assert_eq!(identity.qualifiers["toplevel"], "true");
     assert_eq!(
-        culprit_core::native_spec(Engine::Yugabyte).statement_counter_member(identity),
+        culprit_core::native_spec(crate::native_owner()).statement_counter_member(identity),
         culprit_core::engines::ysql_node_member(NODE)
     );
     let StatementTemporaryWork::BlockIo { read_blocks, written_blocks, read_time_ms, write_time_ms, .. } =
@@ -348,7 +348,13 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
             let meta = crate::native::metadata::Metadata {
                 node: NODE.into(),
                 backend: 42,
-                database: culprit_core::DatabaseIdentity::server(Engine::Yugabyte, "shop", "localhost", 5433, None),
+                database: culprit_core::DatabaseIdentity::server(
+                    culprit_core::engine_ids::YUGABYTE,
+                    "shop",
+                    "localhost",
+                    5433,
+                    None,
+                ),
                 probe,
             };
             let sql = layout.query(&meta, false, 6, 1024);

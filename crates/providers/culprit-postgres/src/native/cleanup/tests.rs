@@ -1,6 +1,7 @@
 use super::*;
 use crate::read::NativeRead;
 use culprit_core::ErrorCode;
+use culprit_core::engine_ids;
 
 fn row(source: &str, values: Value) -> Row {
     Row::from_fields([
@@ -183,9 +184,9 @@ fn frozen_qualification_metadata_precedes_even_empty_sources_and_round_trips_wit
 #[ignore = "requires the owned loopback PostgreSQL provider fixture"]
 async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
     use crate::connect::{COLLECTOR, INTERACTIVE};
-    use culprit_core::{ConnectionSpec, Engine, Provider, SnapshotOptions};
+    use culprit_core::{ConnectionSpec, Provider, SnapshotOptions};
     let specification = ConnectionSpec {
-        engine: Some(Engine::Postgres),
+        engine: Some(engine_ids::POSTGRES),
         host: "127.0.0.1".into(),
         port: Some(std::env::var("CULPRIT_PREVIEW_PG_PORT").unwrap().parse().unwrap()),
         database: Some(std::env::var("CULPRIT_PREVIEW_PG_DATABASE").unwrap()),
@@ -242,7 +243,7 @@ async fn live_native_cleanup_preserves_lifecycles_and_effective_permissions() {
                 &mut &client,
                 probe,
                 culprit_core::DatabaseIdentity::server(
-                    culprit_core::Engine::Postgres,
+                    engine_ids::POSTGRES,
                     &probe.database,
                     &limited.connector.host,
                     limited.connector.port,

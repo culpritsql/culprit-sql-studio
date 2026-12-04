@@ -5,6 +5,7 @@ use crate::{
     value::Val,
 };
 use culprit_core::TelemetryProvider;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::*;
 mod boxed;
 mod page_server;
@@ -13,7 +14,7 @@ mod page_server;
 fn runtime_distributions_are_unsupported_at_the_provider_boundary_without_native_work() {
     use culprit_core::Provider;
     let provider = crate::MssqlProvider::new(&culprit_core::ConnectionSpec {
-        engine: Some(culprit_core::Engine::Mssql),
+        engine: Some(engine_ids::MSSQL),
         host: "127.0.0.1".into(),
         port: Some(1),
         database: Some("fixture".into()),
@@ -25,7 +26,7 @@ fn runtime_distributions_are_unsupported_at_the_provider_boundary_without_native
         CollectionSubject::Database,
         CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: culprit_core::Engine::Mssql,
+                engine: engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("native-namespace"),
                 native: NativeIdentity::new("native-instance"),

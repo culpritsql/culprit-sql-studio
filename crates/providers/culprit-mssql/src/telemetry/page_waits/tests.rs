@@ -133,7 +133,7 @@ async fn disappeared_focus_remains_a_published_typed_outcome_with_the_original_p
 
 #[tokio::test]
 async fn focused_page_rows_and_parent_descriptor_have_exact_export_identity() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut supplied = successful_replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]);
     supplied.push(Ok(vec![context()]));
     let request = focused_request();
@@ -240,7 +240,7 @@ fn public_page_factory_clamps_both_native_and_frozen_budgets_before_any_native_w
 
 #[tokio::test]
 async fn explicit_page_dataset_exports_the_same_waiters_targets_and_redacted_sql_then_rechecks_authority() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut replies = successful_replies(vec![
         page_wait(42, "PAGELATCH_EX", "7:1:4144"),
         page_wait(43, "PAGEIOLATCH_SH", "7:1:4144"),
@@ -311,7 +311,7 @@ async fn source_changes_after_frozen_page_delivery_cannot_verify_the_capture() {
 
 #[tokio::test]
 async fn scans_and_frozen_collection_export_the_same_exact_index_point_and_qualification() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let rows = vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")];
     let mut scan_reader = reader(crate::activity::page_targets::tests::index_operations::replies(rows.clone()));
     let (scan, coverage) = crate::page_waits::collect_from(&mut scan_reader, false).await;
@@ -407,7 +407,7 @@ async fn original_page_source_retains_only_the_already_read_native_database_role
 
 #[tokio::test]
 async fn original_mapped_page_body_and_its_native_role_share_the_existing_final_guard_and_close() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut replies = successful_replies(vec![page_wait(42, "PAGELATCH_EX", "7:1:4144")]);
     replies.push(Ok(vec![context()]));
     let mut source = PageWaitSource::from_reader(reader(replies), &request()).unwrap();

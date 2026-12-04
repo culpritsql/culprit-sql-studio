@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine};
+use culprit_core::DatabaseIdentity;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,7 +105,8 @@ async fn read_context<R: QueryRead>(reader: &mut R, host: &str, port: u16, catal
       FROM pg_catalog.pg_database d WHERE d.datname=pg_catalog.current_database()", iso("pg_catalog.pg_postmaster_start_time()"), iso("pg_catalog.clock_timestamp()"), super::replication::ReplayPauseAccess::PROJECTION);
     let row = one(reader, &sql).await?;
     crate::probe::ensure_postgres(&text(&row, "build")?)?;
-    let database = DatabaseIdentity::server(Engine::Postgres, &text(&row, "database")?, host, port, None);
+    let database =
+        DatabaseIdentity::server(culprit_core::engine_ids::POSTGRES, &text(&row, "database")?, host, port, None);
     let statements = match (row.text("pgss_schema"), row.text("pgss_columns")) {
         (Some(schema), Some(columns)) => Some(StatementCatalog {
             schema,

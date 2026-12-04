@@ -26,26 +26,6 @@ impl AwsCloud {
 }
 
 #[async_trait]
-impl DiscoveryProvider for AzureCloud {
-    fn cloud(&self) -> Cloud {
-        Cloud::Azure
-    }
-    async fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryResult> {
-        let roster = culprit_core::builtin_roster();
-        discovery::azure_in(self, &request.terms, discovery::DiscoveryScope::Preview(&roster)).await
-    }
-}
-#[async_trait]
-impl DiscoveryProvider for AwsCloud {
-    fn cloud(&self) -> Cloud {
-        Cloud::Aws
-    }
-    async fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryResult> {
-        let roster = culprit_core::builtin_roster();
-        discovery::aws_rds_in(self, &request.regions, &request.terms, discovery::DiscoveryScope::Preview(&roster)).await
-    }
-}
-#[async_trait]
 impl MetricsProvider for AzureCloud {
     fn name(&self) -> &str {
         "azure-monitor-v1"
@@ -63,7 +43,7 @@ impl MetricsProvider for AzureCloud {
                 metrics::azure::resolve_azure_sql(self, server, database).await?
             }
             metrics::Target::AzureFlexible { engine, server } => {
-                metrics::azure::resolve_azure_flexible(self, *engine, server).await?
+                metrics::azure::resolve_azure_flexible(self, engine, server).await?
             }
             _ => return Err(invalid()),
         };

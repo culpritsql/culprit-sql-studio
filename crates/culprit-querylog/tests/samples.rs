@@ -1,12 +1,14 @@
 //! Whole logs as frameworks write them, read the way a scan reads them: the format told from the lines, repeats of one
 //! statement shape added up.
 
-use culprit_core::{Engine, Roster, Workload};
+use culprit_core::Workload;
+use culprit_core::engine_ids;
 use culprit_querylog::{Aggregator, Reader};
 
 fn read_sample<'a>(lines: impl IntoIterator<Item = &'a str> + Clone) -> Option<(&'static str, Aggregator)> {
-    let roster = Roster::new([Engine::Sqlite]).unwrap();
-    let mut reader = Reader::detect_with_grammar(lines.clone(), roster.require(&Engine::Sqlite).unwrap().grammar())?;
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+    let mut reader =
+        Reader::detect_with_grammar(lines.clone(), roster.require(&engine_ids::SQLITE).unwrap().grammar())?;
     for line in lines {
         reader.line(line);
     }

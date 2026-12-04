@@ -97,9 +97,10 @@ mod archive_sources_tests {
 
     #[test]
     fn archive_sources_match_provider_coverage() {
-        let roster = culprit_core::builtin_roster();
-        let owner = roster.require(&culprit_core::Engine::Clickhouse).unwrap();
-        let declared = owner.spec().archive_placeholder_sources.iter().copied().collect::<BTreeSet<_>>();
+        let roster = culprit_portable_roster::builtin_roster();
+        let owner = roster.require(&culprit_core::engine_ids::CLICKHOUSE).unwrap();
+        let declared =
+            culprit_core::native_spec(owner).archive_placeholder_sources().iter().copied().collect::<BTreeSet<_>>();
         let mut expected = ALL.iter().map(|source| source.name).collect::<BTreeSet<_>>();
         // Timeline and node telemetry carry their own retained coverage. The
         // generic replay supplies placeholders only for the shared scan descriptors.

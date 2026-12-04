@@ -76,7 +76,7 @@ async fn drain(source: &mut BackupHistorySource<Reader>) -> Vec<TelemetryRecord>
 }
 #[tokio::test]
 async fn azure_boxed_and_mi_sources_use_the_original_authority_exact_paid_profiles_and_single_close() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for edition in [3, 5, 8] {
         let (mut source, trace) = source(
             replies(edition, vec![if edition == 5 { native::azure_row() } else { native::msdb_row() }]),

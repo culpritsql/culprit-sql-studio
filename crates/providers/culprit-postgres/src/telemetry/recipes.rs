@@ -1,5 +1,6 @@
 //! One native registration catalog owns declarations, dispatch and shared-resource routes, without source I/O.
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::PostgresDataset;
 
 #[derive(Clone, Copy)]
@@ -249,7 +250,7 @@ pub(crate) fn declarations() -> Vec<RecipeDescriptor> {
 }
 
 pub(super) fn collections_for(resource: &SharedResourceIdentity) -> Vec<TelemetryCollection> {
-    if resource.engine != culprit_core::Engine::Postgres {
+    if resource.engine != engine_ids::POSTGRES {
         return Vec::new();
     }
     let subject = CollectionSubject::Shared { resource: resource.clone() };
@@ -266,8 +267,7 @@ pub(crate) fn open(
     freshness: &crate::jobs::FreshnessObjectives,
 ) -> Result<Box<dyn TelemetrySource>> {
     request.validate()?;
-    if matches!(&request.subject, CollectionSubject::Shared { resource } if resource.engine != culprit_core::Engine::Postgres)
-    {
+    if matches!(&request.subject, CollectionSubject::Shared { resource } if resource.engine != engine_ids::POSTGRES) {
         return Err(unsupported());
     }
     let registration =

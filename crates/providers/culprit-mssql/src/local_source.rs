@@ -144,7 +144,7 @@ impl Context {
             return self.instance.as_ref().map(|instance| instance.identity.clone());
         }
         let identity = SharedResourceIdentity {
-            engine: culprit_core::Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Node,
             namespace: NativeIdentity::new(self.activity.database.incarnation.as_ref()?)
                 .qualified("kind", "azure-sql-logical-database"),

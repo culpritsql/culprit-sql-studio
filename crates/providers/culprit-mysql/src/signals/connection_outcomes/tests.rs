@@ -4,12 +4,12 @@ use crate::{
     rows::Rec,
 };
 use culprit_core::{
-    ConnectionOutcomeMetricKind, DatabaseIdentity, Engine, ErrorCode, MeasurementScope, ResetMarker, SourceState,
+    ConnectionOutcomeMetricKind, DatabaseIdentity, ErrorCode, MeasurementScope, ResetMarker, SourceState,
 };
 use mysql_async::Value;
 
 fn target() -> CollectionTarget {
-    DatabaseIdentity::server(Engine::Mysql, "app", "fixture.invalid", 3306, None).into()
+    DatabaseIdentity::server(culprit_core::engine_ids::MYSQL, "app", "fixture.invalid", 3306, None).into()
 }
 
 fn row(name: &str, value: Value) -> Rec {

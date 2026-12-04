@@ -16,7 +16,7 @@ pub(super) fn source(connector: Connector, request: &CollectionRequest) -> Resul
         OperationalReader {
             host: connector.host.clone(),
             port: connector.port,
-            io: ReadSession::for_engine(connector, request.budget.clone(), Engine::Yugabyte),
+            io: ReadSession::for_engine(connector, request.budget.clone(), culprit_core::engine_ids::YUGABYTE),
             metadata: None,
             budget: request.budget.clone(),
             rows: None,

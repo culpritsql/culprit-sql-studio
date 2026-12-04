@@ -1,5 +1,5 @@
 use culprit_core::telemetry::CollectionStop;
-use culprit_core::{Capability, Engine, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, message, t};
+use culprit_core::{Capability, Error, ErrorCode, ErrorDetail, MissingCapability, ServerInfo, message, t};
 
 use crate::read::{NativeRead, boolean, one as query_one, optional_boolean, rows as query};
 
@@ -320,7 +320,7 @@ pub(crate) fn server_info(
     engine: culprit_core::ResolvedEngine,
 ) -> ServerInfo {
     ServerInfo {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         product: p.product(),
         version: p.version.clone(),
         edition: Some(p.edition.clone()).filter(|e| !e.is_empty()),

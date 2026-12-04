@@ -2,7 +2,7 @@
 //! views for the commands that report progress, and the statement's estimated plan (EXPLAIN, never ANALYZE).
 
 use culprit_core::format::digits;
-use culprit_core::{Engine, Error, QueryProgress, Result, session_number, t};
+use culprit_core::{Error, QueryProgress, Result, session_number, t};
 
 use crate::connect::Connector;
 use crate::{
@@ -131,7 +131,8 @@ fn project(session: &str, captured: reader::Acquired) -> QueryProgress {
     let request_key = captured.actor.as_ref().and_then(|actor| {
         actor.statement_identity.as_ref().and_then(|identity| context.request_key(&actor.key, identity))
     });
-    let mut progress = QueryProgress::unobserved(session, Engine::Postgres, context.observed_until.clone());
+    let mut progress =
+        QueryProgress::unobserved(session, culprit_core::engine_ids::POSTGRES, context.observed_until.clone());
     progress.request_key = request_key;
     if let Some(actor) = captured.actor {
         progress.running = actor.key.request.as_ref().map(|_| true).or_else(|| actor.idle.then_some(false));
@@ -217,6 +218,7 @@ fn phase_fraction(point: &PostgresMaintenanceProgressObservation) -> Option<f64>
 mod tests {
     use super::*;
     use culprit_core::ConnectionSpec;
+    use culprit_core::engine_ids;
 
     // What a running statement's progress says, word for word.
     #[test]
@@ -244,13 +246,13 @@ mod tests {
     // A session that can't be a backend's pid is refused before anything connects.
     #[tokio::test]
     async fn a_session_that_is_no_pid_in_english() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let connector = {
-            let owner = roster.require(&culprit_core::Engine::Postgres).unwrap();
+            let owner = roster.require(&engine_ids::POSTGRES).unwrap();
             Connector::new_in(
                 culprit_core::ResolvedConnection::open(
                     &ConnectionSpec {
-                        engine: Some(culprit_core::Engine::Postgres),
+                        engine: Some(engine_ids::POSTGRES),
                         host: "localhost".into(),
                         ..Default::default()
                     },

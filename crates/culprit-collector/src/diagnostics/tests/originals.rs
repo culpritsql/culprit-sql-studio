@@ -637,7 +637,7 @@ fn ysql_termination_replays_as_one_historical_observation_without_contacting_a_n
 fn ysql_source(node: &str, input: &str) -> CollectionDescription {
     CollectionDescription {
         target: culprit_core::DatabaseIdentity::server(
-            culprit_core::Engine::Yugabyte,
+            culprit_core::engine_ids::YUGABYTE,
             "app",
             "route.invalid",
             5433,

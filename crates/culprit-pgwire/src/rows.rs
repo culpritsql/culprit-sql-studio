@@ -1,5 +1,5 @@
 use culprit_core::{
-    Engine, Profile, Result,
+    Profile, Result,
     limits::{MAX_RESULT_BYTES, MAX_RESULT_ROWS},
     telemetry::CollectionStop,
 };
@@ -146,11 +146,6 @@ pub fn iso(expression: &str) -> String {
     format!("to_char(({expression}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')")
 }
 
-pub fn quote_ident(name: &str) -> String {
-    let owner = culprit_core::builtin_roster().require(&Engine::Postgres).expect("built-in PostgreSQL");
-    quote_ident_for(owner.spec(), name)
-}
-
 pub fn quote_ident_for(profile: &Profile, name: &str) -> String {
     if name.is_empty() { profile.grammar().quote_strict(name) } else { profile.dialect().quote(name) }
 }
@@ -158,19 +153,21 @@ pub fn quote_ident_for(profile: &Profile, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::engine_ids;
 
     #[test]
     fn identifiers_quote_only_when_needed() {
-        let roster = culprit_core::Roster::new([Engine::Yugabyte]).unwrap();
-        let ysql = roster.require(&Engine::Yugabyte).unwrap().spec();
-        assert_eq!(quote_ident(""), "\"\"");
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
+        let postgres = culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap().spec();
+        let ysql = roster.require(&engine_ids::YUGABYTE).unwrap().spec();
+        assert_eq!(quote_ident_for(postgres, ""), "\"\"");
         assert_eq!(quote_ident_for(ysql, ""), "\"\"");
-        assert_eq!(quote_ident("order"), r#""order""#);
-        assert_eq!(quote_ident("nonconcurrently"), "nonconcurrently");
+        assert_eq!(quote_ident_for(postgres, "order"), r#""order""#);
+        assert_eq!(quote_ident_for(postgres, "nonconcurrently"), "nonconcurrently");
         assert_eq!(quote_ident_for(ysql, "nonconcurrently"), r#""nonconcurrently""#);
-        assert_eq!(quote_ident("app_user"), "app_user");
-        assert_eq!(quote_ident("AppUser"), "\"AppUser\"");
-        assert_eq!(quote_ident("we\"ird"), "\"we\"\"ird\"");
+        assert_eq!(quote_ident_for(postgres, "app_user"), "app_user");
+        assert_eq!(quote_ident_for(postgres, "AppUser"), "\"AppUser\"");
+        assert_eq!(quote_ident_for(postgres, "we\"ird"), "\"we\"\"ird\"");
     }
 
     #[test]

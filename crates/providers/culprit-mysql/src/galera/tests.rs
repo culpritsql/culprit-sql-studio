@@ -1,8 +1,8 @@
 use super::*;
 use crate::{native::galera::tests as rows, read::test_support::Read};
+use culprit_core::ConnectionSpec;
 use culprit_core::TelemetryProvider;
 use culprit_core::telemetry::MysqlDataset;
-use culprit_core::{ConnectionSpec, Engine};
 use mysql_async::Value;
 fn request() -> CollectionRequest {
     CollectionRequest {
@@ -38,7 +38,7 @@ async fn records(source: &mut dyn TelemetrySource) -> Vec<TelemetryRecord> {
 #[tokio::test]
 async fn explicit_real_factory_recipe_never_collects_during_construction_or_approves_cost() {
     let provider = crate::MysqlProvider::new(&ConnectionSpec {
-        engine: Some(Engine::Mysql),
+        engine: Some(culprit_core::engine_ids::MYSQL),
         host: "127.0.0.1".into(),
         port: Some(1),
         user: Some("unused".into()),

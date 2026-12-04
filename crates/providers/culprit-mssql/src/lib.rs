@@ -62,6 +62,7 @@ mod partition_storage;
 mod partitions;
 mod performance;
 mod periods;
+use culprit_core::engine_ids;
 use culprit_plans::mssql;
 #[cfg(all(feature = "native-test-support", debug_assertions))]
 pub mod native_test_support;
@@ -109,7 +110,7 @@ mod workload;
 
 use async_trait::async_trait;
 use culprit_core::{
-    ConnectionSpec, Engine, Environment, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
+    ConnectionSpec, EngineId, Environment, ExplainMode, LiveState, Plan, Provider, Result, ResultSet, ServerInfo,
     SessionAction, SessionActionOutcome, SessionActionTarget, Snapshot, SnapshotOptions,
 };
 
@@ -123,6 +124,18 @@ pub fn component_version() -> culprit_core::ComponentVersion {
         env!("CARGO_PKG_VERSION"),
         option_env!("CULPRIT_BUILD_REVISION").or(option_env!("GITHUB_SHA")),
     )
+}
+
+fn native_roster() -> culprit_core::Roster {
+    culprit_core::Roster::new([&culprit_mssql_portable::PROFILE], &[&culprit_mssql_portable::ID])
+        .expect("one native profile has one engine id")
+}
+
+fn native_owner() -> culprit_core::ResolvedEngine {
+    static OWNER: std::sync::OnceLock<culprit_core::ResolvedEngine> = std::sync::OnceLock::new();
+    *OWNER.get_or_init(|| {
+        native_roster().require(&culprit_mssql_portable::ID).expect("the native profile admits its own id")
+    })
 }
 
 pub struct MssqlProvider {
@@ -140,7 +153,7 @@ impl MssqlProvider {
     pub fn new_with_read_context(spec: &ConnectionSpec, context: culprit_core::ProviderReadContext) -> Result<Self> {
         let engine = match context.admitted_engine() {
             Some(engine) => {
-                culprit_core::EngineAccess::admitted(engine).require_owner(Engine::Mssql)?;
+                culprit_core::EngineAccess::admitted(engine).require_owner(engine_ids::MSSQL)?;
                 culprit_core::ResolvedConnection::open(spec, engine)?;
                 engine
             }
@@ -248,8 +261,8 @@ impl Provider for MssqlProvider {
         component_version()
     }
 
-    fn engine(&self) -> Engine {
-        Engine::Mssql
+    fn engine(&self) -> EngineId {
+        culprit_mssql_portable::ID
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -449,7 +462,7 @@ impl Provider for MssqlProvider {
         let mut client = self.user_session().await?;
         let types = statement::statement_types(&mut client, sql).await?;
         Ok(types.map(|types| {
-            types.into_iter().map(|label| culprit_core::ServerStatement::for_engine(Engine::Mssql, label)).collect()
+            types.into_iter().map(|label| culprit_core::ServerStatement::for_engine(engine_ids::MSSQL, label)).collect()
         }))
     }
 

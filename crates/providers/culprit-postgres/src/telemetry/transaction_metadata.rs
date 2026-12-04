@@ -105,7 +105,7 @@ fn question(request: &CollectionRequest) -> Result<(&SourceReadFocus, &SourceRea
         return Err(native::invalid());
     };
     if focus.question != SourceReadQuestion::Postgres(PostgresQuestion::TransactionMetadata)
-        || focus.target.engine() != culprit_core::Engine::Postgres
+        || focus.target.engine() != culprit_core::engine_ids::POSTGRES
         || !execution.accepts_question(focus.question)
         || !execution.matches_target(&focus.target)
     {

@@ -1,6 +1,7 @@
 //! Opt-in verification against dev/yugabyte/cluster.compose.yml, never an application database.
 use super::*;
 use culprit_core::TelemetryProvider;
+use culprit_core::engine_ids;
 use culprit_core::{CounterScope, Coverage, SourceState};
 use culprit_pgwire::{BorrowedRead, COLLECTOR};
 use culprit_pgwire::{INTERACTIVE, query_one, tagged};
@@ -103,7 +104,7 @@ fn spec(endpoint: Endpoint, user: &str) -> ConnectionSpec {
         "Start and seed dev/yugabyte/cluster.compose.yml, then set CULPRIT_YSQL_CLUSTER_TEST=1"
     );
     let mut spec = ConnectionSpec {
-        engine: Some(Engine::Yugabyte),
+        engine: Some(engine_ids::YUGABYTE),
         host: "127.0.0.1".into(),
         port: Some(endpoint.port()),
         user: Some(user.into()),
@@ -116,9 +117,9 @@ fn spec(endpoint: Endpoint, user: &str) -> ConnectionSpec {
 }
 
 async fn reader() -> culprit_pgwire::ObservedSession {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     {
-        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
         Connector::new_in(
             culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "culprit_cluster_monitor"), owner).unwrap(),
         )
@@ -141,12 +142,12 @@ async fn workload(session: &culprit_pgwire::ObservedSession) -> culprit_core::Wo
 #[tokio::test]
 #[ignore = "requires the seeded disposable three-node cluster and CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     let _fixture = CLUSTER.lock().await;
     let mut nodes = Vec::new();
     for endpoint in [Endpoint::First, Endpoint::Second, Endpoint::Third] {
         let session = {
-            let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+            let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
             Connector::new_in(culprit_core::ResolvedConnection::open(&spec(endpoint, "yugabyte"), owner).unwrap())
         }
         .unwrap()
@@ -191,7 +192,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     assert_eq!(epochs.members.iter().filter(|(node, at)| later.members.get(*node) != Some(*at)).count(), 1);
     assert_eq!(after.queries.iter().find(|q| &q.id == id).unwrap().executions, 5.0);
     let identity = culprit_core::DatabaseIdentity::server(
-        Engine::Yugabyte,
+        engine_ids::YUGABYTE,
         "culprit_cluster",
         "127.0.0.1",
         Endpoint::First.port(),
@@ -208,7 +209,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
 
     // A pooled physical backend must never be signaled or planned as a logical client.
     let pool = {
-        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
         Connector::new_in(
             culprit_core::ResolvedConnection::open(&spec(Endpoint::Pool, "culprit_cluster_app"), owner).unwrap(),
         )
@@ -275,7 +276,7 @@ async fn live_cluster_aggregation_resets_resources_and_pooled_session_guards() {
     assert!(query_one(&pool, "SELECT 1 AS still_connected").await.unwrap().is_some());
     let snapshot =
         provider.snapshot("cluster-verification", &SnapshotOptions { plans: 0, ..Default::default() }).await.unwrap();
-    assert_eq!(snapshot.server.engine, Engine::Yugabyte);
+    assert_eq!(snapshot.server.engine, engine_ids::YUGABYTE);
     assert!(snapshot.server.database_size_bytes.is_none());
     assert!(snapshot.tables.iter().all(|t| t.dead_rows.is_none() && t.xid_age.is_none()));
     assert_eq!(snapshot.workload.as_ref().unwrap().counter_set.as_ref().unwrap().members.len(), 3);
@@ -331,11 +332,11 @@ fn pause_fixture_node() -> PausedNode {
 #[tokio::test]
 #[ignore = "pauses only the labelled disposable cluster node; requires CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_failed_node() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     let _fixture = CLUSTER.lock().await;
     let monitor = reader().await;
     let active = {
-        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
         Connector::new_in(
             culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "culprit_cluster_app"), owner).unwrap(),
         )
@@ -377,12 +378,12 @@ async fn live_cluster_single_session_progress_does_not_contact_an_unrelated_fail
 #[tokio::test]
 #[ignore = "pauses only the labelled disposable cluster node; requires CULPRIT_YSQL_CLUSTER_TEST=1"]
 async fn live_cluster_skipped_node_withdraws_complete_counters_and_marks_native_history_partial() {
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Yugabyte]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::YUGABYTE]).unwrap();
     let _fixture = CLUSTER.lock().await;
     let monitor = reader().await;
     assert_eq!(global::nodes(&monitor).await.unwrap().len(), 3);
     let connected = {
-        let owner = roster.require(&culprit_core::Engine::Yugabyte).unwrap();
+        let owner = roster.require(&engine_ids::YUGABYTE).unwrap();
         Connector::new_in(culprit_core::ResolvedConnection::open(&spec(Endpoint::First, "yugabyte"), owner).unwrap())
     }
     .unwrap()

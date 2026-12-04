@@ -2,7 +2,7 @@ use crate::{
     probe,
     sessions::{literal, target},
 };
-use culprit_core::{Engine, QueryProgress, Result, format, t, telemetry::*};
+use culprit_core::{QueryProgress, Result, format, t, telemetry::*};
 #[cfg(test)]
 use culprit_pgwire::ObservedSession;
 use culprit_pgwire::{Connector, NativeRead, ReadSession, Row};
@@ -188,7 +188,7 @@ pub(crate) async fn read_from(
         ),
     )
     .await?;
-    let mut progress = QueryProgress::unobserved(id, Engine::Yugabyte, p.now);
+    let mut progress = QueryProgress::unobserved(id, culprit_core::engine_ids::YUGABYTE, p.now);
     progress.note = Some(t!("provider.yugabyte.progress.note"));
     let Some(row) = activity else {
         progress.note = Some(t!("provider.yugabyte.progress.backend_gone"));

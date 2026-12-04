@@ -93,7 +93,7 @@ impl Original {
         database: &str,
         actor: probe::Actor,
     ) {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         verify_actor_count(fixture, database, &actor, 0, &self.cancellation).await;
         self.owner.verify_retained(&self.capture).await.unwrap();
         let plan = self.explain();
@@ -120,7 +120,7 @@ impl Original {
 }
 
 fn lookup_insights(plan: &Plan) -> Vec<culprit_plans::insights::PlanInsight> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     culprit_plans::insights::insights_in(culprit_plans::insights::PlanInput::Resolved(
         culprit_core::engines::PlanView::resolve(plan, &roster).unwrap(),
     ))

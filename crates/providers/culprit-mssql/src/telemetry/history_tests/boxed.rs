@@ -87,7 +87,7 @@ async fn drain(source: &mut Source<FakeRead>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn boxed_history_keeps_original_data_ids_and_exact_native_rows_when_unknown_membership_completes() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for edition in [3, 8] {
         let native_runtime = [7, 9].map(|group| {
             replace(&identified_runtime(group, 1_000 + group), &[("count_executions", Val::Int(9_007_199_254_740_993))])
@@ -334,7 +334,7 @@ async fn a_native_group_roster_larger_than_the_existing_header_bound_withholds_c
 
 #[tokio::test]
 async fn positive_native_unpartitioned_rows_keep_no_synthetic_group_and_own_the_same_definition_namespace() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for edition in [3, 8] {
         let runtime = replace(&identified_runtime(7, 1000), &[("replica_group_id", Val::Null)]);
         let wait = replace(&identified_wait(7, 37), &[("replica_group_id", Val::Null)]);
@@ -429,7 +429,7 @@ fn with_read_mode(mut replies: Vec<ReadResult<Vec<Rec>>>, mode: &str) -> Vec<Rea
 
 #[tokio::test]
 async fn readonly_local_profiles_preserve_historical_populations_without_claiming_the_current_member_executed_them() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     for edition in [3, 8] {
         for (mode, capture) in [("READ_ONLY", "false"), ("READ_CAPTURE_SECONDARY", "true")] {
             let replies = with_read_mode(

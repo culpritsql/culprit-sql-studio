@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use culprit_core::i18n::Message;
 use culprit_core::{
-    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Engine, Error, ErrorCode, ResolvedEngine,
-    Result, aws_iam_host_allowed, connection::entra_host_allowed_for_suffixes, t,
+    AuthKind, ConnectionEndpoint, ConnectionSpec, ConnectionTransport, Error, ErrorCode, ResolvedEngine, Result,
+    aws_iam_host_allowed, connection::entra_host_allowed_for_suffixes, t,
 };
 use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, DriverError, IoError, OptsBuilder, SslOpts};
@@ -179,11 +179,11 @@ pub struct Connector {
 
 impl Connector {
     pub fn new(spec: &ConnectionSpec) -> Result<Connector> {
-        Self::new_in(spec, culprit_core::builtin_roster().require(&Engine::Mysql)?)
+        Self::new_in(spec, crate::native_owner())
     }
 
     pub(crate) fn new_in(spec: &ConnectionSpec, owner: ResolvedEngine) -> Result<Connector> {
-        if owner.id() != Engine::Mysql {
+        if owner.id() != culprit_core::engine_ids::MYSQL {
             return Err(Error::invalid(t!("collection.invalid_source")));
         }
         let profile = owner.spec();
@@ -615,6 +615,7 @@ pub(crate) const READ_ONLY_TRANSACTION: u16 = 1792;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_core::engine_ids;
 
     #[test]
     fn certificate_failure_says_which_mysql_trust_anchors_were_used() {
@@ -794,7 +795,7 @@ mod tests {
 
     fn spec() -> ConnectionSpec {
         ConnectionSpec {
-            engine: Some(Engine::Mysql),
+            engine: Some(engine_ids::MYSQL),
             host: "db.example.com".into(),
             user: Some("reader".into()),
             password: Some("secret".into()),
@@ -804,8 +805,8 @@ mod tests {
 
     #[test]
     fn ssl_modes_follow_mysql_names() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
-        let security = roster.require(&Engine::Mysql).unwrap().spec().connection_security().unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+        let security = roster.require(&engine_ids::MYSQL).unwrap().spec().connection_security().unwrap();
         for (name, mode) in [
             ("DISABLED", Tls::Disabled),
             ("verify-identity", Tls::VerifyIdentity),
@@ -893,8 +894,8 @@ mod tests {
     // What connecting says when it can't, word for word: its messages come from locales/en.json.
     #[test]
     fn connection_errors_say_why_in_english() {
-        let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
-        let security = roster.require(&Engine::Mysql).unwrap().spec().connection_security().unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MYSQL]).unwrap();
+        let security = roster.require(&engine_ids::MYSQL).unwrap().spec().connection_security().unwrap();
         let mut unknown = spec();
         unknown.options.insert("ssl-mode".into(), "bogus".into());
         assert_eq!(

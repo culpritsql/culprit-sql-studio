@@ -30,7 +30,7 @@ fn source(changed_owner: bool) -> MemorySource<FakeRead> {
 
 #[tokio::test]
 async fn focused_memory_exports_exact_native_participation_once_with_the_original_question_and_final_owner_check() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = source(false);
     let description = source.describe().await.unwrap();
     assert!(description.matches_request(&request()).is_ok());

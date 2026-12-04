@@ -14,7 +14,7 @@ fn frozen(io: crate::progress::test_support::Reader) -> FrozenSource<Reader<crat
 }
 #[tokio::test]
 async fn opt_in_spec_matches_native_failure_job_scan_coverage() {
-    use culprit_core::{Engine, SnapshotOptIn};
+    use culprit_core::SnapshotOptIn;
     let mut io = test_support::reader();
     let (capture, coverage) = collect_from(
         &mut io,
@@ -28,7 +28,7 @@ async fn opt_in_spec_matches_native_failure_job_scan_coverage() {
     let outcomes = coverage.outcomes();
     assert_eq!(
         outcomes.iter().map(|source| source.source.as_str()).collect::<Vec<_>>(),
-        culprit_core::native_spec(Engine::Postgres).snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
+        culprit_core::native_spec(crate::native_owner()).snapshot_opt_in_sources(SnapshotOptIn::NativeFailures)
     );
 }
 

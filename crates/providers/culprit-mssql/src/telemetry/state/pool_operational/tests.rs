@@ -8,7 +8,7 @@ use crate::{
     },
     value::{Rec, Val},
 };
-use culprit_core::{Engine, MeasurementScope, SourceState};
+use culprit_core::{MeasurementScope, SourceState};
 const BEFORE: &str = "2020-01-01T06:00:00Z";
 const AT: &str = "2020-01-01T06:00:01Z";
 const UNTIL: &str = "2020-01-01T06:00:02Z";
@@ -167,7 +167,7 @@ fn request(total: u32) -> CollectionRequest {
     CollectionRequest {
         subject: CollectionSubject::Shared {
             resource: SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Pool,
                 namespace: NativeIdentity::new("fixture-server").qualified("kind", "azure-sql-logical-server"),
                 native: NativeIdentity::new("fixture-pool"),
@@ -206,7 +206,7 @@ async fn drain(source: &mut StateSource<FakeRead>) -> Vec<TelemetryRecord> {
 }
 #[tokio::test]
 async fn exact_pool_anchor_process_and_members_bracket_existing_readers_without_relabelling_raw_scope() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let mut source = scripted_source(replies(), 22);
     let original = source.describe().await.unwrap();
     let rows = drain(&mut source).await;

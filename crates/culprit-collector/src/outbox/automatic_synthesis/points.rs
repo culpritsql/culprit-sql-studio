@@ -277,10 +277,9 @@ fn activity_purpose(row: &TelemetryRecord, is_commit_wait: impl FnOnce(&str) -> 
     .then_some(Purpose::CommitPipeline)
 }
 fn commit_wait(capture: &SynthesisCapture, owner: Option<culprit_core::ResolvedEngine>, native: &str) -> bool {
-    match owner {
-        Some(owner) => owner.commit_wait_stage(native).is_some(),
-        None => culprit_core::native_spec(capture.source().target.engine()).commit_wait_stage(native).is_some(),
-    }
+    let owner =
+        owner.or_else(|| culprit_portable_roster::builtin_roster().resolve(&capture.source().target.engine()).ok());
+    owner.is_some_and(|owner| culprit_core::native_spec(owner).commit_wait_stage(native).is_some())
 }
 fn anchor(capture: &SynthesisCapture, owner: Option<culprit_core::ResolvedEngine>) -> Result<AnchorSelection> {
     let is_commit_wait = |native: &str| commit_wait(capture, owner, native);

@@ -1,5 +1,6 @@
 //! Real canonical capture/Ready/queue paths; controlled native bodies are not source-cost qualification.
 use super::*;
+use culprit_core::engine_ids;
 use culprit_core::telemetry::PostgresQuestion;
 use culprit_evidence::analytical::test_support::{CommitPipelineCase as Case, commit_pipeline_fixture};
 
@@ -21,7 +22,7 @@ async fn context_selection_refuses_the_excluded_original_before_pure_analysis() 
     let temporary = tempfile::tempdir().unwrap();
     let (root, mut outbox) = box_at(&temporary);
     let seen = Arc::new(Mutex::new(vec![]));
-    let roster = Arc::new(culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap());
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap());
     let observer = AutomaticSynthesis::new_in(
         Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
         CompletedCaptureBudget::default(),
@@ -49,7 +50,7 @@ async fn log_context_uses_all_four_exact_original_endpoints_without_acquiring_a_
     let observer = AutomaticSynthesis::new_in(
         Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
         CompletedCaptureBudget::default(),
-        Arc::new(culprit_core::builtin_roster()),
+        Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .unwrap();
     install(&mut outbox, &observer).await;
@@ -450,16 +451,16 @@ async fn unrelated_commit_wait_does_not_import_transaction_metadata_actor_or_xmi
 
 #[tokio::test]
 async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyzer() {
-    use culprit_core::{DatabaseIdentity, Engine, Roster};
+    use culprit_core::{DatabaseIdentity, EngineId};
     use culprit_evidence::analytical::test_support::{MssqlSchemaCatalogCase, mssql_schema_catalog_evidence};
 
-    let full = culprit_core::builtin_roster;
+    let full = culprit_portable_roster::builtin_roster;
     for (foreign, roster) in [
         (true, full()),
-        (true, Roster::new([Engine::Postgres]).unwrap()),
-        (true, Roster::new([Engine::Sqlite]).unwrap()),
+        (true, culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap()),
+        (true, culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
         (false, full()),
-        (false, Roster::new([Engine::Sqlite]).unwrap()),
+        (false, culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     ] {
         let temporary = tempfile::tempdir().unwrap();
         let (root, mut outbox) = box_at(&temporary);
@@ -483,7 +484,7 @@ async fn worker_admits_the_authenticated_catalog_rows_before_calling_the_analyze
             // Manufacture contradictory stored evidence after the checked writer has completed.
             let source = manifest.description.as_mut().unwrap();
             source.target =
-                DatabaseIdentity::server(Engine::Postgres, "orders", "orders.example.test", 5432, None).into();
+                DatabaseIdentity::server(engine_ids::POSTGRES, "orders", "orders.example.test", 5432, None).into();
             source.partition = SourcePartition::Target;
             let path = root.join("captures").join(&manifest.capture.observation_id).join("manifest.json");
             fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
@@ -524,11 +525,13 @@ async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
     let seen = Arc::new(Mutex::new(vec![]));
     let analyzer = Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None });
     let budget = CompletedCaptureBudget::default();
-    let full = AutomaticSynthesis::new_in(analyzer.clone(), budget, Arc::new(culprit_core::builtin_roster())).unwrap();
+    let full =
+        AutomaticSynthesis::new_in(analyzer.clone(), budget, Arc::new(culprit_portable_roster::builtin_roster()))
+            .unwrap();
     let narrow = AutomaticSynthesis::new_in(
         analyzer,
         budget,
-        Arc::new(culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap()),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     )
     .unwrap();
     install(&mut outbox, &full).await;
@@ -562,7 +565,7 @@ async fn narrowed_worker_cannot_retire_the_installed_full_roster_job() {
 
 #[tokio::test]
 async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership() {
-    use culprit_core::{Engine, Roster};
+    use culprit_core::EngineId;
     use culprit_evidence::analytical::test_support::{self, QueryCohortCase};
 
     for (point_role, wrong_target) in [(false, false), (true, true), (true, false)] {
@@ -570,9 +573,9 @@ async fn frozen_points_check_role_and_owner_binding_before_disclosing_membership
             let temporary = tempfile::tempdir().unwrap();
             let (root, mut outbox) = box_at(&temporary);
             let roster = Arc::new(if excluded {
-                Roster::new([Engine::Sqlite]).unwrap()
+                culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()
             } else {
-                culprit_core::builtin_roster()
+                culprit_portable_roster::builtin_roster()
             });
             let seen = Arc::new(Mutex::new(vec![]));
             let worker = AutomaticSynthesis::new_in(
@@ -665,13 +668,16 @@ fn point_binding(
 
 #[tokio::test]
 async fn ordinary_waiter_has_no_frozen_commit_witness() {
-    use culprit_core::{Engine, Roster};
+    use culprit_core::EngineId;
     let mut full_error = None;
     for exclude in [false, true] {
         let temporary = tempfile::tempdir().unwrap();
         let (root, mut outbox) = box_at(&temporary);
-        let roster =
-            Arc::new(if exclude { Roster::new([Engine::Sqlite]).unwrap() } else { culprit_core::builtin_roster() });
+        let roster = Arc::new(if exclude {
+            culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()
+        } else {
+            culprit_portable_roster::builtin_roster()
+        });
         let seen = Arc::new(Mutex::new(vec![]));
         let cancellation = Arc::new(Mutex::new(None));
         let budget = CompletedCaptureBudget::default();
@@ -769,7 +775,7 @@ async fn ordinary_waiter_has_no_frozen_commit_witness() {
 async fn frozen_plan_checks_the_later_eof_before_disclosing_the_first_owner() {
     let saved = corrupt_frozen_plan(None).await;
     assert_eq!(saved, DeliveryProblem::Integrity.error().code);
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[engine_ids::MSSQL]).unwrap();
     assert_eq!(corrupt_frozen_plan(Some(Arc::new(roster))).await, saved);
 }
 
@@ -854,7 +860,7 @@ async fn fresh_context_checks_verified_row_links_before_disclosing_the_primary_o
     let observer = AutomaticSynthesis::new_in(
         Arc::new(QueueAnalysis { seen: seen.clone(), cancel: None }),
         budget,
-        Arc::new(culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap()),
+        Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()),
     )
     .unwrap();
     install(&mut outbox, &observer).await;
@@ -992,9 +998,9 @@ async fn refused_worker_does_not_restore_an_excluded_retention_head() {
         let seen = Arc::new(Mutex::new(vec![]));
         let point = commit_pipeline_fixture(Case::Exact).originals.remove(1);
         let roster = if exclude {
-            culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap()
+            culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap()
         } else {
-            culprit_core::builtin_roster()
+            culprit_portable_roster::builtin_roster()
         };
         let owner = point.source.target.engine();
         let denial = roster.require(&owner).err().map(|error| error.code);

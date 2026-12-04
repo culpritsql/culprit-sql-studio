@@ -6,7 +6,7 @@ use culprit_core::ResetMarker;
 fn errors(error: PostgresReplicationError, second: u32, count: u64, member: &str) -> Frame {
     let source_name = error.native_source();
     let counter = error.native_counter();
-    let mut header = source(Engine::Postgres, "postgres-operational-state", source_name, second, 1);
+    let mut header = source(culprit_core::engine_ids::POSTGRES, "postgres-operational-state", source_name, second, 1);
     header.partition = SourcePartition::Target;
     let snapshot = header.observation.snapshot().unwrap().clone();
     let mut identity = NativeIdentity::new(source_name)
