@@ -424,7 +424,8 @@ fn ordinary_redaction_preserves_native_client_context_and_the_payload_inventory_
         host: Some("page-host-canary".into()),
     });
     let key = value.key().unwrap();
-    value.redact(Engine::Mssql);
+    let redaction_roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    value.redact_for_grammar(redaction_roster.require(&Engine::Mssql).unwrap().grammar());
     assert!(value.is_valid());
     assert_eq!(value.key().unwrap(), key);
     assert_eq!(value.request.client.as_ref().unwrap().application.as_deref(), Some("page-application-canary"));

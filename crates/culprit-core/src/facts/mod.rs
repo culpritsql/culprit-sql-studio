@@ -113,14 +113,14 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn redact_definition(&mut self, engine: crate::Engine) -> crate::Result<()> {
+    pub(crate) fn redact_definition(&mut self, profile: &crate::Profile) -> crate::Result<()> {
         match self {
-            Self::Mssql(fact) => fact.redact_definition(engine),
-            Self::Postgres(fact) => fact.redact_definition(engine),
-            Self::Mysql(fact) => fact.redact_definition(engine),
-            Self::Yugabyte(fact) => fact.redact_definition(engine),
-            Self::Clickhouse(fact) => fact.redact_definition(engine),
-            Self::Sqlite(fact) => fact.redact_definition(engine),
+            Self::Mssql(fact) => fact.redact_definition(profile),
+            Self::Postgres(fact) => fact.redact_definition(profile),
+            Self::Mysql(fact) => fact.redact_definition(profile),
+            Self::Yugabyte(fact) => fact.redact_definition(profile),
+            Self::Clickhouse(fact) => fact.redact_definition(profile),
+            Self::Sqlite(fact) => fact.redact_definition(profile),
         }
     }
 
@@ -190,14 +190,14 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn redact_sample(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact_sample(&mut self, profile: &crate::Profile) {
         match self {
-            Self::Mssql(fact) => fact.redact_sample(engine),
-            Self::Postgres(fact) => fact.redact_sample(engine),
-            Self::Mysql(fact) => fact.redact_sample(engine),
-            Self::Yugabyte(fact) => fact.redact_sample(engine),
-            Self::Clickhouse(fact) => fact.redact_sample(engine),
-            Self::Sqlite(fact) => fact.redact_sample(engine),
+            Self::Mssql(fact) => fact.redact_sample(profile),
+            Self::Postgres(fact) => fact.redact_sample(profile.grammar()),
+            Self::Mysql(fact) => fact.redact_sample(),
+            Self::Yugabyte(fact) => fact.redact_sample(),
+            Self::Clickhouse(fact) => fact.redact_sample(),
+            Self::Sqlite(fact) => fact.redact_sample(),
         }
     }
 
@@ -1092,14 +1092,14 @@ impl EngineFact {
         }
     }
 
-    pub(crate) fn redact_tuning(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact_tuning(&mut self, grammar: &crate::dialect::GrammarProfile) {
         match self {
-            Self::Mssql(fact) => fact.redact_tuning(engine),
-            Self::Postgres(fact) => fact.redact_tuning(engine),
-            Self::Mysql(fact) => fact.redact_tuning(engine),
-            Self::Yugabyte(fact) => fact.redact_tuning(engine),
-            Self::Clickhouse(fact) => fact.redact_tuning(engine),
-            Self::Sqlite(fact) => fact.redact_tuning(engine),
+            Self::Mssql(fact) => fact.redact_tuning(grammar),
+            Self::Postgres(fact) => fact.redact_tuning(grammar),
+            Self::Mysql(fact) => fact.redact_tuning(grammar),
+            Self::Yugabyte(fact) => fact.redact_tuning(grammar),
+            Self::Clickhouse(fact) => fact.redact_tuning(grammar),
+            Self::Sqlite(fact) => fact.redact_tuning(grammar),
         }
     }
 }

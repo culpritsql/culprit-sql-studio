@@ -34,7 +34,7 @@ impl ClickhouseFact {
         false
     }
 
-    pub(crate) fn redact_definition(&mut self, _engine: crate::Engine) -> crate::Result<()> {
+    pub(crate) fn redact_definition(&mut self, _profile: &crate::Profile) -> crate::Result<()> {
         Err(crate::telemetry::CollectionStop::InvalidPage.error())
     }
 
@@ -74,7 +74,7 @@ impl ClickhouseFact {
         }
     }
 
-    pub(crate) fn redact_sample(&mut self, _engine: crate::Engine) {
+    pub(crate) fn redact_sample(&mut self) {
         match self {
             Self::Observation(point) => {
                 if let ClickHouseObservation::QueryFamily(row) = point.as_mut() {
@@ -487,7 +487,7 @@ impl ClickhouseFact {
         investigation_selection(focus)
     }
 
-    pub(crate) fn redact_tuning(&mut self, _engine: crate::Engine) {}
+    pub(crate) fn redact_tuning(&mut self, _grammar: &crate::dialect::GrammarProfile) {}
 }
 
 pub(super) fn native_failures_from_observations(

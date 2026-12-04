@@ -557,7 +557,13 @@ impl Plan {
     /// it puts a cost on every step doing work ([`Plan::uncosted_steps`]: next to MySQL's filesort a scan reads as
     /// "100%"). A plan insight's share of the work follows the same rule (`culprit_plans::insights::stated_share`).
     pub fn states_shares(&self) -> bool {
-        self.weighed() && does_real_work(self) && self.uncosted_steps().is_empty()
+        if !self.weighed() {
+            return false;
+        }
+        let roster = crate::Roster::new([self.engine]).expect("one plan owner");
+        let policy = roster.require(&self.engine).expect("the plan owner was installed").plan_policy();
+        does_real_work_for(self, || policy.plan_work_threshold(self.cost_input()))
+            && self.uncosted_steps_for(|| policy.has_uncosted_plan_sort_and_temp_steps()).is_empty()
     }
 
     /// How the cost of `node` rests on a default guess for a parameter ([`crate::GUESSED_SELECTIVITY`]), where it does:
@@ -623,7 +629,11 @@ impl Plan {
     /// theirs: SQL Server and PostgreSQL cost every step, so a step whose own cost works out at nothing there (a Stream
     /// Aggregate whose subtree cost rounds to its input's, a Memoize) costs too little to matter, not nothing.
     pub fn uncosted_steps(&self) -> Vec<&PlanNode> {
-        self.uncosted_steps_for(|| self.engine.spec().has_uncosted_plan_sort_and_temp_steps())
+        self.uncosted_steps_for(|| {
+            let roster = crate::Roster::new([self.engine]).expect("one plan owner");
+            let owner = roster.require(&self.engine).expect("the plan owner was installed");
+            owner.plan_policy().has_uncosted_plan_sort_and_temp_steps()
+        })
     }
 
     pub fn uncosted_steps_for(&self, engine_has_uncosted_steps: impl FnOnce() -> bool) -> Vec<&PlanNode> {
@@ -743,7 +753,9 @@ fn plan_elapsed_ms(plan: &Plan) -> Option<f64> {
 
 /// Estimated cost of reading ~10,000 rows (`MANY_ROWS`) in each engine's native units, or `None` when uncalibrated.
 pub fn estimated_work_threshold(plan: &Plan) -> Option<f64> {
-    plan.engine.spec().plan_work_threshold(plan.cost_input())
+    let roster = crate::Roster::new([plan.engine]).expect("one plan owner");
+    let owner = roster.require(&plan.engine).expect("the plan owner was installed");
+    owner.plan_policy().plan_work_threshold(plan.cost_input())
 }
 
 impl Plan {

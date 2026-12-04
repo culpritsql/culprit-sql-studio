@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(view.snapshot().server().engine().id(), report.snapshot.server.engine);
         assert!(std::ptr::eq(view.wire(), &report));
         assert!(std::ptr::eq(view.snapshot().roster(), &full));
-        assert_eq!(view.snapshot().server().name(), report.snapshot.server.name());
+        assert_eq!(view.snapshot().server().name(), "PostgreSQL");
         assert!(report.locked.iter().any(|locked| locked.check.engines.len() > 1));
         assert!(ResolvedReport::resolve(&report, &pg).is_ok());
         assert_eq!(

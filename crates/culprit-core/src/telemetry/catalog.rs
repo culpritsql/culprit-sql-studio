@@ -154,7 +154,7 @@ impl ObjectDefinitionFact {
             Self::Engine(fact) => fact.is_valid_definition(),
         }
     }
-    fn redact(&mut self, source: &CollectionDescription, profile: &crate::Profile) -> Result<()> {
+    fn redact(&mut self, profile: &crate::Profile) -> Result<()> {
         let grammar = profile.grammar();
         match self {
             Self::NativeCatalog(catalog) => catalog.redact(grammar),
@@ -164,7 +164,7 @@ impl ObjectDefinitionFact {
                     statement.sql = DefinitionPayload::sql_with_grammar(text, grammar);
                 }
             }
-            Self::Engine(fact) => fact.redact_definition(source.target.engine())?,
+            Self::Engine(fact) => fact.redact_definition(profile)?,
         }
         Ok(())
     }
@@ -181,12 +181,12 @@ pub struct ObjectDefinitionRecord {
     pub fact: ObjectDefinitionFact,
 }
 impl ObjectDefinitionRecord {
-    pub(super) fn for_export(&self, source: &CollectionDescription, profile: &crate::Profile) -> Result<Self> {
+    pub(super) fn for_export(&self, profile: &crate::Profile) -> Result<Self> {
         if !self.is_valid() {
             return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
         }
         let mut fact = self.fact.clone();
-        fact.redact(source, profile)?;
+        fact.redact(profile)?;
         Self::new(self.source.clone(), fact)
     }
     pub fn new(source: String, fact: ObjectDefinitionFact) -> Result<Self> {

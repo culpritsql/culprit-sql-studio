@@ -221,7 +221,9 @@ impl NativeEngineSpec for Mysql {
     #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
-            return change.separate_index(|| t!("common.widen_index.no_include", engine = change.server.name()));
+            return change.separate_index(|| {
+                t!("common.widen_index.no_include", engine = portable::PROFILE.server_policy(change.server).name())
+            });
         }
         let index = &change.index;
         let target = self.qualified(&[&index.schema, &index.table]);
@@ -243,11 +245,11 @@ impl NativeEngineSpec for Mysql {
         if !snapshot.server.has(Capability::PerformanceSchema) {
             vec![t!(
                 "view.waits.note.mysql_no_performance_schema",
-                server = snapshot.server.name(),
+                server = portable::PROFILE.server_policy(&snapshot.server).name(),
                 now = t!("core.dashboard.tile.now")
             )]
         } else {
-            vec![t!("view.waits.note.mysql", server = snapshot.server.name())]
+            vec![t!("view.waits.note.mysql", server = portable::PROFILE.server_policy(&snapshot.server).name())]
         }
     }
 }

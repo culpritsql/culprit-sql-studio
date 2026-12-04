@@ -391,16 +391,10 @@ impl ObservationBody {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn redact(&mut self, engine: crate::Engine) {
-        let roster = crate::builtin_roster();
-        self.redact_sample(engine, crate::test_support::engine(&roster, &engine).grammar());
-    }
-
-    pub(crate) fn redact_sample(&mut self, engine: crate::Engine, grammar: &crate::dialect::GrammarProfile) {
+    pub(crate) fn redact_sample(&mut self, profile: &crate::Profile) {
         match self {
-            Self::CatalogCounters(counters) => counters.catalog.redact(grammar),
-            Self::Engine(fact) => fact.redact_sample(engine),
+            Self::CatalogCounters(counters) => counters.catalog.redact(profile.grammar()),
+            Self::Engine(fact) => fact.redact_sample(profile),
             _ => {}
         }
     }

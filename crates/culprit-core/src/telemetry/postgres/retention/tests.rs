@@ -183,7 +183,8 @@ fn collection_keeps_native_client_context_while_shared_snapshots_remove_it_and_w
     let mut fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(
         crate::facts::PostgresFact::Retention(Box::new(row.clone())),
     ));
-    fact.redact(crate::Engine::Postgres);
+    let roster = crate::Roster::new([crate::Engine::Postgres]).unwrap();
+    fact.redact_sample(roster.require(&crate::Engine::Postgres).unwrap().spec());
     let crate::ObservationBody::Engine(crate::facts::EngineFact::Postgres(crate::facts::PostgresFact::Retention(
         retained,
     ))) = &fact

@@ -269,8 +269,12 @@ impl PostgresTransactionMetadata {
             })
     }
     pub fn redact(&mut self, engine: crate::Engine) {
+        self.redact_for_grammar(engine.grammar());
+    }
+
+    pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         for row in &mut self.caches {
-            row.actor.redact(engine);
+            row.actor.redact_for_grammar(grammar);
         }
     }
 }

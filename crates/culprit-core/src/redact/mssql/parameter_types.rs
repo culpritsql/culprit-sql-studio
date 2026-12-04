@@ -18,7 +18,11 @@ pub(in crate::redact) fn redact(data_type: &str) -> Option<String> {
         return None;
     }
     let retained_name = if parts.len() > 2 {
-        parts[parts.len() - 2..].iter().map(|part| Engine::Mssql.dialect().quote(part)).collect::<Vec<_>>().join(".")
+        parts[parts.len() - 2..]
+            .iter()
+            .map(|part| crate::engines::native_policy::mssql().dialect().quote(part))
+            .collect::<Vec<_>>()
+            .join(".")
     } else {
         name.to_owned()
     };

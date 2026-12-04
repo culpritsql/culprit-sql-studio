@@ -238,6 +238,19 @@ pub fn redact_parameter_context_in(context: &mut crate::plan_facts::PlanParamete
     redact_parameter_context_for(context, policy.into());
 }
 
+#[cfg(feature = "telemetry")]
+pub(crate) fn redact_mssql_parameter_context(context: &mut crate::plan_facts::PlanParameterContext) {
+    let profile = crate::engines::native_policy::mssql();
+    let policy = PlanRedaction {
+        grammar: profile.grammar(),
+        redact_database_qualifiers: profile.redact_database_qualifiers(),
+        preserve_subplan_references: profile.preserve_subplan_references(),
+        redact_function_to_two_parts: profile.redact_function_to_two_parts(),
+        redact_parameter_type_schema: profile.redact_parameter_type_schema(),
+    };
+    redact_parameter_context_for(context, policy);
+}
+
 fn redact_parameter_context_for(context: &mut crate::plan_facts::PlanParameterContext, policy: PlanRedaction) {
     for parameter in &mut context.parameters {
         let name = parameter
@@ -289,7 +302,7 @@ fn redact_native_for(raw: &str, grammar: &GrammarProfile, redact_xml_plan: bool)
     let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
     if trimmed.starts_with('<') {
         return if redact_xml_plan {
-            super::mssql::showplan::redact_showplan(raw)
+            super::mssql::showplan::redact_showplan(raw, grammar)
         } else {
             super::mssql::showplan::redaction_failed()
         };

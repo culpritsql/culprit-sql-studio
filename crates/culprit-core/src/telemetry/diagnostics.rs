@@ -78,7 +78,7 @@ impl DiagnosticEvidenceRef {
         row: &ExportedRecord,
         row_ordinal: u32,
     ) -> Result<Self> {
-        let owner = receipt_owner(source)?;
+        let owner = source.record_owner()?;
         let expected = ExportedRecord::new_in(source, &row.capture, row.record.clone(), owner)?;
         if &expected != row {
             return Err(crate::locate_error!(invalid()));
@@ -132,7 +132,7 @@ impl DiagnosticEvidenceRef {
         if !self.is_valid() {
             return Err(crate::locate_error!(invalid()));
         }
-        let owner = receipt_owner(source)?;
+        let owner = source.record_owner()?;
         let exported = ExportedRecord::new_in(source, &self.capture, record.clone(), owner)?;
         if record != &exported.record || !record.is_valid() {
             return Err(crate::locate_error!(invalid()));
@@ -163,12 +163,6 @@ impl DiagnosticEvidenceRef {
         }
         digest_value(self)
     }
-}
-
-// The caller authenticates the capture, and the scoped exporter checks every nested owner.
-fn receipt_owner(source: &CollectionDescription) -> Result<crate::ResolvedEngine> {
-    let id = source.target.engine();
-    crate::Roster::new([id]).expect("single receipt source").require(&id)
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

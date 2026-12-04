@@ -33,9 +33,9 @@ impl MssqlCachedPayload {
                 _ => true,
             }
     }
-    fn redact(&mut self, engine: crate::Engine, redact: fn(&str, crate::Engine) -> DefinitionPayload) {
+    fn redact(&mut self, redact: impl FnOnce(&str) -> DefinitionPayload) {
         if let DefinitionPayload::Available { text, .. } = &self.payload {
-            let payload = redact(text, engine);
+            let payload = redact(text);
             self.payload = if matches!(&payload,DefinitionPayload::Available {text,..} if text.len()>MAX_CACHED_TEXT_BYTES)
             {
                 DefinitionPayload::Unavailable { reason: PayloadUnavailable::Oversized }
@@ -81,9 +81,9 @@ impl MssqlCachedDefinition {
                 .is_none_or(|schema| schema.is_valid_for(&self.context, self.module_parameters.as_ref()))
             && self.relational_input_proof.as_ref().is_none_or(|proof| proof.matches_cached_contents(self))
     }
-    pub(in crate::telemetry) fn redact(&mut self, engine: crate::Engine) {
-        self.statement.redact(engine, DefinitionPayload::sql);
-        self.estimated_plan.redact(engine, DefinitionPayload::plan);
+    pub(in crate::telemetry) fn redact(&mut self, profile: &crate::Profile) {
+        self.statement.redact(|text| DefinitionPayload::sql_with_grammar(text, profile.grammar()));
+        self.estimated_plan.redact(|text| DefinitionPayload::plan_for_profile(text, profile));
     }
 }
 
@@ -133,8 +133,8 @@ impl MssqlRetainedPlanDefinition {
             && self.relational_input_proof.as_ref().is_none_or(|proof| proof.matches_retained_contents(self))
             && self.parameter_context_proof.as_ref().is_none_or(|proof| proof.matches_retained_contents(self))
     }
-    pub(in crate::telemetry) fn redact(&mut self, engine: crate::Engine) {
-        self.statement.redact(engine, DefinitionPayload::sql);
-        self.batch_plan.redact(engine, DefinitionPayload::plan);
+    pub(in crate::telemetry) fn redact(&mut self, profile: &crate::Profile) {
+        self.statement.redact(|text| DefinitionPayload::sql_with_grammar(text, profile.grammar()));
+        self.batch_plan.redact(|text| DefinitionPayload::plan_for_profile(text, profile));
     }
 }

@@ -66,10 +66,12 @@ impl NativeEngineSpec for Sqlite {
     #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
         if !change.index.is_disabled {
-            return change.separate_index(|| t!("common.widen_index.no_include", engine = change.server.name()));
+            return change.separate_index(|| {
+                t!("common.widen_index.no_include", engine = portable::PROFILE.server_policy(change.server).name())
+            });
         }
         change.restore(
-            Some(format!("REINDEX {};", change.qualified_name())),
+            Some(format!("REINDEX {};", change.qualified_name(self))),
             t!("common.bring_back.sqlite", index = &change.index.name),
         )
     }

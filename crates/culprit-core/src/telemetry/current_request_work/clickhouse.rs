@@ -134,7 +134,7 @@ impl ClickHouseCurrentRequestWorkObservation {
     }
 
     pub fn redact(&mut self) {
-        redact_request_statement(&mut self.statement, ENGINE);
+        redact_request_statement(&mut self.statement, crate::engines::native_policy::clickhouse().grammar());
     }
 
     pub fn into_observation(self, source: impl Into<crate::SourceId>) -> Result<crate::Observation> {

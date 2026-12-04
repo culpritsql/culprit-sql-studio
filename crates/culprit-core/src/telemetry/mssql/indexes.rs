@@ -81,9 +81,9 @@ impl MssqlIndexSnapshot {
             .map(|bytes| digest(&bytes))
             .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
-    pub(crate) fn redact(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let Some(filter) = &mut self.filter {
-            filter.redact(engine.grammar());
+            filter.redact(grammar);
         }
     }
     pub fn is_valid(&self) -> bool {

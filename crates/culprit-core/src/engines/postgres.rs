@@ -239,7 +239,7 @@ impl NativeEngineSpec for Postgres {
         if !change.index.is_disabled {
             return change.separate_index(|| t!("common.widen_index.postgres", index = &change.index.name));
         }
-        let name = change.qualified_name();
+        let name = change.qualified_name(self);
         let index = &change.index.name;
         if crate::version_at_least(&change.server.version, [12, 0, 0]) {
             change.restore(

@@ -151,6 +151,15 @@ impl ScopedRecord<'_> {
     }
 }
 
+impl CollectionDescription {
+    /// Resolve the owner after the caller has bound this description to its capture.
+    pub(crate) fn record_owner(&self) -> Result<crate::ResolvedEngine> {
+        let id = self.target.engine();
+        let roster = crate::Roster::new([id]).expect("one capture owner");
+        roster.require(&id)
+    }
+}
+
 impl ExportedRecord {
     /// Digest of the canonical exported record, excluding its NDJSON line terminator.
     pub fn payload_sha256(&self) -> Result<String> {
@@ -161,7 +170,7 @@ impl ExportedRecord {
 
     pub fn new(source: &CollectionDescription, capture: &CaptureIdentity, record: TelemetryRecord) -> Result<Self> {
         Self::check_source_shape(source, &record)?;
-        Self::new_for_profile(source, capture, record, source.target.engine().spec())
+        Self::new_for_profile(source, capture, record, source.record_owner()?.spec())
     }
 
     /// Export under the admitted owner of the source.

@@ -24,8 +24,12 @@ impl TuningFact {
     }
 
     pub fn redact(&mut self, engine: crate::Engine) {
+        self.redact_for_grammar(engine.grammar());
+    }
+
+    pub(super) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         match self {
-            Self::Engine(fact) => fact.redact_tuning(engine),
+            Self::Engine(fact) => fact.redact_tuning(grammar),
         }
     }
 

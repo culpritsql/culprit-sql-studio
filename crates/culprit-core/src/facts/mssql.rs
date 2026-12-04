@@ -359,33 +359,33 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn redact_sample(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact_sample(&mut self, profile: &crate::Profile) {
         match self {
-            Self::CompilerWaiter(waiter) => waiter.request.redact(engine),
-            Self::PageWait(obs) => obs.redact(engine),
-            Self::PageWaitWriters(obs) => obs.redact(engine),
-            Self::PageTaskHolders(obs) => obs.redact(engine),
-            Self::TaskSpace(obs) => obs.redact(engine),
-            Self::ExecutionGrant(grant) => grant.redact(engine),
-            Self::ReadableSecondaryRecovery(point) => point.redact(),
+            Self::CompilerWaiter(waiter) => waiter.request.redact_for_grammar(profile.grammar()),
+            Self::PageWait(obs) => obs.redact_for_grammar(profile.grammar()),
+            Self::PageWaitWriters(obs) => obs.redact_with_profile(profile),
+            Self::PageTaskHolders(obs) => obs.redact_for_grammar(profile.grammar()),
+            Self::TaskSpace(obs) => obs.redact_for_grammar(profile.grammar()),
+            Self::ExecutionGrant(grant) => grant.redact_for_grammar(profile.grammar()),
+            Self::ReadableSecondaryRecovery(point) => point.redact_for_grammar(profile.grammar()),
             Self::CurrentRequestWork(obs) => obs.redact(),
             Self::MssqlWorkerStarvation(point) => {
                 for request in &mut point.requests {
-                    request.observation.redact(engine);
+                    request.observation.redact_for_grammar(profile.grammar());
                 }
             }
-            Self::MssqlIndex(index) => index.redact(engine),
+            Self::MssqlIndex(index) => index.redact(profile.grammar()),
             Self::MssqlExtendedEvent(obs) => obs.redact(),
-            Self::MssqlCacheEntryMemory(entry) => entry.redact(engine),
+            Self::MssqlCacheEntryMemory(entry) => entry.redact(profile.grammar()),
             Self::MssqlCurrentExecutionProfile(point) => point.redact(),
             Self::MssqlStatementGrants(grants) => {
                 if let DefinitionPayload::Available { text, .. } = &grants.statement {
-                    grants.statement = DefinitionPayload::sql(text, engine);
+                    grants.statement = DefinitionPayload::sql_with_grammar(text, profile.grammar());
                 }
             }
             Self::MssqlQueryCompilation(compilation) => {
                 if let DefinitionPayload::Available { text, .. } = &compilation.statement {
-                    compilation.statement = DefinitionPayload::sql(text, engine);
+                    compilation.statement = DefinitionPayload::sql_with_grammar(text, profile.grammar());
                 }
             }
             _ => {}
@@ -806,14 +806,14 @@ impl MssqlFact {
         }
     }
 
-    pub(crate) fn redact_tuning(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact_tuning(&mut self, grammar: &crate::dialect::GrammarProfile) {
         let payload = match self {
             Self::MssqlTuningRecommendation(v) => &mut v.script,
             Self::MssqlTuningQueryHint(v) => &mut v.hint,
             _ => return,
         };
         if let DefinitionPayload::Available { text, .. } = payload {
-            *payload = DefinitionPayload::sql(text, engine);
+            *payload = DefinitionPayload::sql_with_grammar(text, grammar);
         }
     }
 }

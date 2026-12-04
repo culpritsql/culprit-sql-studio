@@ -169,8 +169,9 @@ impl PostgresLogFailureObservation {
         redact_statement(&mut self.statement);
         if let Some(graph) = &mut self.deadlock {
             for process in &mut graph.processes {
-                process.statement =
-                    process.statement.as_deref().map(|sql| crate::redact::redact_sql(sql, crate::Engine::Postgres));
+                process.statement = process.statement.as_deref().map(|sql| {
+                    crate::redact::redact_sql_for_grammar(sql, crate::engines::native_policy::postgres().grammar())
+                });
             }
         }
     }
@@ -357,7 +358,7 @@ fn valid_statement(payload: &DefinitionPayload) -> bool {
 #[cfg(feature = "telemetry")]
 fn redact_statement(payload: &mut DefinitionPayload) {
     if let DefinitionPayload::Available { text, .. } = payload {
-        *payload = DefinitionPayload::sql(text, crate::Engine::Postgres);
+        *payload = DefinitionPayload::sql_with_grammar(text, crate::engines::native_policy::postgres().grammar());
     }
 }
 

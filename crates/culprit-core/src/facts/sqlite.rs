@@ -32,7 +32,7 @@ impl SqliteFact {
         false
     }
 
-    pub(crate) fn redact_definition(&mut self, _engine: crate::Engine) -> crate::Result<()> {
+    pub(crate) fn redact_definition(&mut self, _profile: &crate::Profile) -> crate::Result<()> {
         Err(crate::telemetry::CollectionStop::InvalidPage.error())
     }
 
@@ -61,7 +61,7 @@ impl SqliteFact {
         false
     }
 
-    pub(crate) fn redact_sample(&mut self, _engine: crate::Engine) {}
+    pub(crate) fn redact_sample(&mut self) {}
 
     pub(crate) fn definition_fields(&self, _prefix: &str) -> Vec<crate::telemetry::DefinitionReference<'_>> {
         Vec::new()
@@ -400,7 +400,7 @@ impl SqliteFact {
         false
     }
 
-    pub(crate) fn redact_tuning(&mut self, _engine: crate::Engine) {}
+    pub(crate) fn redact_tuning(&mut self, _grammar: &crate::dialect::GrammarProfile) {}
 }
 
 pub(super) fn native_failures_from_observations(

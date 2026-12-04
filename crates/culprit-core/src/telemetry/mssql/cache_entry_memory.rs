@@ -188,10 +188,10 @@ impl MssqlCacheEntryMemory {
             .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
 
-    pub(crate) fn redact(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact(&mut self, grammar: &crate::dialect::GrammarProfile) {
         for statement in &mut self.statements {
             if let DefinitionPayload::Available { text, .. } = &statement.statement {
-                statement.statement = DefinitionPayload::sql(text, engine);
+                statement.statement = DefinitionPayload::sql_with_grammar(text, grammar);
             }
         }
     }

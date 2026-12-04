@@ -55,12 +55,11 @@ fn native_formats_preserve_actual_products_versions_and_do_not_fill_unobserved_s
         let context = NativeSettingsContext { format, version: raw.into() };
         assert!(context.is_valid_for(engine));
         let mut original = server(engine);
-        assert!({
-            let owner = crate::test_support::engine(&roster, &original.engine);
-            context.apply_server_metadata_in(&mut original, owner)
-        });
+        let owner = crate::test_support::engine(&roster, &engine);
+        assert!(context.apply_server_metadata_in(&mut original, owner));
+        let server_view = crate::ResolvedServer::open(&original, owner).unwrap();
         assert_eq!(
-            original.product_descriptor().map(|product| product.id),
+            server_view.product_descriptor().map(|product| product.id),
             Some(crate::model::wire_name(&product).as_str())
         );
         assert_eq!(original.product, display);
@@ -189,8 +188,10 @@ fn retained_settings_preserve_original_product() {
                 "{format:?} {engine:?}"
             );
             if engine == owner {
+                let admitted = crate::test_support::engine(&roster, &engine);
+                let server_view = crate::ResolvedServer::open(&original, admitted).unwrap();
                 assert_eq!(
-                    original.product_descriptor().map(|product| product.id),
+                    server_view.product_descriptor().map(|product| product.id),
                     Some(crate::model::wire_name(&expected).as_str())
                 );
                 before["product"] = product.into();

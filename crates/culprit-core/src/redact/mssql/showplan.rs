@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use super::super::sql::{redact_sql, strip_database};
+use super::super::sql::{redact_sql_for_grammar, strip_database};
 use super::parameter_types;
-use crate::model::Engine;
+use crate::dialect::GrammarProfile;
 
 const MAX_XML_DEPTH: usize = 1024;
 
@@ -25,14 +25,15 @@ const SHOWPLAN_TEXT: &[&str] = &[
 pub fn is_showplan_xml_document(xml: &str) -> bool {
     let Some(offset) = skip_optional_xml_decl(xml) else { return false };
     let mut scanner = XmlScanner::new(&xml[offset..], MAX_XML_DEPTH, true);
-    scanner.scan().is_some() && scanner.root_local_name == Some("ShowPlanXML")
+    scanner.scan(crate::engines::native_policy::mssql().grammar()).is_some()
+        && scanner.root_local_name == Some("ShowPlanXML")
 }
 
 #[cfg(test)]
 pub(crate) fn test_xml_attribute(xml: &str, element: &str, attr_name: &str) -> Option<String> {
     let offset = skip_optional_xml_decl(xml)?;
     let mut scanner = XmlScanner::new(&xml[offset..], MAX_XML_DEPTH, false);
-    scanner.scan()?;
+    scanner.scan(crate::engines::native_policy::mssql().grammar())?;
     scanner.observed_attrs.into_iter().find(|(el, name, _)| *el == element && *name == attr_name).map(|(_, _, val)| val)
 }
 
@@ -40,15 +41,15 @@ pub(crate) fn test_xml_attribute(xml: &str, element: &str, attr_name: &str) -> O
 pub(crate) fn test_xml_element_text(xml: &str, element: &str) -> Option<String> {
     let offset = skip_optional_xml_decl(xml)?;
     let mut scanner = XmlScanner::new(&xml[offset..], MAX_XML_DEPTH, false);
-    scanner.scan()?;
+    scanner.scan(crate::engines::native_policy::mssql().grammar())?;
     scanner.observed_texts.into_iter().find(|(el, _)| *el == element).map(|(_, val)| val)
 }
 
-pub(in crate::redact) fn redact_showplan(xml: &str) -> String {
+pub(in crate::redact) fn redact_showplan(xml: &str, grammar: &GrammarProfile) -> String {
     let Some(offset) = skip_optional_xml_decl(xml) else { return redaction_failed() };
     // Fragment mode matches wrapping inside `<culprit>...</culprit>`, leaving `MAX_XML_DEPTH - 1` inner levels.
     let mut scanner = XmlScanner::new(&xml[offset..], MAX_XML_DEPTH - 1, false);
-    let Some(mut replacements) = scanner.scan() else { return redaction_failed() };
+    let Some(mut replacements) = scanner.scan(grammar) else { return redaction_failed() };
     if !scanner.saw_markup {
         return redaction_failed();
     }
@@ -143,7 +144,7 @@ impl<'a> XmlScanner<'a> {
         }
     }
 
-    fn scan(&mut self) -> Option<Vec<(Range<usize>, String)>> {
+    fn scan(&mut self, grammar: &GrammarProfile) -> Option<Vec<(Range<usize>, String)>> {
         let mut pos = 0usize;
         let mut stack: Vec<&'a str> = Vec::new();
         let mut replacements = Vec::new();
@@ -179,7 +180,7 @@ impl<'a> XmlScanner<'a> {
                     }
                     if !decoded.trim().is_empty() {
                         replacements
-                            .push((pos..end, xml_escape(&strip_database(&redact_sql(&decoded, Engine::Mssql)))));
+                            .push((pos..end, xml_escape(&strip_database(&redact_sql_for_grammar(&decoded, grammar)))));
                     }
                     self.saw_markup = true;
                     pos = end;
@@ -253,7 +254,7 @@ impl<'a> XmlScanner<'a> {
                                 Some(xml_escape(&parameter_types::redact(&decoded).unwrap_or_default()))
                             }
                             name if SHOWPLAN_TEXT.contains(&name) => {
-                                Some(xml_escape(&strip_database(&redact_sql(&decoded, Engine::Mssql))))
+                                Some(xml_escape(&strip_database(&redact_sql_for_grammar(&decoded, grammar))))
                             }
                             _ => None,
                         };
@@ -278,7 +279,7 @@ impl<'a> XmlScanner<'a> {
                 }
                 if !decoded.trim().is_empty() {
                     replacements
-                        .push((pos..next_lt, xml_escape(&strip_database(&redact_sql(&decoded, Engine::Mssql)))));
+                        .push((pos..next_lt, xml_escape(&strip_database(&redact_sql_for_grammar(&decoded, grammar)))));
                 }
                 pos = next_lt;
             }

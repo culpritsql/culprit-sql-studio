@@ -39,7 +39,7 @@ impl MssqlParameterContextProof {
         if !Self::supports_source(source) || !definition.is_valid() || !context.is_valid() {
             return Err(crate::locate_error!(invalid()));
         }
-        crate::redact::redact_parameter_context(&mut context, crate::Engine::Mssql);
+        crate::redact::redact_mssql_parameter_context(&mut context);
         if crate::serialization::json_size(&context, MAX_PARAMETER_FACT_BYTES).is_err() {
             context = PlanParameterContext {
                 retrieved_from_cache: context.retrieved_from_cache,
@@ -63,7 +63,7 @@ impl MssqlParameterContextProof {
             && crate::serialization::json_size(self, MAX_MSSQL_PARAMETER_CONTEXT_BYTES).is_ok()
             && {
                 let mut safe = self.context.clone();
-                crate::redact::redact_parameter_context(&mut safe, crate::Engine::Mssql);
+                crate::redact::redact_mssql_parameter_context(&mut safe);
                 safe == self.context
             }
     }

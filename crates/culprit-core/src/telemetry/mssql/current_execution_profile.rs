@@ -334,13 +334,14 @@ impl MssqlCurrentExecutionProfilePoint {
         .map_err(|_| crate::locate_error!(CollectionStop::InvalidPage.error()))
     }
     pub(crate) fn redact(&mut self) {
-        self.focus.original.redact(crate::Engine::Mssql);
+        let profile = crate::engines::native_policy::mssql();
+        self.focus.original.redact_for_grammar(profile.grammar());
         redact_sql(&mut self.statement);
         if let Some(work) = &mut self.work
             && let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut work.current_plan
             && let DefinitionPayload::Available { text, .. } = plan
         {
-            *plan = DefinitionPayload::plan(text, crate::Engine::Mssql);
+            *plan = DefinitionPayload::plan_for_profile(text, profile);
         }
         if let MssqlExecutionProfiles::Observed {
             operators: MssqlExecutionOperators::Observed { nodes, plan_sha256, .. },
@@ -386,7 +387,7 @@ fn native_address(value: &str) -> bool {
 }
 fn redact_sql(payload: &mut DefinitionPayload) {
     if let DefinitionPayload::Available { text, .. } = payload {
-        *payload = DefinitionPayload::sql(text, crate::Engine::Mssql);
+        *payload = DefinitionPayload::sql_with_grammar(text, crate::engines::native_policy::mssql().grammar());
     }
 }
 fn payload_bounded(payload: &DefinitionPayload, limit: usize) -> bool {

@@ -86,12 +86,16 @@ impl ServerInfo {
 
     /// The identified product, independently of the provider's execution family.
     pub fn product_descriptor(&self) -> Option<&'static ProductDescriptor> {
-        self.engine.spec().product(&self.product)
+        let roster = crate::Roster::new([self.engine]).expect("one server owner");
+        let owner = roster.require(&self.engine).expect("the server owner was installed");
+        owner.spec().product(&self.product)
     }
 
     /// The server's product name in sentences, from its provider's declared identities.
     pub fn name(&self) -> &'static str {
-        self.product_descriptor().map_or_else(|| self.engine.label(), |product| product.label)
+        let roster = crate::Roster::new([self.engine]).expect("one server owner");
+        let owner = roster.require(&self.engine).expect("the server owner was installed");
+        owner.spec().server_policy(self).name()
     }
 }
 

@@ -60,11 +60,11 @@ impl TelemetryRecord {
                 })?;
             }
             Self::Operational(row) => {
-                row.body.redact_sample(source.target.engine(), grammar);
+                row.body.redact_sample(profile);
                 validate_operational(row, source)?;
             }
             Self::ObjectDefinition(row) => {
-                *row = row.for_export(source, profile)?;
+                *row = row.for_export(profile)?;
                 require_rule(
                     source.observation.accepts_snapshot_record(TelemetryStream::ObjectDefinitions, &row.source),
                     || locate_error!(invalid_page(), "telemetry.export.object_stream_and_source_match"),
@@ -109,7 +109,7 @@ impl TelemetryRecord {
                 })?;
             }
             Self::Tuning(row) => {
-                row.fact.redact(source.target.engine());
+                row.fact.redact_for_grammar(grammar);
                 require_rule(
                     source.observation.accepts_snapshot_record(TelemetryStream::TuningObservations, &row.source),
                     || locate_error!(invalid_page(), "telemetry.export.tuning_stream_and_source_match"),

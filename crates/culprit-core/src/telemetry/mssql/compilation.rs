@@ -254,7 +254,7 @@ mod tests {
         let mut fact = crate::ObservationBody::Engine(crate::facts::EngineFact::Mssql(
             crate::facts::MssqlFact::MssqlQueryCompilation(Box::new(native)),
         ));
-        fact.redact(crate::Engine::Mssql);
+        fact.redact_sample(roster.require(&crate::Engine::Mssql).unwrap().spec());
         let record = TelemetryRecord::Operational(crate::Observation::sample("query-compilation", key.clone(), fact));
         let fields = record.definition_payloads().collect::<Vec<_>>();
         assert_eq!(fields.len(), 1);

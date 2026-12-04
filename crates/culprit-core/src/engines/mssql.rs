@@ -218,7 +218,7 @@ impl NativeEngineSpec for Mssql {
 
     #[cfg(feature = "telemetry")]
     fn modify_existing_index(&self, change: &ExistingIndexChange<'_>) -> ExistingIndexAdvice {
-        let portable = Engine::Mssql.spec();
+        let portable = &portable::PROFILE;
         let existing = change.index;
         let target = self.qualified(&[&existing.schema, &existing.table]);
         let name = self.quote(&existing.name);

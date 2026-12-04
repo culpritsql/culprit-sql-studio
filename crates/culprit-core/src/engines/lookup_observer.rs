@@ -34,7 +34,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn observation_covers_tag_iteration_and_both_profile_accessors() {
+    fn observation_covers_roster_and_admitted_profile_access() {
         let roster = crate::builtin_roster();
         let id = crate::Engine::Postgres;
         let owner = roster.require(&id).unwrap();
@@ -42,10 +42,10 @@ mod tests {
             observe_policy(|| {
                 assert_eq!(roster.resolve_tag("postgres").unwrap().id(), id);
                 assert!(roster.engines().any(|entry| entry == owner));
-                assert!(std::ptr::eq(id.spec(), owner.spec()));
+                let _ = owner.spec();
                 let _ = crate::native_spec(id);
             }),
-            ((), 2, 1, 2)
+            ((), 2, 1, 1)
         );
     }
 }

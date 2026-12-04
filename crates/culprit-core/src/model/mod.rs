@@ -112,7 +112,9 @@ impl Engine {
 
 impl fmt::Display for Engine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.label())
+        let roster = crate::builtin_roster();
+        let owner = roster.require(self).expect("every built-in engine has a display label");
+        fmt::Display::fmt(&owner, f)
     }
 }
 

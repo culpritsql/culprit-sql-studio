@@ -49,7 +49,8 @@ fn original_safe_comparisons_bind_the_exact_native_statement_payload_and_source_
     let roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
     let source = source();
     let mut definition = super::super::retained_tests::retained();
-    definition.redact(crate::Engine::Mssql);
+    let redaction_roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    definition.redact(redaction_roster.require(&crate::Engine::Mssql).unwrap().spec());
     let proof = MssqlParameterContextProof::for_retained(&source, &definition, context()).unwrap();
     assert!(proof.matches_retained(&source, &definition));
     assert_eq!(proof.context.parameters[0].data_type.as_deref(), Some("[dbo].[CustomerType]"));
@@ -110,7 +111,8 @@ fn excessive_metadata_retains_an_explicit_gap_without_a_selected_parameter_subse
 fn unsafe_original_metadata_cannot_gain_export_authority_by_being_masked_later() {
     let source = source();
     let mut definition = super::super::retained_tests::retained();
-    definition.redact(crate::Engine::Mssql);
+    let redaction_roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    definition.redact(redaction_roster.require(&crate::Engine::Mssql).unwrap().spec());
     let mut proof = MssqlParameterContextProof::for_retained(&source, &definition, context()).unwrap();
     proof.context.parameters[0].data_type = Some("[private-native-database].[dbo].[CustomerType]".into());
     proof.input_sha256 = input(&proof.source_scope, &definition, &proof.context).unwrap();

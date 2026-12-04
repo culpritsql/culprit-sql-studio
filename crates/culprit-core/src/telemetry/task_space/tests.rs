@@ -171,7 +171,8 @@ fn ordinary_task_redaction_preserves_native_client_context_and_redacts_only_qual
     let mut row = checked();
     row.request.as_mut().unwrap().client =
         Some(ActivityClient { application: Some("native-label".into()), user: None, host: None });
-    row.redact(crate::Engine::Mssql);
+    let redaction_roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    row.redact_for_grammar(redaction_roster.require(&crate::Engine::Mssql).unwrap().grammar());
     assert_eq!(row.request.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(), Some("native-label"));
     assert!(
         matches!(&row.request.as_ref().unwrap().statement, DefinitionPayload::Available {text,..} if !text.contains("42"))

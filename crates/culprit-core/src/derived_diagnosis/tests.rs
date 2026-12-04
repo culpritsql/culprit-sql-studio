@@ -322,7 +322,8 @@ fn change_export_redacts_direct_words_without_changing_original_event_identity_o
     };
     let id = change.change.id.clone();
     let at = change.change.at.clone();
-    change.redact(Engine::Mssql);
+    let redaction_roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    change.redact_for_grammar(redaction_roster.require(&Engine::Mssql).unwrap().grammar());
     assert!(!change.change.title.text().contains("private-change-canary"));
     assert_eq!(change.change.id, id);
     assert_eq!(change.change.at, at);
@@ -553,7 +554,8 @@ fn derived_change_redaction_preserves_saved_catalog_authority_and_raw_detail_whi
         .detail("native SELECT N'private-detail-canary'")
         .between("2026-11-21T09:00:00Z"),
     };
-    row.redact(Engine::Mssql);
+    let redaction_roster = crate::Roster::new([Engine::Mssql]).unwrap();
+    row.redact_for_grammar(redaction_roster.require(&Engine::Mssql).unwrap().grammar());
     let encoded = serde_json::to_vec(&row).unwrap();
     assert!(!String::from_utf8(encoded.clone()).unwrap().contains("private-event-canary"));
     assert!(!String::from_utf8(encoded.clone()).unwrap().contains("private-detail-canary"));

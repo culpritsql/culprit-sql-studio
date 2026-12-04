@@ -37,6 +37,28 @@ mod tests;
 mod timescale;
 mod yugabyte;
 
+/// Named profiles for native code that already owns its dialect.
+pub(crate) mod native_policy {
+    pub(crate) fn mssql() -> &'static super::Profile {
+        &super::mssql::portable::PROFILE
+    }
+
+    #[cfg(feature = "telemetry")]
+    pub(crate) fn postgres() -> &'static super::Profile {
+        &super::postgres::portable::PROFILE
+    }
+
+    #[cfg(feature = "telemetry")]
+    pub(crate) fn mysql() -> &'static super::Profile {
+        &super::mysql::portable::PROFILE
+    }
+
+    #[cfg(feature = "telemetry")]
+    pub(crate) fn clickhouse() -> &'static super::Profile {
+        &super::clickhouse::portable::PROFILE
+    }
+}
+
 /// Stable ids used to classify owner-bearing saved variants. These aliases expose identity only.
 pub(crate) mod admission_ids {
     #[cfg(feature = "telemetry")]

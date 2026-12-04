@@ -137,7 +137,7 @@ impl MssqlCurrentRequestWork {
         if let MssqlCurrentRequestPlan::Observed { plan, .. } = &mut self.current_plan
             && let DefinitionPayload::Available { text, .. } = plan
         {
-            *plan = DefinitionPayload::plan(text, Engine::Mssql);
+            *plan = DefinitionPayload::plan_for_profile(text, crate::engines::native_policy::mssql());
         }
     }
 }
@@ -205,7 +205,7 @@ impl MssqlCurrentRequestWorkObservation {
 
     pub fn redact(&mut self) {
         self.work.redact();
-        redact_request_statement(&mut self.statement, ENGINE);
+        redact_request_statement(&mut self.statement, crate::engines::native_policy::mssql().grammar());
     }
 
     pub fn into_observation(self, source: impl Into<crate::SourceId>) -> Result<crate::Observation> {

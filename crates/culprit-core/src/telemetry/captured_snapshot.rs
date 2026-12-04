@@ -138,7 +138,7 @@ fn reference(
     if !record.is_valid() {
         return Err(crate::locate_error!(invalid()));
     }
-    let exported = ExportedRecord::new(source, &capture.capture, record.clone())?;
+    let exported = ExportedRecord::new_in(source, &capture.capture, record.clone(), source.record_owner()?)?;
     if record != &exported.record {
         return Err(crate::locate_error!(invalid()));
     }

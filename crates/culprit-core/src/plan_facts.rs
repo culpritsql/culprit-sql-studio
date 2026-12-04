@@ -570,7 +570,9 @@ pub fn spill_pages(node: &crate::PlanNode) -> Option<f64> {
 /// Number of participating workers/processes, their total rows and the busiest worker's rows, from the actual worker
 /// vector in NodeRuntime.
 pub fn parallel_distribution(node: &crate::PlanNode, engine: crate::Engine) -> Option<(usize, f64, f64)> {
-    parallel_distribution_for(node, engine.spec().parallel_thread_rows_include_leader())
+    let roster = crate::Roster::new([engine]).expect("one plan owner");
+    let owner = roster.require(&engine).expect("the plan owner was installed");
+    parallel_distribution_for(node, owner.spec().parallel_thread_rows_include_leader())
 }
 
 pub fn parallel_distribution_for(node: &crate::PlanNode, includes_leader: Option<bool>) -> Option<(usize, f64, f64)> {

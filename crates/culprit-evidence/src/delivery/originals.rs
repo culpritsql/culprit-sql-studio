@@ -81,7 +81,10 @@ impl OriginalHistoryPointer {
     pub fn from_record(manifest: &RangeManifest, row: &ExportedRecord, ordinal: u32) -> Result<Option<Self>> {
         let Some(revision) = original_revision(&row.record) else { return Ok(None) };
         let Some(group_key) = revision.episode.original_group_key()? else { return Ok(None) };
-        if ExportedRecord::new(&manifest.source, &manifest.capture, row.record.clone())? != *row {
+        let id = manifest.source.target.engine();
+        let roster = culprit_core::Roster::new([id]).expect("one original capture owner");
+        let owner = roster.require(&id)?;
+        if ExportedRecord::new_in(&manifest.source, &manifest.capture, row.record.clone(), owner)? != *row {
             return Err(locate_error!(invalid(), "evidence.original_pointer.canonical_row"));
         }
         let pointer = Self {

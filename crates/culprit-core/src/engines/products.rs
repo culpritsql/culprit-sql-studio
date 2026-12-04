@@ -114,14 +114,16 @@ mod tests {
                 capabilities: vec![],
                 missing: vec![],
             };
+            let roster = crate::Roster::new([engine]).unwrap();
+            let server_view = crate::ResolvedServer::open(&server, roster.require(&engine).unwrap()).unwrap();
             assert_eq!(
-                server.product_descriptor().map(|product| product_facts(product).id),
+                server_view.product_descriptor().map(|product| product_facts(product).id),
                 Some(expected),
                 "{product}"
             );
-            assert_eq!(server.name(), label, "{product}");
+            assert_eq!(server_view.name(), label, "{product}");
             assert_eq!(
-                server.product_descriptor().is_some_and(|product| product.slow_log_table_lock_time_counts_run),
+                server_view.product_descriptor().is_some_and(|product| product.slow_log_table_lock_time_counts_run),
                 expected == DatabaseProduct::Mariadb
             );
             assert_eq!(server.engine, engine);

@@ -274,8 +274,12 @@ impl ExecutionGrantObservation {
             && self.native_null_columns.iter().all(|name| columns.contains(name) && nulls.insert(name))
     }
     pub fn redact(&mut self, engine: crate::Engine) {
+        self.redact_for_grammar(engine.grammar());
+    }
+
+    pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let Some(request) = &mut self.request {
-            request.redact(engine);
+            request.redact_for_grammar(grammar);
         }
     }
 

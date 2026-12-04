@@ -72,11 +72,16 @@ impl PageWaitWriterCandidate {
     }
 
     pub fn redact(&mut self, engine: crate::Engine) {
+        let roster = crate::Roster::new([engine]).expect("one page-writer owner");
+        self.redact_with_profile(roster.require(&engine).expect("the page-writer owner was installed").spec());
+    }
+
+    fn redact_with_profile(&mut self, profile: &crate::Profile) {
         if let Some(request) = &mut self.request {
-            request.redact(engine);
+            request.redact_for_grammar(profile.grammar());
         }
         if let DefinitionPayload::Available { text, .. } = &self.plan {
-            self.plan = DefinitionPayload::plan(text, engine);
+            self.plan = DefinitionPayload::plan_for_profile(text, profile);
         }
     }
 }
@@ -126,11 +131,16 @@ impl PageWaitWriterObservation {
     }
 
     pub fn redact(&mut self, engine: crate::Engine) {
+        let roster = crate::Roster::new([engine]).expect("one page-writer owner");
+        self.redact_with_profile(roster.require(&engine).expect("the page-writer owner was installed").spec());
+    }
+
+    pub(crate) fn redact_with_profile(&mut self, profile: &crate::Profile) {
         if let Some(page) = &mut self.page {
-            page.redact(engine);
+            page.redact_for_grammar(profile.grammar());
         }
         for candidate in &mut self.candidates {
-            candidate.redact(engine);
+            candidate.redact_with_profile(profile);
         }
     }
 }

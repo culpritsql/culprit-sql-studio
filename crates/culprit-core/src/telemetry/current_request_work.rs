@@ -84,9 +84,9 @@ pub(super) fn request_work_matches_result(
         && result.matches_point(context, actor, Some(statement_identity), observed_at)
 }
 
-pub(super) fn redact_request_statement(statement: &mut DefinitionPayload, engine: Engine) {
+pub(super) fn redact_request_statement(statement: &mut DefinitionPayload, grammar: &crate::dialect::GrammarProfile) {
     if let DefinitionPayload::Available { text, .. } = statement {
-        *statement = DefinitionPayload::sql(text, engine);
+        *statement = DefinitionPayload::sql_with_grammar(text, grammar);
     }
 }
 

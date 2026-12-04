@@ -42,6 +42,8 @@ mod wait_counters;
 #[cfg(feature = "telemetry")]
 pub(crate) mod yugabyte;
 
+#[cfg(feature = "telemetry")]
+pub(crate) use plan::redact_mssql_parameter_context;
 pub(crate) use plan::redact_native_for_profile;
 pub use plan::{is_showplan_xml_document, redact_native, redact_parameter_context, redact_plan};
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};

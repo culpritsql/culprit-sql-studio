@@ -111,6 +111,9 @@ impl fmt::Debug for ResolvedEngine {
     }
 }
 
+const BUILTIN_ORDER: [EngineId; 6] =
+    [Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql, Engine::Sqlite, Engine::Clickhouse];
+
 pub struct Roster {
     entries: Box<[ResolvedEngine]>,
 }
@@ -119,8 +122,8 @@ impl Roster {
     /// Takes a subsequence of the built-in presentation order. An empty roster admits no engines.
     pub fn new(ids: impl IntoIterator<Item = EngineId>) -> Result<Self, RosterBuildError> {
         let ids: Vec<_> = ids.into_iter().collect();
-        let rank = |id| Engine::ALL.iter().position(|&candidate| candidate == id).expect("exhaustive Engine::ALL");
-        let mut seen = [false; Engine::ALL.len()];
+        let rank = |id| BUILTIN_ORDER.iter().position(|&candidate| candidate == id).expect("exhaustive BUILTIN_ORDER");
+        let mut seen = [false; BUILTIN_ORDER.len()];
         for &id in &ids {
             if std::mem::replace(&mut seen[rank(id)], true) {
                 return Err(RosterBuildError::DuplicateId(id));
@@ -172,7 +175,7 @@ impl Roster {
 }
 
 pub fn builtin_roster() -> Roster {
-    Roster::new(Engine::ALL).expect("built-in engines are distinct and in presentation order")
+    Roster::new(BUILTIN_ORDER).expect("built-in engines are distinct and in presentation order")
 }
 
 #[cfg(test)]
@@ -244,6 +247,7 @@ mod tests {
             assert_eq!(engine.id(), id);
             assert_eq!(serde_json::to_string(&engine.id()).unwrap(), format!("\"{tag}\""));
             assert_eq!(engine.to_string(), label);
+            assert_eq!(id.to_string(), label);
             assert_eq!(format!("{engine:?}"), debug);
         }
         let sorted =

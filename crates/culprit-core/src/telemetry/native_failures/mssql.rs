@@ -89,7 +89,8 @@ impl MssqlExtendedEventObservation {
     #[cfg(feature = "telemetry")]
     pub(crate) fn redact(&mut self) {
         if let DefinitionPayload::Available { text, .. } = &self.statement {
-            self.statement = DefinitionPayload::sql(text, crate::Engine::Mssql);
+            self.statement =
+                DefinitionPayload::sql_with_grammar(text, crate::engines::native_policy::mssql().grammar());
         }
     }
 }

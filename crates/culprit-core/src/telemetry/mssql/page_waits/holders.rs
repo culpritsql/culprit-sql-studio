@@ -146,9 +146,9 @@ impl MssqlPageTaskHolder {
         }
     }
 
-    fn redact(&mut self, engine: crate::Engine) {
+    fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let Some(request) = &mut self.request {
-            request.redact(engine);
+            request.redact_for_grammar(grammar);
         }
     }
 }
@@ -264,11 +264,15 @@ impl PageTaskHolderObservation {
     }
 
     pub fn redact(&mut self, engine: crate::Engine) {
+        self.redact_for_grammar(engine.grammar());
+    }
+
+    pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let Some(page) = &mut self.page {
-            page.redact(engine)
+            page.redact_for_grammar(grammar);
         }
-        self.before.holder.redact(engine);
-        self.after.holder.redact(engine);
+        self.before.holder.redact_for_grammar(grammar);
+        self.after.holder.redact_for_grammar(grammar);
     }
 }
 

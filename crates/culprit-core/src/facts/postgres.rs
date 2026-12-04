@@ -71,7 +71,7 @@ impl PostgresFact {
         false
     }
 
-    pub(crate) fn redact_definition(&mut self, _engine: crate::Engine) -> crate::Result<()> {
+    pub(crate) fn redact_definition(&mut self, _profile: &crate::Profile) -> crate::Result<()> {
         Err(crate::telemetry::CollectionStop::InvalidPage.error())
     }
 
@@ -139,11 +139,11 @@ impl PostgresFact {
         }
     }
 
-    pub(crate) fn redact_sample(&mut self, engine: crate::Engine) {
+    pub(crate) fn redact_sample(&mut self, grammar: &crate::dialect::GrammarProfile) {
         match self {
             Self::PostgresLog(obs) => obs.redact(),
-            Self::PostgresTransactionMetadata(obs) => obs.redact(engine),
-            Self::ReadableSecondaryRecovery(point) => point.redact(),
+            Self::PostgresTransactionMetadata(obs) => obs.redact_for_grammar(grammar),
+            Self::ReadableSecondaryRecovery(point) => point.redact_for_grammar(grammar),
             Self::CurrentRequestWork(obs) => obs.redact(),
             _ => {}
         }
@@ -616,7 +616,7 @@ impl PostgresFact {
         blocking_maintenance_progress(observation)
     }
 
-    pub(crate) fn redact_tuning(&mut self, _engine: crate::Engine) {}
+    pub(crate) fn redact_tuning(&mut self, _grammar: &crate::dialect::GrammarProfile) {}
 }
 
 pub(super) fn native_failures_from_observations(

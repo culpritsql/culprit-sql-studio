@@ -59,7 +59,7 @@ impl<'a> ExistingIndexChange<'a> {
         ExistingIndexAdvice::Refused(self.definition_refusal().unwrap_or_else(reason))
     }
 
-    pub(super) fn qualified_name(&self) -> String {
-        self.server.engine.dialect().qualified(&[&self.index.schema, &self.index.name])
+    pub(super) fn qualified_name(&self, dialect: &dyn Dialect) -> String {
+        dialect.qualified(&[&self.index.schema, &self.index.name])
     }
 }

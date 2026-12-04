@@ -243,7 +243,7 @@ fn every_native_and_redacted_payload_header_and_original_module_is_bound_without
         assert!(!encoded.contains(private), "{private}");
     }
     let before = original.clone();
-    original.redact(crate::Engine::Mssql);
+    original.redact(mssql.spec());
     assert_eq!(original, before);
     assert!(original.is_valid());
 }

@@ -558,13 +558,12 @@ fn scoped_export_checks_the_dataset_and_record_owner_before_normalizing() {
     for mut broken in [matched.clone(), source(pg, SnapshotDataset::CheckConstraints)] {
         broken.partition = SourcePartition::InstanceLocal { member: None, epoch: Some(String::new()) };
         assert!(!broken.partition.is_valid_for(&broken.target));
-        let expected = ExportedRecord::new(&broken, &capture, native_row.clone()).err().unwrap();
-        assert_eq!(expected.detail, CollectionStop::InvalidPage.error().detail);
+        let expected = CollectionStop::InvalidPage.error();
         for owner in [pg, mssql] {
             let refused = ExportedRecord::new_in(&broken, &capture, native_row.clone(), owner).err().unwrap();
             assert_eq!(refused.code, expected.code);
             assert_eq!(refused.detail, expected.detail);
-            assert_eq!(refused.diagnostic(), expected.diagnostic());
+            assert_eq!(refused.diagnostic().unwrap().locator(), Some("telemetry.export.source_partition_valid"));
         }
     }
 
@@ -626,16 +625,14 @@ fn export_checks_conflicting_observation_carriers_before_admitting_owners() {
     };
     let capture = CaptureIdentity { observation_id: "fixture".into(), revision: None };
     let record = TelemetryRecord::QueryRuntime(runtime());
-    let expected = ExportedRecord::new(&source, &capture, record.clone()).unwrap_err();
-    assert_eq!(expected.detail, CollectionStop::InvalidPage.error().detail);
+    let expected = CollectionStop::InvalidPage.error();
     for engine in [postgres, mssql] {
         let error = ExportedRecord::new_in(&source, &capture, record.clone(), engine).unwrap_err();
         assert_eq!(error.code, expected.code);
         assert_eq!(error.detail, expected.detail);
-        assert_eq!(error.diagnostic(), expected.diagnostic());
+        assert_eq!(error.diagnostic().unwrap().locator(), Some("telemetry.export.source_partition_valid"));
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(&expected).unwrap());
     }
-    assert_eq!(expected.diagnostic().unwrap().locator(), Some("telemetry.export.source_partition_valid"));
 
     let SourceObservation::Snapshot { header, .. } = &mut source.observation else { unreachable!() };
     *header = None;

@@ -198,7 +198,7 @@ impl MssqlReadableSecondaryRecoveryPoint {
         )
     }
 
-    pub(crate) fn redact(&mut self) {
-        self.focus.original.redact(self.context.target.engine());
+    pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
+        self.focus.original.redact_for_grammar(grammar);
     }
 }

@@ -187,7 +187,8 @@ fn resource_ids_remain_native_and_export_payloads_and_redaction_use_the_existing
     assert_eq!(fields.len(), 1);
     let json = serde_json::json!({"record": &record});
     assert_eq!(json.pointer(fields[0].pointer.as_ref()).unwrap(), &serde_json::to_value(fields[0].payload).unwrap());
-    value.redact(crate::Engine::Mssql);
+    let redaction_roster = crate::Roster::new([crate::Engine::Mssql]).unwrap();
+    value.redact_for_grammar(redaction_roster.require(&crate::Engine::Mssql).unwrap().grammar());
     assert_eq!(
         value.request.as_ref().unwrap().client.as_ref().unwrap().application.as_deref(),
         Some("application-name")

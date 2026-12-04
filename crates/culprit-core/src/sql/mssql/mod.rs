@@ -1,6 +1,5 @@
 //! T-SQL statement marking, hint/statistics inspection, defaults, procedure headers, and relational inputs.
 
-use crate::Engine;
 use crate::engines::native_filter_grammar;
 use crate::sql::lexer::{Token, readings_for_grammar};
 
@@ -18,7 +17,7 @@ pub use relational_inputs::{
 /// Whether T-SQL explicitly asks to compile a statement on every run with `OPTION (RECOMPILE)`, including a list
 /// with other query hints. Literals, comments and quoted names cannot supply the hint; unreadable text is unknown.
 pub fn has_mssql_recompile_hint(text: &str) -> bool {
-    Engine::Mssql.compilation_recheck_directive().is_some_and(|directive| {
+    crate::engines::native_policy::mssql().compilation_recheck_directive().is_some_and(|directive| {
         crate::sql::has_compilation_directive(text, crate::engines::native_filter_grammar(), directive)
     })
 }

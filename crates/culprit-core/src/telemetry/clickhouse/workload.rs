@@ -79,7 +79,8 @@ impl ClickHouseQueryFamily {
     }
     pub fn redact_statement(&mut self) {
         if let DefinitionPayload::Available { text, .. } = &self.sample {
-            self.sample = DefinitionPayload::sql(text, crate::Engine::Clickhouse);
+            self.sample =
+                DefinitionPayload::sql_with_grammar(text, crate::engines::native_policy::clickhouse().grammar());
         }
     }
 }
