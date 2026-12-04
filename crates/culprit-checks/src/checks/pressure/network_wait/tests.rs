@@ -11,9 +11,9 @@ fn capture(recorded_ms: f64) -> Snapshot {
     query.rows = Some(4_000.0);
     query.waits = vec![WaitStat {
         mechanism: None,
-        category: WaitClass::Network.category().into(),
+        category: Some(WaitClass::Network),
         wait_type: Some("Native.TransportWait".into()),
-        wait_ms: recorded_ms,
+        wait_ms: Some(recorded_ms),
         tasks: None,
     }];
     snapshot.taken_at = "2026-11-13T00:00:00Z".into();
@@ -21,7 +21,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
     workload.queries = vec![query];
     workload.total_time_ms = 10_000.0;
     workload.total_executions = 2.0;
-    workload.window_hours = 24.0;
+    workload.window_hours = Some(24.0);
     workload.window_start = Some("2026-11-12T00:00:00Z".into());
     workload.window_end = Some(snapshot.taken_at.clone());
     workload.timeline = None;
@@ -101,7 +101,7 @@ fn invalid_and_overflowing_network_totals_are_unknown() {
 
 #[test]
 fn unknown_or_short_native_period_does_not_turn_a_large_network_total_into_a_high_rate() {
-    for hours in [0.0, 0.5] {
+    for hours in [None, Some(0.0), Some(0.5)] {
         let mut snapshot = capture(3_600_000.0);
         let workload = snapshot.workload.as_mut().unwrap();
         workload.window_start = None;

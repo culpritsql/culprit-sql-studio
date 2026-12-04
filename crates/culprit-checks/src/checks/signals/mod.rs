@@ -12,20 +12,20 @@ pub(crate) use culprit_core::{
     SubjectKind, TableStat, Unit, format, key, signals::plan_row_bytes, t,
 };
 
-mod big_result;
-mod connection_churn;
+pub(crate) mod big_result;
+pub(crate) mod connection_churn;
 mod failing_query;
 pub(crate) mod large_rows;
 mod lock_time;
-mod log_volume;
-mod operational_errors;
-mod planning_time;
-mod replica_lag;
+pub(crate) mod log_volume;
+pub(crate) mod operational_errors;
+pub(crate) mod planning_time;
+pub(crate) mod replica_lag;
 mod sequence_capacity;
 mod slow_storage;
 #[cfg(test)]
 mod tests;
-mod untrusted_constraint;
+pub(crate) mod untrusted_constraint;
 
 pub use crate::checks::mssql::hot_rows::*;
 pub use crate::checks::mssql::last_page_insert::*;
@@ -119,14 +119,24 @@ pub(crate) fn test_access(snapshot: &Snapshot) -> EngineAccess {
 /// "in the last 7 days" for windowed sources, "since its statistics began 1277 days ago" otherwise: spans in the words
 /// every window is said in ([`culprit_core::last_span`]), never "1277.0 days".
 pub(crate) fn window_phrase(snapshot: &Snapshot) -> String {
-    match snapshot.workload.as_ref() {
-        Some(w) if w.log.is_some() => t!("common.signals.window.over", window = w.window_phrase()),
-        Some(w) if w.is_windowed() => {
-            t!("common.signals.window.in", window = culprit_core::last_span(w.measurement_hours()))
+    workload_window_phrase(snapshot.workload.as_ref())
+}
+
+fn workload_window_phrase(workload: Option<&culprit_model::workload::Workload>) -> String {
+    if let Some(workload) = workload {
+        if workload.log.is_some() {
+            return t!("common.signals.window.over", window = workload.window_phrase());
         }
-        Some(w) if w.measurement_hours() > 0.0 => began_ago(w.measurement_hours()),
-        _ => t!("common.signals.window.began"),
+        if let Some(hours) = workload.measurement_hours() {
+            if workload.is_windowed() {
+                return t!("common.signals.window.in", window = culprit_core::last_span(hours));
+            }
+            if hours > 0.0 {
+                return began_ago(hours);
+            }
+        }
     }
+    t!("common.signals.window.began")
 }
 
 /// "since its statistics began 1277 days ago", worded whole per unit as [`culprit_core::last_span`] is.
@@ -144,13 +154,15 @@ fn began_ago(hours: f64) -> String {
 /// When statement `q`'s counts were made: "on Oct 11, 13:56–14:19 UTC" for runs that came in bursts
 /// ([`culprit_core::Cadence`]), otherwise the window ([`window_phrase`]).
 pub(crate) fn ran_phrase(snapshot: &Snapshot, q: &QueryStat) -> String {
-    snapshot
-        .workload
-        .as_ref()
+    workload_ran_phrase(snapshot.workload.as_ref(), q)
+}
+
+fn workload_ran_phrase(workload: Option<&culprit_model::workload::Workload>, q: &QueryStat) -> String {
+    workload
         .map(|w| w.cadence(q))
         .filter(|c| c.is_burst())
         .and_then(|c| c.when())
-        .unwrap_or_else(|| window_phrase(snapshot))
+        .unwrap_or_else(|| workload_window_phrase(workload))
 }
 
 /// The statement's verb, a `WITH` list resolved to the statement it leads to.
@@ -211,16 +223,18 @@ pub(crate) fn returns_rows(q: &QueryStat) -> bool {
 /// A read that copies a whole table out: mysqldump's `SELECT SQL_NO_CACHE * FROM t`, or an export or ETL job reading
 /// without a filter a few times a day. Its rows are the point; paging them only spreads the same rows over more runs.
 pub(crate) fn looks_like_export(snapshot: &Snapshot, q: &QueryStat) -> bool {
+    workload_export(snapshot.workload.as_ref(), q)
+}
+
+fn workload_export(workload: Option<&culprit_model::workload::Workload>, q: &QueryStat) -> bool {
     let lower = q.text.to_ascii_lowercase();
     if lower.contains("sql_no_cache") {
         return true;
     }
     let unfiltered = !lower.contains(" where ") && !lower.contains(" limit ") && !lower.contains(" top ");
     // A few a day at the pace it ran: a burst's own total, never spread over the window.
-    let few_a_day = snapshot
-        .workload
-        .as_ref()
-        .filter(|w| w.measurement_hours() >= culprit_core::PER_DAY_MIN_HOURS)
+    let few_a_day = workload
+        .filter(|w| w.measurement_hours().is_some_and(|hours| hours >= culprit_core::PER_DAY_MIN_HOURS))
         .and_then(|w| w.rate_per_day_of(q, q.executions))
         .is_some_and(|d| d <= 4.0);
     unfiltered && few_a_day
@@ -296,7 +310,29 @@ pub(crate) fn window_at_least(
     total: f64,
     per_day: f64,
 ) -> bool {
-    !window_start_unknown(snapshot, profile) && at_least_per_day_of(snapshot, q, total, per_day)
+    snapshot
+        .workload
+        .as_ref()
+        .is_some_and(|workload| workload_at_least(workload, &snapshot.server, profile, q, total, per_day))
+}
+
+fn workload_at_least(
+    workload: &culprit_model::workload::Workload,
+    server: &culprit_model::ServerInfo,
+    profile: &culprit_core::Profile,
+    q: &QueryStat,
+    total: f64,
+    per_day: f64,
+) -> bool {
+    if profile.workload_window_start_is_exact_reset()
+        && !culprit_core::version_at_least(&server.version, [14, 0, 0])
+        && !workload.is_windowed()
+    {
+        return false;
+    }
+    let Some(hours) = workload.measurement_hours() else { return false };
+    workload.rate_per_day_of(q, total).is_some_and(|rate| rate >= per_day)
+        || (hours > 0.0 && hours <= 24.0 && total >= per_day)
 }
 
 /// [`window_at_least`] for the runs of several statements together, each at the pace it ran
@@ -314,7 +350,7 @@ pub(crate) fn runs_at_least(
     let runs: f64 = queries.iter().map(|q| q.executions).sum();
     let rate: Option<f64> = queries.iter().map(|q| w.rate_per_day_of(q, q.executions)).sum();
     rate.is_some_and(|r| r >= per_day)
-        || (w.measurement_hours() > 0.0 && w.measurement_hours() <= 24.0 && runs >= per_day)
+        || (w.measurement_hours().is_some_and(|hours| hours > 0.0 && hours <= 24.0) && runs >= per_day)
 }
 
 /// [`rate_per_day_of`] statement `q`'s `value` for a threshold (a burst's own total, never extrapolated to a day),

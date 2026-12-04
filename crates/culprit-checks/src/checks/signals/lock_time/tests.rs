@@ -11,9 +11,9 @@ fn capture(recorded_ms: f64) -> Snapshot {
     query.max_time_ms = Some(9_000.0);
     query.waits = vec![WaitStat {
         mechanism: None,
-        category: WaitClass::Lock.category().into(),
+        category: Some(WaitClass::Lock),
         wait_type: Some("Native.SchemaLock".into()),
-        wait_ms: recorded_ms,
+        wait_ms: Some(recorded_ms),
         tasks: None,
     }];
     snapshot.taken_at = "2026-11-13T00:00:00Z".into();
@@ -21,7 +21,7 @@ fn capture(recorded_ms: f64) -> Snapshot {
     workload.queries = vec![query];
     workload.total_time_ms = 10_000.0;
     workload.total_executions = 2.0;
-    workload.window_hours = 24.0;
+    workload.window_hours = Some(24.0);
     workload.window_start = Some("2026-11-12T00:00:00Z".into());
     workload.window_end = Some(snapshot.taken_at.clone());
     workload.timeline = None;
@@ -145,7 +145,7 @@ fn unknown_or_short_native_period_cannot_promote_a_large_wait_total() {
     let roster = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap();
     let access = culprit_core::EngineAccess::admitted(roster.require(&culprit_core::engine_ids::MSSQL).unwrap());
     let plans = culprit_core::CheckEngines::Admitted(&roster).plans();
-    for hours in [0.0, 0.5] {
+    for hours in [None, Some(0.0), Some(0.5)] {
         let mut snapshot = capture(3_600_000.0);
         let workload = snapshot.workload.as_mut().unwrap();
         workload.window_start = None;
@@ -166,7 +166,7 @@ fn recent_execution_cadence_cannot_turn_lifetime_lock_totals_into_current_wait_r
     workload.kind = Some(culprit_core::WorkloadKind::PerformanceSchema);
     workload.windowed = false;
     workload.window_start = Some("2026-11-03T00:00:00Z".into());
-    workload.window_hours = 240.0;
+    workload.window_hours = Some(240.0);
     let query = &mut workload.queries[0];
     query.executions = 2_000.0;
     query.trend = Some(culprit_core::QueryTrend {

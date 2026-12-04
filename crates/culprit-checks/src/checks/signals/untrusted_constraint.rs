@@ -2,11 +2,61 @@
 //! unvalidated data without assuming PostgreSQL planner or lock behavior.
 
 use super::*;
+use crate::checks::pressure::kit;
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Verdict, Wording, Words,
+    evidence::Requirement,
+};
+use culprit_model::{CheckId, Engine, FindingFacts, Result, finding::Actionability};
+use std::sync::LazyLock;
+
+const ID: &str = "untrusted-constraint";
+const METRIC: &str = culprit_core::key!("check.untrusted_constraint.metric.constraints");
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("a valid check id"), Category::Maintenance);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().untrusted_or_query_family);
+    declaration.requires = &[Requirement::Source(culprit_core::source_id::CONSTRAINTS)];
+    declaration
+});
+
+pub(crate) struct UntrustedConstraintDiagnosis;
+
+impl Diagnosis for UntrustedConstraintDiagnosis {
+    type Case<'s> = UntrustedTable<'s>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let fields = scan.base().fields();
+        let exclusion_on = fields
+            .settings
+            .iter()
+            .find(|setting| setting.name.eq_ignore_ascii_case("constraint_exclusion"))
+            .is_some_and(|setting| crate::config::is_on(&setting.value));
+        Ok(tables_with_untrusted_constraints(&fields.constraints, scan.engine(), exclusion_on)
+            .into_iter()
+            .map(decision)
+            .collect())
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, context: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case, |parts| context.qualified_name(parts), |name| context.quote_identifier(name))
+    }
+}
+
+culprit_check_kit::check!(UntrustedConstraintDiagnosis);
 
 pub fn untrusted_constraint_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "untrusted-constraint".into(),
+        id: ID.into(),
         title: t!("check.untrusted_constraint.info.title"),
         category: Category::Maintenance,
         engines: engines.where_supported(|s| s.untrusted_or_query_family),
@@ -23,16 +73,9 @@ check!(
     evidence = &[Evidence::Source(culprit_core::source_id::CONSTRAINTS)],
 );
 
-/// Whether PostgreSQL's planner reads these CHECK constraints at all: constraint exclusion looks at inheritance
-/// children only (constraint_exclusion = partition, the default), or at every table with constraint_exclusion = on.
-pub(super) fn planner_reads_checks(snapshot: &Snapshot, list: &[&ConstraintIssue]) -> bool {
-    list.iter().any(|c| c.inheritance_child)
-        || snapshot.setting("constraint_exclusion").is_some_and(|s| crate::config::is_on(&s.value))
-}
-
 /// A table's constraints the engine doesn't vouch for the existing rows of.
 pub struct UntrustedTable<'s> {
-    access: EngineAccess,
+    engine_handle: Engine,
     schema: String,
     table: String,
     list: Vec<&'s ConstraintIssue>,
@@ -56,49 +99,85 @@ pub enum Unvalidated {
 }
 
 fn untrusted_tables(snapshot: &Snapshot, access: EngineAccess) -> Vec<UntrustedTable<'_>> {
+    let exclusion_on =
+        snapshot.setting("constraint_exclusion").is_some_and(|setting| crate::config::is_on(&setting.value));
+    tables_with_untrusted_constraints(
+        &snapshot.constraints,
+        access.resolved().expect("check access is admitted"),
+        exclusion_on,
+    )
+}
+
+fn tables_with_untrusted_constraints(
+    constraints: &[ConstraintIssue],
+    engine_handle: Engine,
+    exclusion_on: bool,
+) -> Vec<UntrustedTable<'_>> {
     let mut by_table: BTreeMap<(String, String), Vec<&ConstraintIssue>> = BTreeMap::new();
-    for c in &snapshot.constraints {
+    for c in constraints {
         by_table.entry((c.schema.clone(), c.table.clone())).or_default().push(c);
     }
     by_table
         .into_iter()
         .map(|((schema, table), list)| {
-            let engine = match access.profile().constraint_validation() {
+            let engine = match engine_handle.spec().constraint_validation() {
                 culprit_core::engines::ConstraintValidation::OptimizerTrust => Unvalidated::Untrusted,
                 culprit_core::engines::ConstraintValidation::Deferred => Unvalidated::Deferred,
                 culprit_core::engines::ConstraintValidation::CheckExclusion
-                    if planner_reads_checks(snapshot, &list) =>
+                    if exclusion_on || list.iter().any(|constraint| constraint.inheritance_child) =>
                 {
                     Unvalidated::PlannerReads { inheritance_child: list.iter().any(|c| c.inheritance_child) }
                 }
                 _ => Unvalidated::DataOnly,
             };
             let disabled = list.iter().filter(|c| c.disabled).count();
-            UntrustedTable { access, schema, table, list, disabled, engine }
+            UntrustedTable { engine_handle, schema, table, list, disabled, engine }
         })
         .collect()
 }
 
-fn untrusted_constraint_finding(_snapshot: &Snapshot, u: UntrustedTable<'_>) -> Finding {
-    let UntrustedTable { access, schema, table, list, disabled, engine } = u;
-    let name = format!("{schema}.{table}");
-    let mut f = finding("untrusted-constraint", &name, Category::Maintenance, subject(SubjectKind::Table, &name));
-    f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Table { schema: schema.clone(), table: table.clone() });
-    for c in &list {
-        f.facts.catalog_refs.push(culprit_core::CatalogObjectRef::Constraint {
-            schema: c.schema.clone(),
-            table: c.table.clone(),
-            name: c.name.clone(),
-        });
+fn verdict(case: &UntrustedTable<'_>) -> Verdict {
+    Verdict {
+        severity: if case.disabled > 0 { Severity::Medium } else { Severity::Low },
+        confidence: Confidence::High,
+        actionability: Actionability::OptionalImprovement,
+        category: Category::Maintenance,
     }
+}
+
+fn decision(case: UntrustedTable<'_>) -> Decision<UntrustedTable<'_>> {
+    use culprit_model::finding::CatalogObjectRef;
+    let name = format!("{}.{}", case.schema, case.table);
+    let mut catalog_refs = vec![CatalogObjectRef::Table { schema: case.schema.clone(), table: case.table.clone() }];
+    catalog_refs.extend(case.list.iter().map(|constraint| CatalogObjectRef::Constraint {
+        schema: constraint.schema.clone(),
+        table: constraint.table.clone(),
+        name: constraint.name.clone(),
+    }));
+    Decision {
+        subject_key: name.clone(),
+        subject: subject(SubjectKind::Table, name),
+        evidence: CheckEvidence {
+            metrics: vec![kit::number(METRIC, case.list.len() as f64, Unit::Count)],
+            ..Default::default()
+        },
+        facts: FindingFacts { catalog_refs, ..Default::default() },
+        rate_basis: Default::default(),
+        tense: Default::default(),
+        case,
+    }
+}
+
+fn words(case: &UntrustedTable<'_>, qualified: impl Fn(&[&str]) -> String, quote: impl Fn(&str) -> String) -> Words {
+    let UntrustedTable { schema, table, list, disabled, engine, .. } = case;
     let kind = |c: &ConstraintIssue| match c.kind {
         ConstraintKind::ForeignKey => "foreign_key",
         ConstraintKind::Check => "check",
     };
     let count = list.len().to_string();
-    let mssql = engine == Unvalidated::Untrusted;
-    let ysql = engine == Unvalidated::Deferred;
-    f.title = match (list.as_slice(), mssql) {
+    let mssql = *engine == Unvalidated::Untrusted;
+    let ysql = *engine == Unvalidated::Deferred;
+    let title = match (list.as_slice(), mssql) {
         ([one], _) if one.disabled => {
             t!("check.untrusted_constraint.title.switched_off", kind = kind(one), name = &one.name, table = &table)
         }
@@ -115,10 +194,10 @@ fn untrusted_constraint_finding(_snapshot: &Snapshot, u: UntrustedTable<'_>) -> 
     };
     let names = format::list(&list.iter().map(|c| c.name.clone()).collect::<Vec<_>>());
     let n = list.len();
-    f.summary = match engine {
+    let summary = match engine {
         Unvalidated::Untrusted => {
             let mut summary = vec![t!("check.untrusted_constraint.summary.nocheck", names = &names, n = n)];
-            if disabled > 0 {
+            if *disabled > 0 {
                 summary.push(t!("check.untrusted_constraint.summary.switched_off"));
             }
             summary.join(" ")
@@ -134,24 +213,18 @@ fn untrusted_constraint_finding(_snapshot: &Snapshot, u: UntrustedTable<'_>) -> 
         // default): here a NOT VALID one is about the data, and often deliberate.
         Unvalidated::DataOnly => t!("check.untrusted_constraint.summary.data_only", names = &names, n = n),
     };
-    f.severity = if disabled > 0 { Severity::Medium } else { Severity::Low };
-    severity_score(&mut f);
-    f.impact.set_label(if ysql {
+    let impact_label = if ysql {
         t!("check.untrusted_constraint.impact.not_validated", n = n, count = &count)
     } else {
         t!("check.untrusted_constraint.impact.untrusted", n = n, count = &count)
-    });
-    f.confidence = Confidence::High;
-    f.metrics =
-        vec![Metric::said(culprit_core::key!("check.untrusted_constraint.metric.constraints"), n as f64, Unit::Count)];
-    let dialect = access.profile().dialect();
-    let target = dialect.qualified(&[&schema, &table]);
-    f.fix = Some(if mssql {
+    };
+    let target = qualified(&[schema, table]);
+    let fix = Some(if mssql {
         Fix {
             summary: t!("check.untrusted_constraint.fix.check", n = n),
             sql: Some(
                 list.iter()
-                    .map(|c| format!("ALTER TABLE {target} WITH CHECK CHECK CONSTRAINT {};", dialect.quote(&c.name)))
+                    .map(|c| format!("ALTER TABLE {target} WITH CHECK CHECK CONSTRAINT {};", quote(&c.name)))
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
@@ -166,7 +239,7 @@ fn untrusted_constraint_finding(_snapshot: &Snapshot, u: UntrustedTable<'_>) -> 
             },
             sql: Some(
                 list.iter()
-                    .map(|c| format!("ALTER TABLE {target} VALIDATE CONSTRAINT {};", dialect.quote(&c.name)))
+                    .map(|c| format!("ALTER TABLE {target} VALIDATE CONSTRAINT {};", quote(&c.name)))
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
@@ -177,6 +250,20 @@ fn untrusted_constraint_finding(_snapshot: &Snapshot, u: UntrustedTable<'_>) -> 
             }),
         }
     });
-    f.verify = vec![t!("check.untrusted_constraint.verify")];
-    f
+    Words {
+        title,
+        summary,
+        impact_label,
+        fix,
+        verify: vec![t!("check.untrusted_constraint.verify")],
+        metric_labels: vec![culprit_core::i18n::t(METRIC, &[])],
+        ..Default::default()
+    }
+}
+
+fn untrusted_constraint_finding(_: &Snapshot, case: UntrustedTable<'_>) -> Finding {
+    let verdict = verdict(&case);
+    let dialect = case.engine_handle.dialect();
+    let words = words(&case, |parts| dialect.qualified(parts), |name| dialect.quote(name));
+    kit::legacy(&DECLARATION, decision(case), verdict, words)
 }

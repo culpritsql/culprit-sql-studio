@@ -316,7 +316,7 @@ fn a_log_share_needs_a_daily_volume() {
     q.text = "UPDATE orders SET note = $1 WHERE id = $2".into();
     q.rows = None;
     q.costs = Some(QueryCosts { log_bytes: Some(0.4 * GB), log_share: Some(0.6), ..Default::default() });
-    s.workload.as_mut().unwrap().window_hours = 0.5;
+    s.workload.as_mut().unwrap().window_hours = Some(0.5);
     assert!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
@@ -351,7 +351,7 @@ fn a_log_share_needs_a_daily_volume() {
         .len(),
         1
     );
-    s.workload.as_mut().unwrap().window_hours = 24.0;
+    s.workload.as_mut().unwrap().window_hours = Some(24.0);
     assert_eq!(
         {
             let snapshot: &culprit_core::Snapshot = &s;
@@ -406,9 +406,9 @@ fn lock_time_keeps_the_native_total_and_recorded_mean() {
     q.total_time_ms = 100_000.0;
     q.waits = vec![WaitStat {
         mechanism: None,
-        category: "Lock".into(),
+        category: Some(culprit_model::waits::WaitClass::Lock),
         wait_type: Some("lock time".into()),
-        wait_ms: 60_000.0,
+        wait_ms: Some(60_000.0),
         tasks: None,
     }];
     let f = {
@@ -1695,7 +1695,7 @@ fn large_rows_of(s: &Snapshot) -> Option<Finding> {
 /// A statement loading one whole support ticket by id, `runs` times over a 24-hour window, 280 pages a run.
 fn load_ticket(s: &mut Snapshot, runs: f64) -> String {
     let w = s.workload.as_mut().unwrap();
-    w.window_hours = 24.0;
+    w.window_hours = Some(24.0);
     let q = w
         .queries
         .iter_mut()

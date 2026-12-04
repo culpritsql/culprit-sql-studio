@@ -10,15 +10,16 @@ pub(crate) use culprit_core::{
 };
 
 pub(crate) mod health;
-mod held_cleanup;
-mod network_wait;
+pub(crate) mod held_cleanup;
+pub(crate) mod kit;
+pub(crate) mod network_wait;
 #[cfg(test)]
 mod resource_accounting_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 pub(crate) mod words;
-mod worker_pressure;
+pub(crate) mod worker_pressure;
 
 pub use crate::checks::mssql::compilation_policy::*;
 pub use crate::checks::mssql::compile_pressure::*;
@@ -73,9 +74,9 @@ pub(crate) use health::{grade_findings, grade_on_evidence_in};
 /// intervals) rather than totals since the server started. `None` when unknown or under an hour.
 pub(crate) fn waits_window(snapshot: &Snapshot, access: EngineAccess) -> (Option<f64>, bool) {
     let windowed = access.profile().rounds_windowed_workload_to_intervals()
-        && app_queries_in(snapshot, access).any(|q| q.waits.iter().any(|w| w.wait_ms > 0.0));
+        && app_queries_in(snapshot, access).any(|q| q.waits.iter().any(|w| w.wait_ms.is_some_and(|ms| ms > 0.0)));
     let hours = if windowed {
-        snapshot.workload.as_ref().map(|w| w.measurement_hours())
+        snapshot.workload.as_ref().and_then(|w| w.measurement_hours())
     } else {
         pressure(snapshot).and_then(|p| p.uptime_hours)
     };
@@ -103,8 +104,15 @@ pub(crate) fn uptime_opening(snapshot: &Snapshot, access: EngineAccess) -> Strin
 }
 
 fn uptime(snapshot: &Snapshot, access: EngineAccess, opening: bool) -> String {
-    let engine = crate::signals::engine_name(snapshot, access);
-    match (pressure(snapshot).and_then(|p| p.uptime_hours), opening) {
+    uptime_words(
+        pressure(snapshot).and_then(|pressure| pressure.uptime_hours),
+        crate::signals::engine_name(snapshot, access),
+        opening,
+    )
+}
+
+fn uptime_words(hours: Option<f64>, engine: &str, opening: bool) -> String {
+    match (hours, opening) {
         (Some(h), opening) if h >= 47.0 => {
             let n = (h / 24.0).round();
             if opening {

@@ -68,9 +68,9 @@ fn network_and_memory_wait_totals_are_independent_of_retained_grant_counters() {
     query.query_hash = Some("0x0123456789ABCDEF".into());
     query.waits = vec![WaitStat {
         mechanism: None,
-        category: "Memory".into(),
+        category: Some(culprit_model::waits::WaitClass::Memory),
         wait_type: None,
-        wait_ms: query.total_time_ms * 0.1,
+        wait_ms: Some(query.total_time_ms * 0.1),
         tasks: None,
     }];
     let grant = memory_grant(&snapshot).remove(0);
@@ -80,8 +80,13 @@ fn network_and_memory_wait_totals_are_independent_of_retained_grant_counters() {
 
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let network = query.total_time_ms * 0.3;
-    query.waits =
-        vec![WaitStat { mechanism: None, category: "Network".into(), wait_type: None, wait_ms: network, tasks: None }];
+    query.waits = vec![WaitStat {
+        mechanism: None,
+        category: Some(culprit_model::waits::WaitClass::Network),
+        wait_type: None,
+        wait_ms: Some(network),
+        tasks: None,
+    }];
     let findings = network_wait(&snapshot);
     assert_eq!(findings[0].impact.db_time_share, None);
     assert_eq!(findings[0].impact.time_ms_per_day, None);
@@ -95,21 +100,31 @@ fn network_and_memory_wait_totals_are_independent_of_retained_grant_counters() {
 #[test]
 fn memory_waits_need_an_amount_not_only_a_share() {
     let s = fixture("mssql-demo.json");
-    let memory: f64 = s.waits.iter().filter(|w| w.category == "Memory").map(|w| w.wait_ms).sum();
+    let memory: f64 = s
+        .waits
+        .iter()
+        .filter(|w| w.category == Some(culprit_model::waits::WaitClass::Memory))
+        .filter_map(|w| w.wait_ms)
+        .sum();
     assert!(memory > 5_000.0 && memory < 6_000.0);
     assert!(memory_queue(&s).is_empty(), "6% of waiting, but about a second an hour");
 
     // Twenty minutes an hour, a quarter of all waiting, in Query Store's window: a real queue.
     let mut s = fixture("mssql-demo.json");
-    let hours = s.workload.as_ref().unwrap().window_hours;
-    let other: f64 = s.waits.iter().filter(|w| w.category != "Memory").map(|w| w.wait_ms).sum();
+    let hours = s.workload.as_ref().unwrap().window_hours.unwrap();
+    let other: f64 = s
+        .waits
+        .iter()
+        .filter(|w| w.category != Some(culprit_model::waits::WaitClass::Memory))
+        .filter_map(|w| w.wait_ms)
+        .sum();
     let planted = (20.0 * MINUTE_MS * hours).max(other / 3.0);
-    s.waits.retain(|w| w.category != "Memory");
+    s.waits.retain(|w| w.category != Some(culprit_model::waits::WaitClass::Memory));
     s.waits.push(WaitStat {
         mechanism: None,
-        category: "Memory".into(),
+        category: Some(culprit_model::waits::WaitClass::Memory),
         wait_type: Some("Memory".into()),
-        wait_ms: planted,
+        wait_ms: Some(planted),
         tasks: None,
     });
     let f = memory_queue(&s);
@@ -384,9 +399,9 @@ fn network_waits_preserve_counted_rows_without_inferring_result_consumption() {
     let q = &mut s.workload.as_mut().unwrap().queries[0];
     q.waits = vec![WaitStat {
         mechanism: None,
-        category: "Network".into(),
+        category: Some(culprit_model::waits::WaitClass::Network),
         wait_type: Some("Network IO".into()),
-        wait_ms: q.total_time_ms * 0.6,
+        wait_ms: Some(q.total_time_ms * 0.6),
         tasks: None,
     }];
     q.rows = Some(q.executions * 80_000.0);
@@ -493,12 +508,12 @@ fn row_lock_waits_are_graded_on_time_and_said_to_be_server_wide() {
 fn measured_zero_query_waits_do_not_shorten_the_clock_of_server_memory_waits() {
     let mut s = crate::waits::snapshot_with(culprit_core::engine_ids::MSSQL);
     s.pressure.get_or_insert_default().uptime_hours = Some(100.0);
-    s.workload.as_mut().unwrap().window_hours = 1.0;
+    s.workload.as_mut().unwrap().window_hours = Some(1.0);
     s.workload.as_mut().unwrap().queries[0].waits = vec![culprit_core::WaitStat {
         mechanism: None,
-        category: "Lock".into(),
+        category: Some(culprit_model::waits::WaitClass::Lock),
         wait_type: None,
-        wait_ms: 0.0,
+        wait_ms: Some(0.0),
         tasks: None,
     }];
     assert_eq!(waits_window(&s, crate::signals::test_access(&s)), (Some(100.0), false));

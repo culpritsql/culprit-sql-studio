@@ -1,11 +1,70 @@
 //! The `connection-churn` check: New connections per second since startup (SQL Server logins, PostgreSQL 14+ sessions, MySQL and MariaDB Connections), with how long sessions last and how many came from a pool where the engine says.
 
 use super::*;
+use crate::checks::pressure::kit::{self, ScanEvidence};
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Verdict, Wording, Words,
+    evidence::Requirement,
+};
+use culprit_model::{
+    CheckId, Engine, Result, ServerInfo, SettingChange,
+    finding::{Actionability, DashboardSignalSlot},
+    resources::Pressure as PortablePressure,
+};
+use std::sync::LazyLock;
+
+const ID: &str = "connection-churn";
+const RATE: &str = key!("check.connection_churn.metric.rate");
+
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("a valid check id"), Category::Configuration);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::ConnectionChurn);
+    declaration.requires = &[Requirement::Observed(|_| false)];
+    declaration
+});
+
+pub(crate) struct ConnectionChurnDiagnosis<'s> {
+    /// An owner-qualified period, including a represented read without a usable rate.
+    pub period: Option<&'s ScanEvidence<Option<culprit_core::ConnectionOutcomeRate>>>,
+}
+
+impl Diagnosis for ConnectionChurnDiagnosis<'_> {
+    type Case<'s> = ConnectionChurn;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let fields = scan.base().fields();
+        let period = self.period.map(|period| period.open(scan).cloned()).transpose()?;
+        let cache = fields
+            .settings
+            .iter()
+            .find(|setting| setting.name.eq_ignore_ascii_case("thread_cache_size"))
+            .and_then(|setting| setting.value.trim().parse::<f64>().ok());
+        Ok(churn_case(scan.server(), scan.engine(), fields.pressure.as_ref(), period, cache)
+            .into_iter()
+            .map(decision)
+            .collect())
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case, |name, value| wording.setting_change(name, value))
+    }
+}
+
+culprit_check_kit::check!(ConnectionChurnDiagnosis<'_>);
 
 pub fn connection_churn_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "connection-churn".into(),
+        id: ID.into(),
         title: t!("check.connection_churn.info.title"),
         category: Category::Configuration,
         engines: engines.where_supported(|s| s.operational_signals),
@@ -27,7 +86,10 @@ const THREAD_CACHE: f64 = 64.0;
 
 /// New connections a second since the server started, above the engine's bar, and what the engine says about them.
 pub struct ConnectionChurn {
-    access: EngineAccess,
+    engine: Engine,
+    database: String,
+    product_label: &'static str,
+    spec: culprit_core::engines::ConnectionChurnSpec,
     rate: f64,
     uptime_hours: f64,
     native_period: Option<culprit_core::ConnectionOutcomeRate>,
@@ -46,30 +108,40 @@ pub struct ConnectionChurn {
 }
 
 fn new_connections(snapshot: &Snapshot, access: EngineAccess) -> Vec<ConnectionChurn> {
-    let Some(p) = snapshot.pressure.as_ref() else { return Vec::new() };
-    let (rate, uptime_hours, native_period) = if let Some(read) = &p.connection_outcomes {
+    let Some(pressure) = snapshot.pressure.as_ref() else { return Vec::new() };
+    let engine = access.resolved().expect("check access is admitted");
+    let period = pressure.connection_outcomes.as_ref().map(|read| {
         if !read.target.snapshot_namespace_comparison(snapshot).allows_comparison() {
-            return Vec::new();
+            return None;
         }
-        let metric = culprit_core::ConnectionOutcomeMetricKind::SessionsEstablished;
-        let rate = access.resolved().map_or_else(|| read.rate(metric), |engine| read.rate_in(metric, engine));
-        let Some(rate) = rate else {
-            return Vec::new();
-        };
+        read.rate_in(culprit_core::ConnectionOutcomeMetricKind::SessionsEstablished, engine)
+    });
+    let cache = snapshot.setting("thread_cache_size").and_then(|s| s.value.trim().parse::<f64>().ok());
+    churn_case(&snapshot.server, engine, Some(&pressure.base), period, cache).into_iter().collect()
+}
+
+fn churn_case(
+    server: &ServerInfo,
+    engine: Engine,
+    pressure: Option<&PortablePressure>,
+    period: Option<Option<culprit_core::ConnectionOutcomeRate>>,
+    thread_cache: Option<f64>,
+) -> Option<ConnectionChurn> {
+    let p = pressure?;
+    let (rate, uptime_hours, native_period) = if let Some(native) = period {
+        let rate = native?;
         (rate.per_second, rate.seconds / 3600.0, Some(rate))
     } else {
-        let Some(rate) = p.signal(culprit_core::signal_id::NEW_CONNECTIONS).map(|s| s.value) else { return Vec::new() };
-        let Some(hours) = p.uptime_hours.filter(|hours| *hours >= 1.0) else { return Vec::new() };
+        let rate = p.signal(culprit_core::signal_id::NEW_CONNECTIONS)?.value;
+        let hours = p.uptime_hours.filter(|hours| *hours >= 1.0)?;
         (rate, hours, None)
     };
-    let profile = access.profile();
-    let server = profile.server_policy(&snapshot.server);
-    let Some(spec) = profile.connection_churn_spec(server) else {
-        return Vec::new();
-    };
+    let profile = engine.spec();
+    let policy = profile.server_policy(server);
+    let spec = profile.connection_churn_spec(policy)?;
     let limit = spec.min_per_second;
     if rate < limit {
-        return Vec::new();
+        return None;
     }
     let session_length =
         if native_period.is_none() { p.signal(culprit_core::signal_id::SESSION_LENGTH).map(|s| s.value) } else { None };
@@ -79,11 +151,11 @@ fn new_connections(snapshot: &Snapshot, access: EngineAccess) -> Vec<ConnectionC
     if (spec.check_long_session_length && session_length.is_some_and(|s| s >= 60.0))
         || (spec.check_high_pooled_reuse && pooled_reuse.is_some_and(|s| s >= 90.0))
     {
-        return Vec::new();
+        return None;
     }
     // A count of the whole server's connections is shared: said, with what it counts, but not graded on this
     // database (CLAUDE.md: mark shared counters and don't grade them). PostgreSQL's is this database's own.
-    let shared = profile.signal_scope(server, culprit_core::signal_id::NEW_CONNECTIONS)
+    let shared = profile.signal_scope(policy, culprit_core::signal_id::NEW_CONNECTIONS)
         != culprit_core::MeasurementScope::Database;
     let severity = if !shared && rate >= limit * 5.0 && session_length.is_some_and(|s| s <= 1.0) {
         Severity::Medium
@@ -91,9 +163,11 @@ fn new_connections(snapshot: &Snapshot, access: EngineAccess) -> Vec<ConnectionC
         Severity::Low
     };
     // A larger thread cache, where the server is configured, and never smaller than it is.
-    let thread_cache = snapshot.setting("thread_cache_size").and_then(|s| s.value.trim().parse::<f64>().ok());
-    vec![ConnectionChurn {
-        access,
+    Some(ConnectionChurn {
+        engine,
+        database: server.database.clone(),
+        product_label: profile.product(&server.product).map_or_else(|| profile.label(), |product| product.label),
+        spec,
         rate,
         uptime_hours,
         native_period,
@@ -104,25 +178,37 @@ fn new_connections(snapshot: &Snapshot, access: EngineAccess) -> Vec<ConnectionC
         raise_thread_cache: spec.check_thread_cache && thread_cache.is_none_or(|n| n < THREAD_CACHE),
         shared,
         severity,
-    }]
+    })
 }
 
-fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Finding {
+fn verdict(churn: &ConnectionChurn) -> Verdict {
+    Verdict {
+        severity: churn.severity,
+        confidence: Confidence::Medium,
+        category: Category::Configuration,
+        actionability: Actionability::OptionalImprovement,
+    }
+}
+
+fn decision(case: ConnectionChurn) -> Decision<ConnectionChurn> {
+    Decision {
+        subject_key: "server".to_owned(),
+        subject: subject(SubjectKind::Database, &case.database),
+        evidence: CheckEvidence { metrics: vec![kit::number(RATE, case.rate, Unit::Count)], ..Default::default() },
+        facts: Default::default(),
+        rate_basis: Default::default(),
+        tense: Default::default(),
+        case,
+    }
+}
+
+fn words(churn: &ConnectionChurn, setting_change: impl Fn(&str, &str) -> SettingChange) -> Words {
     use culprit_core::engines::{ConnectionChurnDetail, ConnectionChurnFix};
-    let engine = churn.access.id();
-    let profile = churn.access.profile();
-    let spec = profile.connection_churn_spec(profile.server_policy(&snapshot.server));
-    // Keyed on `server`, never the connection's name: finding ids travel into exports and agent briefs.
-    let mut f = finding(
-        "connection-churn",
-        "server",
-        Category::Configuration,
-        subject(SubjectKind::Database, &snapshot.server.database),
-    );
+    let mut words = Words::default();
     let rate = format::count(churn.rate);
     // PostgreSQL counts sessions to this database; SQL Server's logins and MySQL's connections count the whole server,
     // every database and application on it.
-    f.title = if !churn.shared {
+    words.title = if !churn.shared {
         t!("check.connection_churn.title.database", n = churn.rate, rate = &rate)
     } else {
         t!("check.connection_churn.title.server", n = churn.rate, rate = &rate)
@@ -132,13 +218,13 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
     } else {
         t!(
             "check.connection_churn.summary.accepted",
-            engine = engine_name(snapshot, churn.access),
+            engine = churn.product_label,
             ago = format::duration(churn.uptime_hours * 3_600_000.0),
             rate = &rate,
-            scope = culprit_core::wire_name(&engine)
+            scope = churn.engine.id().as_str()
         )
     }];
-    match spec.map(|s| s.detail).unwrap_or(ConnectionChurnDetail::None) {
+    match churn.spec.detail {
         ConnectionChurnDetail::None => {}
         ConnectionChurnDetail::Static(key) => summary.push(culprit_core::i18n::t(key, &[])),
         ConnectionChurnDetail::SessionLength => {
@@ -157,23 +243,17 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
         }),
     }
     summary.push(t!("check.connection_churn.summary.not_proof"));
-    f.summary = summary.join(" ");
-    f.severity = churn.severity;
+    words.summary = summary.join(" ");
     if churn.shared {
-        f.caveats.push(t!("check.connection_churn.caveat.shared", engine = engine_name(snapshot, churn.access)));
+        words.caveats.push(t!("check.connection_churn.caveat.shared", engine = churn.product_label));
     }
-    severity_score(&mut f);
-    f.impact.set_label(t!("check.connection_churn.impact", rate = &rate));
-    f.confidence = Confidence::Medium;
-    f.metrics = vec![Metric::said(culprit_core::key!("check.connection_churn.metric.rate"), churn.rate, Unit::Count)];
-    let cache_change = churn
-        .raise_thread_cache
-        .then(|| setting_change_in(&snapshot.server, "thread_cache_size", &format!("{THREAD_CACHE:.0}"), profile));
-    f.fix = Some(match spec.map(|s| s.fix) {
-        Some(ConnectionChurnFix::Static(key)) => {
-            Fix { summary: culprit_core::i18n::t(key, &[]), sql: None, cost: None }
-        }
-        Some(ConnectionChurnFix::ThreadCache) => Fix {
+    words.impact_label = t!("check.connection_churn.impact", rate = &rate);
+    words.metric_labels = vec![t!("check.connection_churn.metric.rate")];
+    let cache_change =
+        churn.raise_thread_cache.then(|| setting_change("thread_cache_size", &format!("{THREAD_CACHE:.0}")));
+    words.fix = Some(match churn.spec.fix {
+        ConnectionChurnFix::Static(key) => Fix { summary: culprit_core::i18n::t(key, &[]), sql: None, cost: None },
+        ConnectionChurnFix::ThreadCache => Fix {
             summary: match (&cache_change, churn.thread_cache) {
                 (Some(change), _) => t!("check.connection_churn.fix.mysql_thread_cache", how = &change.how),
                 (None, Some(n)) => t!("check.connection_churn.fix.mysql_cache_kept", threads = format::count(n)),
@@ -182,15 +262,20 @@ fn connection_churn_finding(snapshot: &Snapshot, churn: ConnectionChurn) -> Find
             sql: cache_change.and_then(|c| c.sql),
             cost: None,
         },
-        None => Fix { summary: t!("check.connection_churn.fix.mssql"), sql: None, cost: None },
     });
-    f.verify = vec![t!("check.connection_churn.verify")];
-    f.caveats.push(if churn.native_period.is_some() {
+    words.verify = vec![t!("check.connection_churn.verify")];
+    words.caveats.push(if churn.native_period.is_some() {
         t!("view.connection_outcomes.limit.current")
     } else {
         t!("check.connection_churn.caveat.since_startup")
     });
-    f
+    words
+}
+
+fn connection_churn_finding(snapshot: &Snapshot, case: ConnectionChurn) -> Finding {
+    let verdict = verdict(&case);
+    let words = words(&case, |name, value| setting_change_in(&snapshot.server, name, value, case.engine.spec()));
+    kit::legacy(&DECLARATION, decision(case), verdict, words)
 }
 
 #[cfg(test)]

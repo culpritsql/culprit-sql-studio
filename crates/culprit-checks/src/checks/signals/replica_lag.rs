@@ -1,11 +1,56 @@
 //! Replication states and native lag, with WAL retained by slots without a current consumer.
 
 use super::*;
+use crate::checks::pressure::kit;
 use crate::evidence::Requirement as Evidence;
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Diagnosis, Evidence as CheckEvidence, Scan, Verdict, Wording, Words,
+    evidence::Requirement,
+};
+use culprit_model::{
+    CheckId, Engine, Result, ServerInfo,
+    finding::{Actionability, DashboardSignalSlot, FindingRole},
+};
+use std::sync::LazyLock;
+
+const ID: &str = "replica-lag";
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    let mut declaration = CheckDecl::new(CheckId::parse(ID).expect("a valid check id"), Category::Configuration);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().operational_signals);
+    declaration.refine_role = Some(FindingRole::ReplicaLag);
+    declaration.dashboard_slot = Some(DashboardSignalSlot::ReplicaLag);
+    // The presence of normalized rows alone cannot qualify complete native replication coverage.
+    declaration.requires = &[Requirement::Observed(|_| false)];
+    declaration
+});
+
+pub(crate) struct ReplicaLagDiagnosis;
+
+impl Diagnosis for ReplicaLagDiagnosis {
+    type Case<'s> = Lagging<'s>;
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let Some(pressure) = scan.base().fields().pressure.as_ref() else { return Ok(Vec::new()) };
+        Ok(cases(&pressure.replicas, scan.server(), scan.engine()).into_iter().map(decision).collect())
+    }
+
+    fn verdict(&self, case: &Self::Case<'_>) -> Verdict {
+        verdict(case)
+    }
+
+    fn word(&self, _: &Wording<'_>, case: &Self::Case<'_>) -> Words {
+        words(case)
+    }
+}
+
+culprit_check_kit::check!(ReplicaLagDiagnosis);
 
 pub fn replica_lag_info(engines: culprit_core::CheckEngines<'_>) -> CheckInfo {
     CheckInfo {
-        id: "replica-lag".into(),
+        id: ID.into(),
         title: t!("check.replica_lag.info.title"),
         category: Category::Configuration,
         engines: engines.where_supported(|s| s.operational_signals),
@@ -100,25 +145,29 @@ pub struct InactiveSlot<'s> {
 
 fn lagging(snapshot: &Snapshot, access: EngineAccess) -> Vec<Lagging<'_>> {
     let Some(p) = snapshot.pressure.as_ref() else { return Vec::new() };
-    p.replicas
+    cases(&p.replicas, &snapshot.server, access.resolved().expect("check access is admitted"))
+}
+
+fn cases<'s>(replicas: &'s [Replica], server: &ServerInfo, engine: Engine) -> Vec<Lagging<'s>> {
+    replicas
         .iter()
         .filter_map(|r| match r.role {
             ReplicaRole::Slot if r.wal_status.as_deref() == Some("lost") => Some(Lagging::LostSlot(r)),
-            ReplicaRole::Slot => inactive_slot(snapshot, r).map(Lagging::Slot),
-            _ => stopped_or_behind(snapshot, r).map(|status| Lagging::Replica {
+            ReplicaRole::Slot => inactive_slot(server, r).map(Lagging::Slot),
+            _ => stopped_or_behind(server, r).map(|status| Lagging::Replica {
                 replica: r,
                 status,
-                kind: access.profile().replica_lag_kind(),
+                kind: engine.spec().replica_lag_kind(),
             }),
         })
         .collect()
 }
 
 /// How a replica, a logical consumer or this server stands, when it is stopped or behind.
-fn stopped_or_behind(snapshot: &Snapshot, r: &Replica) -> Option<ReplicaStatus> {
+fn stopped_or_behind(server: &ServerInfo, r: &Replica) -> Option<ReplicaStatus> {
     // A logical consumer of another database on this server is that database's lag (its slot, kept server-wide, is
     // still reported as a slot).
-    if r.is_logical() && r.database.as_deref().is_some_and(|d| !d.eq_ignore_ascii_case(&snapshot.server.database)) {
+    if r.is_logical() && r.database.as_deref().is_some_and(|d| !d.eq_ignore_ascii_case(&server.database)) {
         return None;
     }
     Some(replica_status(r)).filter(|s| *s != ReplicaStatus::Fine)
@@ -127,7 +176,7 @@ fn stopped_or_behind(snapshot: &Snapshot, r: &Replica) -> Option<ReplicaStatus> 
 /// An inactive replication slot with a current-to-restart WAL position distance of at least a gigabyte.
 /// Inactivity does not establish abandonment, growth, disk occupancy or pressure. Only a native unreserved state
 /// establishes that the slot has lost its reservation; a lost slot is handled separately above.
-fn inactive_slot<'s>(snapshot: &Snapshot, r: &'s Replica) -> Option<InactiveSlot<'s>> {
+fn inactive_slot<'s>(server: &ServerInfo, r: &'s Replica) -> Option<InactiveSlot<'s>> {
     let kept = r.lag_bytes.filter(|b| *b >= GB)?;
     if r.condition != ReplicaCondition::SlotInactive || r.wal_status.as_deref() == Some("lost") {
         return None;
@@ -145,43 +194,111 @@ fn inactive_slot<'s>(snapshot: &Snapshot, r: &'s Replica) -> Option<InactiveSlot
         capped,
         cap_known: r.wal_status.is_some(),
         // Before 13 nothing can cap a slot; from 13 the scan reads whether something does, unless the read failed.
-        can_cap: culprit_core::version_at_least(&snapshot.server.version, [13, 0, 0]),
+        can_cap: culprit_core::version_at_least(&server.version, [13, 0, 0]),
         severity,
         actionability,
     })
 }
 
-fn replica_lag_finding(snapshot: &Snapshot, lagging: Lagging<'_>) -> Finding {
-    match lagging {
-        Lagging::Replica { replica, status, kind } => replica_finding(snapshot, replica, status, kind),
-        Lagging::Slot(slot) => slot_finding(slot),
-        Lagging::LostSlot(slot) => lost_slot_finding(slot),
+fn verdict(case: &Lagging<'_>) -> Verdict {
+    let (severity, actionability) = match case {
+        Lagging::Replica { status: ReplicaStatus::Stopped, .. } => (Severity::High, Actionability::OptionalImprovement),
+        Lagging::Replica { status: ReplicaStatus::ThreadsStopped, .. } => (Severity::Low, Actionability::Information),
+        Lagging::Replica { replica, status: ReplicaStatus::Behind(_), .. } => (
+            if replica.lag_seconds.is_some_and(|seconds| seconds >= 600.0) { Severity::High } else { Severity::Medium },
+            Actionability::OptionalImprovement,
+        ),
+        Lagging::Replica { status: ReplicaStatus::Fine, .. } => (Severity::Low, Actionability::OptionalImprovement),
+        Lagging::Slot(slot) => (slot.severity, slot.actionability),
+        Lagging::LostSlot(_) => (Severity::Medium, Actionability::NeedsAttention),
+    };
+    Verdict { severity, confidence: Confidence::High, category: Category::Configuration, actionability }
+}
+
+fn metrics(case: &Lagging<'_>) -> Vec<culprit_check_kit::MetricEvidence> {
+    let mut metrics = Vec::new();
+    match case {
+        Lagging::Replica { replica, status: ReplicaStatus::Behind(_), .. } => {
+            metrics.extend(
+                [
+                    (key!("check.replica_lag.metric.behind_by"), replica.lag_seconds.map(|n| n * 1000.0), Unit::Ms),
+                    (key!("check.replica_lag.metric.not_applied"), replica.lag_bytes, Unit::Bytes),
+                    (key!("check.replica_lag.metric.delayed_by"), replica.delay_seconds.map(|n| n * 1000.0), Unit::Ms),
+                ]
+                .into_iter()
+                .filter_map(|(key, value, unit)| Some(kit::number(key, value?, unit))),
+            );
+        }
+        Lagging::Slot(slot) => {
+            metrics.push(kit::number(key!("check.replica_lag.metric.wal_kept"), slot.kept, Unit::Bytes));
+            if let Some(seconds) = slot.slot.inactive_seconds {
+                metrics.push(kit::number(
+                    key!("check.replica_lag.metric.without_consumer"),
+                    seconds * 1000.0,
+                    Unit::Ms,
+                ));
+            }
+            if let Some(bytes) = slot.slot.safe_wal_bytes {
+                metrics.push(kit::number(key!("check.replica_lag.metric.wal_left"), bytes, Unit::Bytes));
+            }
+        }
+        _ => {}
+    }
+    metrics
+}
+
+fn decision(case: Lagging<'_>) -> Decision<Lagging<'_>> {
+    let replica = match &case {
+        Lagging::Replica { replica, .. } | Lagging::LostSlot(replica) => replica,
+        Lagging::Slot(slot) => slot.slot,
+    };
+    Decision {
+        subject_key: replica.name.clone(),
+        subject: subject(SubjectKind::Database, &replica.name),
+        evidence: CheckEvidence { metrics: metrics(&case), ..Default::default() },
+        facts: Default::default(),
+        rate_basis: Default::default(),
+        tense: Default::default(),
+        case,
     }
 }
 
+fn words(case: &Lagging<'_>) -> Words {
+    let mut words = match case {
+        Lagging::Replica { replica, status, kind } => replica_words(replica, *status, *kind),
+        Lagging::Slot(slot) => slot_words(slot),
+        Lagging::LostSlot(slot) => lost_slot_words(slot),
+    };
+    words.metric_labels = metrics(case)
+        .iter()
+        .filter_map(|metric| metric.key.as_ref())
+        .map(|key| culprit_core::i18n::t(key.as_str(), &[]))
+        .collect();
+    words
+}
+
+fn replica_lag_finding(_: &Snapshot, case: Lagging<'_>) -> Finding {
+    let verdict = verdict(&case);
+    let words = words(&case);
+    kit::legacy(&DECLARATION, decision(case), verdict, words)
+}
+
 /// A replica, a logical consumer or this server, stopped or behind.
-fn replica_finding(
-    _snapshot: &Snapshot,
-    r: &Replica,
-    status: ReplicaStatus,
-    lag_kind: culprit_core::engines::ReplicaLagKind,
-) -> Finding {
+fn replica_words(r: &Replica, status: ReplicaStatus, lag_kind: culprit_core::engines::ReplicaLagKind) -> Words {
     let pg = lag_kind == culprit_core::engines::ReplicaLagKind::WalSlots;
     let mysql = lag_kind == culprit_core::engines::ReplicaLagKind::BinlogRelay;
     let consumer = r.is_logical();
-    let seconds = r.lag_seconds;
-    let mut f = finding("replica-lag", &r.name, Category::Configuration, subject(SubjectKind::Database, &r.name));
+    let mut words = Words::default();
     let state = r.state_words().unwrap_or_default();
     match status {
         ReplicaStatus::ThreadsStopped => {
-            f.title = t!("check.replica_lag.title.threads_stopped");
-            f.summary = t!("check.replica_lag.summary.threads_stopped");
-            f.severity = Severity::Low;
-            f.actionability = culprit_core::Actionability::Information;
-            f.fix = Some(Fix { summary: t!("check.replica_lag.fix.threads_stopped"), sql: None, cost: None });
+            words.title = t!("check.replica_lag.title.threads_stopped");
+            words.summary = t!("check.replica_lag.summary.threads_stopped");
+
+            words.fix = Some(Fix { summary: t!("check.replica_lag.fix.threads_stopped"), sql: None, cost: None });
         }
         ReplicaStatus::Stopped => {
-            f.title = match r.role {
+            words.title = match r.role {
                 ReplicaRole::ThisServer => t!("check.replica_lag.title.stopped_this_server", state = &state),
                 _ if consumer => t!("check.replica_lag.title.stopped_consumer", name = &r.name, state = &state),
                 _ => t!("check.replica_lag.title.stopped_replica", name = &r.name, state = &state),
@@ -195,9 +312,9 @@ fn replica_finding(
             } else {
                 t!("check.replica_lag.summary.stopped")
             });
-            f.summary = summary.join(" ");
-            f.severity = Severity::High;
-            f.fix = Some(Fix {
+            words.summary = summary.join(" ");
+
+            words.fix = Some(Fix {
                 summary: if mysql {
                     t!("check.replica_lag.fix.stopped_mysql")
                 } else {
@@ -211,11 +328,11 @@ fn replica_finding(
         ReplicaStatus::Behind(lag) => {
             let lag = lag_words(lag);
             if consumer {
-                f.title = t!("check.replica_lag.title.consumer_behind", name = &r.name, lag = &lag);
-                f.summary = t!("check.replica_lag.summary.consumer_behind", name = &r.name, lag = &lag);
-                f.fix = Some(Fix { summary: t!("check.replica_lag.fix.consumer_behind"), sql: None, cost: None });
+                words.title = t!("check.replica_lag.title.consumer_behind", name = &r.name, lag = &lag);
+                words.summary = t!("check.replica_lag.summary.consumer_behind", name = &r.name, lag = &lag);
+                words.fix = Some(Fix { summary: t!("check.replica_lag.fix.consumer_behind"), sql: None, cost: None });
             } else {
-                f.title = match r.role {
+                words.title = match r.role {
                     ReplicaRole::ThisServer => t!("check.replica_lag.title.this_server_behind", lag = &lag),
                     _ => t!("check.replica_lag.title.replica_behind", name = &r.name, lag = &lag),
                 };
@@ -231,51 +348,29 @@ fn replica_finding(
                         setting = if pg { "recovery_min_apply_delay" } else { "SOURCE_DELAY" }
                     ));
                 }
-                f.summary = summary.join(" ");
-                f.fix = Some(Fix { summary: t!("check.replica_lag.fix.behind"), sql: None, cost: None });
-            }
-            f.severity = if seconds.is_some_and(|s| s >= 600.0) { Severity::High } else { Severity::Medium };
-            if let Some(s) = seconds {
-                f.metrics.push(Metric::said(
-                    culprit_core::key!("check.replica_lag.metric.behind_by"),
-                    s * 1000.0,
-                    Unit::Ms,
-                ));
-            }
-            if let Some(b) = r.lag_bytes {
-                f.metrics.push(Metric::said(
-                    culprit_core::key!("check.replica_lag.metric.not_applied"),
-                    b,
-                    Unit::Bytes,
-                ));
-            }
-            if let Some(d) = r.delay_seconds {
-                f.metrics.push(Metric::said(
-                    culprit_core::key!("check.replica_lag.metric.delayed_by"),
-                    d * 1000.0,
-                    Unit::Ms,
-                ));
+                words.summary = summary.join(" ");
+                words.fix = Some(Fix { summary: t!("check.replica_lag.fix.behind"), sql: None, cost: None });
             }
         }
     }
-    severity_score(&mut f);
-    f.impact.set_label(match status {
+
+    words.impact_label = match status {
         ReplicaStatus::Behind(lag) => t!("check.replica_lag.impact.behind", lag = lag_words(lag)),
         _ => r.state_words().unwrap_or_else(|| t!("check.replica_lag.impact.stopped")),
-    });
-    f.confidence = Confidence::High;
-    f.verify = vec![match status {
+    };
+
+    words.verify = vec![match status {
         ReplicaStatus::ThreadsStopped => t!("check.replica_lag.verify.threads_stopped"),
         _ => t!("check.replica_lag.verify.lag"),
     }];
-    f
+    words
 }
 
 /// An inactive replication slot that keeps WAL.
-fn slot_finding(slot: InactiveSlot<'_>) -> Finding {
-    let InactiveSlot { slot: r, kept, logical, capped, cap_known, can_cap, .. } = slot;
-    let mut f = finding("replica-lag", &r.name, Category::Configuration, subject(SubjectKind::Database, &r.name));
-    f.title = if logical {
+fn slot_words(slot: &InactiveSlot<'_>) -> Words {
+    let InactiveSlot { slot: r, kept, logical, capped, cap_known, can_cap, .. } = *slot;
+    let mut words = Words::default();
+    words.title = if logical {
         t!("check.replica_lag.title.logical_slot", name = &r.name, kept = format::bytes(kept))
     } else {
         t!("check.replica_lag.title.physical_slot", name = &r.name, kept = format::bytes(kept))
@@ -297,52 +392,38 @@ fn slot_finding(slot: InactiveSlot<'_>) -> Finding {
         (false, false, true) => t!("check.replica_lag.summary.slot_cap_unknown"),
         (false, false, false) => t!("check.replica_lag.summary.slot_cannot_cap"),
     });
-    f.summary = summary.join(" ");
-    f.severity = slot.severity;
-    f.actionability = slot.actionability;
+    words.summary = summary.join(" ");
+
     let quoted = r.name.replace('\'', "''");
     let sql = slot_inspection_sql(&quoted);
     let fix =
         if logical { t!("check.replica_lag.fix.logical_slot") } else { t!("check.replica_lag.fix.physical_slot") };
-    f.fix = Some(Fix { summary: fix, sql: Some(sql), cost: None });
-    f.metrics = vec![Metric::said(culprit_core::key!("check.replica_lag.metric.wal_kept"), kept, Unit::Bytes)];
-    if let Some(s) = r.inactive_seconds {
-        f.metrics.push(Metric::said(
-            culprit_core::key!("check.replica_lag.metric.without_consumer"),
-            s * 1000.0,
-            Unit::Ms,
-        ));
-    }
-    if let Some(b) = r.safe_wal_bytes {
-        f.metrics.push(Metric::said(culprit_core::key!("check.replica_lag.metric.wal_left"), b, Unit::Bytes));
-    }
-    severity_score(&mut f);
-    f.impact.set_label(t!("check.replica_lag.impact.wal_kept", kept = format::bytes(kept)));
-    f.confidence = Confidence::High;
-    f.verify = vec![if logical {
+    words.fix = Some(Fix { summary: fix, sql: Some(sql), cost: None });
+
+    words.impact_label = t!("check.replica_lag.impact.wal_kept", kept = format::bytes(kept));
+
+    words.verify = vec![if logical {
         t!("check.replica_lag.verify.logical_slot")
     } else {
         t!("check.replica_lag.verify.physical_slot")
     }];
-    f
+    words
 }
 
-fn lost_slot_finding(slot: &Replica) -> Finding {
-    let mut f = finding("replica-lag", &slot.name, Category::Configuration, subject(SubjectKind::Database, &slot.name));
-    f.title = t!("check.replica_lag.title.lost_slot", name = &slot.name);
-    f.summary = t!("check.replica_lag.summary.lost_slot");
-    f.impact.set_label(t!("check.replica_lag.impact.lost_slot"));
-    f.severity = Severity::Medium;
-    f.actionability = culprit_core::Actionability::NeedsAttention;
-    f.confidence = Confidence::High;
-    f.fix = Some(Fix {
+fn lost_slot_words(slot: &Replica) -> Words {
+    let mut words = Words::default();
+    words.title = t!("check.replica_lag.title.lost_slot", name = &slot.name);
+    words.summary = t!("check.replica_lag.summary.lost_slot");
+    words.impact_label = t!("check.replica_lag.impact.lost_slot");
+
+    words.fix = Some(Fix {
         summary: t!("check.replica_lag.fix.lost_slot"),
         sql: Some(slot_inspection_sql(&slot.name.replace('\'', "''"))),
         cost: None,
     });
-    f.verify = vec![t!("check.replica_lag.verify.lost_slot")];
-    severity_score(&mut f);
-    f
+    words.verify = vec![t!("check.replica_lag.verify.lost_slot")];
+
+    words
 }
 
 fn slot_inspection_sql(quoted_name: &str) -> String {
