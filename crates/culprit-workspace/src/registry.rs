@@ -161,7 +161,7 @@ fn clickhouse_registration() -> Result<ProviderRegistration> {
 fn mysql_registration() -> Result<ProviderRegistration> {
     let registration = ProviderRegistration::new(
         Arc::new(|spec, context| {
-            Ok(Box::new(culprit_mysql_provider::MysqlProvider::new(spec)?.with_read_context(context)?))
+            Ok(Box::new(culprit_mysql_provider::MysqlProvider::new_with_read_context(spec, context)?))
         }),
         crate::ProviderConstructionPolicy::DeferredNativeWork,
         culprit_mysql_provider::telemetry_recipes(),
