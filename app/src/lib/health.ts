@@ -65,6 +65,8 @@ export function transactionState(txn: OpenTransaction): string | null {
       return t("model.transaction.state.slot_inactive");
     case "prepared":
       return t("model.transaction.state.prepared");
+    case "shrinking_file":
+      return t("model.transaction.state.shrinking_file");
     default:
       return own;
   }

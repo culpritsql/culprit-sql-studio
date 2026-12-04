@@ -1,5 +1,8 @@
 use super::*;
-use culprit_core::{CleanupMechanism, Metric, telemetry::MssqlCleanupTransaction};
+use culprit_core::{
+    CleanupMechanism, Metric,
+    telemetry::{MssqlCleanupTransaction, MssqlMaintenanceCommand},
+};
 
 pub(super) fn explain(row: &culprit_core::Observation, horizon: &MssqlCleanupHorizon) -> CleanupExplanation {
     let mut mechanisms = Vec::new();
@@ -40,12 +43,15 @@ enum DatabaseTransactionContext {
     SnapshotWithUnknownLoggedWork,
     LoggedVersioningParticipant,
     LoggedWork,
+    ShrinkBatch,
 }
 
 impl DatabaseTransactionContext {
     /// The caller has validated this original row's database qualification and native membership.
     fn classify(transaction: &MssqlCleanupTransaction) -> Self {
-        if transaction.snapshot_isolation == Some(true) {
+        if transaction.maintenance == Some(MssqlMaintenanceCommand::ShrinkFile) {
+            Self::ShrinkBatch
+        } else if transaction.snapshot_isolation == Some(true) {
             match transaction.log_record_count.as_deref().and_then(|value| value.parse::<u64>().ok()) {
                 Some(0) => Self::SnapshotWithoutLoggedWork,
                 Some(_) => Self::SnapshotWithLoggedWork,
@@ -65,6 +71,7 @@ impl DatabaseTransactionContext {
             Self::SnapshotWithUnknownLoggedWork => t!("view.cleanup.transaction.context.snapshot_unknown_log"),
             Self::LoggedVersioningParticipant => t!("view.cleanup.transaction.context.logged_versioning"),
             Self::LoggedWork => t!("view.cleanup.transaction.context.logged"),
+            Self::ShrinkBatch => t!("view.cleanup.transaction.context.shrink"),
         }
     }
 
@@ -77,6 +84,7 @@ impl DatabaseTransactionContext {
             Self::LoggedVersioningParticipant | Self::LoggedWork => {
                 t!("view.cleanup.transaction.investigate_logged")
             }
+            Self::ShrinkBatch => t!("view.cleanup.transaction.investigate_shrink"),
         }
     }
 }

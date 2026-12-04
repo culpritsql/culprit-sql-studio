@@ -107,6 +107,7 @@ pub fn commit_pipeline_fixture(case: CommitPipelineCase) -> CommitPipelineFixtur
         snapshot_isolation: None,
         transaction_sequence_number: None,
         versioning_age_seconds: None,
+        maintenance: None,
     };
     if case == CommitPipelineCase::MissingActor {
         producer.key.transaction = Some("901".into());

@@ -721,6 +721,7 @@ mod tests {
                                 snapshot_isolation: None,
                                 transaction_sequence_number: None,
                                 versioning_age_seconds: None,
+                                maintenance: None,
                             })),
                             oldest_unattributed_versioning: None,
                         }),

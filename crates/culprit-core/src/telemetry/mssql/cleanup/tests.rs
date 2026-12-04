@@ -72,3 +72,42 @@ fn bounded_empty_cleanup_points_do_not_authorize_unrelated_operational_facts() {
     assert!(captured.observations[0].is_valid());
     assert!(!captured.is_valid(), "an arbitrary native counter does not establish a cleanup mechanism");
 }
+
+fn transaction(log_records: &str, maintenance: Option<MssqlMaintenanceCommand>) -> MssqlCleanupTransaction {
+    let identity = |id: &str| NativeActivityIdentity { id: id.into(), generation: "2026-11-13T09:00:00.000".into() };
+    MssqlCleanupTransaction {
+        session: identity("57"),
+        transaction: identity("7745325"),
+        observed_time_without_offset: "2026-11-13T10:00:00.000".into(),
+        age_seconds: Some("3600".into()),
+        program: None,
+        native_status: Some("running".into()),
+        log_record_count: Some(log_records.into()),
+        log_bytes_used: Some("0".into()),
+        begin_lsn: None,
+        row_version_participant: false,
+        snapshot_isolation: None,
+        transaction_sequence_number: None,
+        versioning_age_seconds: None,
+        maintenance,
+    }
+}
+
+#[test]
+fn a_shrink_batch_is_database_evidence_without_logged_work_and_other_zero_log_rows_are_not() {
+    let batch = transaction("0", Some(MssqlMaintenanceCommand::ShrinkFile));
+    assert!(batch.is_valid() && batch.has_database_evidence());
+    let read_only = transaction("0", None);
+    assert!(!read_only.is_valid() && !read_only.has_database_evidence());
+}
+
+#[test]
+fn captures_without_a_maintenance_command_keep_their_original_serialization() {
+    let logged = transaction("12", None);
+    let value = serde_json::to_value(&logged).unwrap();
+    assert!(value.get("maintenance").is_none(), "an absent command adds no field to existing receipts");
+    let restored: MssqlCleanupTransaction = serde_json::from_value(value).unwrap();
+    assert_eq!(restored, logged);
+    let batch = serde_json::to_value(transaction("0", Some(MssqlMaintenanceCommand::ShrinkFile))).unwrap();
+    assert_eq!(batch["maintenance"], "shrink_file");
+}

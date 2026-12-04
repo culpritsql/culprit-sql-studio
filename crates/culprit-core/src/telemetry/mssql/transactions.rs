@@ -21,7 +21,22 @@ pub struct MssqlCleanupTransaction {
     pub transaction_sequence_number: Option<String>,
     /// Time since the XSN was assigned, distinct from the transaction's age.
     pub versioning_age_seconds: Option<String>,
+    /// The maintenance command its current request runs. A shrink step's own transaction logs nothing here: the
+    /// pages it moves are logged by short transactions of their own while it stays open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub maintenance: Option<MssqlMaintenanceCommand>,
 }
+
+/// A maintenance command whose transaction belongs to this database although it has logged nothing here.
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum MssqlMaintenanceCommand {
+    /// `DBCC SHRINKFILE` or `DBCC SHRINKDATABASE` moving pages (`sys.dm_exec_requests.command` `DbccFilesCompact`).
+    ShrinkFile,
+}
+
 impl MssqlCleanupTransaction {
     pub fn needs_cleanup_investigation(&self) -> bool {
         self.is_valid()
@@ -32,8 +47,10 @@ impl MssqlCleanupTransaction {
                 .is_some_and(|age| age >= CLEANUP_ATTENTION_AGE_SECONDS)
     }
     pub fn has_database_evidence(&self) -> bool {
-        self.snapshot_isolation == Some(true)
-            || self.log_record_count.as_deref().is_some_and(|value| value.parse::<u64>().is_ok_and(|count| count > 0))
+        self.snapshot_isolation == Some(true) || self.maintenance.is_some() || self.logged_work()
+    }
+    fn logged_work(&self) -> bool {
+        self.log_record_count.as_deref().is_some_and(|value| value.parse::<u64>().is_ok_and(|count| count > 0))
     }
     pub fn is_valid(&self) -> bool {
         let text = |value: &String| value.len() <= 2048;
@@ -54,11 +71,7 @@ impl MssqlCleanupTransaction {
             && self.begin_lsn.as_deref().is_none_or(|value| {
                 !value.is_empty() && value.len() <= 25 && value.bytes().all(|byte| byte.is_ascii_digit())
             })
-            && (self.row_version_participant
-                || self
-                    .log_record_count
-                    .as_deref()
-                    .is_some_and(|value| value.parse::<u64>().is_ok_and(|count| count > 0)))
+            && (self.row_version_participant || self.maintenance.is_some() || self.logged_work())
             && (self.row_version_participant
                 || (self.snapshot_isolation.is_none()
                     && self.transaction_sequence_number.is_none()

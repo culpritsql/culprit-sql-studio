@@ -5,4 +5,4 @@
  * held-cleanup decides on, said from the catalog ([`OpenTransaction::state_words`]). `Reported` leaves the engine's own
  * word in [`OpenTransaction::state`].
  */
-export type TransactionActivity = "reported" | "idle_in_transaction" | "running" | "snapshot" | "slot_active" | "slot_inactive" | "prepared";
+export type TransactionActivity = "reported" | "idle_in_transaction" | "running" | "snapshot" | "slot_active" | "slot_inactive" | "prepared" | "shrinking_file";

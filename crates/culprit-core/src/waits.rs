@@ -425,6 +425,8 @@ pub enum TransactionActivity {
     SlotInactive,
     /// A prepared transaction waiting to be committed or rolled back.
     Prepared,
+    /// A SQL Server shrink step moving this database's pages; each step keeps one transaction open until it ends.
+    ShrinkingFile,
 }
 
 /// The open transaction that holds the scanned database's cleanup back: the one whose snapshot or changes keep old row
@@ -475,6 +477,7 @@ impl OpenTransaction {
             TransactionActivity::SlotActive => t!("model.transaction.state.slot_active"),
             TransactionActivity::SlotInactive => t!("model.transaction.state.slot_inactive"),
             TransactionActivity::Prepared => t!("model.transaction.state.prepared"),
+            TransactionActivity::ShrinkingFile => t!("model.transaction.state.shrinking_file"),
         })
     }
 }

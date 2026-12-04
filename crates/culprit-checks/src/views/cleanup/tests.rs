@@ -126,6 +126,7 @@ fn transaction(confirmed: bool) -> MssqlCleanupTransaction {
         snapshot_isolation: Some(confirmed),
         transaction_sequence_number: Some("7".into()),
         versioning_age_seconds: Some("3500".into()),
+        maintenance: None,
     }
 }
 
@@ -417,6 +418,32 @@ fn the_same_native_transaction_distinguishes_snapshot_lifetime_from_logged_work(
         assert!(report.boundaries.is_empty());
         assert_eq!(serde_json::to_value(&row).unwrap(), original);
     }
+}
+
+#[test]
+fn a_shrink_batch_without_logged_work_is_explained_as_a_shrink_not_as_logged_work() {
+    let mut row = confirmed_transaction(None, Some("3"), false);
+    let culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Mssql(
+        culprit_core::facts::MssqlFact::MssqlCleanupHorizon(native),
+    )) = &mut row.body
+    else {
+        panic!()
+    };
+    let batch = native.oldest_confirmed.as_mut().unwrap();
+    batch.log_record_count = Some("0".into());
+    batch.maintenance = Some(culprit_core::telemetry::MssqlMaintenanceCommand::ShrinkFile);
+    assert!(row.is_valid());
+    let report = native_report(&[&row], &[source(&row.source, SourceState::Collected)]);
+    let [entry] = report.entries.as_slice() else { panic!("one original horizon") };
+    assert_eq!(entry.mechanisms, [CleanupMechanism::ConfirmedDatabaseTransaction]);
+    assert_eq!(
+        entry.explanation,
+        format!("{} {}", t!("view.cleanup.transaction.confirmed"), t!("view.cleanup.transaction.context.shrink"))
+    );
+    assert_eq!(
+        entry.investigation,
+        format!("{} {}", t!("view.cleanup.transaction.investigate"), t!("view.cleanup.transaction.investigate_shrink"))
+    );
 }
 
 #[test]

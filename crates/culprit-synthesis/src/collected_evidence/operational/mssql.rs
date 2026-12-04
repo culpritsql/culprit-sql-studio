@@ -83,11 +83,7 @@ pub(super) fn apply_cleanup_facts(observations: &[culprit_core::Observation], sn
                 session: candidate.session.id.clone(),
                 seconds,
                 program: candidate.program.clone(),
-                activity: if snapshot_reader && !wrote {
-                    TransactionActivity::Snapshot
-                } else {
-                    TransactionActivity::Reported
-                },
+                activity: archived_activity(candidate, snapshot_reader, wrote),
                 state: candidate.native_status.clone(),
                 held_bytes: version_store_bytes,
                 holder: CleanupHolder::Session,
@@ -101,6 +97,20 @@ pub(super) fn apply_cleanup_facts(observations: &[culprit_core::Observation], sn
     if oldest.is_some() {
         let pressure = snapshot.pressure.get_or_insert_with(Pressure::default);
         pressure.oldest_transaction = oldest;
+    }
+}
+
+fn archived_activity(
+    candidate: &culprit_core::telemetry::MssqlCleanupTransaction,
+    snapshot_reader: bool,
+    wrote: bool,
+) -> TransactionActivity {
+    if candidate.maintenance == Some(culprit_core::telemetry::MssqlMaintenanceCommand::ShrinkFile) {
+        TransactionActivity::ShrinkingFile
+    } else if snapshot_reader && !wrote {
+        TransactionActivity::Snapshot
+    } else {
+        TransactionActivity::Reported
     }
 }
 
@@ -214,4 +224,39 @@ fn populate_wait_counters(original: &dyn OriginalProjection, snapshot: &mut Snap
     snapshot.waits = waits;
     snapshot.pressure.get_or_insert_with(Pressure::default).wait_counters = Some(Box::new(read));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_core::telemetry::{MssqlCleanupTransaction, MssqlMaintenanceCommand, NativeActivityIdentity};
+
+    fn archived(maintenance: Option<MssqlMaintenanceCommand>) -> MssqlCleanupTransaction {
+        let identity =
+            |id: &str| NativeActivityIdentity { id: id.into(), generation: "2020-01-01T10:00:00.003".into() };
+        MssqlCleanupTransaction {
+            session: identity("57"),
+            transaction: identity("42"),
+            observed_time_without_offset: "2020-01-01T11:00:00.003".into(),
+            age_seconds: Some("3600".into()),
+            program: None,
+            native_status: Some("running".into()),
+            log_record_count: Some("0".into()),
+            log_bytes_used: Some("0".into()),
+            begin_lsn: None,
+            row_version_participant: false,
+            snapshot_isolation: None,
+            transaction_sequence_number: None,
+            versioning_age_seconds: None,
+            maintenance,
+        }
+    }
+
+    #[test]
+    fn an_archived_shrink_batch_replays_as_the_same_activity_a_scan_reports() {
+        let batch = archived(Some(MssqlMaintenanceCommand::ShrinkFile));
+        assert_eq!(archived_activity(&batch, false, false), TransactionActivity::ShrinkingFile);
+        assert_eq!(archived_activity(&archived(None), false, true), TransactionActivity::Reported);
+        assert_eq!(archived_activity(&archived(None), true, false), TransactionActivity::Snapshot);
+    }
 }

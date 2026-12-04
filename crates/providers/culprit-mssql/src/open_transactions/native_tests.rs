@@ -219,3 +219,64 @@ async fn native_tempdb_comparable_interventions_distinguish_internal_sort_user_t
     drop(pool);
     batch(&mut admin, &format!("DROP DATABASE [{database}]")).await;
 }
+
+#[tokio::test]
+#[ignore = "requires disposable loopback SQL Server and CULPRIT_MSSQL_SOURCE_TEST_PORT / CULPRIT_MSSQL_SOURCE_TEST_PASSWORD"]
+async fn native_cleanup_horizon_reports_a_running_shrink_batch_that_logged_nothing_in_this_database() {
+    let port = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PORT").unwrap().parse::<u16>().unwrap();
+    let password = std::env::var("CULPRIT_MSSQL_SOURCE_TEST_PASSWORD").unwrap();
+    let database = format!("culprit_shrink_{}_{}", std::process::id(), chrono::Utc::now().timestamp_millis());
+    let mut admin =
+        crate::test_support::connect(&config(port, "master", &password, "culprit-shrink-fixture"), SessionKind::User)
+            .await
+            .unwrap();
+    batch(&mut admin, &format!("CREATE DATABASE [{database}];ALTER DATABASE [{database}] SET RECOVERY SIMPLE")).await;
+    // Large-object rows behind a freed front of the file: the shrink has to move their pages one batch at a time.
+    batch(
+        &mut admin,
+        &format!(
+            "USE [{database}];CREATE TABLE dbo.blobs(id int IDENTITY PRIMARY KEY,payload nvarchar(max) NOT NULL);
+             DECLARE @i int=0;WHILE @i<12 BEGIN
+             INSERT dbo.blobs(payload) SELECT TOP(5000) REPLICATE(CAST(N'x' AS nvarchar(max)),4100)
+             FROM sys.all_objects a CROSS JOIN sys.all_objects b;SET @i+=1 END;
+             DELETE dbo.blobs WHERE id<=48000;CHECKPOINT;USE master"
+        ),
+    )
+    .await;
+    let pool = Arc::new(Pool::new(config(port, &database, &password, "culprit"), None));
+    let mut reader = ReadSession::new(pool.clone(), CollectionBudget::default());
+    let mut shrinker =
+        crate::test_support::connect(&config(port, &database, &password, "cleanup-shrink"), SessionKind::User)
+            .await
+            .unwrap();
+    let shrinker_id = session_id(&mut shrinker).await;
+    let shrink = tokio::spawn(async move {
+        batch(&mut shrinker, "DBCC SHRINKFILE (1, 1) WITH NO_INFOMSGS").await;
+        shrinker
+    });
+    let mut observed = None;
+    while !shrink.is_finished() {
+        let horizon = read(&mut reader, Selection::Application).await.unwrap();
+        if horizon.oldest_confirmed.as_ref().is_some_and(|raw| raw.maintenance.is_some()) {
+            observed = Some(horizon);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let horizon = observed.expect("the shrink batch's transaction was read while it ran");
+    let raw = horizon.oldest_confirmed.as_ref().unwrap();
+    assert_eq!(raw.session.id, shrinker_id);
+    assert_eq!(raw.maintenance, Some(MssqlMaintenanceCommand::ShrinkFile));
+    assert!(!raw.row_version_participant, "the batch is admitted by its command, not by row versions");
+    assert_eq!(application(&horizon, None).unwrap().activity, TransactionActivity::ShrinkingFile);
+    let shrinker = shrink.await.unwrap();
+    assert!(
+        read(&mut reader, Selection::Application).await.unwrap().oldest_confirmed.is_none(),
+        "a finished shrink leaves no holder behind"
+    );
+    assert_eq!(reader.close().await, SourceShutdown::Quiescent);
+    drop(reader);
+    drop(shrinker);
+    drop(pool);
+    batch(&mut admin, &format!("DROP DATABASE [{database}]")).await;
+}

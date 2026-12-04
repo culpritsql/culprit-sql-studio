@@ -10,9 +10,10 @@ use crate::{
 use culprit_core::{Coverage, OpenTransaction, Result, TransactionActivity, telemetry::*};
 
 // Logged work is established by a positive native log-record count, not by a non-NULL numeric LSN sentinel.
+// A shrink step's transaction logs nothing in its own row; its request's command establishes it instead.
 const OLDEST: &str = r#"WITH candidates AS (SELECT
- CASE WHEN dt.database_transaction_log_record_count>0 OR snap.is_snapshot=1 THEN 1 ELSE 0 END AS confirmed,
- ROW_NUMBER() OVER(PARTITION BY CASE WHEN dt.database_transaction_log_record_count>0 OR snap.is_snapshot=1 THEN 1 ELSE 0 END
+ CASE WHEN dt.database_transaction_log_record_count>0 OR snap.is_snapshot=1 OR shrink.command IS NOT NULL THEN 1 ELSE 0 END AS confirmed,
+ ROW_NUMBER() OVER(PARTITION BY CASE WHEN dt.database_transaction_log_record_count>0 OR snap.is_snapshot=1 OR shrink.command IS NOT NULL THEN 1 ELSE 0 END
  ORDER BY at.transaction_begin_time,at.transaction_id,s.session_id) AS age_order, CAST(s.session_id AS varchar(10)) AS session_id,
  CONVERT(varchar(40),CAST(s.login_time AS datetime2),126) AS session_generation,
  CAST(at.transaction_id AS varchar(20)) AS transaction_id,
@@ -23,15 +24,18 @@ const OLDEST: &str = r#"WITH candidates AS (SELECT
  CONVERT(varchar(25),dt.database_transaction_begin_lsn) AS begin_lsn,
  CASE WHEN snap.transaction_id IS NULL THEN 0 ELSE 1 END AS row_version_participant,
  snap.is_snapshot AS snapshot_isolation,snap.transaction_sequence_num AS transaction_sequence_number,
- snap.elapsed_time_seconds AS versioning_age_seconds
+ snap.elapsed_time_seconds AS versioning_age_seconds,
+ CASE WHEN shrink.command IS NULL THEN 0 ELSE 1 END AS shrinking_file
  FROM sys.dm_tran_database_transactions dt
  JOIN sys.dm_tran_session_transactions st ON st.transaction_id=dt.transaction_id
  JOIN sys.dm_tran_active_transactions at ON at.transaction_id=dt.transaction_id
  JOIN sys.dm_exec_sessions s ON s.session_id=st.session_id
  LEFT JOIN sys.dm_tran_active_snapshot_database_transactions snap ON snap.transaction_id=dt.transaction_id
+ OUTER APPLY(SELECT TOP(1) r.command FROM sys.dm_exec_requests r WHERE r.session_id=s.session_id
+ AND r.transaction_id=dt.transaction_id AND r.command=N'DbccFilesCompact') shrink
  WHERE dt.database_id=DB_ID() AND s.is_user_process=1 AND s.session_id<>@@SPID
  AND (@P1=0 OR ISNULL(s.program_name,N'')<>N'culprit')
- AND (dt.database_transaction_log_record_count>0 OR snap.transaction_id IS NOT NULL)
+ AND (dt.database_transaction_log_record_count>0 OR snap.transaction_id IS NOT NULL OR shrink.command IS NOT NULL)
  ) SELECT * FROM candidates WHERE age_order=1 ORDER BY confirmed DESC OPTION(MAXDOP 1)"#;
 
 #[derive(Clone, Copy)]
@@ -85,6 +89,7 @@ fn transaction(row: &Rec) -> Result<MssqlCleanupTransaction> {
         snapshot_isolation: optional_boolean(row, "snapshot_isolation")?,
         transaction_sequence_number: optional_counter(row, "transaction_sequence_number")?,
         versioning_age_seconds: optional_counter(row, "versioning_age_seconds")?,
+        maintenance: boolean(row, "shrinking_file")?.then_some(MssqlMaintenanceCommand::ShrinkFile),
     })
 }
 pub(crate) fn observation(horizon: MssqlCleanupHorizon) -> culprit_core::Observation {
@@ -104,6 +109,7 @@ fn application(horizon: &MssqlCleanupHorizon, version_store_bytes: Option<f64>) 
         seconds: row.age_seconds.as_ref()?.parse::<u64>().ok()? as f64,
         program: row.program.clone().filter(|value| !value.trim().is_empty()),
         activity: match (row.native_status.as_deref(), row.snapshot_isolation == Some(true)) {
+            _ if row.maintenance == Some(MssqlMaintenanceCommand::ShrinkFile) => TransactionActivity::ShrinkingFile,
             (Some("sleeping"), _) => TransactionActivity::IdleInTransaction,
             (_, true) => TransactionActivity::Snapshot,
             _ => TransactionActivity::Running,

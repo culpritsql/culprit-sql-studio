@@ -63,6 +63,8 @@ enum Holding<'s> {
         /// It changed data here and hasn't committed.
         wrote: bool,
     },
+    /// A SQL Server shrink batch moving this database's pages, its transaction open for the whole batch.
+    Shrinking,
     /// A replication slot holding VACUUM's horizon (or, `catalog_only`, only system-catalog cleanup).
     Slot { catalog_only: bool, inactive: bool },
     /// A prepared transaction waiting to be committed or rolled back, and what prepared it.
@@ -142,6 +144,9 @@ fn decide_holder<'s>(
     }
     let holding = match (semantics, t.holder) {
         (CleanupEvidence::Unavailable, _) => return None,
+        (CleanupEvidence::LoggedAndVersionedTransactions, _) if t.activity == TransactionActivity::ShrinkingFile => {
+            Holding::Shrinking
+        }
         (CleanupEvidence::LoggedAndVersionedTransactions, _) => Holding::Versioned {
             version_store: t.held_bytes.filter(|b| *b > 0.0),
             snapshot_reader: t.held_bytes.is_some_and(|b| b > 0.0) || t.activity == TransactionActivity::Snapshot,
@@ -210,6 +215,7 @@ fn held_cleanup_finding(snapshot: &Snapshot, h: HeldCleanup<'_>) -> Finding {
             t!("check.held_cleanup.title.uncommitted", session = session, open = &open)
         }
         Holding::Versioned { .. } => t!("check.held_cleanup.title.open", session = session, open = &open),
+        Holding::Shrinking => t!("check.held_cleanup.title.shrinking", session = session, open = &open),
         Holding::Slot { catalog_only: true, .. } => {
             t!("check.held_cleanup.title.slot_catalog", session = session, behind = &behind)
         }
@@ -238,6 +244,10 @@ fn held_cleanup_finding(snapshot: &Snapshot, h: HeldCleanup<'_>) -> Finding {
             }
             summary.extend(program);
             summary.push(t!("check.held_cleanup.summary.short"));
+        }
+        Holding::Shrinking => {
+            summary.push(t!("check.held_cleanup.summary.shrinking"));
+            summary.extend(program);
         }
         Holding::Slot { catalog_only: true, .. } => {
             summary.push(t!("check.held_cleanup.summary.slot_catalog", behind = &behind))
@@ -306,7 +316,19 @@ fn held_cleanup_finding(snapshot: &Snapshot, h: HeldCleanup<'_>) -> Finding {
     if h.behind > 0.0 {
         f.metrics.push(Metric::said(key!("check.held_cleanup.metric.behind"), h.behind, Unit::Count));
     }
+    let end_session = |comment: &str| {
+        h.retention
+            .is_none()
+            .then(|| snapshot.server.engine.dialect().end_session(&t.session))
+            .flatten()
+            .map(|end| format!("-- {comment}\n{end}"))
+    };
     f.fix = Some(match t.holder {
+        CleanupHolder::Session if matches!(h.holding, Holding::Shrinking) => Fix {
+            summary: t!("check.held_cleanup.fix.shrinking"),
+            sql: end_session("Stops the shrink: finished batches keep their space, the current batch rolls back"),
+            cost: Some(t!("check.held_cleanup.fix_cost.shrinking")),
+        },
         CleanupHolder::ReplicationSlot => Fix {
             summary: t!("check.held_cleanup.fix.slot"),
             sql: None,
@@ -320,12 +342,7 @@ fn held_cleanup_finding(snapshot: &Snapshot, h: HeldCleanup<'_>) -> Finding {
         CleanupHolder::Session => Fix {
             summary: t!("check.held_cleanup.fix.session"),
             // Native retention observations name a generation, not a safe PID-only termination target.
-            sql: h
-                .retention
-                .is_none()
-                .then(|| snapshot.server.engine.dialect().end_session(&t.session))
-                .flatten()
-                .map(|end| format!("-- Ends the session and rolls back its open transaction\n{end}")),
+            sql: end_session("Ends the session and rolls back its open transaction"),
             cost: Some(t!("check.held_cleanup.fix_cost.session")),
         },
     });
