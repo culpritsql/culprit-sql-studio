@@ -1,5 +1,7 @@
 //! Portable YugabyteDB profile and dialect.
 
+pub mod plan;
+
 use culprit_model::EngineId;
 
 mod dialect;

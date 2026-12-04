@@ -1,5 +1,7 @@
 //! Shared portable policy for PostgreSQL and YugabyteDB.
 
+pub mod plan;
+
 use culprit_model::{
     Capability, SequenceAllocationAdvice, ServerPolicyInput, TextSpec, TlsModeValues, TlsValues, catalog_key,
     i18n::CatalogKey, key, t,
