@@ -4,9 +4,8 @@ import type { Counts } from "./ui-engine-boundary";
 export const reviewed: Record<string, Counts> = {
   "app/src/components/Jobs.tsx": { b: 1 },
   "app/src/components/RuntimeSpread.tsx": { e: 1 },
-  "app/src/lib/editor-sql.ts": { a: 6, e: 2 },
-  "app/src/lib/engines.ts": { a: 1, e: 1 },
-  "app/src/lib/schema-model.ts": { a: 7 },
+  "app/src/lib/editor-sql.ts": { a: 1, e: 2 },
+  "app/src/lib/engines.ts": { e: 1 },
   "app/src/lib/timeline-source.ts": { g: 4 },
   "app/src/views/Archives.tsx": { b: 1 },
   "app/src/views/archives/ArchiveConnectionForm.tsx": { b: 3, g: 3 },

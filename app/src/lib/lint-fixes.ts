@@ -1,6 +1,5 @@
 // The editor's DDL quick fixes as text changes: which statement a finding's safe SQL replaces, or, for an unindexed
 // foreign key, where its supporting CREATE INDEX goes. Pure, so the editor only dispatches what this returns.
-import type { Engine } from "../gen/Engine";
 import type { Finding } from "../gen/Finding";
 import { locateStatementSpan } from "./editor-sql";
 import { t } from "./i18n";
@@ -16,10 +15,10 @@ function addsIndex(f: Fixable): boolean {
 }
 
 /** The change one finding's fix makes, and what to tell the person; null when it has no fix or no place in `doc`. */
-export function lintFix(doc: string, f: Fixable, engine: Engine): { change: TextChange; message: string } | null {
+export function lintFix(doc: string, f: Fixable, lintedText: string): { change: TextChange; message: string } | null {
   const fixSql = f.fix?.sql?.trim();
   if (!fixSql) return null;
-  const span = locateStatementSpan(doc, f, engine);
+  const span = locateStatementSpan(doc, f, lintedText);
   if (!span) return null;
   if (addsIndex(f)) {
     const at = span[0];
@@ -32,13 +31,13 @@ export function lintFix(doc: string, f: Fixable, engine: Engine): { change: Text
  * Every finding's fix as one set of non-overlapping changes, in document order. A statement is rewritten once (the
  * first fix for it wins) and keeps every supporting index its foreign keys need in front of it, each added once.
  */
-export function allLintFixes(doc: string, findings: readonly Fixable[], engine: Engine): { changes: TextChange[]; applied: number } {
+export function allLintFixes(doc: string, findings: readonly Fixable[], lintedText: string): { changes: TextChange[]; applied: number } {
   const byStart = new Map<number, { from: number; to: number; prefixes: string[]; replacement: string | null }>();
   let applied = 0;
   for (const f of findings) {
     const fixSql = f.fix?.sql?.trim();
     if (!fixSql) continue;
-    const span = locateStatementSpan(doc, f, engine);
+    const span = locateStatementSpan(doc, f, lintedText);
     if (!span) continue;
     if (addsIndex(f)) {
       const from = span[0];

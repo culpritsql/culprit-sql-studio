@@ -1,4 +1,4 @@
-import { Copy, FileText, KeyRound, RefreshCw, SquarePen } from "lucide-react";
+import { Copy, FileText, KeyRound, RefreshCw } from "lucide-react";
 import type { MissingCapability } from "../gen/MissingCapability";
 import type { Capability } from "../gen/Capability";
 import type { Report } from "../gen/Report";
@@ -7,7 +7,7 @@ import { scan, setState } from "../lib/store";
 import { keys } from "../lib/keys";
 import { t } from "../lib/i18n";
 import { copyAndTell } from "../lib/clipboard";
-import { canOpenFixInEditor } from "../lib/editor-sql";
+import { OpenFixInEditor } from "./OpenFixInEditor";
 import { queryHistoryEmptyState } from "../lib/query-history";
 import { QueryHistoryEmpty } from "./QueryHistoryEmpty";
 
@@ -61,11 +61,7 @@ export function WorkloadUnlock({ report, readNote }: {
           <button type="button" className="btn small" onClick={() => copyAndTell(sql, t("ui.common.copied"))} aria-label={t("ui.workload_unlock.copy_statement")}>
             <Copy size={12} /> {t("ui.common.copy")}
           </button>
-          {canOpenFixInEditor(sql, report.snapshot.server.engine) && (
-            <button type="button" className="btn small" onClick={() => setState({ view: "editor", editorSql: sql })} aria-label={t("ui.workload_unlock.open_statement")}>
-              <SquarePen size={12} /> {t("ui.common.open_in_editor")}
-            </button>
-          )}
+          <OpenFixInEditor sql={sql} engine={report.snapshot.server.engine} className="btn small" />
         </div>
       )}
       {rest && <p className="muted">{rest}</p>}

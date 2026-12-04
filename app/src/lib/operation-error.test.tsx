@@ -27,6 +27,7 @@ test("an editor failure displays the native sentence once and retains a plain ta
   const kept: Record<string, Output> = {};
   let visible: string | undefined;
   const editor = new EditorExecution(async () => ({
+    prepareEditorSql: async (_engine, sql) => ({ statements: [sql], can_open: true }),
     checkStatement: async () => { throw new Error("local read does not need confirmation"); },
     lintSql: async () => [],
     prepareRunApproval: async () => null,
@@ -36,7 +37,7 @@ test("an editor failure displays the native sentence once and retains a plain ta
   }), (tab, output, detail) => { kept[tab] = output; visible = detail; }, () => {});
   const sql = "SELECT 1";
   expect(await editor.run("query", {
-    connection: "shop", engine: "postgres", sql, statements: [sql], limit: 10, production: false,
+    connection: "shop", engine: "postgres", sql, limit: 10, production: false,
   })).toBe("error");
   const output = kept.query!;
   const html = renderOutput(output, visible);
@@ -46,7 +47,7 @@ test("an editor failure displays the native sentence once and retains a plain ta
   expect(JSON.stringify(kept)).not.toContain(marker);
   expect(renderOutput(output)).not.toContain(marker);
   expect(JSON.stringify(failure)).not.toContain(marker);
-  expect(await editor.explain("query", "shop", sql, "estimated")).toBe("error");
+  expect(await editor.explain("query", "shop", "postgres", sql, "estimated")).toBe("error");
   expect(renderOutput(kept.query!, visible)).toContain(marker);
   expect(JSON.stringify(kept)).not.toContain(marker);
 });

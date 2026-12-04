@@ -42,7 +42,6 @@ export function engineFacts(engine: string): EngineFacts {
   return facts;
 }
 
-export const sqlSyntax = (engine: Engine) => admitEngine(engine)?.sql_syntax;
 export const statementMetrics = (engine: Engine) => engineFacts(engine).statement_metrics;
 /** The meaning of a collected constraint issue comes from the engine, independently of its SQL grammar. */
 export function constraintLabel(engine: Engine): string {

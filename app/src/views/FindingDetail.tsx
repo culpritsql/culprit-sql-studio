@@ -20,7 +20,7 @@ import { aboutThePlan, doesRealWork, estRows, findingNoShareReason, findingStepS
 import { figures, honest } from "../lib/rates";
 import { setState, toast, toggleDismissed, useStore } from "../lib/store";
 import { copyAndTell } from "../lib/clipboard";
-import { canOpenFixInEditor } from "../lib/editor-sql";
+import { useCanOpenFixInEditor } from "../components/OpenFixInEditor";
 import { can } from "../lib/engines";
 import { slot, withElements } from "../lib/message-parts";
 
@@ -64,7 +64,7 @@ export function FindingDetail({ report, finding }: { report: Report; finding: Fi
     const brief = await (await api()).brief(report.snapshot.connection, report.snapshot.id, finding.id);
     await copyAndTell(brief, t("ui.finding_detail.brief_copied"));
   };
-  const canOpenFix = canOpenFixInEditor(finding.fix?.sql, report.snapshot.server.engine);
+  const canOpenFix = useCanOpenFixInEditor(finding.fix?.sql, report.snapshot.server.engine);
   const openInEditor = () => {
     const sql = finding.fix?.sql;
     if (!sql || !canOpenFix) return;

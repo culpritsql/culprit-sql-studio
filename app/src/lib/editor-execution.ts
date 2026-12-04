@@ -1,3 +1,4 @@
+import type { Engine } from "../gen/Engine";
 import type { ExplainMode } from "../gen/ExplainMode";
 import type { Plan } from "../gen/Plan";
 import { type Api, type ApiError, errorMessage, operationError } from "./api";
@@ -13,16 +14,18 @@ export type Output =
   | { kind: "error"; error: ApiError; nativeDetail?: never };
 
 /** What the editor's actions need from the API. */
-export type ExecutionApi = RunApi & Pick<Api, "explain">;
+export type ExecutionApi = RunApi & Pick<Api, "explain" | "prepareEditorSql">;
 
 /**
  * What became of asking a tab to act: refused because it is busy, shown (rows, a plan or an error), asked about first
  * (a production change waiting for a yes), or stopped because the tab was retired before it finished.
  */
-export type Acted = "busy" | "rows" | "plan" | "error" | "asked" | "stopped";
+export type Acted = "empty" | "busy" | "rows" | "plan" | "error" | "asked" | "stopped";
 
 /** A tab's current operation; while it waits for a yes, the batch it asked about. */
-type Owner = { asked: { pending: PendingRun; batch: Batch } | null };
+type Owner = { asked: { pending: PendingRun; batch: Batch } | null; nativePending: boolean };
+
+type DraftBatch = Omit<Batch, "statements" | "approval">;
 
 /**
  * The editor's actions, one per tab at a time. A tab's run, explain or pending confirmation owns that tab's output until
@@ -47,7 +50,7 @@ export class EditorExecution {
   }
 
   /** Run `batch` in `tab`. */
-  run(tab: string, batch: Batch): Promise<Acted> {
+  run(tab: string, batch: DraftBatch): Promise<Acted> {
     const owner = this.claim(tab);
     return owner ? this.execute(tab, owner, batch) : Promise.resolve("busy");
   }
@@ -70,16 +73,24 @@ export class EditorExecution {
   }
 
   /** Plan `sql` in `tab`. No consent travels with a plan request: the engine measures only provable reads on production. */
-  async explain(tab: string, connection: string, sql: string, mode: ExplainMode): Promise<Acted> {
+  async explain(tab: string, connection: string, engine: Engine, sql: string, mode: ExplainMode): Promise<Acted> {
     const owner = this.claim(tab);
     if (!owner) return "busy";
     const live = () => this.owners.get(tab) === owner;
-    this.show(tab, { kind: "busy", label: mode === "analyze" ? t("ui.editor_execution.analyzing") : t("ui.editor_execution.planning") });
     try {
       const client = await this.client();
       // The tab may have closed while the client was coming: nothing is sent for it (Analyze runs the statement).
       if (!live()) return "stopped";
-      const plan = await client.explain(connection, sql, mode, false, true);
+      const { statements } = await client.prepareEditorSql(engine, sql);
+      if (!live()) return "stopped";
+      const statement = statements.at(-1);
+      if (!statement) {
+        this.owners.delete(tab);
+        return "empty";
+      }
+      this.show(tab, { kind: "busy", label: mode === "analyze" ? t("ui.editor_execution.analyzing") : t("ui.editor_execution.planning") });
+      owner.nativePending = true;
+      const plan = await client.explain(connection, statement, mode, false, true);
       if (!live()) return "stopped";
       this.owners.delete(tab);
       this.show(tab, { kind: "plan", plan });
@@ -105,7 +116,7 @@ export class EditorExecution {
       this.ask(tab, null);
       return false;
     }
-    return true;
+    return owner.nativePending;
   }
 
   /** Retire every tab (the editor is leaving its connection). How many may still have a statement running. */
@@ -115,17 +126,27 @@ export class EditorExecution {
 
   private claim(tab: string): Owner | null {
     if (this.owners.has(tab)) return null;
-    const owner: Owner = { asked: null };
+    const owner: Owner = { asked: null, nativePending: false };
     this.owners.set(tab, owner);
     this.started?.(tab);
     return owner;
   }
 
-  private async execute(tab: string, owner: Owner, batch: Batch): Promise<Acted> {
+  private async execute(tab: string, owner: Owner, input: DraftBatch | Batch): Promise<Acted> {
     const live = () => this.owners.get(tab) === owner;
     let api: ExecutionApi;
+    let batch: Batch;
     try {
       api = await this.client();
+      if (!live()) return "stopped";
+      batch = "statements" in input
+        ? input
+        : { ...input, statements: (await api.prepareEditorSql(input.engine, input.sql)).statements };
+      if (!live()) return "stopped";
+      if (batch.statements.length === 0) {
+        this.owners.delete(tab);
+        return "empty";
+      }
     } catch (e) {
       if (!live()) return "stopped";
       this.owners.delete(tab);
@@ -133,15 +154,15 @@ export class EditorExecution {
       this.show(tab, { kind: "error", error }, nativeDetail);
       return "error";
     }
-    // Retired while the client was coming: not even the production checks are sent.
-    if (!live()) return "stopped";
     let started = false;
     const progress = (label: string) => {
       if (!live()) return;
       started = true;
+      owner.nativePending = true;
       this.show(tab, { kind: "busy", label });
     };
     const outcome = await runBatch(api, batch, progress, live);
+    owner.nativePending = false;
     if (!live() || outcome.kind === "stopped") return "stopped";
     if (outcome.kind === "confirm") {
       if (started) this.show(tab, { kind: "none" });

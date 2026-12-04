@@ -12,7 +12,6 @@ import type { Finding } from "../gen/Finding";
 import type { SavedQuery } from "../gen/SavedQuery";
 import { api, errorMessage } from "../lib/api";
 import { catalogFromReport } from "../lib/completion";
-import { splitSqlStatements } from "../lib/editor-sql";
 import { EditorTabStorage, MAX_EDITOR_TABS, newEditorTab, tabTitle, type EditorTab as Tab, type EditorTabs as Tabs } from "../lib/editor-tabs";
 import { measuresRuns } from "../lib/engines";
 import { allLintFixes, lintFix } from "../lib/lint-fixes";
@@ -134,11 +133,11 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   });
   const { show, forget, view, textOf } = views;
 
-  const liveLint = useLiveLint(connection.name, connection.engine, activeTab, view);
+  const liveLint = useLiveLint(connection.name, activeTab, view);
 
   const applyLintFix = (f: Finding) => {
     const editor = view.current;
-    const fix = editor && lintFix(editor.state.doc.toString(), f, connection.engine);
+    const fix = editor && liveLint && lintFix(editor.state.doc.toString(), f, liveLint.source);
     if (!editor || !fix) return;
     editor.dispatch({ changes: fix.change });
     toast(fix.message);
@@ -146,8 +145,8 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
 
   const applyAllLintFixes = () => {
     const editor = view.current;
-    if (!editor) return;
-    const { changes, applied } = allLintFixes(editor.state.doc.toString(), liveLint, connection.engine);
+    if (!editor || !liveLint) return;
+    const { changes, applied } = allLintFixes(editor.state.doc.toString(), liveLint.findings, liveLint.source);
     if (applied === 0) return;
     editor.dispatch({ changes });
     toast(t("ui.editor.applied_fixes", { count: applied }));
@@ -157,6 +156,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
   /** What a tab's action came to, for what follows it here: a refusal said, a saved query's run counted. */
   const settle = (tab: string, acted: Acted) => {
     if (acted === "busy") return toast(t("ui.editor.busy"));
+    if (acted === "empty") return toast(t("ui.editor.nothing_to_run"));
     if (acted !== "rows") return;
     const name = tabsRef.current.tabs.find((t) => t.id === tab)?.saved;
     if (name) void api().then((client) => client.savedQueryRan(name)).then(() => loadSaved(), () => {});
@@ -164,25 +164,16 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
 
   const run = async (sql: string) => {
     if (!sql || sql === placeholder().trim()) return;
-    const statements = splitSqlStatements(sql, connection.engine);
-    if (statements.length === 0) {
-      return toast(t("ui.editor.nothing_to_run"));
-    }
     const tab = tabsRef.current.active;
-    const batch = { connection: connection.name, engine: connection.engine, sql, statements, limit: ROW_LIMIT, production };
+    const batch = { connection: connection.name, engine: connection.engine, sql, limit: ROW_LIMIT, production };
     settle(tab, await execution.run(tab, batch));
   };
 
   const explain = async (mode: ExplainMode) => {
     const raw = views.target();
     if (!raw || raw === placeholder().trim() || (mode === "analyze" && !measuresRuns(connection.engine))) return;
-    const statements = splitSqlStatements(raw, connection.engine);
-    if (statements.length === 0) {
-      return toast(t("ui.editor.nothing_to_run"));
-    }
-    const sql = statements[statements.length - 1]!;
     const tab = tabsRef.current.active;
-    settle(tab, await execution.explain(tab, connection.name, sql, mode));
+    settle(tab, await execution.explain(tab, connection.name, connection.engine, raw, mode));
   };
 
   const save = async (name?: string) => {
@@ -376,7 +367,7 @@ export default function Editor({ connection }: { connection: ConnectionInfo }) {
               {withElements(t("ui.editor.saved_elsewhere", { saved: slot(0), running: slot(1) }), [<b key="saved">{savedQuery.connection}</b>, <b key="running">{connection.name}</b>])}
             </div>
           )}
-          <LintPanel findings={liveLint} onFix={applyLintFix} onFixAll={applyAllLintFixes} />
+          <LintPanel findings={liveLint?.findings ?? []} onFix={applyLintFix} onFixAll={applyAllLintFixes} />
           <div className="editor-body" ref={body}>
             <div className="editor-host" ref={views.host} style={{ flex: `0 0 ${split * 100}%` }} />
             <div className="editor-splitter" onPointerDown={drag} role="separator" aria-orientation="horizontal" />

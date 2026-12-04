@@ -15,7 +15,7 @@ import { locateFindingSpan } from "../../lib/editor-sql";
 import { engineUi, engineViews } from "../engine-registry";
 
 /** Replace the lint marks with these findings' spans. */
-export const setLintEffect = StateEffect.define<{ engine: Engine; findings: Finding[] }>();
+export const setLintEffect = StateEffect.define<{ source: string; findings: Finding[] }>();
 
 /** The live linter's marks: each finding underlines the statement it is about. */
 export const lintField = StateField.define<DecorationSet>({
@@ -25,10 +25,10 @@ export const lintField = StateField.define<DecorationSet>({
     for (const effect of tr.effects) {
       if (effect.is(setLintEffect)) {
         const docText = tr.state.doc.toString();
-        const { engine, findings } = effect.value;
+        const { source, findings } = effect.value;
         const marks = findings
           .map((f) => {
-            const span = locateFindingSpan(docText, f, engine);
+            const span = locateFindingSpan(docText, f, source);
             if (!span) return null;
             const cls = f.severity === "high" ? "cm-lint-error" : "cm-lint-warn";
             return Decoration.mark({ class: cls, attributes: { title: f.title } }).range(span[0], span[1]);

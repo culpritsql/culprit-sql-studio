@@ -2,6 +2,7 @@ import { ArrowDown, ArrowUp, Filter, Play, SquarePen, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { NativeErrorDetail } from "../components/NativeErrorDetail";
 import { ResultGrid } from "../components/ResultGrid";
+import type { Engine } from "../gen/Engine";
 import type { ColumnSort } from "../gen/ColumnSort";
 import type { Report } from "../gen/Report";
 import type { TablePreview } from "../gen/TablePreview";
@@ -10,7 +11,8 @@ import type { TableStat } from "../gen/TableStat";
 import { api, operationError } from "../lib/api";
 import { t } from "../lib/i18n";
 import { LatestRequest } from "../lib/requests";
-import { nextColumnSort, previewSql } from "../lib/schema-model";
+import { admitEngine } from "../lib/engines";
+import { nextColumnSort } from "../lib/schema-model";
 import { getState, setState } from "../lib/store";
 import "./schema-data.css";
 
@@ -34,7 +36,24 @@ export function SchemaData({ report, table }: { report: Report; table: TableStat
   const order = preview?.options.order ?? null;
   const applied = preview?.options.filter ?? "";
   const dirty = filter.trim() !== applied;
-  const sql = previewSql(snapshot.server.engine, table, ROWS, { filter, order });
+  const engine = snapshot.server.engine;
+  const draft = useMemo<TablePreviewOptions>(() => ({
+    schema: table.schema, table: table.name, filter: filter.trim() || null, order, limit: ROWS,
+  }), [table.schema, table.name, filter, order]);
+  const [rendered, setRendered] = useState<{ engine: Engine; draft: TablePreviewOptions; sql: string | null }>();
+  const sql = rendered?.engine === engine && rendered.draft === draft ? rendered.sql : null;
+  useEffect(() => {
+    if (!admitEngine(engine)) return;
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void api().then(async (client) => {
+        if (!live) return;
+        const sql = await client.previewSql(engine, draft);
+        if (live) setRendered({ engine, draft, sql });
+      }).catch(() => { if (live) setRendered({ engine, draft, sql: null }); });
+    }, draft.filter ? 150 : 0);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [engine, draft]);
   const types = useMemo(() => Object.fromEntries(snapshot.columns
     .filter((column) => column.schema === table.schema && column.table === table.name)
     .map((column) => [column.name.toLowerCase(), column.data_type])), [snapshot.columns, table]);
@@ -87,6 +106,6 @@ export function SchemaData({ report, table }: { report: Report; table: TableStat
         ? t("ui.schema_data.loaded_partial", { count: preview.result.rows.length, limit: ROWS })
         : t("ui.schema_data.loaded", { count: preview.result.rows.length, limit: ROWS })}
       onSort={(column) => void run(nextColumnSort(order, column), applied)} />}
-    {(preview || sql) && <details className="data-query"><summary>{preview ? t("ui.schema_data.preview_sql") : t("ui.schema_data.sql")}</summary><pre>{preview?.sql ?? sql}</pre></details>}
+    {(preview?.sql || sql) && <details className="data-query"><summary>{preview?.sql ? t("ui.schema_data.preview_sql") : t("ui.schema_data.sql")}</summary><pre>{preview?.sql || sql}</pre></details>}
   </div>;
 }

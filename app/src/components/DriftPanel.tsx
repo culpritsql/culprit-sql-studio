@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Copy, SquarePen } from "lucide-react";
+import { ArrowLeft, Check, Copy } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Drift } from "../gen/Drift";
 import type { DriftItem } from "../gen/DriftItem";
@@ -9,11 +9,11 @@ import { api, errorMessage, type ApiError } from "../lib/api";
 import { ago } from "../lib/format";
 import { t } from "../lib/i18n";
 import { tx } from "../lib/message-parts";
-import { setState, useStore } from "../lib/store";
+import { useStore } from "../lib/store";
 import { Sql } from "./Sql";
 import { serverName } from "../lib/engines";
 import { copyAndTell } from "../lib/clipboard";
-import { canOpenFixInEditor } from "../lib/editor-sql";
+import { OpenFixInEditor } from "./OpenFixInEditor";
 import { remember, remembered } from "../lib/prefs";
 
 type DriftState = { status: "idle" } | { status: "loading" } | { status: "ready"; drift: Drift } | { status: "error"; error: ApiError };
@@ -170,6 +170,7 @@ function presenceLabel(item: DriftItem, drift: Drift): [string, string] {
 }
 
 function DriftRow({ item, drift, active }: { item: DriftItem; drift: Drift; active: string }) {
+  const target = [drift.a, drift.b].find((side) => side.connection === item.sql_for);
   const compare = item.presence === "different" || item.presence === "renamed";
   const [badge, tooltip] = presenceLabel(item, drift);
   const definition = item.presence === "only-a" ? item.a : item.presence === "only-b" ? item.b : null;
@@ -203,11 +204,7 @@ function DriftRow({ item, drift, active }: { item: DriftItem; drift: Drift; acti
                 <button type="button" className="btn ghost" onClick={copy}>
                   <Copy size={12} /> {t("ui.common.copy")}
                 </button>
-                {item.sql_for === active && canOpenFixInEditor(item.sql, drift.a.engine) && (
-                  <button type="button" className="btn ghost" onClick={() => setState({ view: "editor", editorSql: item.sql })}>
-                    <SquarePen size={12} /> {t("ui.common.open_in_editor")}
-                  </button>
-                )}
+                {target?.connection === active && <OpenFixInEditor sql={item.sql} engine={target.engine} className="btn ghost" />}
               </span>
             </div>
             <div className="codeblock">

@@ -10,6 +10,10 @@ export function demoRows(report: Report | null, sql: string): ResultSet | null {
   if (!report || !m) return null;
   const [schema, table] = [unquote(m[1] ?? ""), unquote(m[2] ?? "")];
   const limit = Number(m[3] ?? /TOP\s*\((\d+)\)/i.exec(sql)?.[1] ?? 100);
+  return demoTableRows(report, schema, table, limit);
+}
+
+export function demoTableRows(report: Report, schema: string, table: string, limit: number): ResultSet | null {
   const columns = report.snapshot.columns.filter((c) => c.schema === schema && c.table === table).sort((a, b) => a.ordinal - b.ordinal);
   if (!columns.length) return null;
   const total = report.snapshot.tables.find((t) => t.schema === schema && t.name === table)?.rows ?? limit;

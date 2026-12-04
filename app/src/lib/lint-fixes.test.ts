@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import type { Engine } from "../gen/Engine";
 import type { Finding } from "../gen/Finding";
 import { partial } from "../test/fixtures";
 import { allLintFixes, lintFix, type TextChange } from "./lint-fixes";
@@ -28,22 +27,22 @@ function apply(text: string, changes: TextChange[]): string {
 }
 
 test("a quick fix rewrites its whole statement, or adds the supporting index before it", () => {
-  const rewrite = lintFix(doc, blockingIndex, "postgres")!;
+  const rewrite = lintFix(doc, blockingIndex, doc)!;
   expect(rewrite.message).toBe("Applied safe SQL");
   expect(apply(doc, [rewrite.change]).endsWith("CREATE INDEX CONCURRENTLY idx_lines_order ON public.lines (order_id);")).toBe(true);
 
-  const index = lintFix(doc, unindexedFk, "postgres")!;
+  const index = lintFix(doc, unindexedFk, doc)!;
   expect(index.message).toBe("Added supporting CREATE INDEX");
   expect(index.change).toEqual({ from: 0, to: 0, insert: `${unindexedFk.fix!.sql}\n` });
 
-  expect(lintFix(doc, { ...blockingIndex, fix: null }, "postgres")).toBeNull();
-  expect(lintFix(doc, { ...blockingIndex, fix: { ...blockingIndex.fix!, sql: "  " } }, "postgres")).toBeNull();
-  expect(lintFix("-- changed\n" + doc, unindexedFk, "postgres")).toBeNull();
-  expect(lintFix(doc, partial<Finding>({ ...unindexedFk, facts: {} }), "postgres")).toBeNull();
+  expect(lintFix(doc, { ...blockingIndex, fix: null }, doc)).toBeNull();
+  expect(lintFix(doc, { ...blockingIndex, fix: { ...blockingIndex.fix!, sql: "  " } }, doc)).toBeNull();
+  expect(lintFix("-- changed\n" + doc, unindexedFk, doc)).toBeNull();
+  expect(lintFix(doc, partial<Finding>({ ...unindexedFk, facts: {} }), doc)).toBeNull();
 });
 
 test("applying every fix edits each statement once, adds each index once, and keeps the rest", () => {
-  const { changes, applied } = allLintFixes(doc, [unindexedFk, blockingIndex, unindexedFk, { ...blockingIndex, id: "other", fix: null }], "postgres");
+  const { changes, applied } = allLintFixes(doc, [unindexedFk, blockingIndex, unindexedFk, { ...blockingIndex, id: "other", fix: null }], doc);
   expect(applied).toBe(2);
   expect(apply(doc, changes)).toBe(`${unindexedFk.fix!.sql}
 ALTER TABLE public.orders
@@ -51,8 +50,8 @@ ALTER TABLE public.orders
 ${blockingIndex.fix!.sql}`);
   for (let i = 1; i < changes.length; i++) expect(changes[i]!.from).toBeGreaterThanOrEqual(changes[i - 1]!.to);
 
-  expect(allLintFixes(doc, [{ ...blockingIndex, fix: null }], "postgres")).toEqual({ changes: [], applied: 0 });
-  expect(allLintFixes("-- changed\n" + doc, [blockingIndex, unindexedFk], "postgres")).toEqual({ changes: [], applied: 0 });
+  expect(allLintFixes(doc, [{ ...blockingIndex, fix: null }], doc)).toEqual({ changes: [], applied: 0 });
+  expect(allLintFixes("-- changed\n" + doc, [blockingIndex, unindexedFk], doc)).toEqual({ changes: [], applied: 0 });
 });
 
 test("an old finding cannot replace SQL extended after the lint check", () => {
@@ -64,12 +63,14 @@ test("an old finding cannot replace SQL extended after the lint check", () => {
   });
   for (const extension of [" WHERE archived = false;", " INCLUDE (status);", "\nWHERE archived = false"]) {
     const edited = original + extension;
-    expect(lintFix(edited, finding, "postgres")).toBeNull();
-    expect(allLintFixes(edited, [finding], "postgres")).toEqual({ changes: [], applied: 0 });
+    expect(lintFix(edited, finding, original)).toBeNull();
+    expect(allLintFixes(edited, [finding], original)).toEqual({ changes: [], applied: 0 });
   }
   for (const suffix of ["", ";", " \n; "]) {
     const current = original + suffix;
-    const fix = lintFix(current, finding, "postgres");
+    const end = current.trimEnd().length;
+    const fresh = partial<Finding>({ ...finding, facts: { statement: { sql: current.slice(0, end), start: 0, end, line: 1 } } });
+    const fix = lintFix(current, fresh, current);
     expect(fix).not.toBeNull();
     expect(apply(current, [fix!.change]).trim()).toBe(finding.fix!.sql!);
   }
@@ -83,9 +84,9 @@ test("quick fixes retain prior SQL and inline comments on the same line", () => 
       const statement = facts.statement!;
       return { ...finding, facts: { ...facts, statement: { ...statement, start: statement.start + prefix.length, end: statement.end + prefix.length } } };
     });
-    const insertion = lintFix(current, findings[0]!, "postgres")!;
+    const insertion = lintFix(current, findings[0]!, current)!;
     expect(insertion.change.from).toBe(prefix.length);
-    const result = allLintFixes(current, findings, "postgres");
+    const result = allLintFixes(current, findings, current);
     expect(result.applied).toBe(2);
     expect(apply(current, result.changes)).toBe(`${prefix}${unindexedFk.fix!.sql}\n${doc.slice(0, doc.indexOf(";") + 1)}\n${blockingIndex.fix!.sql}`);
   }
@@ -102,15 +103,16 @@ test("a lint replacement keeps the exact grammar-dependent statement range for e
     ["SQLite", "sqlite", String.raw`SELECT 'C:\'`, ";\n"],
     ["ClickHouse", "clickhouse", String.raw`SELECT 'a\';b'`, ";\n"],
   ] as const;
-  for (const [product, engine, statement, separator] of cases) {
+  for (const [product, _engine, statement, separator] of cases) {
     const prefix = "-- keep this comment\n";
     const source = `${prefix}${statement}${separator}SELECT 2;`;
+    const span = statement + (separator.startsWith(";") ? ";" : "");
     const finding = partial<Finding>({
       id: "sql-lint:tracked-statement",
-      facts: { statement: { sql: statement, start: prefix.length, end: prefix.length + statement.length, line: 2 } },
+      facts: { statement: { sql: span, start: prefix.length, end: prefix.length + span.length, line: 2 } },
       fix: { sql: "SELECT 3;" },
     });
-    const fix = lintFix(source, finding, engine);
+    const fix = lintFix(source, finding, source);
     expect(fix?.change, product).toEqual({
       from: prefix.length,
       to: prefix.length + statement.length + (separator.startsWith(";") ? 1 : 0),
@@ -119,8 +121,8 @@ test("a lint replacement keeps the exact grammar-dependent statement range for e
   }
 });
 
-test("editing from a lint result requires a verified statement range", () => {
-  const unknown = "eighth" as Engine;
-  expect(lintFix(doc, blockingIndex, unknown)).toBeNull();
-  expect(allLintFixes(doc, [blockingIndex], unknown)).toEqual({ changes: [], applied: 0 });
+test("a matching document still needs a valid native statement range", () => {
+  const bad = { ...blockingIndex, facts: { ...blockingIndex.facts!, statement: { ...blockingIndex.facts!.statement!, end: doc.length + 1 } } };
+  expect(lintFix(doc, bad, doc)).toBeNull();
+  expect(allLintFixes(doc, [bad], doc)).toEqual({ changes: [], applied: 0 });
 });

@@ -141,6 +141,8 @@ pub fn run_app() -> std::result::Result<(), Box<dyn std::error::Error>> {
             commands::editor::preview_table,
             commands::activity::deadlocks,
             commands::activity::parse_deadlock,
+            commands::editor::prepare_editor_sql,
+            commands::editor::render_preview_sql,
             commands::editor::check_statement,
             commands::editor::lint_sql,
             commands::editor::checks,

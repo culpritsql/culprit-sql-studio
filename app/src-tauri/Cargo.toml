@@ -20,6 +20,7 @@ culprit-model = { path = "../../crates/culprit-model", default-features = false 
 culprit-plans.workspace = true
 culprit-auth.workspace = true
 culprit-core.workspace = true
+culprit-model.workspace = true
 culprit-portable-roster = { path = "../../crates/culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-workspace = { workspace = true, features = ["warehouse-adx", "warehouse-clickhouse", "evidence-azure", "evidence-s3"] }
 culprit-read.workspace = true

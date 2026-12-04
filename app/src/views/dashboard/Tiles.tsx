@@ -1,5 +1,5 @@
 import { databaseDeadlockGraphCount } from "../../lib/deadlock-scope";
-import { ChevronRight, Copy, FileText, RefreshCw, SquarePen } from "lucide-react";
+import { ChevronRight, Copy, FileText, RefreshCw } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 import type { Report } from "../../gen/Report";
 import type { Tile } from "../../gen/Tile";
@@ -7,7 +7,7 @@ import type { TileItem } from "../../gen/TileItem";
 import type { TileStatus } from "../../gen/TileStatus";
 import { copyAndTell } from "../../lib/clipboard";
 import { STATUS_LABEL } from "../../lib/dashboard";
-import { canOpenFixInEditor } from "../../lib/editor-sql";
+import { OpenFixInEditor } from "../../components/OpenFixInEditor";
 import { dateLocale, percent, when } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { keys } from "../../lib/keys";
@@ -345,11 +345,7 @@ export function StatisticsTile({ tile, report }: { tile: Tile; report: Report })
             <button type="button" className="btn small" onClick={() => copyAndTell(sql, t("ui.common.copied"))} aria-label={t("ui.dashboard.copy_statement")}>
               <Copy size={12} /> {t("ui.common.copy")}
             </button>
-            {canOpenFixInEditor(sql, report.snapshot.server.engine) && (
-              <button type="button" className="btn small" onClick={() => setState({ view: "editor", editorSql: sql })} title={t("ui.common.open_in_editor_title")}>
-                <SquarePen size={12} /> {t("ui.common.open_in_editor")}
-              </button>
-            )}
+            <OpenFixInEditor sql={sql} engine={report.snapshot.server.engine} className="btn small" title={t("ui.common.open_in_editor_title")} />
           </div>
         )}
         <div className="dash-actions">

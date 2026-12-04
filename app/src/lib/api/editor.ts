@@ -10,7 +10,11 @@ import type { Engine } from "../../gen/Engine";
 import type { StatementCheck } from "../../gen/StatementCheck";
 import { ownedRequests, type Invoke } from "../owned-requests";
 
+export type PreparedEditorSql = { statements: string[]; can_open: boolean };
+
 export interface EditorApi {
+  prepareEditorSql(engine: Engine, sql: string): Promise<PreparedEditorSql>;
+  previewSql(engine: Engine, options: TablePreviewOptions): Promise<string | null>;
   previewTable(name: string, options: TablePreviewOptions, signal?: AbortSignal, askedFor?: boolean): Promise<TablePreview>;
   prepareRunApproval(name: string, statements: string[]): Promise<string | null>;
   run(name: string, sql: string, limit: number, askedFor?: boolean): Promise<ResultSet>;
@@ -30,6 +34,8 @@ export function desktopEditor(invoke: Invoke): EditorApi {
   const run = (name: string, sql: string, limit: number, approval: string | null, askedFor?: boolean) =>
     invoke<[ResultSet, string | null]>("run_sql", { statement: { name, sql, limit, approval, asked_for: askedFor } });
   return {
+    prepareEditorSql: (engine, sql) => invoke("prepare_editor_sql", { engine, sql }),
+    previewSql: (engine, options) => invoke("render_preview_sql", { engine, options }),
     previewTable: (name, options, signal, askedFor) => preview("preview_table", { name, options, askedFor }, signal),
     prepareRunApproval: (name, statements) => invoke("prepare_run_approval", { name, statements }),
     run: async (name, sql, limit, askedFor) => (await run(name, sql, limit, null, askedFor))[0],

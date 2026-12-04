@@ -113,3 +113,35 @@ async fn desktop_production_approval_stays_with_the_original_route() {
     let error = result.expect_err("approval for the replaced route was accepted");
     assert_eq!(tauri::ipc::InvokeError::from(error).0["code"], "permission_denied");
 }
+
+#[test]
+fn preview_text_uses_the_admitted_engines_quoting_and_limit() {
+    use culprit_core::{
+        TablePreviewOptions, engine_ids,
+        sql::{ColumnSort, SortDirection},
+    };
+    let roster = culprit_portable_roster::builtin_roster();
+    let name = "odd`\"\\]name";
+    let options = TablePreviewOptions {
+        schema: "dbo".into(),
+        table: name.into(),
+        order: Some(ColumnSort { column: name.into(), direction: SortDirection::Desc }),
+        filter: Some("order_id > 1 -- note".into()),
+        limit: 3,
+    };
+    for (engine, schema, ident, select, limit) in [
+        (engine_ids::MSSQL, "[dbo]", r#"[odd`"\]]name]"#, "SELECT TOP (3)", ""),
+        (engine_ids::POSTGRES, "\"dbo\"", r#""odd`""\]name""#, "SELECT", " LIMIT 3"),
+        (engine_ids::YUGABYTE, "\"dbo\"", r#""odd`""\]name""#, "SELECT", " LIMIT 3"),
+        (engine_ids::MYSQL, "`dbo`", r#"`odd``"\]name`"#, "SELECT", " LIMIT 3"),
+        (engine_ids::SQLITE, "\"dbo\"", r#""odd`""\]name""#, "SELECT", " LIMIT 3"),
+        (engine_ids::CLICKHOUSE, "`dbo`", r#"`odd\`"\\]name`"#, "SELECT", " LIMIT 3"),
+    ] {
+        let expected =
+            format!("{select} * FROM {schema}.{ident} WHERE (\norder_id > 1 -- note\n) ORDER BY {ident} DESC{limit}");
+        assert_eq!(render_preview_in(&roster, &engine, &options).unwrap(), expected, "{engine}");
+    }
+    let narrow = culprit_portable_roster::builtin_subset(&[engine_ids::SQLITE]).unwrap();
+    let error = render_preview_in(&narrow, &engine_ids::POSTGRES, &options).unwrap_err();
+    assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
+}

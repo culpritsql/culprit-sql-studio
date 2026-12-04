@@ -1,6 +1,5 @@
 import type { EditorView } from "@codemirror/view";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import type { Engine } from "../../gen/Engine";
 import type { Finding } from "../../gen/Finding";
 import { api } from "../../lib/api";
 import { t } from "../../lib/i18n";
@@ -20,39 +19,33 @@ const HAS_DDL = /\b(create|alter|drop|truncate|rename|reindex|vacuum|cluster)\b/
  * The migration linter's findings for the visible tab, shown as marks in the editor too. It runs 200 ms after typing
  * stops, only on SQL with DDL keywords, and clears when the tab or connection changes.
  */
-export function useLiveLint(connection: string, engine: Engine, tab: { id: string; sql: string }, view: RefObject<EditorView | null>): Finding[] {
-  const [findings, setFindings] = useState<Finding[]>([]);
-  const context = useRef("");
+type LintResult = { connection: string; tabId: string; source: string; findings: Finding[] };
+
+export function useLiveLint(connection: string, tab: { id: string; sql: string }, view: RefObject<EditorView | null>): LintResult | null {
+  const [result, setResult] = useState<LintResult | null>(null);
 
   useEffect(() => {
-    const show = (next: Finding[]) => {
-      setFindings((prev) => (next.length === 0 && prev.length === 0 ? prev : next));
-      view.current?.dispatch({ effects: setLintEffect.of({ engine, findings: next }) });
-    };
-    const key = `${connection}:${tab.id}`;
-    if (context.current !== key) {
-      context.current = key;
-      show([]);
-    }
-    const sql = tab.sql;
-    if (!sql || sql === placeholder().trim() || !HAS_DDL.test(sql)) {
-      show([]);
-      return;
-    }
+    const source = tab.sql;
+    view.current?.dispatch({ effects: setLintEffect.of({ source, findings: [] }) });
+    if (!source || source === placeholder().trim() || !HAS_DDL.test(source)) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void api()
-        .then((client) => client.lintSql(connection, sql))
-        .then((next) => !cancelled && show(next))
-        .catch(() => !cancelled && show([]));
+        .then((client) => cancelled ? [] : client.lintSql(connection, source))
+        .then((findings) => {
+          if (cancelled) return;
+          setResult({ connection, tabId: tab.id, source, findings });
+          view.current?.dispatch({ effects: setLintEffect.of({ source, findings }) });
+        })
+        .catch(() => { if (!cancelled) setResult(null); });
     }, 200);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [tab.id, tab.sql, connection, engine, view]);
+  }, [tab.id, tab.sql, connection, view]);
 
-  return findings;
+  return result?.connection === connection && result.tabId === tab.id && result.source === tab.sql ? result : null;
 }
 
 const SPLIT_KEY = "culprit.editor.split";

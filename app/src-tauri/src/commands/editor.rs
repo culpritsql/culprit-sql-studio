@@ -5,6 +5,8 @@ use crate::requests;
 use culprit_core::{Result, ResultSet};
 use tauri::State;
 
+mod script;
+
 pub(crate) struct PreviewRequests(requests::WindowRequests);
 impl Default for PreviewRequests {
     fn default() -> Self {
@@ -85,6 +87,34 @@ pub(crate) async fn preview_table(
         .await
         .map_err(DesktopError::for_call(asked_for))
 }
+/// Prepare editor text with the admitted grammar, without opening a connection.
+#[tauri::command]
+pub(crate) async fn prepare_editor_sql(
+    ws: Ws<'_>,
+    engine: culprit_core::EngineId,
+    sql: String,
+) -> Result<script::PreparedEditorSql> {
+    blocking_workspace(ws.inner().clone(), move |ws| Ok(script::prepare(&sql, ws.roster().require(&engine)?))).await
+}
+
+/// Render the same bounded preview statement the workspace runs, without starting the read.
+#[tauri::command]
+pub(crate) fn render_preview_sql(
+    ws: Ws<'_>,
+    engine: culprit_core::EngineId,
+    options: culprit_core::TablePreviewOptions,
+) -> Result<String> {
+    render_preview_in(ws.roster(), &engine, &options)
+}
+
+fn render_preview_in(
+    roster: &culprit_core::Roster,
+    engine: &culprit_core::EngineId,
+    options: &culprit_core::TablePreviewOptions,
+) -> Result<String> {
+    culprit_core::sql::table_preview_sql_for_grammar(roster.require(engine)?.grammar(), options)
+}
+
 /// Every check Culprit can run, so the app can say what it looked at and found fine.
 #[tauri::command]
 pub(crate) fn checks(ws: Ws<'_>) -> Vec<culprit_core::CheckInfo> {

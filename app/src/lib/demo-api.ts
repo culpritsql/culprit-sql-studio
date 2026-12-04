@@ -30,8 +30,7 @@ import { demoSecurityInfo, validateDemoPastedSecurity, validateDemoSettings } fr
 import { samePopulation } from "./report-selection";
 import { sessionActionIsCurrent } from "./session-actions";
 import { demoCloud } from "./demo-cloud";
-import { demoRows } from "./demo-rows";
-import { previewSql } from "./schema-model";
+import { demoRows, demoTableRows } from "./demo-rows";
 import { admitEngine, can, connectFacts, engineFacts, refusal, sessionActions, unsupportedEngineMessage, waitingState } from "./engines";
 import { sameSamplePlan } from "./plan-samples";
 import { discoveryPage } from "./discovery-results";
@@ -216,6 +215,41 @@ function noReport(name: string): Promise<never> {
 }
 
 /** Demo backed by fixtures, for UI work and screenshots outside Tauri. Connection edits live in memory only. */
+const TEMPLATE_PLACEHOLDER_RE = /<(?:app_role|table|column|the statement[^>]*|[a-z]+_[a-z_]+)>/i;
+
+/** Strip non-SQL `[mysqld]` INI configuration sections included in some MySQL config recommendations. */
+function stripMyCnfBlocks(sql: string): string {
+  const lines = sql.split("\n");
+  const out: string[] = [];
+  let inIniSection = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^\[mysqld\]$/i.test(trimmed)) {
+      inIniSection = true;
+      continue;
+    }
+    if (inIniSection) {
+      if (trimmed === "" || trimmed.startsWith("--") || trimmed.startsWith("/*")) {
+        inIniSection = false;
+        out.push(line);
+        continue;
+      }
+      if (/^[a-z0-9_]+\s*=\s*[^;]+$/i.test(trimmed)) {
+        continue;
+      }
+      inIniSection = false;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+/** Hide mock editor actions for comment-only text, placeholders and standalone hints. */
+function isTemplateOrFragmentStatement(stmt: string): boolean {
+  const stripped = stmt.replace(/--.*$/gm, " ").replace(/\/\*[\s\S]*?\*\//g, " ").trim();
+  return !stripped || TEMPLATE_PLACEHOLDER_RE.test(stripped) || stripped.includes("…") || /^OPTION\s*\(/i.test(stripped);
+}
+
 export async function demoApi(): Promise<Api> {
   const all = await Promise.all(Object.keys(reports).map((p) => load(nameOf(p))));
   // `?first-run` in the dev demo starts with no saved connections, to see the first-run screen.
@@ -675,14 +709,21 @@ export async function demoApi(): Promise<Api> {
         message: t("ui.demo_api.pasted_deadlock"),
         hint: null,
       }),
+    prepareEditorSql: async (engine, raw) => {
+      const facts = engineFacts(engine);
+      const sql = stripMyCnfBlocks(raw).trim().replace(/;$/, "").trimEnd();
+      if (isTemplateOrFragmentStatement(sql)) return { statements: [], can_open: false };
+      return { statements: [sql], can_open: facts.abilities.writes || /^(select|with|values|explain)\b/i.test(sql) };
+    },
+    previewSql: async (engine) => {
+      engineFacts(engine);
+      return null;
+    },
     previewTable: async (name, options) => {
       if (options.filter?.trim()) return desktopOnly(t("ui.demo_api.quick_filters"));
       const report = byConnection(name);
       if (!report) return unsupported();
-      const sql = previewSql(report.snapshot.server.engine, { schema: options.schema, name: options.table }, options.limit, options);
-      const plain = previewSql(report.snapshot.server.engine, { schema: options.schema, name: options.table }, options.limit);
-      if (sql === null || plain === null) return unsupported();
-      const result = demoRows(report, plain);
+      const result = demoTableRows(report, options.schema, options.table, options.limit);
       if (!result) return unsupported();
       if (options.order) {
         const column = result.columns.indexOf(options.order.column);
@@ -692,7 +733,7 @@ export async function demoApi(): Promise<Api> {
           return options.order?.direction === "desc" ? -compare : compare;
         });
       }
-      return { sql, result };
+      return { sql: "", result };
     },
     run: async (name, sql) => demoRows(byConnection(name), sql) ?? unsupported(),
     prepareRunApproval: async () => null,
