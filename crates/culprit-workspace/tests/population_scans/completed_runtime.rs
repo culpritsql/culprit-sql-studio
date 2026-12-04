@@ -1,5 +1,6 @@
 //! Synthetic native rows pass through the real capture, Outbox, scan and report owners; no database is contacted.
 use super::*;
+use culprit_admission::admission::SourceGate;
 use culprit_collector::capture;
 use culprit_collector::capture::SourceFactory;
 use culprit_collector::outbox::CompletedCaptureBudget;
@@ -9,7 +10,6 @@ use culprit_core::engine_ids;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::{CompletedSpillState, DatabaseLocation, SourceState, telemetry::*};
 use culprit_evidence::analytical::test_support::cached_runtime_evidence_cases;
-use culprit_read::admission::SourceGate;
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::{CompletedCaptureAnalysis, CompletedCaptureScanInput};
 
@@ -38,11 +38,16 @@ fn local_capture_fixture_route(id: &str) -> culprit_workspace::LocalCaptureRoute
 
 #[derive(Clone)]
 struct CapturedRows {
+    roster: Arc<culprit_core::Roster>,
     source: CollectionDescription,
     records: Vec<TelemetryRecord>,
 }
 #[async_trait]
 impl SourceFactory for CapturedRows {
+    fn capture_admission(&self) -> Arc<dyn capture::CaptureAdmission> {
+        self.roster.clone()
+    }
+
     async fn open(&self, request: &CollectionRequest) -> Result<Box<dyn TelemetrySource>> {
         assert!(self.source.matches_request(request).is_ok());
         Ok(Box::new(self.clone()))
@@ -96,7 +101,8 @@ impl Captured {
     }
     async fn from_source(connection: &str, source: CollectionDescription, rows: Vec<TelemetryRecord>) -> Self {
         let home = tempfile::tempdir().unwrap();
-        let mut outbox = Outbox::create(&home.path().join("outbox"), Default::default()).unwrap();
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
+        let mut outbox = Outbox::create(roster.clone(), &home.path().join("outbox"), Default::default()).unwrap();
         let subject = match &source.target {
             CollectionTarget::ConfiguredConnection(_) => panic!("native fixture cannot represent collector control"),
             CollectionTarget::Database(_) => CollectionSubject::Database,
@@ -136,7 +142,7 @@ impl Captured {
         let mut lease = outbox.reserve_saved(connection, &request, route).await.unwrap();
         let directory = lease.directory().to_owned();
         let identity = lease.identity().clone();
-        let source = CapturedRows { source, records: rows.clone() };
+        let source = CapturedRows { roster, source, records: rows.clone() };
         let manifest = capture::collect(
             &SourceGate::default(),
             &source,

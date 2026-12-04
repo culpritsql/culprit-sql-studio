@@ -4,6 +4,7 @@ use super::{
     session::{MetadataAccounting, ReadFence, SessionUsage, add_metrics, deduct},
 };
 use culprit_core::{collected_analysis::EvidenceGapReason, serialization::JsonSizeError, telemetry::*, *};
+use culprit_evidence::reader_contract::{FleetReadFailure, FleetRequestTask};
 use culprit_evidence::{
     analytical::evidence::{
         EvidenceCapture, EvidenceCaptureMetadata, EvidenceFamily, EvidenceReadBudget, FleetResourceQuery,
@@ -14,10 +15,7 @@ use culprit_evidence::{
         recovery::{RecoveryRead, reopen},
     },
 };
-use culprit_read::{
-    cancellation::CollectionCancellation,
-    warehouse_fleet::{FleetReadFailure, FleetRequestTask},
-};
+use culprit_read::cancellation::CollectionCancellation;
 use std::collections::BTreeMap;
 
 enum FleetOriginal {

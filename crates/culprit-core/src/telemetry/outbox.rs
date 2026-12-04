@@ -1,4 +1,6 @@
 //! Local capture ordering is meaningful only within the same intact outbox namespace.
+pub use culprit_protocol::CapturedRange;
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -130,13 +132,6 @@ pub struct RecoveredQuarantine {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub rule: Option<crate::error::NamedRule>,
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-pub struct CapturedRange {
-    pub scope_id: String,
-    pub range: super::TelemetryRange,
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug)]

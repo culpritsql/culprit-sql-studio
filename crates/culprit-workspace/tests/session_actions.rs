@@ -9,13 +9,13 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
+use culprit_admission::admission::SourceAdmission;
 use culprit_core::{
     AuthKind, ConnectionSpec, Environment, Error, ErrorCode, ErrorDetail, ExplainMode, LiveState, Plan, Provider,
     Result, ResultSet, ServerInfo, SessionAction, SessionActionOutcome, SessionActionRequest, SessionActionTarget,
     Snapshot, SnapshotOptions,
     telemetry::{CollectionStop, SourceShutdown},
 };
-use culprit_read::admission::SourceAdmission;
 use culprit_workspace::{NewConnection, ProviderRegistration, Workspace};
 
 struct State {

@@ -1,4 +1,6 @@
 //! Provider-neutral activity facts and bounded selection of persistent issues and their blocker context.
+pub use culprit_protocol::ActivityReferenceCoverage;
+
 use super::*;
 mod request_resources;
 pub use request_resources::RequestResourceCounters;
@@ -695,13 +697,6 @@ pub(super) fn counter(value: &str) -> bool {
         && value.len() <= 20
         && value.bytes().all(|byte| byte.is_ascii_digit())
         && value.parse::<u64>().is_ok()
-}
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ActivityReferenceCoverage {
-    pub observations: u32,
-    pub complete: bool,
 }
 
 #[cfg(test)]

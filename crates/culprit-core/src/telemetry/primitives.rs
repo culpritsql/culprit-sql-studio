@@ -2,6 +2,7 @@
 use crate::{DatabaseIdentity, EngineId, Result};
 use chrono::{DateTime, Utc};
 pub use culprit_model::error_detail::{CollectionStop, OutboxProblem};
+pub use culprit_model::time::canonical_time;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -87,10 +88,6 @@ impl DatabaseIdentity {
     pub fn telemetry_id(&self) -> Result<String> {
         scoped_id("database-resource-v1", self, "", &())
     }
-}
-
-pub fn canonical_time(value: &str) -> Result<String> {
-    parse_utc_instant(value).map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
 }
 
 /// Local acquisition bounds qualify observation clocks, never native event times or an atomic source snapshot.

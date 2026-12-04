@@ -37,6 +37,8 @@ pub(crate) enum OutboxCommand {
         #[arg(long)]
         output: PathBuf,
     },
+    #[command(about=culprit_core::t!("outbox.cli.discard"))]
+    Discard { directory: PathBuf, observation: String },
     #[command(about=culprit_core::t!("outbox.cli.acknowledge"))]
     Acknowledge {
         directory: PathBuf,
@@ -46,7 +48,7 @@ pub(crate) enum OutboxCommand {
     },
 }
 
-pub(crate) async fn run(command: OutboxCommand, out: &Out) -> Result<u8> {
+pub(crate) async fn run(command: OutboxCommand, out: &Out, roster: std::sync::Arc<culprit_core::Roster>) -> Result<u8> {
     use culprit_core::{format, t};
     let (value, message) = match command {
         OutboxCommand::Overhead { directory, observation } => {
@@ -57,7 +59,7 @@ pub(crate) async fn run(command: OutboxCommand, out: &Out) -> Result<u8> {
             (encode(&report)?, crate::output::observations::source_overhead(&report))
         }
         OutboxCommand::Init { directory, max_bytes, max_captures } => {
-            let outbox = Outbox::create(&directory, OutboxLimits { max_bytes, max_captures })?;
+            let outbox = Outbox::create(roster, &directory, OutboxLimits { max_bytes, max_captures })?;
             (
                 encode(&outbox.status(50, None).await?)?,
                 t!("outbox.cli.initialized", directory = directory.display().to_string()),
@@ -80,22 +82,28 @@ pub(crate) async fn run(command: OutboxCommand, out: &Out) -> Result<u8> {
             (encode(&status)?, join_lines(message, lines))
         }
         OutboxCommand::Recover { directory } => {
-            let report = Outbox::open(&directory)?.recover().await?;
+            let report = Outbox::open(roster, &directory)?.recover().await?;
             (encode(&report)?, recovery_text(&report))
         }
         OutboxCommand::Verify { directory, observation } => {
-            let manifest = Outbox::open(&directory)?.verify(&observation).await?;
+            let manifest = Outbox::open(roster, &directory)?.verify(&observation).await?;
             (encode(&manifest)?, t!("outbox.cli.verified", observation = observation))
         }
         OutboxCommand::Replay { directory, observation, output } => {
             let replay = Outbox::replay(&directory, &observation, &output).await?;
             (encode(&replay)?, t!("outbox.cli.replayed", directory = output.display().to_string()))
         }
+        OutboxCommand::Discard { directory, observation } => {
+            let mut outbox = Outbox::open(roster, &directory)?;
+            outbox.discard_incomplete(&observation).await?;
+            let message = t!("outbox.cli.discarded", observation = &observation);
+            (serde_json::json!({ "observation_id": observation, "discarded": true }), message)
+        }
         OutboxCommand::Acknowledge { directory, observation, source_quiescent } => {
             if !source_quiescent {
                 return Err(culprit_core::Error::invalid(t!("outbox.cli.source_quiescent")));
             }
-            let mut outbox = Outbox::open(&directory)?;
+            let mut outbox = Outbox::open(roster, &directory)?;
             outbox.acknowledge_source_quiescence(&observation).await?;
             (encode(&outbox.status(50, None).await?)?, t!("outbox.cli.acknowledged", observation = observation))
         }

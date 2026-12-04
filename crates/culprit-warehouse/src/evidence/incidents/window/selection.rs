@@ -93,7 +93,7 @@ pub(super) async fn read_originals(
             gaps.push(WarehouseWindowGap::OriginalLimit);
             break;
         };
-        let native_clock = WindowNativeClock::from_original(capture.source());
+        let native_clock = culprit_core::window_native_clock(capture.source());
         if native_clock.overlaps(&request.window)?.is_none() && capture.derived_description().is_none() {
             gaps.push(WarehouseWindowGap::UnplacedNativeClock { original: original.clone() });
         }

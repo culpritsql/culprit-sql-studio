@@ -1,4 +1,6 @@
 //! A native interval, retained samples and event/counter semantics are different contracts.
+pub use culprit_protocol::{TelemetryRange, TelemetrySemantics};
+
 use super::*;
 
 mod request_match;
@@ -264,87 +266,6 @@ impl CollectionSelection {
             Self::Snapshot { partition: Some(partition), .. } => Some(partition),
             _ => None,
         }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-pub enum TelemetrySemantics {
-    Interval,
-    Sample,
-    /// Native events need a source position; polling samples cannot establish event completeness.
-    Event,
-    /// Running totals require reset/epoch evidence before calculating a delta.
-    CumulativeCounter,
-    Definition,
-    Checkpoint,
-    /// Collector control observation; no native database availability, execution or counter semantics.
-    Control,
-    /// Persisted interpretation of exact original inputs, separate from native events or samples.
-    Derived,
-}
-impl TelemetryStream {
-    pub fn semantics(self) -> TelemetrySemantics {
-        match self {
-            Self::QueryRuntime | Self::QueryWaits => TelemetrySemantics::Interval,
-            Self::ResourceSamples => TelemetrySemantics::Sample,
-            Self::QueryDefinitions | Self::PlanDefinitions | Self::ObjectDefinitions => TelemetrySemantics::Definition,
-            Self::ActivityObservations => TelemetrySemantics::Sample,
-            Self::DeadlockEvents => TelemetrySemantics::Event,
-            Self::DiagnosticCheckpoints => TelemetrySemantics::Checkpoint,
-            Self::OperationalSamples => TelemetrySemantics::Sample,
-            Self::WaitCounterSamples => TelemetrySemantics::CumulativeCounter,
-            Self::ReplicationSamples => TelemetrySemantics::Sample,
-            Self::SettingObservations => TelemetrySemantics::Sample,
-            Self::TuningObservations => TelemetrySemantics::Sample,
-            Self::DerivedIncidents | Self::DerivedFindings | Self::DerivedChanges => TelemetrySemantics::Derived,
-            Self::CollectorConnections => TelemetrySemantics::Control,
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum TelemetryRange {
-    NativeInterval {
-        interval: TelemetryInterval,
-    },
-    /// Half-open bounds on native sample/event timestamps, not an invented native interval ID.
-    TimeWindow {
-        from: String,
-        until: String,
-    },
-    /// Latest confirmed current observation. Capture revisions, not clocks, choose its head.
-    Current,
-    /// Exact controller/focus work identity. It does not imply a native time interval or source continuity.
-    Focused {
-        key: String,
-    },
-}
-impl TelemetryRange {
-    pub fn canonical(&self) -> Result<Self> {
-        Ok(match self {
-            Self::NativeInterval { interval } => Self::NativeInterval {
-                interval: TelemetryInterval {
-                    native_id: interval.native_id.clone(),
-                    from: canonical_time(&interval.from)?,
-                    until: canonical_time(&interval.until)?,
-                },
-            },
-            Self::TimeWindow { from, until } => {
-                Self::TimeWindow { from: canonical_time(from)?, until: canonical_time(until)? }
-            }
-            Self::Current => Self::Current,
-            Self::Focused { key } => {
-                if !valid_digest(key) {
-                    return Err(crate::locate_error!(CollectionStop::InvalidPage.error()));
-                }
-                Self::Focused { key: key.clone() }
-            }
-        })
     }
 }
 

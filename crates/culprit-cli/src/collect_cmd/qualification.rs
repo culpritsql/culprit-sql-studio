@@ -57,9 +57,9 @@ pub(crate) async fn run(
             request.validate()?;
             let workspace = args.identity.configure(Workspace::open(roster)?)?;
             let mut outbox = if args.outbox.exists() {
-                Outbox::open(&args.outbox)?
+                Outbox::open(workspace.shared_roster(), &args.outbox)?
             } else {
-                Outbox::create(&args.outbox, Default::default())?
+                Outbox::create(workspace.shared_roster(), &args.outbox, Default::default())?
             };
             let cancellation = CollectionCancellation::default();
             let result = crate::collection_shutdown::run(
@@ -71,7 +71,7 @@ pub(crate) async fn run(
             Ok(if result.state == culprit_core::RecipeQualificationState::Installed { 0 } else { 2 })
         }
         QualificationCommand::Inspect(args) => {
-            let outbox = Outbox::open(&args.outbox)?;
+            let outbox = Outbox::open(roster.clone(), &args.outbox)?;
             let workspace = Workspace::open(roster)?;
             let cancellation = CollectionCancellation::default();
             let delivery = outbox.delivery();
@@ -84,7 +84,7 @@ pub(crate) async fn run(
             Ok(0)
         }
         QualificationCommand::Revoke(args) => {
-            let outbox = Outbox::open(&args.outbox)?;
+            let outbox = Outbox::open(roster.clone(), &args.outbox)?;
             let workspace = Workspace::open(roster)?;
             workspace.revoke_recipe_qualification(&args.connection, &args.recipe, &outbox.delivery()).await?;
             let cancellation = CollectionCancellation::default();

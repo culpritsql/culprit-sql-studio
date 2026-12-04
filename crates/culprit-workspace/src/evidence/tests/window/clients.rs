@@ -41,7 +41,7 @@ async fn friendly_window_name_and_analysis_share_one_namespace_deadline_and_cumu
     assert!(report.qualifications.iter().all(|reason| !reason.contains(&fixture.request.range_id)));
     assert!(!report.published[0].findings[0].placement.qualification.is_empty());
     let before_refresh = serde_json::to_value(&report).unwrap();
-    report.prepare_for_reader();
+    culprit_core::prepare_window_report_for_reader(&mut report);
     assert_eq!(
         serde_json::to_value(&report).unwrap(),
         before_refresh,

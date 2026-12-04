@@ -268,7 +268,7 @@ mod tests {
         }
     }
 
-    impl WarehouseIncidentReader for MockWarehouse {
+    impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for MockWarehouse {
         fn resources<'a>(
             &'a self,
             _: &'a culprit_core::PublishedResourceRequest,

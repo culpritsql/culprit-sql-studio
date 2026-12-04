@@ -55,6 +55,33 @@ pub struct CollectionManifest<Request, Investigation, Description, ReadMetrics> 
     pub references: ReferenceCoverage,
 }
 
+/// The concrete capture domain verifies investigation ownership and source qualification.
+pub trait ManifestInvestigation<Request, Description> {
+    type Intent;
+
+    fn intent(&self, request: &Request) -> Result<Self::Intent>;
+    fn validate_source(source: &Description, request: &Request) -> Result<()>;
+}
+
+impl<Request, Investigation, Description, ReadMetrics>
+    CollectionManifest<Request, Investigation, Description, ReadMetrics>
+where
+    Investigation: ManifestInvestigation<Request, Description>,
+{
+    pub fn investigation_intent(&self) -> Result<Option<Investigation::Intent>> {
+        self.investigation
+            .as_ref()
+            .map(|lineage| {
+                let intent = lineage.intent(&self.request)?;
+                if let Some(source) = &self.description {
+                    Investigation::validate_source(source, &self.request)?;
+                }
+                Ok(intent)
+            })
+            .transpose()
+    }
+}
+
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq, culprit_model::EngineOwners)]
 #[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
 pub struct ReferenceCoverage {
@@ -168,6 +195,40 @@ impl<Row: Serialize> ExportedRecord<Row> {
         serde_json::to_vec(self)
             .map(|bytes| digest(&bytes))
             .map_err(|_| culprit_model::locate_error!(CollectionStop::InvalidPage.error()))
+    }
+}
+
+/// The native row owner authenticates and normalizes rows before they enter the durable envelope.
+pub trait CaptureExport: Sized {
+    type Source;
+
+    fn export(source: &Self::Source, capture: &CaptureIdentity, record: Self) -> Result<ExportedRecord<Self>>;
+    fn export_in(
+        source: &Self::Source,
+        capture: &CaptureIdentity,
+        record: Self,
+        owner: culprit_model::Engine,
+    ) -> Result<ExportedRecord<Self>>;
+    fn evidence_reference(
+        source: &Self::Source,
+        manifest_sha256: &str,
+        row: &ExportedRecord<Self>,
+        row_ordinal: u32,
+    ) -> Result<DiagnosticEvidenceRef>;
+    fn validate_canonical(reference: &DiagnosticEvidenceRef, source: &Self::Source, record: &Self) -> Result<()>;
+}
+
+impl<Row: CaptureExport> ExportedRecord<Row> {
+    pub fn new(source: &Row::Source, capture: &CaptureIdentity, record: Row) -> Result<Self> {
+        Row::export(source, capture, record)
+    }
+    pub fn new_in(
+        source: &Row::Source,
+        capture: &CaptureIdentity,
+        record: Row,
+        owner: culprit_model::Engine,
+    ) -> Result<Self> {
+        Row::export_in(source, capture, record, owner)
     }
 }
 
@@ -331,6 +392,20 @@ pub struct DiagnosticEvidenceRef {
     pub row_ordinal: u32,
 }
 impl DiagnosticEvidenceRef {
+    pub fn from_export<Row: CaptureExport>(
+        source: &Row::Source,
+        manifest_sha256: &str,
+        row: &ExportedRecord<Row>,
+        row_ordinal: u32,
+    ) -> Result<Self> {
+        Row::evidence_reference(source, manifest_sha256, row, row_ordinal)
+    }
+
+    /// Check canonical row binding. Authentication of the capture and manifest remains the caller's responsibility.
+    pub fn validate_canonical_record<Row: CaptureExport>(&self, source: &Row::Source, record: &Row) -> Result<()> {
+        Row::validate_canonical(self, source, record)
+    }
+
     pub fn capture_ref(&self) -> DiagnosticCaptureRef {
         DiagnosticCaptureRef {
             capture: self.capture.clone(),
@@ -374,9 +449,7 @@ fn invalid() -> Error {
     CollectionStop::InvalidPage.error()
 }
 
-pub fn canonical_time(value: &str) -> Result<String> {
-    parse_utc_instant(value).map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true))
-}
+pub use culprit_model::time::canonical_time;
 
 fn valid_utc_instant(value: &str) -> bool {
     parse_utc_instant(value).is_ok()

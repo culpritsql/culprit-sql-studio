@@ -223,7 +223,7 @@ impl<'a> SelectedWindow<'a> {
             qualifications: vec![],
             telemetry,
         };
-        report.prepare_for_reader();
+        culprit_core::prepare_window_report_for_reader(&mut report);
         check_size(&report)?;
         self.assembly.session.check()?;
         Ok(report)

@@ -44,7 +44,7 @@ pub(super) fn project(
         };
         super::super::admit_capture(capture, roster)?;
         let owner = roster.require(&source.target.engine())?;
-        let native_clock = WindowNativeClock::from_original(source);
+        let native_clock = culprit_core::window_native_clock(source);
 
         if let Some(projection) = culprit_synthesis::collected_evidence::native_operations::for_source(source) {
             projection.append_window(capture, super::reference(capture)?, &mut telemetry)?;

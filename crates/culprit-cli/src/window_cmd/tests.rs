@@ -80,7 +80,7 @@ fn human_window_preserves_unknown_coverage_qualified_roles_escaping_and_the_boun
         qualifications: vec![],
         telemetry: None,
     };
-    report.prepare_for_reader();
+    culprit_core::prepare_window_report_for_reader(&mut report);
     let human = observations::window(&report).unwrap();
     for reason in [
         t!("window.reader.no_answers"),

@@ -2,6 +2,7 @@
 use super::valid_digest;
 #[cfg(feature = "telemetry")]
 use super::{CollectionDescription, CollectionStop, digest};
+pub use culprit_protocol::{DefinitionCoverage, ReferenceCoverage};
 #[cfg(feature = "telemetry")]
 use crate::Result;
 use serde::{Deserialize, Serialize};
@@ -210,50 +211,7 @@ impl PlanDefinition {
 }
 
 #[cfg(feature = "telemetry")]
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ReferenceCoverage {
-    pub queries: DefinitionCoverage,
-    pub plans: DefinitionCoverage,
-    pub unavailable_payloads: u32,
-    /// The source was rechecked, its roster is exact, and every supplied definition ID closes exactly.
-    /// Explicitly unresolved native references do not prevent physical retention or transport.
-    pub integrity_complete: bool,
-    /// All required native query and plan references are resolved. This is independent of file membership.
-    pub complete: bool,
-    pub activity: Option<super::ActivityReferenceCoverage>,
-}
 #[cfg(feature = "telemetry")]
-impl ReferenceCoverage {
-    pub fn is_valid(&self) -> bool {
-        self.queries.is_valid()
-            && self.plans.is_valid()
-            && self.complete == (self.integrity_complete && self.queries.complete() && self.plans.complete())
-            && (!self.integrity_complete || self.activity.as_ref().is_none_or(|activity| activity.complete))
-    }
-}
-
-/// Counts definition references; an unresolved query with no native identity is counted per native measurement.
-#[cfg(feature = "telemetry")]
-#[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DefinitionCoverage {
-    pub required: u32,
-    pub resolved: u32,
-    pub unresolved: u32,
-}
-#[cfg(feature = "telemetry")]
-impl DefinitionCoverage {
-    pub fn is_valid(&self) -> bool {
-        self.resolved.checked_add(self.unresolved) == Some(self.required)
-    }
-    pub fn complete(&self) -> bool {
-        self.required == self.resolved && self.unresolved == 0
-    }
-}
-
 #[cfg(all(test, feature = "telemetry"))]
 mod coverage_tests {
     use super::*;

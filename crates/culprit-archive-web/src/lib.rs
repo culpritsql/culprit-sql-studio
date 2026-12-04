@@ -20,9 +20,9 @@ use culprit_plans::PlanDiff;
 use culprit_plans::export::{export_diff_in, export_plan_in};
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_portable_roster::{AnyNativePlan, ExtendedEventsBatch, PLAN_REGISTRATIONS};
-use culprit_read::{cancellation::CollectionCancellation, warehouse_fleet::FleetReadFailure};
+use culprit_read::cancellation::CollectionCancellation;
 use culprit_warehouse::{
-    WarehouseFleetReader, WarehouseIncidentReader,
+    FleetReadFailure, WarehouseFleetReader, WarehouseIncidentReader,
     evidence::{EvidenceConfig, EvidenceRuntime},
 };
 use serde::{Deserialize, Serialize};
@@ -74,7 +74,7 @@ pub struct HttpResponse {
 pub struct ArchiveWebApp {
     roster: Arc<culprit_core::Roster>,
     connection: WarehouseConnectionInfo,
-    incidents: Arc<dyn WarehouseIncidentReader>,
+    incidents: Arc<dyn WarehouseIncidentReader<culprit_warehouse::BuiltinWarehouseReplies>>,
     fleet: Arc<dyn WarehouseFleetReader>,
     ui_dist: Option<PathBuf>,
     require_auth_header: Option<String>,
@@ -84,7 +84,7 @@ pub struct ArchiveWebApp {
 impl ArchiveWebApp {
     pub fn new(
         connection: WarehouseConnectionInfo,
-        incidents: Arc<dyn WarehouseIncidentReader>,
+        incidents: Arc<dyn WarehouseIncidentReader<culprit_warehouse::BuiltinWarehouseReplies>>,
         fleet: Arc<dyn WarehouseFleetReader>,
         options: ArchiveWebOptions,
         roster: Arc<culprit_core::Roster>,
@@ -648,7 +648,7 @@ mod tests {
         fleet_error: Option<fn() -> Error>,
     }
 
-    impl WarehouseIncidentReader for StubReader {
+    impl WarehouseIncidentReader<culprit_warehouse::BuiltinWarehouseReplies> for StubReader {
         fn resources<'a>(
             &'a self,
             request: &'a PublishedResourceRequest,

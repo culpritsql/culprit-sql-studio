@@ -756,7 +756,7 @@ async fn fleet_capture_uses_the_same_outbox_and_native_shutdown_fence_as_one_off
         let dir = TestDirectory::new();
         let state = State::new(scenario);
         let ws = dir.workspace(state.clone());
-        let mut outbox = Outbox::create(&dir.0.path().join("outbox"), Default::default()).unwrap();
+        let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), Default::default()).unwrap();
         outbox.recover().await.unwrap();
         let collection = request();
         let admission = FleetSourceAdmission {
@@ -1152,7 +1152,7 @@ async fn journaled_collection_commits_local_bytes_before_exposing_a_ready_captur
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("outbox");
-    let mut outbox = Outbox::create(&root, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
     let result =
         ws.collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default()).await.unwrap();
     assert!(state.closed.load(Ordering::SeqCst));
@@ -1173,8 +1173,12 @@ async fn outbox_capacity_blocks_before_a_provider_or_native_read_is_created() {
     let dir = TestDirectory::new();
     let state = State::new(Scenario::Success);
     let ws = dir.workspace(state.clone());
-    let mut outbox =
-        Outbox::create(&dir.0.path().join("outbox"), OutboxLimits { max_bytes: 1024 * 1024, max_captures: 1 }).unwrap();
+    let mut outbox = Outbox::create(
+        ws.shared_roster(),
+        &dir.0.path().join("outbox"),
+        OutboxLimits { max_bytes: 1024 * 1024, max_captures: 1 },
+    )
+    .unwrap();
     assert!(ws.collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default()).await.is_err());
     assert_eq!(state.calls.load(Ordering::SeqCst), 0);
     assert_eq!(state.factories.load(Ordering::SeqCst), 0);
@@ -1189,12 +1193,12 @@ async fn unconfirmed_native_work_remains_blocked_after_outbox_and_workspace_rest
     let state = State::new(Scenario::Unconfirmed);
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("outbox");
-    let mut outbox = Outbox::create(&root, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
     let result =
         ws.collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default()).await.unwrap();
     assert_eq!(result.status, CollectionStatus::Incomplete(CollectionStop::CancellationUnconfirmed));
     drop(outbox);
-    let mut outbox = Outbox::open(&root).unwrap();
+    let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
     let new_state = State::new(Scenario::Success);
     let provider_state = new_state.clone();
     let restarted = Workspace::open_in(
@@ -1230,14 +1234,15 @@ async fn dropping_journaled_native_work_requires_quiescence_after_restart() {
     let state = State::new(Scenario::Blocked);
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("outbox");
-    let mut outbox = Outbox::create(&root, OutboxLimits::default()).unwrap();
+    let roster = ws.shared_roster();
+    let mut outbox = Outbox::create(roster.clone(), &root, OutboxLimits::default()).unwrap();
     let task = tokio::spawn(async move {
         ws.collect_into_outbox("pilot", request(), &mut outbox, &CollectionCancellation::default()).await
     });
     tokio::time::timeout(std::time::Duration::from_secs(2), state.entered.notified()).await.unwrap();
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
-    let mut outbox = Outbox::open(&root).unwrap();
+    let mut outbox = Outbox::open(roster, &root).unwrap();
     let report = outbox.recover().await.unwrap();
     assert_eq!(report.source_debts, 1);
     assert_eq!(report.interrupted, 1);
@@ -1306,7 +1311,7 @@ async fn a_runtime_provider_can_capture_and_replay_resource_history_without_quer
     let state = State::new(Scenario::ResourceHistory);
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("resources");
-    let mut outbox = Outbox::create(&root, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
     let manifest = ws
         .collect_into_outbox("pilot", resource_request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -1340,7 +1345,7 @@ async fn expired_or_inconsistent_resource_history_never_advances_the_outbox_head
         let state = State::new(scenario);
         let ws = dir.workspace(state);
         let root = dir.0.path().join("outbox");
-        let mut outbox = Outbox::create(&root, OutboxLimits::default()).unwrap();
+        let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
         let manifest = ws
             .collect_into_outbox("pilot", resource_request(), &mut outbox, &CollectionCancellation::default())
             .await
@@ -1509,7 +1514,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     let state = State::new(Scenario::ActivityQualifiedSequence);
     let ws = dir.workspace(state.clone());
     let root = dir.0.path().join("activity-outbox");
-    let mut outbox = Outbox::create(&root, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
     let first = ws
         .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -1541,7 +1546,7 @@ async fn sealed_baselines_survive_reopen_and_failed_polls_without_resolving_or_r
     assert_eq!(Some(&focus.statement_identity), row.statement_identity.as_ref());
     assert_eq!(focus.partition, source.partition);
     drop(outbox);
-    let mut outbox = Outbox::open(&root).unwrap();
+    let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
     let failed = ws
         .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -1599,7 +1604,7 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivitySequence));
     let root = dir.0.path().join("activity-outbox");
-    let mut outbox = Outbox::create(&root, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
     let first = ws
         .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -1618,7 +1623,7 @@ async fn missing_original_native_identity_retires_only_after_resolution_and_keep
     assert!(row.statement_identity.is_none());
     assert_eq!(original.plan_focus(&source, &row, &original.first).unwrap(), DiagnosticFocusPlan::NotRequired);
     drop(outbox);
-    let mut outbox = Outbox::open(&root).unwrap();
+    let mut outbox = Outbox::open(ws.shared_roster(), &root).unwrap();
     let mut cleared = None;
     for step in 1..=4 {
         let capture = ws
@@ -1679,7 +1684,7 @@ async fn conflicting_native_session_generations_cannot_seal_a_baseline_or_derive
     let state = State::new(Scenario::ActivityConflictingRows);
     let ws = dir.workspace(state);
     let root = dir.0.path().join("outbox");
-    let mut outbox = Outbox::create(&root, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
     let manifest = ws
         .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -1700,7 +1705,7 @@ async fn activity_monitor_keeps_a_minute_between_attempts_and_reports_failed_pol
     let state = State::new(Scenario::ActivitySequence);
     let ws = dir.workspace(state);
     let root = dir.0.path().join("outbox");
-    let mut outbox = Outbox::create(&root, OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &root, OutboxLimits::default()).unwrap();
     let options = ActivityMonitorOptions { max_polls: Some(3), ..ActivityMonitorOptions::default() };
     let mut reports = Vec::new();
     let summary = ws
@@ -1725,7 +1730,7 @@ async fn activity_monitor_stops_immediately_when_native_shutdown_is_unconfirmed(
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivityUnconfirmed);
     let ws = dir.workspace(state.clone());
-    let mut outbox = Outbox::create(&dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
     let mut reports = Vec::new();
     let started = tokio::time::Instant::now();
     let error = ws
@@ -1754,7 +1759,7 @@ async fn activity_monitor_cancels_while_idle_without_another_source_read() {
     let dir = TestDirectory::new();
     let state = State::new(Scenario::ActivitySequence);
     let ws = dir.workspace(state.clone());
-    let mut outbox = Outbox::create(&dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
     let cancellation = CollectionCancellation::default();
     let stopped = cancellation.clone();
     let summary = ws
@@ -1778,7 +1783,7 @@ async fn restricted_activity_visibility_preserves_a_sealed_positive_baseline_and
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
-    let mut outbox = Outbox::create(&dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
     let manifest = ws
         .collect_into_outbox("pilot", activity_request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -1800,7 +1805,7 @@ async fn activity_monitor_reports_partial_absence_as_uncertain_without_fabricati
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityRestricted));
-    let mut outbox = Outbox::create(&dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
     let options = ActivityMonitorOptions { max_polls: Some(2), ..Default::default() };
     let mut events = Vec::new();
     let summary = ws
@@ -1827,7 +1832,7 @@ async fn activity_monitor_retains_a_native_lock_point_without_turning_request_ag
     use culprit_core::telemetry::*;
     let dir = TestDirectory::new();
     let ws = dir.workspace(State::new(Scenario::ActivityLockPoint));
-    let mut outbox = Outbox::create(&dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
+    let mut outbox = Outbox::create(ws.shared_roster(), &dir.0.path().join("outbox"), OutboxLimits::default()).unwrap();
     let options = ActivityMonitorOptions { max_polls: Some(1), ..Default::default() };
     let mut events = Vec::new();
     let summary = ws
@@ -1955,7 +1960,8 @@ async fn current_operational_facts_commit_and_replay_without_inventing_unknown_s
     use culprit_collector::outbox::Outbox;
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::OperationalState));
-    let mut outbox = Outbox::create(&dir.0.path().join("outbox"), Default::default()).unwrap();
+    let mut outbox =
+        Outbox::create(workspace.shared_roster(), &dir.0.path().join("outbox"), Default::default()).unwrap();
     let manifest = workspace
         .collect_into_outbox("pilot", operational_request(), &mut outbox, &CollectionCancellation::default())
         .await
@@ -1996,7 +2002,7 @@ async fn paged_native_snapshots_require_final_coverage_and_replay_with_the_same_
         let state = State::new(scenario);
         let workspace = dir.workspace(state.clone());
         let box_dir = dir.0.path().join("outbox");
-        let mut outbox = Outbox::create(&box_dir, Default::default()).unwrap();
+        let mut outbox = Outbox::create(workspace.shared_roster(), &box_dir, Default::default()).unwrap();
         let manifest = workspace
             .collect_into_outbox("pilot", operational_request(), &mut outbox, &CollectionCancellation::default())
             .await
@@ -2085,7 +2091,7 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
     let dir = TestDirectory::new();
     let workspace = dir.workspace(State::new(Scenario::CumulativeStatements));
     let path = dir.0.path().join("outbox");
-    let mut outbox = Outbox::create(&path, Default::default()).unwrap();
+    let mut outbox = Outbox::create(workspace.shared_roster(), &path, Default::default()).unwrap();
     let request = CollectionRequest {
         selection: CollectionSelection::plain_snapshot(SnapshotDataset::StatementCounters),
         ..operational_request()
@@ -2098,7 +2104,7 @@ async fn cumulative_statement_counters_survive_durable_outbox_restart_and_replay
         Ok(culprit_core::telemetry::TelemetryRange::Current)
     ));
     drop(outbox);
-    let reopened = Outbox::open(&path).unwrap();
+    let reopened = Outbox::open(workspace.shared_roster(), &path).unwrap();
     assert_eq!(reopened.status(10, None).await.unwrap().ready, 1);
     Outbox::replay(&path, &manifest.capture.observation_id, &dir.0.path().join("replay")).await.unwrap();
     let rows = std::fs::read_to_string(dir.0.path().join("replay/operations.ndjson")).unwrap();
@@ -2122,7 +2128,7 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
     let state = State::new(Scenario::Unconfirmed);
     let workspace = dir.workspace(state.clone());
     let outbox_path = dir.0.path().join("outbox");
-    let mut outbox = Outbox::create(&outbox_path, Default::default()).unwrap();
+    let mut outbox = Outbox::create(workspace.shared_roster(), &outbox_path, Default::default()).unwrap();
     outbox.recover().await.unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {
@@ -2171,7 +2177,7 @@ async fn fleet_owner_receipt_after_restart_never_calls_an_older_durable_native_d
         )
         .unwrap(),
     );
-    let mut outbox = Outbox::open(&outbox_path).unwrap();
+    let mut outbox = Outbox::open(restarted.shared_roster(), &outbox_path).unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {
         window: CollectionAdmissionWindow::new(tokio::time::Instant::now(), &collection.budget).unwrap(),
@@ -2221,7 +2227,7 @@ async fn fleet_owner_receipt_retains_confirmed_close_and_partial_native_evidence
     let state = State::new(Scenario::LateFailure);
     let workspace = dir.workspace(state.clone());
     let outbox_path = dir.0.path().join("outbox");
-    let mut outbox = Outbox::create(&outbox_path, Default::default()).unwrap();
+    let mut outbox = Outbox::create(workspace.shared_roster(), &outbox_path, Default::default()).unwrap();
     outbox.recover().await.unwrap();
     let collection = request();
     let admitted = FleetSourceAdmission {

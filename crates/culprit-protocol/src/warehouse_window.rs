@@ -154,3 +154,21 @@ impl<Analysis> WindowWorkload<Analysis> {
         }
     }
 }
+
+impl WarehouseWindowGap {
+    pub fn explanation(&self) -> String {
+        match self {
+            Self::NoPublishedOriginals => culprit_model::t!("window.reader.no_originals"),
+            Self::NoPublishedAnalyses => culprit_model::t!("window.reader.no_answers"),
+            Self::MorePublishedAnalyses => culprit_model::t!("window.reader.more"),
+            Self::PublicationDiscovery { .. } => culprit_model::t!("window.reader.discovery_gap"),
+            Self::OriginalLimit => culprit_model::t!("window.reader.original_limit"),
+            Self::UnsupportedOriginal { .. } => culprit_model::t!("window.reader.unsupported"),
+            Self::OriginalUnavailable { .. } => culprit_model::t!("window.reader.unavailable"),
+            Self::UnplacedNativeClock { .. } => culprit_model::t!("window.reader.unplaced"),
+            Self::RawWithoutPublishedAnalysis { .. } => culprit_model::t!("window.reader.raw_only"),
+            Self::UnavailableAnalysisInputs { .. } => culprit_model::t!("window.reader.unavailable_inputs"),
+            Self::IncompletePublishedAnalysis { .. } => culprit_model::t!("window.reader.incomplete"),
+        }
+    }
+}

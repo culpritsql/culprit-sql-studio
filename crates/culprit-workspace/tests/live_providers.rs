@@ -583,7 +583,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
         })
         .unwrap();
     let path = root.path().join("outbox");
-    let mut outbox = Outbox::create(&path, Default::default()).unwrap();
+    let mut outbox = Outbox::create(workspace.shared_roster(), &path, Default::default()).unwrap();
     let catalog = LogicalCatalog::new().unwrap();
     let contract =
         Contract::new("owned-test".into(), "shard-0".into(), "projection:fixture".into(), catalog.digest().into())
@@ -613,7 +613,7 @@ async fn telemetry_roundtrip(spec: ConnectionSpec, activity: bool) {
             .unwrap();
         assert_eq!(manifest.status, CollectionStatus::Complete, "{selection:?}: {manifest:?}");
         drop(outbox);
-        outbox = Outbox::open(&path).unwrap();
+        outbox = Outbox::open(workspace.shared_roster(), &path).unwrap();
         if matches!(selection, CollectionSelection::Activity { focus: None }) {
             use culprit_collector::diagnostics::{DiagnosticPolicies, drain_pending};
             assert_eq!(manifest.files.len(), 1);

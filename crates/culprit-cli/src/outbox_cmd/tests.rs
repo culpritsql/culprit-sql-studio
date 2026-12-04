@@ -91,3 +91,19 @@ fn local_overhead_uses_the_shared_safe_json_and_human_formatter_without_exportin
     assert_eq!(report.evidence.engine, None);
     assert_eq!(report.evidence.read_metrics.as_ref().unwrap().active_tasks, 1);
 }
+
+#[test]
+fn discard_requires_the_local_outbox_and_capture_id() {
+    let args = ["culprit", "collect", "outbox", "discard", "local-outbox", "capture-id"];
+    let command = crate::Cli::try_parse_from(args).unwrap().command;
+    let crate::Command::Collect(crate::collect_cmd::CollectCommand::Outbox(OutboxCommand::Discard {
+        directory,
+        observation,
+    })) = command
+    else {
+        panic!("discard command")
+    };
+    assert_eq!(directory, PathBuf::from("local-outbox"));
+    assert_eq!(observation, "capture-id");
+    assert!(crate::Cli::try_parse_from(&args[..5]).is_err());
+}

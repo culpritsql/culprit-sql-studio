@@ -1,32 +1,9 @@
 //! One inventory of definition payloads and their locations in the native export contract.
+pub use culprit_protocol::DefinitionContentKind;
+
 use super::*;
 use std::borrow::Cow;
 
-/// Semantic content purpose supplied by the ONE typed native payload inventory, never by pointer/text guessing.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum DefinitionContentKind {
-    Sql,
-    Plan,
-    Expression,
-    Definition,
-    Script,
-    Hint,
-}
-impl DefinitionContentKind {
-    pub fn label(self) -> String {
-        match self {
-            Self::Sql => crate::t!("artifact.kind.sql"),
-            Self::Plan => crate::t!("artifact.kind.plan"),
-            Self::Expression => crate::t!("artifact.kind.expression"),
-            Self::Definition => crate::t!("artifact.kind.definition"),
-            Self::Script => crate::t!("artifact.kind.script"),
-            Self::Hint => crate::t!("artifact.kind.hint"),
-        }
-    }
-}
 pub struct DefinitionReference<'a> {
     pub kind: DefinitionContentKind,
     pub pointer: Cow<'static, str>,

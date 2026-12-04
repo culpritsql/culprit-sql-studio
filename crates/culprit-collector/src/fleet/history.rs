@@ -82,7 +82,10 @@ pub(super) async fn step(
     let cutoff = parse_time(scan.observed_at.as_deref().ok_or_else(|| locate_error!(state_failed()))?)?
         - TimeDelta::seconds(i64::from(policy.reconcile_seconds));
     let captured = if parse_time(&interval.until)? < cutoff {
-        match storage.captured(&CapturedRange::native_interval(database, &source, &partition, &interval)?).await {
+        match storage
+            .captured(&culprit_core::telemetry::captured_native_interval(database, &source, &partition, &interval)?)
+            .await
+        {
             Ok(captured) => captured,
             Err(error) => return work::failure(job, FleetWork::SkipCommitted, error, None),
         }

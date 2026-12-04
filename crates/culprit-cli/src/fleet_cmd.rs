@@ -35,7 +35,7 @@ pub(crate) async fn run(ws: &Workspace, args: FleetArgs, out: &Out) -> Result<u8
     let inventory = read_inventory(&args.inventory).await?;
     inventory.validate(&args.shard)?;
     let journal = FleetJournal::open(&args.state, &inventory, &args.shard).await?;
-    let mut outbox = Outbox::open(&args.outbox)?;
+    let mut outbox = Outbox::open(ws.shared_roster(), &args.outbox)?;
     let recovery = outbox.recover().await?;
     if recovery.source_debts > 0 {
         return Err(CollectionStop::CancellationUnconfirmed.error());

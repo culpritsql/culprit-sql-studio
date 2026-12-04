@@ -39,7 +39,7 @@ impl ActivityArgs {
 }
 pub(crate) async fn run(ws: &Workspace, args: ActivityArgs, out: &Out) -> Result<u8> {
     let options = args.options()?;
-    let mut outbox = Outbox::open(&args.outbox)?;
+    let mut outbox = Outbox::open(ws.shared_roster(), &args.outbox)?;
     let cancellation = CollectionCancellation::default();
     let monitor =
         ws.monitor_activity(&args.connection, &options, &mut outbox, &cancellation, |event| print(event, out));

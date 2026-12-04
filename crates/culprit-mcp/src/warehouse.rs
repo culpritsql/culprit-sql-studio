@@ -10,13 +10,13 @@ use std::sync::{
 /// incident/artifact reads inside the reader's configured warehouse/recovery namespace. Backend credentials keep
 /// their own rights. Revocation is monotonic: a host must deliberately install a new delegation to grant access again.
 pub struct WarehouseDelegation {
-    reader: Arc<dyn WarehouseIncidentReader>,
+    reader: Arc<dyn WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies>>,
     fleet: Option<Arc<dyn WarehouseFleetReader>>,
     active: AtomicBool,
 }
 
 impl WarehouseDelegation {
-    pub fn read_only(reader: Arc<dyn WarehouseIncidentReader>) -> Self {
+    pub fn read_only(reader: Arc<dyn WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies>>) -> Self {
         Self { reader, fleet: None, active: AtomicBool::new(true) }
     }
 
@@ -37,7 +37,7 @@ impl WarehouseDelegation {
         }
     }
 
-    pub(crate) fn reader(&self) -> Result<&dyn WarehouseIncidentReader> {
+    pub(crate) fn reader(&self) -> Result<&dyn WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies>> {
         self.check()?;
         Ok(self.reader.as_ref())
     }

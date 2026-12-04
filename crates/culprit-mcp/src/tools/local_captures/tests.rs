@@ -341,7 +341,10 @@ async fn denied_scoped_capture_does_not_acquire_an_owned_outbox() {
     let fixture =
         LocalCaptureFixture::source_acquisition_on("local-evidence", SourceAcquisitionCase::Complete, None).await;
     assert_eq!(
-        Outbox::open(&fixture.directory).err().unwrap().detail,
+        Outbox::open(std::sync::Arc::new(culprit_portable_roster::builtin_roster()), &fixture.directory)
+            .err()
+            .unwrap()
+            .detail,
         Some(ErrorDetail::Outbox(culprit_core::telemetry::OutboxProblem::Locked))
     );
     host.server = host.server.clone().with_local_captures(Arc::new(

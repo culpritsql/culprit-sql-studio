@@ -346,7 +346,7 @@ impl ArtifactProjection {
             engine: metadata.source().target.engine(),
             scope: self.group.scope.clone(),
             source: metadata.source().source.clone(),
-            native_clock: WindowNativeClock::from_original(metadata.source()),
+            native_clock: culprit_core::window_native_clock(metadata.source()),
             collected_from: metadata.collected_from().into(),
             collected_until: metadata.collected_until().into(),
             artifacts,

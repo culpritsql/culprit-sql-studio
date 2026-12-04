@@ -106,7 +106,7 @@ impl Host {
     }
     pub(in crate::tools) fn install(
         &self,
-        reader: Arc<dyn WarehouseIncidentReader>,
+        reader: Arc<dyn WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies>>,
     ) -> (CulpritMcp, Arc<WarehouseDelegation>) {
         let delegation = Arc::new(WarehouseDelegation::read_only(reader));
         (self.server.clone().with_warehouse(delegation.clone()), delegation)
@@ -254,7 +254,7 @@ struct Reader {
     report: Mutex<Option<IncidentReadReport>>,
     resources: Mutex<Option<PublishedResources>>,
 }
-impl WarehouseIncidentReader for Reader {
+impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Reader {
     fn window<'a>(
         &'a self,
         _: &'a culprit_core::WarehouseWindowQuery,
@@ -454,7 +454,7 @@ impl Awaited {
         }
     }
 }
-impl WarehouseIncidentReader for Awaited {
+impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Awaited {
     fn window<'a>(
         &'a self,
         _: &'a culprit_core::WarehouseWindowQuery,
@@ -546,7 +546,7 @@ struct DelayedResult {
     release: Notify,
     report: Mutex<Option<IncidentReadReport>>,
 }
-impl WarehouseIncidentReader for DelayedResult {
+impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for DelayedResult {
     fn window<'a>(
         &'a self,
         _: &'a culprit_core::WarehouseWindowQuery,
@@ -724,7 +724,7 @@ async fn dropping_outer_request_signals_its_existing_reader_cancellation() {
         started: Notify,
         token: Mutex<Option<CollectionCancellation>>,
     }
-    impl WarehouseIncidentReader for ObserveDrop {
+    impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for ObserveDrop {
         fn window<'a>(
             &'a self,
             _: &'a culprit_core::WarehouseWindowQuery,
@@ -821,7 +821,7 @@ struct DelayedResources {
     release: Notify,
     report: Mutex<Option<PublishedResources>>,
 }
-impl WarehouseIncidentReader for DelayedResources {
+impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for DelayedResources {
     fn window<'a>(
         &'a self,
         _: &'a culprit_core::WarehouseWindowQuery,

@@ -60,7 +60,7 @@ struct Reader {
     release: Notify,
     finished: AtomicUsize,
 }
-impl WarehouseIncidentReader for Reader {
+impl WarehouseIncidentReader<culprit_workspace::BuiltinWarehouseReplies> for Reader {
     fn resources<'a>(
         &'a self,
         _: &'a PublishedResourceRequest,

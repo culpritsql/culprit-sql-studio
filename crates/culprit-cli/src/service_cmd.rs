@@ -391,7 +391,12 @@ mod tests {
         let path = executable.join(MARKER);
         let native = std::fs::symlink_metadata(path.join("owner.lock")).unwrap_err();
         if env::var_os(CHILD).is_some() {
-            let error = culprit_collector::outbox::Outbox::open(&path).err().unwrap();
+            let error = culprit_collector::outbox::Outbox::open(
+                std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+                &path,
+            )
+            .err()
+            .unwrap();
             let local = culprit_core::error::local_operation_error_detail(&error).unwrap();
             assert!(local.contains(MARKER));
             assert!(local.contains(&native.to_string()));

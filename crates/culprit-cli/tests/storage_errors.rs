@@ -101,7 +101,10 @@ async fn notification_failure_keeps_the_storage_path_out_of_the_webhook_and_its_
     let path = home.0.join(MARKER);
     fs::create_dir(&path).unwrap();
     let cause = fs::create_dir(&path).unwrap_err();
-    let error = Outbox::create(&path, OutboxLimits::default()).err().unwrap();
+    let error =
+        Outbox::create(std::sync::Arc::new(culprit_portable_roster::builtin_roster()), &path, OutboxLimits::default())
+            .err()
+            .unwrap();
     assert!(local_operation_error_detail(&error).unwrap().contains(MARKER));
 
     let stamp = "2026-11-25T12:00:00Z";

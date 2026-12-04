@@ -18,7 +18,7 @@ mod warehouse_window;
 
 pub use admission::{CollectionAdmissionRecord, CollectionAdmissionStatus, ConnectionTestKind, SourceAdmissionRoute};
 pub use archive_metrics::{CollectedEvidenceMetrics, EvidenceGap, EvidenceGapReason};
-pub use archive_selector::IncidentDatabaseSelector;
+pub use archive_selector::{IncidentDatabaseSelector, IncidentTarget};
 pub use budget::CollectionBudget;
 pub use capture::{
     CapturedRead, CapturedReadFields, CollectionDescription, CollectionDescriptionFields, CollectionReadFields,

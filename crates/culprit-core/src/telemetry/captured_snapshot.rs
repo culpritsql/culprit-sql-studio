@@ -138,7 +138,7 @@ fn reference(
     if !record.is_valid() {
         return Err(crate::locate_error!(invalid()));
     }
-    let exported = ExportedRecord::reconstruct(source, &capture.capture, record.clone())?;
+    let exported = TelemetryRecord::reconstruct_export(source, &capture.capture, record.clone())?;
     if record != &exported.record {
         return Err(crate::locate_error!(invalid()));
     }
@@ -151,7 +151,7 @@ fn reference(
     if payload_sha256 != position.payload_sha256 {
         return Err(crate::locate_error!(invalid(), "telemetry.captured_snapshot.payload_digest"));
     }
-    DiagnosticEvidenceRef::from_verified_export(
+    super::diagnostics::from_verified_export(
         source,
         &capture.source_scope_id,
         &capture.manifest_sha256,

@@ -1,4 +1,6 @@
 //! Collector-owned outcomes of existing configured-route attempts. These are never native availability samples.
+pub use culprit_protocol::CollectorConnectionOutcome;
+
 use super::*;
 use crate::ErrorCode;
 
@@ -16,15 +18,6 @@ pub enum CollectorCaptureOutcome {
         code: ErrorCode,
     },
     /// The process did not retain the original API result. Recovery must not reconstruct it from a stop label.
-    Unknown,
-}
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum CollectorConnectionOutcome {
-    Success,
-    Failure,
     Unknown,
 }
 

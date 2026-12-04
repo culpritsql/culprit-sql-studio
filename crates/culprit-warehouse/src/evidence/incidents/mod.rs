@@ -502,7 +502,7 @@ fn capacity() -> Error {
     DeliveryProblem::Capacity.error()
 }
 
-impl crate::WarehouseIncidentReader for EvidenceService {
+impl crate::WarehouseIncidentReader<crate::BuiltinWarehouseReplies> for EvidenceService {
     fn resources<'a>(
         &'a self,
         request: &'a PublishedResourceRequest,

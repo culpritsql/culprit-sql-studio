@@ -16,151 +16,87 @@ pub const MAX_DIAGNOSTIC_INPUTS: usize = 256;
 pub const DIAGNOSTIC_CONTROLLER_VERSION: u32 = 21;
 pub const DIAGNOSTICS_SOURCE: &str = "culprit-diagnostics";
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DiagnosticCaptureRef {
-    pub capture: CaptureIdentity,
-    /// Original local CollectionManifest digest, attested by the recovery manifest when archived.
-    pub manifest_sha256: String,
-    pub source_scope_id: String,
-}
-impl DiagnosticCaptureRef {
-    pub fn is_valid(&self) -> bool {
-        valid_capture(&self.capture) && valid_digest(&self.manifest_sha256) && valid_digest(&self.source_scope_id)
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        digest_value(&(&self.capture, &self.manifest_sha256, &self.source_scope_id))
-    }
-}
+pub use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct DiagnosticEvidenceRef {
-    pub capture: CaptureIdentity,
-    pub manifest_sha256: String,
-    pub source_scope_id: String,
-    pub stream: TelemetryStream,
-    pub native_key: NativeRecordIdentity,
-    pub batch_id: String,
-    pub record_id: String,
-    pub payload_sha256: String,
-    pub representation_version: u32,
-    pub row_ordinal: u32,
+pub(super) fn evidence_ref_from_export(
+    source: &CollectionDescription,
+    manifest_sha256: &str,
+    row: &ExportedRecord,
+    row_ordinal: u32,
+) -> Result<DiagnosticEvidenceRef> {
+    let expected = TelemetryRecord::reconstruct_export(source, &row.capture, row.record.clone())?;
+    if &expected != row {
+        return Err(crate::locate_error!(invalid()));
+    }
+    let payload_sha256 = row.payload_sha256()?;
+    from_verified_export(source, &source.captured_range()?.scope_id, manifest_sha256, row, payload_sha256, row_ordinal)
 }
-impl DiagnosticEvidenceRef {
-    pub fn capture_ref(&self) -> DiagnosticCaptureRef {
-        DiagnosticCaptureRef {
-            capture: self.capture.clone(),
-            manifest_sha256: self.manifest_sha256.clone(),
-            source_scope_id: self.source_scope_id.clone(),
-        }
+pub(super) fn from_verified_export(
+    source: &CollectionDescription,
+    source_scope_id: &str,
+    manifest_sha256: &str,
+    row: &ExportedRecord,
+    payload_sha256: String,
+    row_ordinal: u32,
+) -> Result<DiagnosticEvidenceRef> {
+    let declared_rows = source
+        .observation
+        .activity()
+        .map(|activity| activity.observations)
+        .or_else(|| source.observation.snapshot().map(|snapshot| snapshot.records));
+    if declared_rows.is_some_and(|count| row_ordinal >= count) || !row.record.is_valid() {
+        return Err(crate::locate_error!(invalid()));
     }
-    pub fn is_valid(&self) -> bool {
-        self.capture_ref().is_valid()
-            && valid_digest(&self.batch_id)
-            && batch_id(&self.capture.observation_id, self.stream).is_ok_and(|expected| expected == self.batch_id)
-            && valid_digest(&self.record_id)
-            && valid_digest(&self.payload_sha256)
-            && self.representation_version == REPRESENTATION_VERSION
-            && self.native_key.stream() == self.stream
-            && self.native_key.is_valid()
+    let value = DiagnosticEvidenceRef {
+        capture: row.capture.clone(),
+        manifest_sha256: manifest_sha256.into(),
+        source_scope_id: source_scope_id.into(),
+        stream: row.record.stream(),
+        native_key: row.record.native_identity(),
+        batch_id: row.batch_id.clone(),
+        record_id: row.record_id.clone().ok_or_else(|| crate::locate_error!(invalid()))?,
+        payload_sha256,
+        representation_version: row.representation_version,
+        row_ordinal,
+    };
+    if !value.is_valid() {
+        return Err(crate::locate_error!(invalid()));
     }
-    pub fn from_export(
-        source: &CollectionDescription,
-        manifest_sha256: &str,
-        row: &ExportedRecord,
-        row_ordinal: u32,
-    ) -> Result<Self> {
-        let expected = ExportedRecord::reconstruct(source, &row.capture, row.record.clone())?;
-        if &expected != row {
-            return Err(crate::locate_error!(invalid()));
-        }
-        let payload_sha256 = row.payload_sha256()?;
-        Self::from_verified_export(
+    Ok(value)
+}
+/// Match the supplied canonical record and receipt without repairing the record that a caller will use.
+/// This checks structural binding only; the caller must independently authenticate the capture and manifest.
+pub(super) fn validate_canonical_record(
+    reference: &DiagnosticEvidenceRef,
+    source: &CollectionDescription,
+    record: &TelemetryRecord,
+) -> Result<()> {
+    if !reference.is_valid() {
+        return Err(crate::locate_error!(invalid()));
+    }
+    let exported = TelemetryRecord::reconstruct_export(source, &reference.capture, record.clone())?;
+    if record != &exported.record || !record.is_valid() {
+        return Err(crate::locate_error!(invalid()));
+    }
+    let exported_bytes = serde_json::to_vec(&exported).map_err(|_| crate::locate_error!(invalid()))?;
+    let record_bytes = serde_json::to_vec(record).map_err(|_| crate::locate_error!(invalid()))?;
+    if !exported_bytes_end_with_record(&exported_bytes, &record_bytes) {
+        return Err(crate::locate_error!(invalid()));
+    }
+    let payload_sha256 = digest(&exported_bytes);
+    if payload_sha256 != reference.payload_sha256
+        || from_verified_export(
             source,
             &source.captured_range()?.scope_id,
-            manifest_sha256,
-            row,
+            &reference.manifest_sha256,
+            &exported,
             payload_sha256,
-            row_ordinal,
-        )
+            reference.row_ordinal,
+        )? != *reference
+    {
+        return Err(crate::locate_error!(invalid()));
     }
-    pub(super) fn from_verified_export(
-        source: &CollectionDescription,
-        source_scope_id: &str,
-        manifest_sha256: &str,
-        row: &ExportedRecord,
-        payload_sha256: String,
-        row_ordinal: u32,
-    ) -> Result<Self> {
-        let declared_rows = source
-            .observation
-            .activity()
-            .map(|activity| activity.observations)
-            .or_else(|| source.observation.snapshot().map(|snapshot| snapshot.records));
-        if declared_rows.is_some_and(|count| row_ordinal >= count) || !row.record.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        let value = Self {
-            capture: row.capture.clone(),
-            manifest_sha256: manifest_sha256.into(),
-            source_scope_id: source_scope_id.into(),
-            stream: row.record.stream(),
-            native_key: row.record.native_identity(),
-            batch_id: row.batch_id.clone(),
-            record_id: row.record_id.clone().ok_or_else(|| crate::locate_error!(invalid()))?,
-            payload_sha256,
-            representation_version: row.representation_version,
-            row_ordinal,
-        };
-        if !value.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        Ok(value)
-    }
-    /// Match the supplied canonical record and receipt without repairing the record that a caller will use.
-    /// This checks structural binding only; the caller must independently authenticate the capture and manifest.
-    pub fn validate_canonical_record(&self, source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        let exported = ExportedRecord::reconstruct(source, &self.capture, record.clone())?;
-        if record != &exported.record || !record.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        let exported_bytes = serde_json::to_vec(&exported).map_err(|_| crate::locate_error!(invalid()))?;
-        let record_bytes = serde_json::to_vec(record).map_err(|_| crate::locate_error!(invalid()))?;
-        if !exported_bytes_end_with_record(&exported_bytes, &record_bytes) {
-            return Err(crate::locate_error!(invalid()));
-        }
-        let payload_sha256 = digest(&exported_bytes);
-        if payload_sha256 != self.payload_sha256
-            || Self::from_verified_export(
-                source,
-                &source.captured_range()?.scope_id,
-                &self.manifest_sha256,
-                &exported,
-                payload_sha256,
-                self.row_ordinal,
-            )? != *self
-        {
-            return Err(crate::locate_error!(invalid()));
-        }
-        Ok(())
-    }
-    pub fn key(&self) -> Result<String> {
-        if !self.is_valid() {
-            return Err(crate::locate_error!(invalid()));
-        }
-        digest_value(self)
-    }
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

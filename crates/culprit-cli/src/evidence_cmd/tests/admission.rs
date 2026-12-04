@@ -1,4 +1,5 @@
 use super::*;
+use culprit_admission::recovery_config::RecoveryConfig;
 use culprit_core::{Roster, telemetry::*};
 use culprit_evidence::{
     analytical::{
@@ -7,7 +8,6 @@ use culprit_evidence::{
     },
     delivery::object_store::transport::ObjectReadTransport,
 };
-use culprit_read::recovery_config::RecoveryConfig;
 use culprit_workspace::{
     credentials::CredentialProfile,
     evidence::{EvidenceRecoveryProvider, EvidenceStoreConfig, EvidenceStoreProvider},

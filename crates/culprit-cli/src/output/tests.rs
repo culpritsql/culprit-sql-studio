@@ -297,7 +297,13 @@ fn cli_error_documents_add_only_the_rule_to_a_located_error() {
 #[test]
 fn service_text_and_json_show_the_storage_code_without_private_detail() {
     let path = std::env::current_exe().unwrap().join("private-service-directory-canary");
-    let error = culprit_collector::outbox::Outbox::create(&path, Default::default()).err().unwrap();
+    let error = culprit_collector::outbox::Outbox::create(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        &path,
+        Default::default(),
+    )
+    .err()
+    .unwrap();
     let code = std::fs::create_dir(&path).unwrap_err().raw_os_error().unwrap();
     for (format, expected) in [(Format::Text, format!("OS error {code}")), (Format::Json, format!("\"os\": {code}"))] {
         let out = Out { format, color: false };

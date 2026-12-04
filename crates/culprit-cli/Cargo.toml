@@ -19,6 +19,8 @@ path = "tests/all.rs"
 culprit-checks.workspace = true
 culprit-plans.workspace = true
 culprit-read.workspace = true
+culprit-admission = { path = "../culprit-admission" }
+culprit-model = { path = "../culprit-model", default-features = false }
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-auth-azure.workspace = true
@@ -28,8 +30,6 @@ culprit-portable-roster = { path = "../culprit-portable-roster", default-feature
 culprit-collector.workspace = true
 culprit-notify.workspace = true
 culprit-workspace = { workspace = true, features = ["store-adx", "store-clickhouse", "recovery-azure", "recovery-s3", "notify-all"] }
-culprit-store-adx = { workspace = true, features = ["write"] }
-culprit-store-clickhouse = { workspace = true, features = ["write"] }
 culprit-mcp.workspace = true
 culprit-warehouse.workspace = true
 base64.workspace = true
@@ -46,7 +46,6 @@ ureq.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-culprit-model = { path = "../culprit-model", default-features = false }
 culprit-evidence = { workspace = true, features = ["test-support"] }
 async-trait.workspace = true
 culprit-collector = { workspace = true, features = ["test-support"] }

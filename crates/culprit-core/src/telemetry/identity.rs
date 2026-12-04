@@ -1,15 +1,13 @@
 //! Export identity excludes delivery attempts, redaction, endpoint aliases and observation timestamps.
 use super::{
-    CaptureIdentity, CollectionDescription, DatabaseIdentity, NativeRecordIdentity, SourceObservation, SourcePartition,
-    TelemetryRecord, TelemetryStream, canonical_time, digest, valid_digest, valid_key,
+    CaptureIdentity, CollectionDescription, DatabaseIdentity, SourceObservation, SourcePartition, TelemetryRecord,
+    canonical_time, digest,
 };
 use crate::Result;
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+use serde::Serialize;
 
-pub const EXPORT_FORMAT_VERSION: u32 = 92;
-pub const REPRESENTATION_VERSION: u32 = 4;
 pub(super) use super::primitives::{parse_utc_instant, valid_utc_instant};
+pub use culprit_protocol::{EXPORT_FORMAT_VERSION, REPRESENTATION_VERSION, batch_id};
 
 impl CollectionDescription {
     /// Stable grouping for the latest complete observation set. Captured scopes retain native generations.
@@ -96,23 +94,21 @@ fn partition_scoped_id(
         partition => target_scoped_id(domain, target, source, &(partition, identity)),
     }
 }
-impl super::CapturedRange {
-    /// Native interval discovery and capture must use the same database/source namespace.
-    pub fn native_interval(
-        database: &DatabaseIdentity,
-        source: &str,
-        partition: &SourcePartition,
-        interval: &super::TelemetryInterval,
-    ) -> Result<Self> {
-        let target = super::CollectionTarget::Database(database.clone());
-        if !partition.is_valid_for(&target) || !partition.is_qualified() {
-            return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
-        }
-        Ok(Self {
-            scope_id: partition_scoped_id("outbox-source-v1", &target, source, partition, &())?,
-            range: super::TelemetryRange::NativeInterval { interval: interval.clone() }.canonical()?,
-        })
+/// Native interval discovery and capture must use the same database/source namespace.
+pub fn captured_native_interval(
+    database: &DatabaseIdentity,
+    source: &str,
+    partition: &SourcePartition,
+    interval: &super::TelemetryInterval,
+) -> Result<super::CapturedRange> {
+    let target = super::CollectionTarget::Database(database.clone());
+    if !partition.is_valid_for(&target) || !partition.is_qualified() {
+        return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
     }
+    Ok(super::CapturedRange {
+        scope_id: partition_scoped_id("outbox-source-v1", &target, source, partition, &())?,
+        range: super::TelemetryRange::NativeInterval { interval: interval.clone() }.canonical()?,
+    })
 }
 fn target_scoped_id(
     domain: &str,
@@ -125,16 +121,40 @@ fn target_scoped_id(
     Ok(digest(&bytes))
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-pub struct ExportedRecord {
-    pub format_version: u32,
-    pub representation_version: u32,
-    pub capture: CaptureIdentity,
-    pub batch_id: String,
-    /// Absent when the source could not resolve the native definition. Such rows cannot enter trusted totals.
-    pub record_id: Option<String>,
-    pub record: TelemetryRecord,
+pub type ExportedRecord = culprit_protocol::ExportedRecord<TelemetryRecord>;
+
+impl culprit_protocol::CaptureExport for TelemetryRecord {
+    type Source = CollectionDescription;
+
+    fn export(source: &CollectionDescription, capture: &CaptureIdentity, record: Self) -> Result<ExportedRecord> {
+        Self::export_record(source, capture, record)
+    }
+
+    fn export_in(
+        source: &CollectionDescription,
+        capture: &CaptureIdentity,
+        record: Self,
+        owner: crate::ResolvedEngine,
+    ) -> Result<ExportedRecord> {
+        Self::export_record_in(source, capture, record, owner)
+    }
+
+    fn evidence_reference(
+        source: &CollectionDescription,
+        manifest_sha256: &str,
+        row: &ExportedRecord,
+        row_ordinal: u32,
+    ) -> Result<super::DiagnosticEvidenceRef> {
+        super::diagnostics::evidence_ref_from_export(source, manifest_sha256, row, row_ordinal)
+    }
+
+    fn validate_canonical(
+        reference: &super::DiagnosticEvidenceRef,
+        source: &CollectionDescription,
+        record: &Self,
+    ) -> Result<()> {
+        super::diagnostics::validate_canonical_record(reference, source, record)
+    }
 }
 
 // The source gives shared native formats their owner while the walk checks both inputs.
@@ -151,15 +171,12 @@ impl ScopedRecord<'_> {
     }
 }
 
-impl ExportedRecord {
-    /// Digest of the canonical exported record, excluding its NDJSON line terminator.
-    pub fn payload_sha256(&self) -> Result<String> {
-        serde_json::to_vec(self)
-            .map(|bytes| digest(&bytes))
-            .map_err(|_| crate::locate_error!(super::CollectionStop::InvalidPage.error()))
-    }
-
-    pub fn new(source: &CollectionDescription, capture: &CaptureIdentity, record: TelemetryRecord) -> Result<Self> {
+impl TelemetryRecord {
+    fn export_record(
+        source: &CollectionDescription,
+        capture: &CaptureIdentity,
+        record: TelemetryRecord,
+    ) -> Result<ExportedRecord> {
         Self::check_source_shape(source, &record)?;
         Self::new_for_profile(source, capture, record, Self::original_profile(source)?)
     }
@@ -172,11 +189,11 @@ impl ExportedRecord {
             .ok_or_else(|| crate::EngineRefusal::unknown(id.as_str()).into())
     }
 
-    pub(super) fn reconstruct(
+    pub(super) fn reconstruct_export(
         source: &CollectionDescription,
         capture: &CaptureIdentity,
         record: TelemetryRecord,
-    ) -> Result<Self> {
+    ) -> Result<ExportedRecord> {
         Self::check_source_shape(source, &record)?;
         let profile = Self::original_profile(source)?;
         Self::check_record_owner(source, &record, profile.id)?;
@@ -184,12 +201,12 @@ impl ExportedRecord {
     }
 
     /// Export under the admitted owner of the source.
-    pub fn new_in(
+    fn export_record_in(
         source: &CollectionDescription,
         capture: &CaptureIdentity,
         record: TelemetryRecord,
         engine: crate::ResolvedEngine,
-    ) -> Result<Self> {
+    ) -> Result<ExportedRecord> {
         Self::check_source_shape(source, &record)?;
         if source.target.engine() != engine.id() {
             return Err(crate::locate_error!(super::CollectionStop::InvalidPage.error()));
@@ -239,7 +256,7 @@ impl ExportedRecord {
         capture: &CaptureIdentity,
         record: TelemetryRecord,
         profile: &crate::Profile,
-    ) -> Result<Self> {
+    ) -> Result<ExportedRecord> {
         if !source.partition_is_consistent() {
             return Err(Self::invalid_source_partition());
         }
@@ -345,7 +362,7 @@ impl ExportedRecord {
             }
             TelemetryRecord::QueryRuntime(_) | TelemetryRecord::QueryWaits(_) => None,
         };
-        Ok(Self {
+        Ok(ExportedRecord {
             format_version: EXPORT_FORMAT_VERSION,
             representation_version: REPRESENTATION_VERSION,
             capture: capture.clone(),
@@ -354,61 +371,6 @@ impl ExportedRecord {
             record,
         })
     }
-}
-
-impl NativeRecordIdentity {
-    pub fn stream(&self) -> TelemetryStream {
-        match self {
-            Self::Runtime(_) => TelemetryStream::QueryRuntime,
-            Self::Waits { .. } => TelemetryStream::QueryWaits,
-            Self::QueryDefinition(_) => TelemetryStream::QueryDefinitions,
-            Self::PlanDefinition(_) => TelemetryStream::PlanDefinitions,
-            Self::ResourceSample { .. } => TelemetryStream::ResourceSamples,
-            Self::Activity(_) => TelemetryStream::ActivityObservations,
-            Self::DiagnosticCheckpoint(_) => TelemetryStream::DiagnosticCheckpoints,
-            Self::Deadlock { .. } => TelemetryStream::DeadlockEvents,
-            Self::Operational { .. } => TelemetryStream::OperationalSamples,
-            Self::WaitCounter { .. } => TelemetryStream::WaitCounterSamples,
-            Self::Replication { .. } => TelemetryStream::ReplicationSamples,
-            Self::Setting { .. } => TelemetryStream::SettingObservations,
-            Self::Tuning { .. } => TelemetryStream::TuningObservations,
-            Self::ObjectDefinition { .. } => TelemetryStream::ObjectDefinitions,
-            Self::DerivedIncident { .. } => TelemetryStream::DerivedIncidents,
-            Self::DerivedFinding { .. } => TelemetryStream::DerivedFindings,
-            Self::DerivedChange { .. } => TelemetryStream::DerivedChanges,
-            Self::CollectorConnection { .. } => TelemetryStream::CollectorConnections,
-        }
-    }
-    pub fn is_valid(&self) -> bool {
-        match self {
-            Self::DerivedIncident { analysis_id, key }
-            | Self::DerivedFinding { analysis_id, key }
-            | Self::DerivedChange { analysis_id, key } => valid_digest(analysis_id) && valid_key(key),
-            Self::CollectorConnection { attempt } => valid_key(attempt),
-            Self::Runtime(key) => key.is_valid(),
-            Self::Waits { key, category } => key.is_valid() && valid_key(category),
-            Self::Activity(key) => key.is_valid(),
-            Self::QueryDefinition(key) | Self::PlanDefinition(key) | Self::DiagnosticCheckpoint(key) => {
-                valid_digest(key)
-            }
-            Self::ResourceSample { at, replica_id } => {
-                valid_utc_instant(at) && replica_id.as_deref().is_none_or(valid_key)
-            }
-            Self::Deadlock { position, .. } => valid_key(position),
-            Self::Operational { source, key }
-            | Self::Replication { source, key }
-            | Self::Tuning { source, key }
-            | Self::ObjectDefinition { source, key } => valid_key(source) && valid_key(key),
-            Self::WaitCounter { source, wait_type } => valid_key(source) && valid_key(wait_type),
-            Self::Setting { source, namespace, name } => valid_key(source) && valid_key(namespace) && valid_key(name),
-        }
-    }
-}
-
-pub fn batch_id(observation_id: &str, stream: TelemetryStream) -> Result<String> {
-    let bytes = serde_json::to_vec(&("capture-batch-v1", observation_id, stream))
-        .map_err(|_| crate::Error::internal(crate::t!("collection.invalid_source")))?;
-    Ok(digest(&bytes))
 }
 
 /// Preserve PostgreSQL's existing local database/process token. It grants no member or source authority.

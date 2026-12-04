@@ -76,7 +76,7 @@ pub struct Connections<'a> {
     pub(crate) providers: &'a [(EngineId, ProviderRegistration)],
     pub(crate) provider_pool: &'a std::sync::Mutex<std::collections::BTreeMap<String, CachedProvider>>,
     pub(crate) ssh: &'a crate::ssh::Manager,
-    pub(crate) source_gate: &'a culprit_read::admission::SourceGate,
+    pub(crate) source_gate: &'a culprit_admission::admission::SourceGate,
     #[cfg(feature = "collector")]
     pub(crate) qualification_bindings: &'a std::sync::Arc<crate::qualification_bindings::QualificationBindings>,
 }

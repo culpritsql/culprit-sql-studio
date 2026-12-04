@@ -283,7 +283,7 @@ pub(crate) fn run(
         CollectCommand::Schema(args) => crate::command_task(|| async { schema(args, out) }),
         CollectCommand::Queries(args) => crate::command_task(|| crate::query_assets_cmd::run(args, out, roster)),
         CollectCommand::Service(command) => crate::command_task(|| crate::service_cmd::run(command, out, roster)),
-        CollectCommand::Outbox(command) => crate::command_task(|| crate::outbox_cmd::run(command, out)),
+        CollectCommand::Outbox(command) => crate::command_task(|| crate::outbox_cmd::run(command, out, roster)),
         CollectCommand::Once(args) => crate::command_task(|| once(args, out, roster)),
         CollectCommand::Activity(args) => crate::command_task(|| async move {
             let ws = args.identity.configure(Workspace::open(roster)?)?;
@@ -315,7 +315,11 @@ async fn once(args: OnceArgs, out: &Out, roster: std::sync::Arc<culprit_core::Ro
         .as_deref()
         .or(args.outbox.as_deref())
         .ok_or_else(|| culprit_core::Error::invalid(culprit_core::t!("outbox.cli.destination")))?;
-    let mut outbox = args.outbox.as_deref().map(culprit_collector::outbox::Outbox::open).transpose()?;
+    let mut outbox = args
+        .outbox
+        .as_deref()
+        .map(|path| culprit_collector::outbox::Outbox::open(ws.shared_roster(), path))
+        .transpose()?;
     let collecting = async {
         match &mut outbox {
             Some(outbox) => ws.collect_into_outbox(&args.connection, request, outbox, &cancellation).await,
@@ -362,23 +366,13 @@ enum StoreChoice {
 }
 pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
     use std::io::Write;
-    if args.replicated && args.store != StoreChoice::Clickhouse {
-        return Err(culprit_core::Error::invalid(culprit_core::t!("delivery.cli.replicated_requires_clickhouse")));
-    }
-    let (value, script) = match args.store {
-        StoreChoice::Adx => {
-            let assets = culprit_store_adx::WRITE.deployment()?;
-            (serde_json::to_value(&assets), assets.script())
-        }
-        StoreChoice::Clickhouse => {
-            use culprit_store_clickhouse::deployment::TableLayout;
-            let layout = if args.replicated { TableLayout::Replicated } else { TableLayout::SingleNode };
-            let assets = culprit_store_clickhouse::WRITE.deployment(layout)?;
-            (serde_json::to_value(&assets), assets.script())
-        }
-    };
+    let kind = culprit_model::StoreKind::parse(match args.store {
+        StoreChoice::Adx => "adx",
+        StoreChoice::Clickhouse => "clickhouse",
+    })?;
+    let (value, script) = culprit_workspace::collector_service::deployment_assets(&kind, args.replicated)?;
     if out.format() == Format::Json {
-        out.value(&value.map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.manifest_failed")))?);
+        out.value(&value);
     } else {
         std::io::stdout()
             .lock()

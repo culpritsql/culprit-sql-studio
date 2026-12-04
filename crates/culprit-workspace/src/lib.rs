@@ -169,7 +169,7 @@ pub struct Workspace {
     previews: tokio::sync::Semaphore,
     run_approvals: execution::approval::Approvals,
     dashboard_bindings: execution::dashboard_binding::DashboardBindings,
-    source_gate: Arc<culprit_read::admission::SourceGate>,
+    source_gate: Arc<culprit_admission::admission::SourceGate>,
     #[cfg(feature = "collector")]
     qualification_bindings: Arc<qualification_bindings::QualificationBindings>,
 }
@@ -644,7 +644,7 @@ impl Workspace {
         kind: culprit_core::ProviderReadKind,
     ) -> Result<culprit_core::ProviderReadObservation> {
         culprit_core::ProviderReadObservation::begin(
-            culprit_read::admission::observation_identity()?.observation_id,
+            culprit_admission::admission::observation_identity()?.observation_id,
             kind,
         )
     }
@@ -1327,13 +1327,11 @@ pub use provider_reads::{
 
 #[cfg(feature = "evidence")]
 pub mod evidence;
-pub use culprit_read::{
-    recovery_config,
-    warehouse_fleet::{WarehouseFleetReader, WarehouseFleetTask},
-    warehouse_incidents::{
-        WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask,
-        WarehouseWindowTask,
-    },
+pub use culprit_admission::recovery_config;
+#[cfg(feature = "evidence")]
+pub use culprit_warehouse::{
+    BuiltinWarehouseReplies, WarehouseArtifactsTask, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader,
+    WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
 };
 #[cfg(feature = "evidence")]
 mod warehouse_connections;

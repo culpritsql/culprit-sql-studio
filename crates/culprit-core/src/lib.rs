@@ -33,6 +33,8 @@ pub mod plan_format;
 pub mod plan_view;
 pub mod platform;
 pub mod provenance;
+#[cfg(feature = "telemetry")]
+pub mod read_adapter;
 pub mod redact;
 pub mod serialization;
 pub mod signals;

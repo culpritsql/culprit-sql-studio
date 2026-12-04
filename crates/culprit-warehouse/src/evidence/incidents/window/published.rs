@@ -159,7 +159,7 @@ pub(super) fn place(
                 .or_else(|| assembly.metadata.get(&range).map(EvidenceCaptureMetadata::source));
             basis.push(
                 input.capture.clone(),
-                source.map(WindowNativeClock::from_original).unwrap_or(WindowNativeClock::Unknown),
+                source.map(culprit_core::window_native_clock).unwrap_or(WindowNativeClock::Unknown),
             )?;
         }
         let native_clock = basis.single_clock();

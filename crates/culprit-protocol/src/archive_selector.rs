@@ -41,15 +41,33 @@ impl<'de> Deserialize<'de> for IncidentDatabaseSelector {
     }
 }
 
+/// Structural view of an archive target. A route match grants no native authority.
+pub trait IncidentTarget {
+    fn database(&self) -> Option<&DatabaseIdentity>;
+    fn is_shared(&self) -> bool;
+}
+
+impl IncidentTarget for CollectionTarget {
+    fn database(&self) -> Option<&DatabaseIdentity> {
+        match self {
+            Self::Database(identity) => Some(identity),
+            _ => None,
+        }
+    }
+
+    fn is_shared(&self) -> bool {
+        matches!(self, Self::Shared(_))
+    }
+}
+
 impl IncidentDatabaseSelector {
     /// A route-only search hint must describe this original target; it never supplies native ownership.
-    pub fn matches_target(database: &Option<IncidentDatabaseSelector>, target: &CollectionTarget) -> bool {
-        match (database, target) {
-            (Some(selector), CollectionTarget::Database(identity)) => {
-                IncidentDatabaseSelector::from_route(identity).is_ok_and(|expected| *selector == expected)
+    pub fn matches_target(database: &Option<Self>, target: &impl IncidentTarget) -> bool {
+        match database {
+            Some(selector) => {
+                target.database().and_then(|identity| Self::from_route(identity).ok()).as_ref() == Some(selector)
             }
-            (None, CollectionTarget::Shared(_)) => true,
-            _ => false,
+            None => target.is_shared(),
         }
     }
 }

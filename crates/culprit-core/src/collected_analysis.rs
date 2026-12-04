@@ -1,35 +1,12 @@
 //! Offline query analysis retains its authenticated native input; it is not a newly collected database snapshot.
+pub use culprit_protocol::{CollectedEvidenceMetrics, EvidenceGap, EvidenceGapReason};
+
 use crate::{
     AnalysisProvenance, CheckAssessment, Finding, LockedCheck, Workload,
     telemetry::{CaptureIdentity, CollectionDescription, ExportedRecord, StatementReferences, TelemetryStream},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, TS)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub enum EvidenceGapReason {
-    /// A validated current recovery root cannot establish this exact range as committed. No native absence follows.
-    OriginalNotCommitted,
-    NotPublished,
-    FamilyNotCaptured,
-    ProjectionProofUnavailable,
-    MissingRows,
-    DetailInRecovery,
-    NativeRepresentationRequired,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct EvidenceGap {
-    pub stream: Option<TelemetryStream>,
-    pub batch_id: Option<String>,
-    pub row_ordinal: Option<u32>,
-    pub reason: EvidenceGapReason,
-}
 
 #[derive(Clone, Debug, Serialize, TS)]
 #[ts(export)]
@@ -38,21 +15,6 @@ pub struct CollectedAnalysisRecord {
     pub row_ordinal: u32,
     pub native_payload_sha256: String,
     pub row: ExportedRecord,
-}
-
-/// Work performed by this archive read, independently of native source coverage.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct CollectedEvidenceMetrics {
-    pub selected_rows: u32,
-    pub queries: u32,
-    pub pages: u32,
-    pub returned_rows: u32,
-    pub response_bytes: u64,
-    pub proof_bytes: u64,
-    pub recovery_objects: u32,
-    pub recovery_bytes: u64,
 }
 
 /// Proof and native input for one selected capture. Domain views reference these records instead of cloning them.
