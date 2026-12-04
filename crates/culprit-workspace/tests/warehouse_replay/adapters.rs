@@ -51,7 +51,7 @@ impl EvidenceRecoveryProvider for PublicProjection {
 fn archive_settings_use_the_selected_read_registrations_without_credentials() {
     let runtime = EvidenceRuntime::empty(
         Arc::new(culprit_portable_roster::builtin_roster()),
-        culprit_core::warehouse_projection::BuiltinWarehouseProjection,
+        culprit_core::warehouse_projection::replay::BuiltinWarehouseReplay::default(),
     )
     .with_evidence_store_provider(Arc::new(PublicProjection))
     .unwrap()
@@ -87,10 +87,7 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
         Contract::new("pilot".into(), "shard-0".into(), "clickhouse:db".into(), ch_schema.digest().into()).unwrap();
     let store_id = "b".repeat(64);
 
-    let runtime = EvidenceRuntime::new(
-        Arc::new(culprit_portable_roster::builtin_roster()),
-        culprit_core::warehouse_projection::BuiltinWarehouseProjection,
-    );
+    let runtime = culprit_workspace::evidence::builtin_runtime(Arc::new(culprit_portable_roster::builtin_roster()));
     let adx = runtime
         .query_assets(&config("adx", "s3"), QueryHelperBinding::new(policy.clone(), &adx_contract, &store_id).unwrap())
         .unwrap();

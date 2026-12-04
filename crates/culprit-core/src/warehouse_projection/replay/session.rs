@@ -77,7 +77,7 @@ impl<'a> EvidenceSession<'a> {
         self.service.roster()
     }
 
-    pub(super) fn projection(&self) -> &culprit_core::warehouse_projection::BuiltinWarehouseProjection {
+    pub(super) fn projection(&self) -> &crate::warehouse_projection::BuiltinWarehouseProjection {
         &self.service.projection
     }
 
@@ -147,7 +147,7 @@ impl<'a> EvidenceSession<'a> {
             |service, range, recovery, budget| async move {
                 let capture = service.reader.read_capture(&range, families, budget, Some(&recovery)).await?;
                 if let Some(reference) = expected {
-                    culprit_synthesis::collected_resources::references::validate_capture_reference(
+                    crate::retained_synthesis::collected_resources::references::validate_capture_reference(
                         &capture, reference,
                     )?;
                 }

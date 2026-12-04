@@ -1,12 +1,12 @@
 //! Database/time is candidate discovery only. Every relationship comes from an authenticated immutable receipt.
 use super::{EvidenceService, EvidenceSession};
+use crate::retained_synthesis::collected_resources::references;
+use crate::{telemetry::*, *};
 use culprit_checks::incident_history::{HistoryRevision, explain};
-use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::*;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::evidence::range_id_for;
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_synthesis::collected_resources::references;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -269,7 +269,7 @@ impl<'a> Assembly<'a> {
             history,
             relationships,
             gaps: std::mem::take(&mut self.gaps),
-            archive_work: culprit_synthesis::collected_context::read_metrics(self.session.completed_metrics()),
+            archive_work: crate::retained_synthesis::collected_context::read_metrics(self.session.completed_metrics()),
             candidate_rows: self.candidate_rows,
         })
     }
@@ -415,7 +415,7 @@ impl<'a> Assembly<'a> {
         let source = selected.source(&original)?.ok_or_else(invalid)?;
         // Only this exact row is selected. The existing source/row validator retains partial-roster semantics;
         // it does not fabricate a complete diagnostic capture from one authenticated revision.
-        let canonical = culprit_synthesis::incident_history::bind_original(
+        let canonical = crate::retained_synthesis::incident_history::bind_original(
             source,
             &original.capture_ref(),
             &[(row.row(), original.row_ordinal)],
@@ -502,26 +502,30 @@ fn capacity() -> Error {
     DeliveryProblem::Capacity.error()
 }
 
-impl crate::WarehouseIncidentReader<crate::BuiltinWarehouseReplies> for EvidenceService {
+impl
+    crate::warehouse_projection::replay::WarehouseIncidentReader<
+        crate::warehouse_projection::replay::BuiltinWarehouseReplies,
+    > for EvidenceService
+{
     fn resources<'a>(
         &'a self,
         request: &'a PublishedResourceRequest,
         cancellation: &'a CollectionCancellation,
-    ) -> crate::WarehouseResourcesTask<'a> {
+    ) -> crate::warehouse_projection::replay::WarehouseResourcesTask<'a> {
         Box::pin(self.resources(request, EvidenceReadBudget::default(), cancellation))
     }
     fn window<'a>(
         &'a self,
         request: &'a WarehouseWindowQuery,
         cancellation: &'a CollectionCancellation,
-    ) -> crate::WarehouseWindowTask<'a> {
+    ) -> crate::warehouse_projection::replay::WarehouseWindowTask<'a> {
         Box::pin(self.window(request, IncidentRequest::default_budget(), cancellation))
     }
     fn artifacts<'a>(
         &'a self,
         request: &'a WarehouseArtifactQuery,
         cancellation: &'a CollectionCancellation,
-    ) -> crate::WarehouseArtifactsTask<'a> {
+    ) -> crate::warehouse_projection::replay::WarehouseArtifactsTask<'a> {
         Box::pin(self.artifacts(request, EvidenceService::artifact_budget(request), cancellation))
     }
     fn incident<'a>(
@@ -529,7 +533,7 @@ impl crate::WarehouseIncidentReader<crate::BuiltinWarehouseReplies> for Evidence
         resource: &'a PublishedResourceSelector,
         around: &'a str,
         cancellation: &'a CollectionCancellation,
-    ) -> crate::WarehouseIncidentTask<'a> {
+    ) -> crate::warehouse_projection::replay::WarehouseIncidentTask<'a> {
         Box::pin(self.resource_incident(resource, around, IncidentRequest::default_budget(), cancellation))
     }
 }

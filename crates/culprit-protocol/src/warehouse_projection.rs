@@ -1,6 +1,19 @@
 //! Projections of already authenticated native read inputs. These hooks grant no source or store access.
 use crate::WindowNativeClock;
 
+/// Bind a native replay service to already configured, authenticated read infrastructure.
+pub trait WarehouseReplay<Reader, Recovery, Contract>: Send + Sync {
+    type Service;
+
+    fn bind(
+        &self,
+        roster: std::sync::Arc<culprit_model::Roster>,
+        reader: Reader,
+        recovery: Recovery,
+        contract: Contract,
+    ) -> Self::Service;
+}
+
 /// Composition selects the concrete Protocol incident and window report instantiations and their native leaves.
 pub trait WarehouseIncidentReplies {
     type IncidentReport;

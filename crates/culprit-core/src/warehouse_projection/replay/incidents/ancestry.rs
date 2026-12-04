@@ -149,10 +149,10 @@ impl Assembly<'_> {
                 return Ok(IncidentEvidenceAvailability::LimitReached);
             }
             match self.session.lookup_metadata_reference(expected).await? {
-                crate::evidence::EvidenceMetadataLookup::Available(metadata) => {
+                crate::warehouse_projection::replay::EvidenceMetadataLookup::Available(metadata) => {
                     self.metadata.insert(range.into(), *metadata);
                 }
-                crate::evidence::EvidenceMetadataLookup::NotCommitted => {
+                crate::warehouse_projection::replay::EvidenceMetadataLookup::NotCommitted => {
                     self.missing_originals.insert(key);
                     return Ok(not_committed());
                 }

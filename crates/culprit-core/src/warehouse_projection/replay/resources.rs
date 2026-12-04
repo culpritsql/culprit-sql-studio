@@ -3,7 +3,7 @@ use super::{
     EvidenceService, EvidenceSession,
     session::{MetadataAccounting, ReadFence, SessionUsage, add_metrics, deduct},
 };
-use culprit_core::{telemetry::*, *};
+use crate::{telemetry::*, *};
 use culprit_evidence::{
     analytical::evidence::{
         EvidenceCaptureMetadata, EvidenceReadBudget, EvidenceReadMetrics, PublishedResourceClock,
@@ -158,7 +158,7 @@ async fn discover(
         discovery_complete: gaps.is_empty(),
         gaps,
         candidate_rows: page.charged_candidate_rows,
-        archive_work: culprit_synthesis::collected_context::read_metrics(&metrics),
+        archive_work: crate::retained_synthesis::collected_context::read_metrics(&metrics),
         recovery_metadata_reads: metadata_work.reads,
     };
     Ok((

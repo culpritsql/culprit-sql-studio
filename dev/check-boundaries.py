@@ -159,7 +159,7 @@ def verify_read_features(package, features=None, *, target=None, graph=None):
 
 
 def default_rules():
-    lower_than_synthesis = {"culprit-workspace", "culprit-warehouse", "culprit-warehouse-replay", "culprit-synthesis"}
+    lower_than_synthesis = {"culprit-workspace", "culprit-warehouse", "culprit-synthesis"}
     archive_host_forbidden = {"culprit-workspace", "culprit-collector", "culprit-querylog", "keyring", "dirs", "toml"}
     rules = {
         "culprit-mcp": FLEET | NOTIFICATIONS | {"culprit-warehouse"},
@@ -174,7 +174,6 @@ def default_rules():
                                 "culprit-auth", "culprit-warehouse", "culprit-workspace"}
         ),
     }
-    rules["culprit-warehouse-replay"] = rules["culprit-warehouse"]
     for package in SOURCES:
         sibling_sources = SOURCES - {package}
         extra_wire = set() if package in PGWIRE_CONSUMERS else PGWIRE_SHARED

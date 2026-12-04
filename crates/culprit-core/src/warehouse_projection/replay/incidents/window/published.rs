@@ -113,13 +113,13 @@ pub(super) async fn read(
             copies: vec![analysis],
             native_clock: WindowNativeClock::Unknown,
             native_window_qualified: false,
-            rules: if description.rules_version == culprit_synthesis::checks_synthesis::BUILTIN_RULES_VERSION
-                && description.analyzer == culprit_synthesis::ChecksSynthesizer::builtin_analyzer()
+            rules: if description.rules_version == crate::retained_synthesis::checks_synthesis::BUILTIN_RULES_VERSION
+                && description.analyzer == crate::retained_synthesis::ChecksSynthesizer::builtin_analyzer()
             {
                 WindowPublishedRules::MatchesCurrentBuiltin
             } else {
                 WindowPublishedRules::OtherRules {
-                    expected: culprit_synthesis::checks_synthesis::BUILTIN_RULES_VERSION.into(),
+                    expected: crate::retained_synthesis::checks_synthesis::BUILTIN_RULES_VERSION.into(),
                 }
             },
             findings,

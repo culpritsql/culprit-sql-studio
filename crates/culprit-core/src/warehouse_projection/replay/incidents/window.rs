@@ -1,13 +1,13 @@
 //! One namespace-bound database/window action shares publication, original, ancestry and CPU ownership.
 use super::*;
-use crate::evidence::resources::SelectedPublications;
+use crate::warehouse_projection::replay::resources::SelectedPublications;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
 use culprit_model::plan::JsonSizeError;
 use culprit_protocol::WarehouseProjection;
 mod operational;
 mod published;
 mod selection;
-pub(in crate::evidence) mod telemetry;
+pub(in crate::warehouse_projection::replay) mod telemetry;
 
 impl EvidenceService {
     pub async fn window(
@@ -23,7 +23,7 @@ impl EvidenceService {
         request: &WarehouseWindowQuery,
         budget: EvidenceReadBudget,
         cancellation: &CollectionCancellation,
-        permit: crate::evidence::EvidenceReadPermit,
+        permit: crate::warehouse_projection::replay::EvidenceReadPermit,
     ) -> Result<WarehouseWindowReport> {
         self.read_window(request, budget, cancellation, Some(permit)).await
     }
@@ -32,7 +32,7 @@ impl EvidenceService {
         request: &WarehouseWindowQuery,
         budget: EvidenceReadBudget,
         cancellation: &CollectionCancellation,
-        permit: Option<crate::evidence::EvidenceReadPermit>,
+        permit: Option<crate::warehouse_projection::replay::EvidenceReadPermit>,
     ) -> Result<WarehouseWindowReport> {
         request.validate()?;
         let session = self.session(budget, cancellation)?.retaining(permit);
@@ -63,7 +63,7 @@ impl EvidenceService {
     }
 }
 
-pub(in crate::evidence) async fn resolve_named(
+pub(in crate::warehouse_projection::replay) async fn resolve_named(
     session: &mut EvidenceSession<'_>,
     request: &NamedWindowQuery<'_>,
 ) -> Result<WarehouseWindowQuery> {
@@ -98,7 +98,7 @@ async fn read<'a>(
     select(service, request, budget, session).await?.read(service).await
 }
 
-pub(in crate::evidence) struct SelectedWindow<'a> {
+pub(in crate::warehouse_projection::replay) struct SelectedWindow<'a> {
     assembly: Assembly<'a>,
     request: WarehouseWindowQuery,
     incident_request: IncidentRequest,
@@ -110,7 +110,7 @@ pub(in crate::evidence) struct SelectedWindow<'a> {
     gaps: Vec<WarehouseWindowGap>,
 }
 
-pub(in crate::evidence) async fn select<'a>(
+pub(in crate::warehouse_projection::replay) async fn select<'a>(
     service: &'a EvidenceService,
     request: &WarehouseWindowQuery,
     budget: EvidenceReadBudget,
@@ -138,7 +138,7 @@ pub(in crate::evidence) async fn select<'a>(
         .collect();
     assembly.complete_episodes(&incident_request, episodes).await?;
     let relationships = assembly.authenticate_ancestry().await?;
-    if assembly.revisions.len() > culprit_core::MAX_INCIDENT_HISTORY_REVISIONS {
+    if assembly.revisions.len() > crate::MAX_INCIDENT_HISTORY_REVISIONS {
         return Err(capacity());
     }
     check_size(&(&originals, &published, assembly.incidents.values().collect::<Vec<_>>(), &relationships, &gaps))?;
@@ -157,15 +157,15 @@ pub(in crate::evidence) async fn select<'a>(
 }
 
 impl<'a> SelectedWindow<'a> {
-    pub(in crate::evidence) fn incidents(&self) -> impl Iterator<Item = &DerivedIncident> {
+    pub(in crate::warehouse_projection::replay) fn incidents(&self) -> impl Iterator<Item = &DerivedIncident> {
         self.assembly.incidents.values()
     }
 
-    pub(in crate::evidence) fn published(&self) -> &[WindowPublishedAnalysis] {
+    pub(in crate::warehouse_projection::replay) fn published(&self) -> &[WindowPublishedAnalysis] {
         &self.published
     }
 
-    pub(in crate::evidence) fn into_session(self) -> EvidenceSession<'a> {
+    pub(in crate::warehouse_projection::replay) fn into_session(self) -> EvidenceSession<'a> {
         self.assembly.session
     }
 
@@ -184,7 +184,7 @@ impl<'a> SelectedWindow<'a> {
                     .session
                     .analyze(move |fence| {
                         let captures = captures.iter().map(Arc::as_ref).collect::<Vec<_>>();
-                        let analysis = culprit_synthesis::collected_evidence::analyze_window_with_in(
+                        let analysis = crate::retained_synthesis::collected_evidence::analyze_window_with_in(
                             &captures,
                             &window,
                             &pipeline,
@@ -216,11 +216,13 @@ impl<'a> SelectedWindow<'a> {
             incident_limitations: vec![],
             published: self.published,
             gaps: self.gaps,
-            archive_work: culprit_synthesis::collected_context::read_metrics(self.assembly.session.completed_metrics()),
+            archive_work: crate::retained_synthesis::collected_context::read_metrics(
+                self.assembly.session.completed_metrics(),
+            ),
             qualifications: vec![],
             telemetry,
         };
-        culprit_core::prepare_window_report_for_reader(&mut report);
+        crate::prepare_window_report_for_reader(&mut report);
         check_size(&report)?;
         self.assembly.session.check()?;
         Ok(report)

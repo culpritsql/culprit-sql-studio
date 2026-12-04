@@ -13,30 +13,42 @@ use culprit_auth::{CommandRunner, CredentialResolver};
 use culprit_evidence::analytical::query_helpers::{QueryHelperAssets, QueryHelperBinding};
 use culprit_evidence::analytical::{evidence::EvidenceReader, indexes::ProjectionIndexes};
 use culprit_evidence::delivery::{contract::Contract, object_store::transport::ObjectReadTransport};
-use culprit_model::{Error, Result, StoreKind, error_detail::DeliveryProblem};
-use culprit_protocol::WarehouseProjection;
+use culprit_model::{Error, Result, Roster, StoreKind, error_detail::DeliveryProblem};
+use culprit_protocol::WarehouseReplay;
 use serde_json::Value;
 use std::sync::Arc;
 
-/// One configured read-only store, its recovery namespace and the host's native projection.
-pub struct EvidenceBackend<P: WarehouseProjection> {
-    pub contract: Contract,
-    pub recovery: Arc<dyn ObjectReadTransport>,
-    pub reader: EvidenceReader,
-    pub projection: Arc<P>,
-}
-
-#[derive(Default)]
-pub struct ReadOnlyStores {
+/// The host selects a replay implementation and the read-only store registrations.
+pub struct EvidenceRuntime<A> {
+    roster: Arc<Roster>,
+    replay: A,
     recovery: recovery::RecoveryRegistry,
     stores: stores::StoreRegistry,
     credentials: Option<Arc<dyn CredentialResolver>>,
     aws_runner: Option<Arc<dyn CommandRunner>>,
 }
 
-impl ReadOnlyStores {
-    pub fn new(stores: stores::StoreRegistry) -> Self {
-        Self { recovery: recovery::RecoveryRegistry::builtins(), stores, ..Self::default() }
+impl<A: WarehouseReplay<EvidenceReader, Arc<dyn ObjectReadTransport>, Contract>> EvidenceRuntime<A> {
+    pub fn new(roster: Arc<Roster>, replay: A, stores: stores::StoreRegistry) -> Self {
+        Self {
+            roster,
+            replay,
+            recovery: recovery::RecoveryRegistry::builtins(),
+            stores,
+            credentials: None,
+            aws_runner: None,
+        }
+    }
+
+    pub fn empty(roster: Arc<Roster>, replay: A) -> Self {
+        Self {
+            roster,
+            replay,
+            recovery: Default::default(),
+            stores: Default::default(),
+            credentials: None,
+            aws_runner: None,
+        }
     }
 
     pub fn with_credentials(mut self, credentials: Arc<dyn CredentialResolver>) -> Self {
@@ -74,24 +86,19 @@ impl ReadOnlyStores {
         Ok((warehouse, recovery))
     }
 
-    pub fn open<P: WarehouseProjection>(
-        &self,
-        config: &EvidenceConfig,
-        projection: Arc<P>,
-    ) -> Result<EvidenceBackend<P>> {
+    pub fn evidence(&self, config: &EvidenceConfig) -> Result<A::Service> {
         let credentials: Arc<dyn CredentialResolver> = match &self.credentials {
             Some(credentials) => credentials.clone(),
             None => Arc::new(config.credentials(self.aws_runner.clone())?),
         };
-        self.open_with(config, credentials, projection)
+        self.evidence_with_credentials(config, credentials)
     }
 
-    pub fn open_with<P: WarehouseProjection>(
+    pub fn evidence_with_credentials(
         &self,
         config: &EvidenceConfig,
         credentials: Arc<dyn CredentialResolver>,
-        projection: Arc<P>,
-    ) -> Result<EvidenceBackend<P>> {
+    ) -> Result<A::Service> {
         let recovery = self.recovery.configure(&config.recovery, credentials.as_ref())?;
         let store = self.stores.configure(&config.warehouse, credentials.as_ref())?;
         let contract = Contract::new(
@@ -101,7 +108,7 @@ impl ReadOnlyStores {
             store.catalog().digest().into(),
         )?;
         let reader = EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(recovery.clone())));
-        Ok(EvidenceBackend { contract, recovery, reader, projection })
+        Ok(self.replay.bind(self.roster.clone(), reader, recovery, contract))
     }
 }
 

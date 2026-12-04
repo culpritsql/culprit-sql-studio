@@ -1,9 +1,9 @@
 //! Pure projection of non-query window telemetry captures (resources, waits, activity, deadlocks, replication,
 //! storage, memory clerks, memory grants, spills, scheduled jobs, and schema catalogs).
 use super::*;
-use culprit_core::warehouse_projection::BuiltinWarehouseProjection;
+use crate::warehouse_projection::BuiltinWarehouseProjection;
 
-use culprit_core::{
+use crate::{
     Deadlock, MeasurementScope, ResetMarker, ResourceSample, WindowActivityPoint, WindowJobsPoint,
     WindowMemoryClerkPoint, WindowReplicationPoint, WindowResourceCapture, WindowSchemaCatalog, WindowStoragePoint,
     WindowTelemetry, WindowWaitDelta, WindowWaitInterval,
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_WAIT_DELTAS_PER_INTERVAL: usize = 32;
 
-pub(in crate::evidence) fn project(
+pub(in crate::warehouse_projection::replay) fn project(
     captures: &[&EvidenceCapture],
     roster: &culprit_model::Roster,
     projection: &BuiltinWarehouseProjection,
@@ -40,7 +40,7 @@ pub(in crate::evidence) fn project(
         let blocking = if capture.families().contains(&EvidenceFamily::ActivityObservations)
             && source.observation.activity_blocking_result().is_some()
         {
-            Some(*culprit_synthesis::collected_resources::blocking_in(capture, roster)?.report)
+            Some(*crate::retained_synthesis::collected_resources::blocking_in(capture, roster)?.report)
         } else {
             None
         };
@@ -48,7 +48,7 @@ pub(in crate::evidence) fn project(
         let owner = roster.require(&source.target.engine())?;
         let native_clock = projection.native_clock(source);
 
-        if let Some(projection) = culprit_synthesis::collected_evidence::native_operations::for_source(source) {
+        if let Some(projection) = crate::retained_synthesis::collected_evidence::native_operations::for_source(source) {
             projection.append_window(capture, super::reference(capture)?, &mut telemetry)?;
         }
         if capture.is_read_complete()
@@ -161,7 +161,7 @@ pub(in crate::evidence) fn project(
                         event.resources.clone(),
                     );
                     deadlock.pattern = event.pattern;
-                    culprit_core::deadlock::classify_in(owner.spec(), &mut deadlock);
+                    crate::deadlock::classify_in(owner.spec(), &mut deadlock);
                     if seen_deadlocks.insert(deadlock.id.clone()) {
                         telemetry.deadlocks.push(deadlock);
                     }
@@ -171,7 +171,7 @@ pub(in crate::evidence) fn project(
 
         if capture.families().contains(&EvidenceFamily::ReplicationSamples)
             && source.observation.snapshot().is_some_and(|snap| snap.dataset == SnapshotDataset::Replication)
-            && let Ok(analysis) = culprit_synthesis::collected_resources::replication(capture)
+            && let Ok(analysis) = crate::retained_synthesis::collected_resources::replication(capture)
         {
             telemetry.replication.push(WindowReplicationPoint {
                 original: super::reference(capture)?,
@@ -186,7 +186,7 @@ pub(in crate::evidence) fn project(
         {
             match snap.dataset {
                 SnapshotDataset::Operational => {
-                    if let Ok(analysis) = culprit_synthesis::collected_resources::storage(capture) {
+                    if let Ok(analysis) = crate::retained_synthesis::collected_resources::storage(capture) {
                         telemetry.storage.push(WindowStoragePoint {
                             original: super::reference(capture)?,
                             native_clock: native_clock.clone(),
@@ -194,7 +194,7 @@ pub(in crate::evidence) fn project(
                             report: *analysis.report,
                         });
                     }
-                    if let Ok(analysis) = culprit_synthesis::collected_resources::memory_clerks(capture) {
+                    if let Ok(analysis) = crate::retained_synthesis::collected_resources::memory_clerks(capture) {
                         telemetry.memory_clerks.push(WindowMemoryClerkPoint {
                             original: super::reference(capture)?,
                             native_clock: native_clock.clone(),
@@ -204,7 +204,7 @@ pub(in crate::evidence) fn project(
                     }
                 }
                 SnapshotDataset::Jobs => {
-                    if let Ok(analysis) = culprit_synthesis::collected_resources::jobs_in(capture, roster) {
+                    if let Ok(analysis) = crate::retained_synthesis::collected_resources::jobs_in(capture, roster) {
                         telemetry.jobs.push(WindowJobsPoint {
                             original: super::reference(capture)?,
                             native_clock: native_clock.clone(),
@@ -230,9 +230,10 @@ pub(in crate::evidence) fn project(
         }
 
         if capture.families().contains(&EvidenceFamily::WaitCounterSamples)
-            && source.observation.snapshot().is_some_and(|snap| {
-                snap.dataset.stream() == culprit_core::telemetry::TelemetryStream::WaitCounterSamples
-            })
+            && source
+                .observation
+                .snapshot()
+                .is_some_and(|snap| snap.dataset.stream() == crate::telemetry::TelemetryStream::WaitCounterSamples)
             && let WindowNativeClock::Observation { from, until } | WindowNativeClock::Interval { from, until } =
                 &native_clock
         {
@@ -274,7 +275,7 @@ pub(in crate::evidence) fn project(
                 }
             }
             let mut waits = Vec::new();
-            let native = culprit_core::native_spec(curr.4);
+            let native = crate::native_spec(curr.4);
             for row in &curr.6 {
                 if row.reset == ResetMarker::Unknown {
                     continue;

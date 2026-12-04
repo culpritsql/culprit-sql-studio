@@ -78,7 +78,7 @@ fn configured_read_service(
     let credentials = Arc::new(Credentials::default());
     let runtime = EvidenceRuntime::empty(
         std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
-        culprit_core::warehouse_projection::BuiltinWarehouseProjection,
+        culprit_core::warehouse_projection::replay::BuiltinWarehouseReplay::default(),
     )
     .with_credentials(credentials.clone())
     .with_recovery_provider(Arc::new(Recovery(fixture.transport())))

@@ -10,7 +10,7 @@ use culprit_evidence::analytical::{
     query_helpers::{QueryHelperAssets, QueryHelperPolicy},
 };
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_workspace::evidence::{EvidenceConfig, EvidenceRuntime};
+use culprit_workspace::evidence::EvidenceConfig;
 use std::{io::Write, path::PathBuf};
 #[derive(Args)]
 pub(crate) struct QueryAssetsArgs {
@@ -57,7 +57,7 @@ pub(crate) async fn run(args: QueryAssetsArgs, out: &Out, roster: std::sync::Arc
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     let policy = args.policy()?;
     let config = EvidenceConfig::from_file(&args.config)?;
-    let runtime = EvidenceRuntime::new(roster, culprit_core::warehouse_projection::BuiltinWarehouseProjection);
+    let runtime = culprit_workspace::evidence::builtin_runtime(roster);
     let service = runtime.evidence(&config)?;
     let cancellation = CollectionCancellation::default();
     let binding = crate::collection_shutdown::run(

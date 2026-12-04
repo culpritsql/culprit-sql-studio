@@ -29,7 +29,7 @@ impl EvidenceService {
     pub fn project_telemetry_for_test(
         captures: &[&EvidenceCapture],
         roster: &Roster,
-    ) -> Result<Option<culprit_core::WindowTelemetry>> {
+    ) -> Result<Option<crate::WindowTelemetry>> {
         incidents::window::telemetry::project(captures, roster, &BuiltinWarehouseProjection, &|| Ok(()))
     }
 

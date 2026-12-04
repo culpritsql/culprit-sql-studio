@@ -3,7 +3,7 @@ use super::{
     EvidenceReadPermit, EvidenceService, EvidenceSession,
     session::{MetadataAccounting, ReadFence, SessionUsage, add_metrics, deduct},
 };
-use culprit_core::{collected_analysis::EvidenceGapReason, serialization::JsonSizeError, telemetry::*, *};
+use crate::{collected_analysis::EvidenceGapReason, serialization::JsonSizeError, telemetry::*, *};
 use culprit_evidence::reader_contract::{FleetReadFailure, FleetRequestTask};
 use culprit_evidence::{
     analytical::evidence::{
@@ -98,12 +98,12 @@ impl EvidenceSession<'_> {
     }
 }
 
-impl crate::WarehouseFleetReader for EvidenceService {
+impl crate::warehouse_projection::replay::WarehouseFleetReader for EvidenceService {
     fn fleet<'a>(
         &'a self,
         request: &'a WarehouseFleetRequest,
         cancellation: &'a CollectionCancellation,
-    ) -> crate::WarehouseFleetTask<'a> {
+    ) -> crate::warehouse_projection::replay::WarehouseFleetTask<'a> {
         Box::pin(self.fleet(request, Self::fleet_budget(), cancellation))
     }
 
@@ -236,7 +236,7 @@ async fn evaluate_fleet(
         discovery_complete: gaps.is_empty(),
         gaps,
         candidate_rows: page.charged_candidate_rows,
-        archive_work: culprit_synthesis::collected_context::read_metrics(&metrics),
+        archive_work: crate::retained_synthesis::collected_context::read_metrics(&metrics),
         qualifications,
         collector_targets: None,
     };

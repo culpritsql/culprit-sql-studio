@@ -7,7 +7,6 @@ use clap::Args;
 use culprit_core::{Result, t, telemetry::DeliveryProblem};
 use culprit_read::cancellation::CollectionCancellation;
 use culprit_workspace::evidence::EvidenceConfig;
-use culprit_workspace::evidence::EvidenceRuntime;
 use culprit_workspace::evidence::IncidentRequest;
 use std::{io::Write, path::PathBuf};
 
@@ -28,8 +27,8 @@ pub(crate) async fn run(args: IncidentArgs, out: &Out, roster: std::sync::Arc<cu
     }
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     // Only independently named warehouse/recovery profiles are resolved. No provider/factory/source login exists.
-    let service = EvidenceRuntime::new(roster, culprit_core::warehouse_projection::BuiltinWarehouseProjection)
-        .evidence(&EvidenceConfig::from_file(&args.config)?)?;
+    let service =
+        culprit_workspace::evidence::builtin_runtime(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
     let cancellation = CollectionCancellation::default();
     let result = crate::collection_shutdown::run(
         &cancellation,

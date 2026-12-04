@@ -1,6 +1,6 @@
 //! CLI selection is presentation over the same window result, then one continuation of its paid session.
 use super::*;
-use crate::evidence::NamedWindowQuery;
+use crate::warehouse_projection::replay::NamedWindowQuery;
 /// Borrowed presentation locator only; the ordinary original reader authenticates all selected rows again.
 pub struct WindowArtifactChoice<'a> {
     pub title: &'a str,

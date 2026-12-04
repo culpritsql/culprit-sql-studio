@@ -1,7 +1,7 @@
 //! Explicit artifact reads keep the existing namespace, selected-row, EOF, session and owned CPU boundaries.
 use super::{EvidenceMetadataLookup, EvidenceReadPermit, EvidenceService, EvidenceSession, session::ReadFence};
-use culprit_core::warehouse_projection::BuiltinWarehouseProjection;
-use culprit_core::{telemetry::*, *};
+use crate::warehouse_projection::BuiltinWarehouseProjection;
+use crate::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::{EvidenceReadBudget, RecoveryPayloadBudget, SelectedEvidenceRecords};
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
 use culprit_protocol::WarehouseProjection;
@@ -123,7 +123,7 @@ async fn read(
         records: records.into_values().collect(),
         gaps,
         qualifications: vec![t!("artifact.reader.original_scope")],
-        archive_work: culprit_synthesis::collected_context::read_metrics(session.completed_metrics()),
+        archive_work: crate::retained_synthesis::collected_context::read_metrics(session.completed_metrics()),
     };
     if !query.full_payloads {
         report.qualifications.push(t!("artifact.reader.projection_only"));

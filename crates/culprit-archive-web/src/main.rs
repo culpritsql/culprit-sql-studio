@@ -1,11 +1,10 @@
 use clap::Parser;
 use culprit_archive_web::{
-    ArchiveWebApp, ArchiveWebOptions, HttpResponse, MAX_CONCURRENT_REQUESTS, MAX_HTTP_BODY_BYTES,
-    MAX_HTTP_HEADER_BYTES, RequestRefusal,
+    ArchiveWebApp, ArchiveWebOptions, EvidenceConfig, EvidenceRuntime, HttpResponse, MAX_CONCURRENT_REQUESTS,
+    MAX_HTTP_BODY_BYTES, MAX_HTTP_HEADER_BYTES, RequestRefusal, evidence_runtime,
 };
 use culprit_core::{Error, Result, t};
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_warehouse_replay::evidence::{EvidenceConfig, EvidenceRuntime};
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -62,10 +61,7 @@ async fn run() -> Result<()> {
     options.validate()?;
     let config = EvidenceConfig::from_file(&cli.config)?;
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let runtime = configure_runtime(EvidenceRuntime::new(
-        roster.clone(),
-        culprit_core::warehouse_projection::BuiltinWarehouseProjection,
-    ));
+    let runtime = configure_runtime(evidence_runtime(roster.clone()));
     let connection = ArchiveWebApp::connection_info_from_config(&options.connection_name, &config, &runtime)?;
     let service = Arc::new(runtime.evidence(&config)?);
     let listener = TcpListener::bind(options.bind).await.map_err(|err| Error::internal(err.to_string()))?;

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{
+use crate::{
     WindowMemoryGrantKind, WindowMemoryGrantPoint, WindowSpillPoint, WindowTelemetry,
     warehouse_projection::BuiltinWarehouseProjection,
 };
@@ -16,7 +16,7 @@ pub(super) fn append(
 ) -> Result<()> {
     match read {
         OperationalWindowRead::RequestGrants => {
-            if let Ok(analysis) = culprit_synthesis::collected_resources::request_memory_in(capture, roster) {
+            if let Ok(analysis) = crate::retained_synthesis::collected_resources::request_memory_in(capture, roster) {
                 telemetry.memory_grants.push(WindowMemoryGrantPoint {
                     original: super::reference(capture)?,
                     native_clock: native_clock.clone(),
@@ -37,8 +37,10 @@ pub(super) fn append(
                         .is_some_and(|s| projection.spill_definitions(s.dataset))
             });
             let spill_analysis = def_capture
-                .and_then(|defs| culprit_synthesis::collected_resources::completed_spills(capture, Some(defs)).ok())
-                .or_else(|| culprit_synthesis::collected_resources::completed_spills(capture, None).ok());
+                .and_then(|defs| {
+                    crate::retained_synthesis::collected_resources::completed_spills(capture, Some(defs)).ok()
+                })
+                .or_else(|| crate::retained_synthesis::collected_resources::completed_spills(capture, None).ok());
             if let Some(analysis) = spill_analysis {
                 telemetry.spills.push(WindowSpillPoint {
                     original: super::reference(capture)?,
@@ -49,7 +51,7 @@ pub(super) fn append(
             }
         }
         OperationalWindowRead::SessionMemory => {
-            if let Ok(analysis) = culprit_synthesis::collected_resources::session_memory(capture) {
+            if let Ok(analysis) = crate::retained_synthesis::collected_resources::session_memory(capture) {
                 telemetry.memory_grants.push(WindowMemoryGrantPoint {
                     original: super::reference(capture)?,
                     native_clock: native_clock.clone(),

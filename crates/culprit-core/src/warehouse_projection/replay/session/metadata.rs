@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex};
 /// An ordinary authenticated metadata read uses open/root/index/manifest, before its warehouse proof query.
 const METADATA_READS_PER_QUERY: u32 = 4;
 #[derive(Clone, Copy, Default)]
-pub(in crate::evidence) struct MetadataWork {
+pub(in crate::warehouse_projection::replay) struct MetadataWork {
     pub reads: u32,
     pub bytes: u64,
 }
-pub(in crate::evidence) struct MetadataAccounting {
+pub(in crate::warehouse_projection::replay) struct MetadataAccounting {
     transport: Arc<dyn ObjectReadTransport>,
     max_reads: u32,
     max_bytes: u64,

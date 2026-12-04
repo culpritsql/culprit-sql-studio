@@ -7,6 +7,7 @@ use culprit_protocol::{OperationalWindowRead, WarehouseIncidentReplies, Warehous
 
 mod mssql;
 mod mysql;
+pub mod replay;
 
 pub struct BuiltinWarehouseReplies;
 
