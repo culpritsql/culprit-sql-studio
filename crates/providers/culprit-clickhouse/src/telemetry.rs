@@ -2,53 +2,83 @@
 mod activity;
 mod followup;
 mod node;
-use crate::{
-    ClickHouseProvider,
-    client::Client,
-    health::Read,
-    identity::{Identity, instant},
-    workload::Window,
+use crate::{ClickHouseProvider, client::Client, health, identity};
+use culprit_clickhouse_knowledge::reads::{
+    self, Availability, DeclaredRead, HISTORY_MINUTES, IDENTITY_READS, Identity, QueryFamilies, Read, RecipeKind,
+    Window, instant, scan_health_reads,
 };
-use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, message, source_id, telemetry::*};
+use culprit_core::{DatabaseIdentity, Error, ErrorCode, Result, message, telemetry::*};
 use culprit_read::{FrozenObservation, FrozenSource, ObservationReader};
 
-const HISTORY_MINUTES: u32 = 15;
-// Initial identity, post-read identity and the final source verification.
-const IDENTITY_READS: u32 = 3;
-
-const MAX_ROWS_PER_SOURCE: u32 = 128;
 const COLLECTION: TelemetryCollection = TelemetryCollection::Snapshot(SnapshotDataset::Operational);
 
 pub fn telemetry_recipes() -> Vec<RecipeDescriptor> {
-    let mut baseline = RecipeDescriptor {
-        id: "clickhouse.operational".into(),
-        version: 4,
-        purpose: RecipePurpose::Baseline,
-        selector: RecipeSelector::Collection(COLLECTION),
-        subjects: vec![RecipeSubject::Database],
-        budget: CollectionBudget {
-            max_snapshot_rows: MAX_ROWS_PER_SOURCE * Read::ALL.len() as u32,
-            ..CollectionBudget::default()
-        },
-        admission: RecipeAdmission::Unqualified,
-    };
-    let mut followup = RecipeDescriptor {
-        id: "clickhouse.recorded-execution".into(),
-        version: 5,
-        purpose: RecipePurpose::Investigation,
-        selector: RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution),
-        budget: CollectionBudget {
-            max_queries: IDENTITY_READS + 4,
-            max_snapshot_rows: 1 + 2 * MAX_ROWS_PER_SOURCE + followup::MAX_RETENTION_PARTS,
-            ..baseline.budget.clone()
-        },
-        ..baseline.clone()
-    };
-    baseline.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::policy(&baseline)));
-    followup.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::policy(&followup)));
-    let activity = activity::recipe(RecipePurpose::Baseline);
-    let current = activity::recipe(RecipePurpose::Investigation);
-    vec![baseline, followup, activity, current, node::recipe()]
+    reads::recipes()
+        .map(|declared| {
+            let (purpose, selector, subject) = match declared.kind {
+                RecipeKind::Operational => {
+                    (RecipePurpose::Baseline, RecipeSelector::Collection(COLLECTION), RecipeSubject::Database)
+                }
+                RecipeKind::RecordedExecution => (
+                    RecipePurpose::Investigation,
+                    RecipeSelector::Focused(FocusedRecipeKind::RecordedExecution),
+                    RecipeSubject::Database,
+                ),
+                RecipeKind::Activity => (
+                    RecipePurpose::Baseline,
+                    RecipeSelector::Collection(TelemetryCollection::Activity),
+                    RecipeSubject::Database,
+                ),
+                RecipeKind::CurrentRequestWork => (
+                    RecipePurpose::Investigation,
+                    RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork),
+                    RecipeSubject::Database,
+                ),
+                RecipeKind::NodeHealth => (
+                    RecipePurpose::Baseline,
+                    RecipeSelector::Collection(COLLECTION),
+                    RecipeSubject::Shared(SharedResourceKind::Node),
+                ),
+            };
+            let mut recipe = RecipeDescriptor {
+                id: declared.id.into(),
+                version: declared.version,
+                purpose,
+                selector,
+                subjects: vec![subject],
+                budget: host_budget(&declared.budget),
+                admission: RecipeAdmission::Unqualified,
+            };
+            recipe.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::policy(&recipe)));
+            recipe
+        })
+        .collect()
+}
+
+macro_rules! copy_budget {
+    ($budget:expr, $kind:path) => {{
+        let budget = $budget;
+        $kind {
+            page_rows: budget.page_rows,
+            max_snapshot_rows: budget.max_snapshot_rows,
+            page_bytes: budget.page_bytes,
+            total_bytes: budget.total_bytes,
+            max_sql_bytes: budget.max_sql_bytes,
+            max_plan_bytes: budget.max_plan_bytes,
+            max_pages: budget.max_pages,
+            max_queries: budget.max_queries,
+            statement_timeout_ms: budget.statement_timeout_ms,
+            total_timeout_ms: budget.total_timeout_ms,
+        }
+    }};
+}
+
+fn host_budget(budget: &culprit_protocol::CollectionBudget) -> CollectionBudget {
+    copy_budget!(budget, CollectionBudget)
+}
+
+fn declared_budget(budget: &CollectionBudget) -> culprit_protocol::CollectionBudget {
+    copy_budget!(budget, culprit_protocol::CollectionBudget)
 }
 
 fn investigation_focus(selection: &CollectionSelection) -> Option<&ClickHouseInvestigation> {
@@ -80,7 +110,7 @@ pub(crate) fn source(
     }
     // Identity at both ends of capture plus final recheck all count against the native query budget.
     let required = match investigation_focus(&request.selection) {
-        Some(focus) => followup::required_queries(focus),
+        Some(focus) => reads::required_queries(focus),
         None => IDENTITY_READS + 1,
     };
     if request.budget.max_queries < required {
@@ -107,7 +137,7 @@ struct Reader {
 impl Reader {
     async fn owner(&mut self) -> Result<Identity> {
         self.queries += 1;
-        Identity::read(&self.client).await
+        identity::read(&self.client).await
     }
 }
 #[derive(Default)]
@@ -116,33 +146,24 @@ struct Captured {
     sources: Vec<StateSourceCoverage>,
 }
 impl Captured {
-    fn add(&mut self, source: &str, rows: Vec<ClickHouseObservation>, complete: bool) -> Result<()> {
-        self.sources.push(StateSourceCoverage::observed(source.into(), rows.len() as u32, complete));
+    fn add(&mut self, read: &Read, rows: Vec<ClickHouseObservation>, complete: bool) -> Result<()> {
+        self.sources.push(Availability::Observed { records: rows.len() as u32, complete }.coverage(read));
         for point in rows {
-            if !point.is_valid() || point.source_name() != source {
-                return Err(CollectionStop::InvalidPage.error());
-            }
-            self.records.push(TelemetryRecord::Operational(culprit_core::Observation::sample(
-                source,
-                point.identity().key()?,
-                culprit_core::ObservationBody::Engine(culprit_core::facts::EngineFact::Clickhouse(
-                    culprit_core::facts::ClickhouseFact::Observation(Box::new(point)),
-                )),
-            )));
+            self.records.push(TelemetryRecord::Operational(culprit_core::facts::clickhouse::capture_observation(
+                read.source.name,
+                point,
+            )?));
         }
         Ok(())
     }
-    fn skipped(&mut self, source: &str, stop: CollectionStop) {
-        self.sources.push(StateSourceCoverage::unavailable(source.into(), stop.error().code, Some(stop)));
+
+    fn skipped(&mut self, read: &Read, stop: CollectionStop) {
+        self.sources.push(Availability::Skipped(stop).coverage(read));
     }
-    fn unavailable(&mut self, client: &Client, source: &str, error: Error) -> Result<()> {
-        if client.shutdown() == SourceShutdown::Unconfirmed
-            || !matches!(error.code, ErrorCode::PermissionDenied | ErrorCode::QueryFailed | ErrorCode::Unsupported)
-            || error.detail.is_some()
-        {
-            return Err(error);
-        }
-        self.sources.push(StateSourceCoverage::unavailable(source.into(), error.code, None));
+
+    fn unavailable(&mut self, client: &Client, read: &Read, error: Error) -> Result<()> {
+        let availability = Availability::settled_failure(client.protocol_shutdown(), &error).ok_or(error)?;
+        self.sources.push(availability.coverage(read));
         Ok(())
     }
 }
@@ -150,30 +171,32 @@ impl Reader {
     async fn baseline(&mut self, owner: &Identity, window: &Window, budget: &CollectionBudget) -> Result<Captured> {
         let mut out = Captured::default();
         let row_limit = budget.max_snapshot_rows;
-        let available_reads = Read::ALL.len().min((budget.max_queries - IDENTITY_READS - 1) as usize);
-        for (index, &read) in Read::ALL.iter().enumerate() {
+        let reads = scan_health_reads();
+        let available_reads = reads.len().min((budget.max_queries - IDENTITY_READS - 1) as usize);
+        for (index, read) in reads.enumerate() {
             if index >= available_reads {
-                out.skipped(read.source().name, CollectionStop::QueryLimit);
+                out.skipped(read, CollectionStop::QueryLimit);
                 continue;
             }
             let remaining = row_limit.saturating_sub(out.records.len() as u32);
-            let limit = MAX_ROWS_PER_SOURCE.min(remaining / (available_reads + 1 - index) as u32);
-            let source = read.source().name;
+            let limit = read.row_limit.min(remaining / (available_reads + 1 - index) as u32);
             self.queries += 1;
-            match read.capture(&self.client, owner, window, limit).await {
-                Ok(capture) => out.add(source, capture.rows, capture.complete)?,
-                Err(error) => out.unavailable(&self.client, source, error)?,
+            match health::capture(read, &self.client, owner, window, limit).await {
+                Ok(capture) => out.add(read, capture.rows, capture.complete)?,
+                Err(error) => out.unavailable(&self.client, read, error)?,
             }
         }
-        let remaining = MAX_ROWS_PER_SOURCE.min(row_limit.saturating_sub(out.records.len() as u32));
+        let families = QueryFamilies::READ;
+        let remaining = families.row_limit.min(row_limit.saturating_sub(out.records.len() as u32));
         self.queries += 1;
         match crate::workload::archive(&self.client, owner, window, remaining).await {
-            Ok(capture) => out.add(source_id::CLICKHOUSE_QUERY_FAMILIES, capture.rows, capture.complete)?,
-            Err(error) => out.unavailable(&self.client, source_id::CLICKHOUSE_QUERY_FAMILIES, error)?,
+            Ok(capture) => out.add(&families, capture.rows, capture.complete)?,
+            Err(error) => out.unavailable(&self.client, &families, error)?,
         }
         Ok(out)
     }
 }
+
 #[async_trait::async_trait]
 impl ObservationReader for Reader {
     async fn observe(&mut self, request: &CollectionRequest) -> Result<FrozenObservation> {
@@ -226,16 +249,15 @@ impl ObservationReader for Reader {
             ),
             None => SourceObservation::plain_snapshot(snapshot),
         };
-        Ok(FrozenObservation {
-            description: CollectionDescription {
-                partition: SourcePartition::Target,
-                target: CollectionTarget::Database(target),
-                source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
-                continuity: SourceContinuity::Unverified,
-                observation,
-            },
-            records,
-        })
+        let description = CollectionDescription {
+            partition: SourcePartition::Target,
+            target: CollectionTarget::Database(target),
+            source: CLICKHOUSE_OPERATIONAL_SOURCE.into(),
+            continuity: SourceContinuity::Unverified,
+            observation,
+        };
+        culprit_core::facts::clickhouse::check_operational_capture(&description, &records, &crate::native_roster())?;
+        Ok(FrozenObservation { description, records })
     }
     async fn verify(&mut self, description: &CollectionDescription) -> Result<bool> {
         let owner = self.owner().await?;
@@ -254,6 +276,10 @@ impl ObservationReader for Reader {
         None
     }
     async fn close(&mut self) -> SourceShutdown {
-        self.client.shutdown()
+        use culprit_protocol::SettledSession;
+        match self.client.settle_session().await {
+            culprit_protocol::SourceShutdown::Quiescent => SourceShutdown::Quiescent,
+            culprit_protocol::SourceShutdown::Unconfirmed => SourceShutdown::Unconfirmed,
+        }
     }
 }

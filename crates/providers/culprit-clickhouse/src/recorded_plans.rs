@@ -1,17 +1,11 @@
-//! Read only the terminal request identities retained by this scan. A family hash on its own cannot identify a plan.
+//! Terminal-plan acquisition keeps permissions and source settlement in the provider.
 use super::*;
 use crate::client::invalid_response;
-use crate::identity::{Identity, instant, parameter};
-use chrono::DateTime;
+use culprit_clickhouse_knowledge::reads::{
+    DeclaredRead, Identity, MAX_SAMPLE_PLAN_BYTES, PlanComparison, TerminalPlanRow, compare_terminal_plans,
+    recorded_plan_parameters, select_terminal_plan,
+};
 use serde::Deserialize;
-
-const MAX_SAMPLE_PLAN_BYTES: u32 = 256 * 1024;
-const OWNER_AND_COLUMN: &str = concat!(
-    "/* culprit */ SELECT owner.*, (SELECT count() FROM system.columns WHERE database='system' AND table='query_log' AND name='query_plan' AND type='JSON') AS present FROM (",
-    include_str!("sql/identity.sql"),
-    ") AS owner"
-);
-pub(crate) const TERMINAL_PLANS: &str = include_str!("sql/recorded_plans.sql");
 
 #[derive(Deserialize)]
 struct PlanSource {
@@ -20,50 +14,25 @@ struct PlanSource {
     present: u64,
 }
 
-#[derive(Deserialize)]
-struct TerminalPlan {
-    query_id: String,
-    started_us: i64,
-    ended_us: i64,
-    plan_bytes: u64,
-    payload: String,
-}
-
-impl TerminalPlan {
-    fn matches(&self, request: &ClickHouseRequestIdentity) -> bool {
-        self.query_id == request.query_id && self.started_us == request.started_us && self.ended_us == request.ended_us
-    }
-    fn plan(&self, max_bytes: u32) -> Result<Option<Plan>> {
-        if self.plan_bytes > u64::from(max_bytes) {
-            return if self.payload.is_empty() { Ok(None) } else { Err(invalid_response()) };
-        }
-        if self.plan_bytes != self.payload.len() as u64 {
-            return Err(invalid_response());
-        }
-        crate::native_plan::parse_recorded(&self.payload)
-    }
-}
-
-pub(super) async fn sample(
+pub(super) async fn sample_examples(
     provider: &ClickHouseProvider,
     target: &culprit_core::DatabaseIdentity,
-    query: &culprit_core::QueryStat,
+    query_id: &str,
+    examples: &[ClickHouseExecution],
 ) -> Result<Option<Plan>> {
-    let Some(resources) = query.costs.as_ref().and_then(|costs| costs.clickhouse.as_ref()) else {
-        return Ok(None);
-    };
-    let mut examples = resources.examples.iter().collect::<Vec<_>>();
+    let mut examples = examples.iter().collect::<Vec<_>>();
     if examples.is_empty() {
         return Ok(None);
     }
     if examples.len() > 2
-        || examples.iter().any(|point| !point.is_valid() || point.family != query.id || point.outcome != "QueryFinish")
+        || examples.iter().any(|point| !point.is_valid() || point.family != query_id || point.outcome != "QueryFinish")
     {
         return Err(invalid_response());
     }
     examples.sort_by_key(|e| std::cmp::Reverse(e.query_duration_ms));
     let client = &provider.client;
-    let Some(mut sources) = optional_rows::<PlanSource>(client, OWNER_AND_COLUMN, vec![]).await? else {
+    let Some(mut sources) = optional_rows::<PlanSource>(client, PlanComparison::READ.statements[0], vec![]).await?
+    else {
         return Ok(None);
     };
     if sources.len() != 1 {
@@ -81,7 +50,7 @@ pub(super) async fn sample(
         1 => (),
         _ => return Err(invalid_response()),
     }
-    read(client, &owner, &query.id, &examples).await
+    read(client, &owner, query_id, &examples).await
 }
 
 async fn read(
@@ -92,32 +61,11 @@ async fn read(
 ) -> Result<Option<Plan>> {
     let first = &examples[0].focus;
     let second = &examples.last().ok_or_else(invalid_response)?.focus;
-    let params = parameters(owner, family, first, second, MAX_SAMPLE_PLAN_BYTES)?;
-    let Some(rows) = optional_rows::<TerminalPlan>(client, TERMINAL_PLANS, params).await? else { return Ok(None) };
-    select(&rows, examples)
-}
-
-fn parameters(
-    owner: &Identity,
-    family: &str,
-    first: &ClickHouseRequestIdentity,
-    second: &ClickHouseRequestIdentity,
-    max_bytes: u32,
-) -> Result<crate::client::Parameters> {
-    Ok(vec![
-        ("from", parameter(clock(first.ended_us.min(second.ended_us))?)),
-        ("until", parameter(clock(first.ended_us.max(second.ended_us))?)),
-        ("first_id", first.query_id.clone()),
-        ("first_start", parameter(clock(first.started_us)?)),
-        ("first_end", parameter(clock(first.ended_us)?)),
-        ("second_id", second.query_id.clone()),
-        ("second_start", parameter(clock(second.started_us)?)),
-        ("second_end", parameter(clock(second.ended_us)?)),
-        ("max_bytes", max_bytes.to_string()),
-        ("server", owner.server_uuid.clone()),
-        ("node", owner.node.clone()),
-        ("family", family.into()),
-    ])
+    let params = recorded_plan_parameters(owner, family, first, second, MAX_SAMPLE_PLAN_BYTES)?;
+    let Some(rows) = optional_rows::<TerminalPlanRow>(client, PlanComparison::READ.statements[1], params).await? else {
+        return Ok(None);
+    };
+    select_terminal_plan(&rows, examples)?.map(crate::native_plan::lift_recorded).transpose()
 }
 
 /// Both terminal rows must match their original clocks and the same normalized family.
@@ -131,28 +79,10 @@ pub(super) async fn comparison(
     byte_budget: u32,
 ) -> Result<Option<ClickHousePlanComparison>> {
     let max_bytes = MAX_SAMPLE_PLAN_BYTES.min(byte_budget / 2);
-    let rows: Vec<TerminalPlan> =
-        client.rows(TERMINAL_PLANS, parameters(owner, family, earlier, recent, max_bytes)?).await?;
-    if rows.len() > 2 || rows.iter().any(|row| !row.matches(earlier) && !row.matches(recent)) {
-        return Err(invalid_response());
-    }
-    let shape = |request| -> Result<Option<ClickHouseOperatorShape>> {
-        let mut hits = rows.iter().filter(|row| row.matches(request));
-        let Some(row) = hits.next() else { return Ok(None) };
-        if hits.next().is_some() {
-            return Err(invalid_response());
-        }
-        let plan = row.plan(max_bytes).map_err(|_| invalid_response())?;
-        Ok(plan.as_ref().and_then(crate::native_plan::recorded_operator_shape))
-    };
-    let (Some(earlier_shape), Some(recent_shape)) = (shape(earlier)?, shape(recent)?) else { return Ok(None) };
-    Ok(Some(ClickHousePlanComparison {
-        family: family.into(),
-        earlier: earlier.clone(),
-        recent: recent.clone(),
-        earlier_shape,
-        recent_shape,
-    }))
+    let rows: Vec<TerminalPlanRow> = client
+        .rows(PlanComparison::READ.statements[1], recorded_plan_parameters(owner, family, earlier, recent, max_bytes)?)
+        .await?;
+    compare_terminal_plans(&rows, family, earlier, recent, byte_budget)
 }
 
 // Column visibility and permission to read the column can be granted independently.
@@ -171,30 +101,4 @@ async fn optional_rows<T: serde::de::DeserializeOwned>(
         }
         Err(error) => Err(error),
     }
-}
-
-fn select(rows: &[TerminalPlan], examples: &[&ClickHouseExecution]) -> Result<Option<Plan>> {
-    if rows.len() > examples.len() || rows.iter().any(|row| !examples.iter().any(|example| row.matches(&example.focus)))
-    {
-        return Err(invalid_response());
-    }
-    for sample in examples {
-        let mut hits = rows.iter().filter(|row| row.matches(&sample.focus));
-        let Some(row) = hits.next() else { continue };
-        if hits.next().is_some() {
-            return Err(invalid_response());
-        }
-        if let Some(mut plan) = row.plan(MAX_SAMPLE_PLAN_BYTES)? {
-            plan.facts_mut().recorded_execution = Some(culprit_core::changes::Period {
-                start: instant(clock(sample.focus.started_us)?),
-                end: instant(clock(sample.focus.ended_us)?),
-            });
-            return Ok(Some(plan));
-        }
-    }
-    Ok(None)
-}
-
-fn clock(us: i64) -> Result<DateTime<chrono::Utc>> {
-    DateTime::from_timestamp_micros(us).ok_or_else(invalid_response)
 }

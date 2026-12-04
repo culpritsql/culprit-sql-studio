@@ -1,67 +1,35 @@
-//! Dashboard evidence from the ClickHouse operational sources.
+//! Lift the ClickHouse knowledge contribution to the shared dashboard tile.
 use super::*;
+use culprit_clickhouse_knowledge::health::{self, DashboardStatus, DashboardTile};
+use culprit_clickhouse_knowledge::reads::source_id::CLICKHOUSE_REPLICAS;
 
-/// A native verdict can establish a condition even when another source is missing.
-pub(crate) fn health(report: &Report) -> Tile {
-    use culprit_core::{SourceState, telemetry::CLICKHOUSE_INCIDENT_SOURCES};
-    let snapshot = &report.snapshot;
-    let complete = CLICKHOUSE_INCIDENT_SOURCES
-        .iter()
-        .filter(|name| {
-            snapshot
-                .source_outcome(name)
-                .is_some_and(|source| matches!(source.state, SourceState::Collected | SourceState::Empty))
-        })
-        .count();
-    let (status, headline) = if let Some(finding) = worst_finding(report, DashboardSignalSlot::ClickHouseHealth) {
-        (severity_status(finding.severity), finding.title.clone())
-    } else if complete == CLICKHOUSE_INCIDENT_SOURCES.len() {
-        (TileStatus::Info, t!("provider.clickhouse.health_observed"))
-    } else {
-        (TileStatus::Unavailable, t!("provider.clickhouse.health_partial"))
+fn tile(key: TileKey, contribution: DashboardTile) -> Tile {
+    let status = match contribution.status {
+        DashboardStatus::Bad => TileStatus::Bad,
+        DashboardStatus::Watch => TileStatus::Watch,
+        DashboardStatus::Info => TileStatus::Info,
+        DashboardStatus::Unavailable => TileStatus::Unavailable,
     };
-    let mut tile = Tile::new(TileKey::Health, status, headline);
-    tile.detail = Some(t!(
-        "provider.clickhouse.health_coverage",
-        sources = format::count(complete as f64),
-        total = format::count(CLICKHOUSE_INCIDENT_SOURCES.len() as f64)
-    ));
+    let mut tile = Tile::new(key, status, contribution.headline);
+    tile.detail = contribution.detail;
     tile
 }
 
+pub(crate) fn health(report: &Report) -> Tile {
+    let worst = worst_finding(report, DashboardSignalSlot::ClickHouseHealth)
+        .map(|finding| (finding.severity, finding.title.as_str()));
+    tile(
+        TileKey::Health,
+        health::dashboard_health(worst, |source| report.snapshot.source_outcome(source).map(|outcome| outcome.state)),
+    )
+}
+
 pub(crate) fn replication(snapshot: &Snapshot, profile: &culprit_core::Profile) -> Tile {
-    use culprit_core::{SourceState, telemetry::ClickHouseObservation};
-    let outcome = snapshot.source_outcome("system.replicas");
-    let mut count = 0;
-    let mut affected = 0;
-    let mut queued = 0u64;
-    for point in culprit_core::facts::clickhouse::observations(snapshot) {
-        if let ClickHouseObservation::Replica(replica) = point {
-            count += 1;
-            affected += usize::from(point.incident().is_some());
-            queued = queued.saturating_add(replica.queue_size);
-        }
-    }
-    let (status, message) = if affected > 0 {
-        (TileStatus::Watch, t!("provider.clickhouse.replication.faults", affected = format::count(affected as f64)))
-    } else if !outcome.is_some_and(|o| matches!(o.state, SourceState::Empty | SourceState::Collected)) {
-        (
-            TileStatus::Unavailable,
-            t!("view.dashboard.replication.unreadable", family = family_in(&snapshot.server, profile)),
-        )
-    } else if count == 0 {
-        (TileStatus::Info, t!("provider.clickhouse.replication.empty"))
-    } else {
-        (
-            TileStatus::Info,
-            t!(
-                "provider.clickhouse.replication.observed",
-                replicas = format::count(count as f64),
-                queued = format::count(queued as f64)
-            ),
-        )
-    };
-    let mut tile = Tile::new(TileKey::Replication, status, message);
-    tile.detail = outcome.and_then(|outcome| outcome.reason.as_ref()).map(ToString::to_string);
-    tile
+    let points: Vec<_> = culprit_core::facts::clickhouse::observations(snapshot).cloned().collect();
+    let contribution = health::dashboard_replication(
+        &points,
+        snapshot.source_outcome(CLICKHOUSE_REPLICAS),
+        family_in(&snapshot.base().fields().server, profile),
+    );
+    tile(TileKey::Replication, contribution)
 }

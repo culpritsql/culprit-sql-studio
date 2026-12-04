@@ -1,19 +1,20 @@
 //! ClickHouse describes logged executions and MergeTree parts. Conventional B-tree index advice does not apply.
 use super::*;
+use culprit_clickhouse_knowledge::reads;
 
 pub(super) struct ClickHouse;
 
 const EDITOR_CATALOG: EditorCatalogQueries = EditorCatalogQueries {
-    columns: "/* culprit */ SELECT c.database, c.table, if(t.engine = 'View', 'VIEW', 'BASE TABLE'), c.name, c.type FROM system.columns AS c INNER JOIN system.tables AS t ON (t.database,t.name)=(c.database,c.table) WHERE c.database=currentDatabase() ORDER BY c.table,c.position",
-    databases: "/* culprit */ SELECT name FROM system.databases ORDER BY name",
+    columns: reads::EDITOR_COLUMNS_SQL,
+    databases: reads::EDITOR_DATABASES_SQL,
     supplemental: None,
 };
 
 #[cfg(feature = "telemetry")]
 const ARCHIVE_PLACEHOLDERS: &[&str] = crate::source_id::archive_sources![
-    crate::source_id::TABLES,
-    crate::source_id::COLUMNS,
-    crate::source_id::WORKLOAD,
+    reads::source_id::TABLES,
+    reads::source_id::COLUMNS,
+    reads::source_id::WORKLOAD,
 ];
 
 impl NativeEngineSpec for ClickHouse {
@@ -30,13 +31,13 @@ impl NativeEngineSpec for ClickHouse {
         use crate::SnapshotOptIn::*;
 
         match opt_in {
-            SharedResources => &[],
-            RequestMemory => &[],
-            SessionMemory => &[],
-            PageWaitTargets => &[],
-            TaskSpace => &[],
-            MemoryFailures => &[],
-            NativeFailures => &[],
+            SharedResources => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
+            RequestMemory => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
+            SessionMemory => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
+            PageWaitTargets => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
+            TaskSpace => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
+            MemoryFailures => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
+            NativeFailures => reads::SNAPSHOT_OPT_IN_SATISFYING_SOURCES,
         }
     }
 

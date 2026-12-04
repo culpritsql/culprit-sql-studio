@@ -1,57 +1,45 @@
 //! The scheduled baseline is limited to this compiled set of bounded system-table reads.
-use crate::{component_version, queries, telemetry};
+use crate::{component_version, telemetry};
+use culprit_clickhouse_knowledge::reads::query_templates;
 use culprit_core::{Result, telemetry::*};
 use std::sync::OnceLock;
 
 pub(crate) fn policy(recipe: &RecipeDescriptor) -> BuiltinRecipeSafety {
     static TEMPLATES: OnceLock<String> = OnceLock::new();
     let hash = TEMPLATES.get_or_init(|| {
-        let templates = [
+        let host_inputs = [
             include_str!("../../../../Cargo.lock"),
             include_str!("safety.rs"),
             include_str!("lib.rs"),
-            include_str!("../../../culprit-core/src/telemetry/clickhouse/execution_context.rs"),
             include_str!("client.rs"),
             include_str!("telemetry.rs"),
             include_str!("identity.rs"),
             include_str!("health.rs"),
-            include_str!("queries.rs"),
-            &culprit_core::telemetry::CLICKHOUSE_PROFILE_EVENTS.join(","),
             include_str!("workload.rs"),
             include_str!("telemetry/followup.rs"),
             include_str!("telemetry/activity.rs"),
             include_str!("telemetry/node.rs"),
-            include_str!("../../../culprit-core/src/telemetry/clickhouse/pressure.rs"),
-            include_str!("telemetry/activity/witness.rs"),
-            include_str!("sql/current_work.sql"),
-            queries::QUERY_SAMPLES,
-            queries::EXECUTION,
-            queries::PART_HISTORY,
-            queries::PART_RETENTION,
-            crate::recorded_plans::TERMINAL_PLANS,
             include_str!("recorded_plans.rs"),
-            queries::IDENTITY,
-            queries::NODE_MINUTES,
-            queries::WORKER_POOL_WINDOW,
-            include_str!("../../../culprit-core/src/telemetry/clickhouse/worker_pool.rs"),
-            queries::ACTIVITY_MINUTES,
-            queries::DISK_SPACE,
-            queries::PART_MINUTES,
-            queries::VIEW_EVENTS,
-            queries::WORKER_EXECUTIONS,
-            queries::DISTRIBUTED_REGRESSIONS,
-            queries::EXECUTION_PRESSURE,
-            include_str!("../../../culprit-core/src/telemetry/clickhouse/execution_pressure.rs"),
-            queries::FAILURES,
-            queries::ACTIVE_PARTS,
-            queries::MERGES,
-            queries::MUTATIONS,
-            queries::REPLICAS,
-            queries::REPLICATION_QUEUE,
-            queries::DISTRIBUTION_QUEUE,
-            queries::ASYNC_INSERTS,
-            queries::WORKLOAD,
+            include_str!("native_plan.rs"),
+            include_str!("../../../culprit-core/src/facts/clickhouse.rs"),
+            include_str!("../../../culprit-core/src/telemetry/clickhouse/validation.rs"),
         ];
+        let knowledge_inputs = [
+            include_str!("../../../engines/clickhouse/knowledge/src/reads/mod.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/reads/parameters.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/reads/recipes.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/reads/rows.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/reads/recorded.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/reads/validation.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/evidence/activity.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/evidence/execution_context.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/evidence/execution_pressure.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/evidence/mod.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/evidence/pressure.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/evidence/validation.rs"),
+            include_str!("../../../engines/clickhouse/knowledge/src/evidence/worker_pool.rs"),
+        ];
+        let templates: Vec<_> = host_inputs.into_iter().chain(knowledge_inputs).chain(query_templates()).collect();
         digest(templates.join("\0").as_bytes())
     });
     BuiltinRecipeSafety {

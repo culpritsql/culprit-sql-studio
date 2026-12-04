@@ -1,102 +1,46 @@
-//! Activity and its follow-up share one bounded process-list projection and one lifetime proof.
+//! The provider brackets the declared process-list read on the same native session.
 use super::*;
+use culprit_clickhouse_knowledge::{
+    evidence::{self, ActivityClocks, CurrentRequestBinding, CurrentRequestWork},
+    reads::ProcessRow,
+};
 use culprit_core::MeasurementScope;
-use serde::Deserialize;
-mod witness;
-use witness::Clocks;
 
-const SOURCE: &str = crate::sources::LIVE.name;
-const SQL: &str = include_str!("../sql/current_work.sql");
+const SOURCE: &str = reads::Activity::READ.source.name;
 
-pub(super) fn recipe(purpose: RecipePurpose) -> RecipeDescriptor {
-    let (id, selector, rows) = match purpose {
-        RecipePurpose::Baseline => {
-            ("clickhouse.activity", RecipeSelector::Collection(TelemetryCollection::Activity), MAX_ROWS_PER_SOURCE)
-        }
-        RecipePurpose::Investigation => {
-            ("clickhouse.current-request-work", RecipeSelector::Focused(FocusedRecipeKind::CurrentRequestWork), 1)
-        }
-    };
-    let mut recipe = RecipeDescriptor {
-        id: id.into(),
-        version: 1,
-        purpose,
-        selector,
-        subjects: vec![RecipeSubject::Database],
-        budget: CollectionBudget {
-            max_queries: IDENTITY_READS + 1,
-            max_snapshot_rows: rows,
-            ..CollectionBudget::default()
-        },
-        admission: RecipeAdmission::Unqualified,
-    };
-    recipe.admission = RecipeAdmission::BuiltinSafety(Box::new(crate::safety::policy(&recipe)));
-    recipe
-}
-
-#[derive(Deserialize)]
-struct Process {
-    node: String,
-    user: String,
-    query_id: String,
-    database: String,
-    elapsed_us: i64,
-    read_rows: u64,
-    read_bytes: u64,
-    written_rows: u64,
-    written_bytes: u64,
-    memory_bytes: Option<u64>,
-    cpu_us: Option<u64>,
-}
-impl Process {
-    fn counters(&self) -> RequestResourceCounters {
-        RequestResourceCounters {
-            elapsed_us: self.elapsed_us.to_string(),
-            read_rows: self.read_rows.to_string(),
-            read_bytes: self.read_bytes.to_string(),
-            written_rows: self.written_rows.to_string(),
-            written_bytes: self.written_bytes.to_string(),
-            memory_bytes: self.memory_bytes.map(|v| v.to_string()),
-            cpu_us: self.cpu_us.map(|v| v.to_string()),
-        }
-    }
-    fn activity(&self, clocks: &Clocks) -> Option<ActivityObservation> {
-        let witness = clocks.processes.original_witness(self.elapsed_us)?;
-        let key = clickhouse_running_actor(&self.user, &self.query_id, &witness).ok()?;
-        let statement_identity = Some(clickhouse_running_statement(&key)?);
-        Some(ActivityObservation {
-            key,
-            statement_identity,
-            session_context: None,
-            scope: ActivityScopeBasis::SessionDatabase,
-            state: "running".into(),
-            database: Some(self.database.clone()),
-            blocking_status: ActivityBlockingStatus::Unknown,
-            waiting_on_lock: None,
-            idle: false,
-            command: None,
-            last_request_age_ms: None,
-            open_transactions: None,
-            transaction_age_ms: None,
-            elapsed_ms: Some((self.elapsed_us / 1000).to_string()),
-            session_counters: ActivityCounters::default(),
-            request_counters: Some(ActivityCounters {
-                resources: Some(Box::new(self.counters())),
-                ..Default::default()
-            }),
-            wait: None,
-            query_hash: None,
-            client: None,
-            statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-        })
+fn activity_row(row: CurrentRequestWork) -> ActivityObservation {
+    ActivityObservation {
+        key: row.actor,
+        statement_identity: Some(row.statement_identity),
+        session_context: None,
+        scope: ActivityScopeBasis::SessionDatabase,
+        state: "running".into(),
+        database: Some(row.database),
+        blocking_status: ActivityBlockingStatus::Unknown,
+        waiting_on_lock: None,
+        idle: false,
+        command: None,
+        last_request_age_ms: None,
+        open_transactions: None,
+        transaction_age_ms: None,
+        elapsed_ms: Some((row.work.elapsed_us.get() / 1000).to_string()),
+        session_counters: ActivityCounters::default(),
+        request_counters: Some(ActivityCounters {
+            resources: Some(Box::new(clickhouse_request_resource_counters(row.work))),
+            ..Default::default()
+        }),
+        wait: None,
+        query_hash: None,
+        client: None,
+        statement: row.statement,
     }
 }
 
 struct Frame {
     context: NativeReadContext,
     epoch: Option<String>,
-    clocks: Clocks,
-    rows: Vec<Process>,
+    clocks: ActivityClocks,
+    rows: Vec<ProcessRow>,
     capped: bool,
 }
 pub(super) fn partition(identity: &Identity, epoch: Option<String>) -> SourcePartition {
@@ -104,14 +48,14 @@ pub(super) fn partition(identity: &Identity, epoch: Option<String>) -> SourcePar
 }
 
 pub(super) fn observed_partition(before: &Identity, after: &Identity) -> Result<SourcePartition> {
-    Ok(partition(before, Clocks::read(before, after)?.server_witness(None)))
+    let declared = evidence::observed_partition(before, after)?;
+    Ok(partition(before, declared.native_epoch().map(str::to_owned)))
 }
 
 pub(super) fn verifies_partition(identity: &Identity, original: &SourcePartition) -> Result<bool> {
-    let clocks = Clocks::read(identity, identity)?;
-    let epoch = original.native_epoch().and_then(|epoch| clocks.server_witness(Some(epoch)));
-    Ok(&partition(identity, epoch) == original)
+    evidence::verifies_partition(identity, &culprit_core::facts::clickhouse::declared_partition(original))
 }
+
 impl Reader {
     pub(super) async fn activity_capture(
         &mut self,
@@ -138,12 +82,13 @@ impl Reader {
         {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let limit = if focus.is_some() { 1 } else { MAX_ROWS_PER_SOURCE.min(request.budget.max_snapshot_rows) };
+        let limit =
+            if focus.is_some() { 1 } else { reads::Activity::READ.row_limit.min(request.budget.max_snapshot_rows) };
         self.queries += 1;
-        let mut rows: Vec<Process> = self
+        let mut rows: Vec<ProcessRow> = self
             .client
             .rows(
-                SQL,
+                reads::Activity::READ.statements[0],
                 vec![
                     ("focused", u8::from(focus.is_some()).to_string()),
                     ("owner", focus.map_or("", |f| f.original.key.session.id.as_str()).into()),
@@ -155,14 +100,14 @@ impl Reader {
                 ],
             )
             .await?;
-        if rows.iter().any(|r| r.node != before.node || r.database != before.database) {
+        if rows.iter().any(|row| !row.matches_owner(before)) {
             return Err(CollectionStop::SourceChanged.error());
         }
         let after = self.owner().await?;
         if after.target(&self.host, self.port) != target {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let clocks = Clocks::read(before, &after)?;
+        let clocks = ActivityClocks::read(before, &after)?;
         let epoch = clocks.server_witness(focus.map(|f| f.epoch.as_str()));
         let partition = partition(before, epoch.clone());
         let context = NativeReadContext {
@@ -184,8 +129,13 @@ impl Reader {
 }
 impl Frame {
     fn activity(&self) -> Result<FrozenObservation> {
-        let records: Vec<_> =
-            self.rows.iter().filter_map(|r| r.activity(&self.clocks)).map(TelemetryRecord::from).collect();
+        let records: Vec<_> = self
+            .rows
+            .iter()
+            .filter_map(|row| row.activity(self.clocks.processes, &self.context.observed_until))
+            .map(activity_row)
+            .map(TelemetryRecord::from)
+            .collect();
         let n = records.len() as u32;
         // The reader's native visibility can omit other users. A missing row cannot prove recovery.
         let mut coverage = StateSourceCoverage::observed(SOURCE.into(), n, false);
@@ -210,26 +160,22 @@ impl Frame {
         if self.capped || !focused_request_original_scope_matches(focus, &self.context) {
             return Err(CollectionStop::SourceChanged.error());
         }
-        let request = focus.original.key.request.as_ref().ok_or_else(|| CollectionStop::InvalidPage.error())?;
         let mut binding = FocusedRequestBinding::ParticipantMissing;
         let mut records = Vec::new();
         if let Some(row) = self.rows.first() {
-            if row.user != focus.original.key.session.id || row.query_id != request.id {
-                return Err(CollectionStop::SourceChanged.error());
-            }
-            binding = self.clocks.processes.binding(row.elapsed_us, &request.generation)?;
-            if binding == FocusedRequestBinding::Matched {
-                let point = ClickHouseCurrentRequestWorkObservation {
-                    observed_at: self.context.observed_until.clone(),
-                    actor: focus.original.key.clone(),
-                    database: row.database.clone(),
-                    scope: ActivityScopeBasis::SessionDatabase,
-                    statement_identity: focus.statement_identity.clone(),
-                    statement: DefinitionPayload::Unavailable { reason: PayloadUnavailable::NotCollected },
-                    work: Box::new(row.counters()),
-                    interval: self.clocks.processes,
-                };
-                records.push(TelemetryRecord::Operational(point.into_observation(SOURCE)?));
+            let (native_binding, point) =
+                row.focused(&focus.original.key, self.clocks.processes, &self.context.observed_until)?;
+            binding = match native_binding {
+                CurrentRequestBinding::Matched => FocusedRequestBinding::Matched,
+                CurrentRequestBinding::ParticipantChanged => FocusedRequestBinding::ParticipantChanged,
+                CurrentRequestBinding::ParticipantMissing => FocusedRequestBinding::ParticipantMissing,
+            };
+            if let Some(point) = point {
+                if point.statement_identity != focus.statement_identity {
+                    return Err(CollectionStop::SourceChanged.error());
+                }
+                let observation = ClickHouseCurrentRequestWorkObservation::from_declared(point);
+                records.push(TelemetryRecord::Operational(observation.into_observation(SOURCE)?));
             }
         }
         let count = records.len() as u32;
