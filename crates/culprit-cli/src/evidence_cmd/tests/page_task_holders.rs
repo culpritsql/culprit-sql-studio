@@ -36,7 +36,7 @@ async fn holders_cannot_borrow_unrelated_parents_or_populations_before_configura
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -57,7 +57,7 @@ async fn invalid_archive_locator_or_budget_is_rejected_without_opening_a_source_
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();

@@ -123,7 +123,7 @@ fn native_read_bounds_do_not_serialize_private_database_routes_or_invent_qualifi
     native(&mut data).context = ObservationReadContext::Native {
         context: Box::new(NativeReadContext {
             target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mysql,
+                culprit_core::engine_ids::MYSQL,
                 "app",
                 "private-replication-route-canary.invalid",
                 3306,

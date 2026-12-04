@@ -47,7 +47,7 @@ async fn missing_invalid_or_same_blocking_range_fails_before_configuration_and_c
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -68,7 +68,7 @@ async fn a_blocking_companion_cannot_be_borrowed_by_other_analysis_modes() {
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -91,7 +91,7 @@ async fn maintenance_blocking_cannot_substitute_a_workload_population_activity_p
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();

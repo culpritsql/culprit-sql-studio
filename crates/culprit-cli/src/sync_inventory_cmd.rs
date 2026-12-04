@@ -209,7 +209,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("culprit-sync-inventory-owner-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let input = dir.join("discovery.json");
-        let roster = std::sync::Arc::new(culprit_core::Roster::new([culprit_core::Engine::Postgres]).unwrap());
+        let roster = std::sync::Arc::new(
+            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+        );
         let target = serde_json::json!({
             "alias": "warehouse", "cloud": "azure", "engine": "postgres", "environment": "staging",
             "server": "fixture-pg", "host": "fixture-pg.postgres.database.azure.com", "database": "shop",
@@ -294,7 +296,8 @@ mod tests {
             "has_more": false,
             "warnings": []
         });
-        let roster = std::sync::Arc::new(culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap());
+        let roster =
+            std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
         let mut errors = Vec::new();
         for (host, has_more, shards) in
             [(" ", false, "1"), ("fixture.test", true, "0"), ("fixture.test", true, "1"), ("fixture.test", false, "1")]

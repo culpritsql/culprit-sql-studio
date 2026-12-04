@@ -33,12 +33,12 @@ fn dashboard_live_reply(
 ) -> Result<culprit_core::DashboardLive> {
     roster.admit_value(&reply)?;
     if let Some(live) = &reply.live {
-        let expected = reply.dashboard.engine;
+        let expected = &reply.dashboard.engine;
         let targets = [
             live.activity_census.as_ref().map(|census| &census.source.target),
             live.session_census.as_ref().map(|census| &census.context.target),
         ];
-        if targets.into_iter().flatten().any(|target| target.engine() != expected) {
+        if targets.into_iter().flatten().any(|target| &target.engine() != expected) {
             return Err(culprit_core::Error::invalid(culprit_core::t!("collection.invalid_source")));
         }
     }
@@ -97,7 +97,7 @@ pub(crate) async fn parse_deadlock(text: String) -> Result<Vec<culprit_core::Dea
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{DashboardLive, Engine, Report, Roster};
+    use culprit_core::{DashboardLive, Report};
 
     #[test]
     fn live_dashboard_refuses_a_foreign_census_before_publication() {
@@ -106,7 +106,7 @@ mod tests {
             "/../../fixtures/pg-demo.report.json"
         )))
         .unwrap();
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let admitted = culprit_workspace::resolve_report(&report, &roster).unwrap();
         let dashboard = culprit_workspace::dashboard_report_in(&admitted).unwrap();
         let census = serde_json::from_str(include_str!(concat!(
@@ -127,11 +127,11 @@ mod tests {
             blocking: None,
         };
         let reply = DashboardLive { dashboard, live: Some(live), error: None };
-        let excluded = Roster::new([Engine::Postgres]).unwrap();
+        let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap();
         let error = dashboard_live_reply(&excluded, reply.clone()).unwrap_err();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mssql"));
-        let full = culprit_core::builtin_roster();
+        let full = culprit_portable_roster::builtin_roster();
         let mismatched = dashboard_live_reply(&full, reply).unwrap_err();
         assert_eq!(mismatched.message, culprit_core::t!("collection.invalid_source"));
         assert!(mismatched.hint.is_none());

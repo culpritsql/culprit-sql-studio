@@ -13,6 +13,7 @@ members = [
     "app/src-tauri",
 ]
 default-members = [
+    "crates/engines/*/portable",
     "crates/culprit-*",
     "crates/providers/culprit-*",
     "crates/engines/*/knowledge",

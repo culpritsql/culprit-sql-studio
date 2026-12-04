@@ -223,7 +223,7 @@ fn explain_sql(ws: &Workspace, args: &ExplainArgs) -> Result<String> {
 #[cfg(test)]
 mod doctor_tests {
     use super::*;
-    use culprit_core::{Engine, builtin_roster};
+    use culprit_portable_roster::builtin_roster;
 
     #[test]
     fn mismatched_server_is_refused_before_locked_checks() {
@@ -231,7 +231,7 @@ mod doctor_tests {
             serde_json::from_str(include_str!("../../../fixtures/postgres-demo.json")).unwrap();
         let server: ServerInfo = serde_json::from_value(wire["server"].clone()).unwrap();
         let roster = builtin_roster();
-        let wrong = roster.require(&Engine::Mysql).unwrap();
+        let wrong = roster.require(&culprit_core::engine_ids::MYSQL).unwrap();
         let expected = ResolvedServer::open(&server, wrong).err().unwrap();
         let error = doctor_checks(&server, wrong, |_| panic!("checks ran for an unadmitted server")).err().unwrap();
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());

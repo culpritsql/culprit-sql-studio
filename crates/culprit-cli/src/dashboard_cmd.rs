@@ -282,7 +282,7 @@ mod tests {
 
     #[tokio::test]
     async fn dashboard_scan_never_opens_an_alias_replaced_after_route_validation() {
-        use culprit_core::{AuthKind, Engine};
+        use culprit_core::AuthKind;
         use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration};
         use std::sync::{
             Arc,
@@ -293,8 +293,8 @@ mod tests {
         let factories = Arc::new(AtomicUsize::new(0));
         let calls = factories.clone();
         let ws = Arc::new(
-            Workspace::open_in(&home.0, Arc::new(culprit_core::builtin_roster())).with_provider(
-                Engine::Postgres,
+            Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+                culprit_core::engine_ids::POSTGRES,
                 ProviderRegistration::new(
                     Arc::new(move |_, _| {
                         calls.fetch_add(1, Ordering::SeqCst);
@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn report_file_refuses_an_excluded_engine_before_dashboard_rendering() {
         let home = std::env::temp_dir();
-        let roster = std::sync::Arc::new(culprit_core::Roster::new([]).unwrap());
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap());
         let ws = Workspace::open_in(home, roster);
         let fixture =
             std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.report.json"));
@@ -354,10 +354,10 @@ mod tests {
     #[test]
     fn a_dashboard_never_suggests_an_unsupported_deadlock_command() {
         let tile = Tile::new(TileKey::Deadlocks, TileStatus::Unavailable, "History unavailable");
-        let roster = culprit_core::builtin_roster();
-        assert!(next(&tile, "native", roster.require(&culprit_core::Engine::Yugabyte).unwrap().spec()).is_none());
+        let roster = culprit_portable_roster::builtin_roster();
+        assert!(next(&tile, "native", roster.require(&culprit_core::engine_ids::YUGABYTE).unwrap().spec()).is_none());
         assert_eq!(
-            next(&tile, "postgres", roster.require(&culprit_core::Engine::Postgres).unwrap().spec()).as_deref(),
+            next(&tile, "postgres", roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().spec()).as_deref(),
             Some("culprit deadlocks postgres")
         );
     }

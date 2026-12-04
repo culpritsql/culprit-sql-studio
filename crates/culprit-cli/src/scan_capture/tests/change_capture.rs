@@ -66,10 +66,10 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
         let offline = Workspace::open_in(
             fixture.directory.parent().unwrap().join("offline"),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .with_provider(
-            Engine::Mssql,
+            culprit_core::engine_ids::MSSQL,
             ProviderRegistration::new(
                 Arc::new(|_, _context| panic!("saved replay opens no native provider")),
                 culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -85,7 +85,7 @@ async fn both_cli_histories_retain_original_scope_sources_and_clocks_through_off
         };
         assert_eq!(reopened, view);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        let engine = culprit_core::builtin_roster().require(&report.snapshot.server.engine).unwrap();
+        let engine = culprit_portable_roster::builtin_roster().require(&report.snapshot.server.engine).unwrap();
         let compact = crate::output::compact_report_in(&report, &path, engine.spec());
         let key = if flag == "--cdc-capture" { "cdc" } else { "change_feed" };
         assert!(compact.get("cdc").is_none() && compact.get("change_feed").is_none());

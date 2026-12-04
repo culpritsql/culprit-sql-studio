@@ -1,6 +1,6 @@
 //! The MCP scan publishes only the saved route granted at dispatch or its own committed query-log successor.
 use super::*;
-use culprit_core::{AuthKind, Engine, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, Snapshot};
+use culprit_core::{AuthKind, ExplainMode, LiveState, Plan, Provider, ResultSet, ServerInfo, Snapshot};
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -41,8 +41,8 @@ struct PausedScan {
 
 #[async_trait::async_trait]
 impl Provider for PausedScan {
-    fn engine(&self) -> Engine {
-        Engine::Sqlite
+    fn engine(&self) -> culprit_core::EngineId {
+        culprit_core::engine_ids::SQLITE
     }
 
     async fn snapshot(&self, _: &str, _: &SnapshotOptions) -> Result<Snapshot> {
@@ -91,8 +91,8 @@ impl Fixture {
         let snapshot = Arc::new(report.snapshot);
         let probe = Arc::new(ScanProbe::default());
         let factory_probe = probe.clone();
-        let workspace = Workspace::open_in(&dir, Arc::new(culprit_core::builtin_roster())).with_provider(
-            Engine::Sqlite,
+        let workspace = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+            culprit_core::engine_ids::SQLITE,
             ProviderRegistration::new(
                 Arc::new(move |_, _| {
                     factory_probe.opened.fetch_add(1, Ordering::SeqCst);
@@ -109,7 +109,7 @@ impl Fixture {
                     name: name.into(),
                     input: database.to_string_lossy().into_owned().into(),
                     auth: Some(AuthKind::None),
-                    engine: Some(Engine::Sqlite),
+                    engine: Some(culprit_core::engine_ids::SQLITE),
                     ..Default::default()
                 })
                 .unwrap();

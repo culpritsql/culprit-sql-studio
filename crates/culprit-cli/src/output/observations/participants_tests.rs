@@ -42,7 +42,7 @@ fn group_report() -> MemoryParticipantsReport {
     let (mut source, mut rows) = request_memory_evidence(
         DefinitionPayload::sql_with_grammar(
             "SELECT payload FROM dbo.private_request_input WHERE id=9264",
-            culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         ),
         true,
     );

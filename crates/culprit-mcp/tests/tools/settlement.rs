@@ -15,7 +15,7 @@ impl culprit_core::Check for PausedAnalysis {
             id: "test.report-settlement".into(),
             title: "test".into(),
             category: culprit_core::Category::Queries,
-            engines: vec![Engine::Mssql],
+            engines: vec![culprit_core::engine_ids::MSSQL],
             requires: vec![],
             description: String::new(),
         }
@@ -185,8 +185,8 @@ impl ReadSteps {
 
 #[async_trait]
 impl Provider for PausedRead {
-    fn engine(&self) -> Engine {
-        Engine::Mssql
+    fn engine(&self) -> culprit_core::EngineId {
+        culprit_core::engine_ids::MSSQL
     }
     async fn probe(&self) -> Result<ServerInfo> {
         self.replay.probe().await
@@ -770,7 +770,7 @@ async fn round_four_scans_record_new_sqlite_query_log_links_even_when_collection
         let connection = "file-demo";
         f.ws.add_connection(NewConnection {
             name: connection.into(),
-            engine: Some(Engine::Sqlite),
+            engine: Some(culprit_core::engine_ids::SQLITE),
             input: database.display().to_string().into(),
             auth: Some(AuthKind::None),
             ..Default::default()

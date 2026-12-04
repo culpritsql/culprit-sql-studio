@@ -65,10 +65,10 @@ async fn real_cli_component_attachment_saves_exact_originals_and_reloads_without
     let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
     let offline = Workspace::open_in(
         fixture.directory.parent().unwrap().join("offline-workspace"),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
             Arc::new(|_, _context| panic!("offline reanalysis opens no provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,

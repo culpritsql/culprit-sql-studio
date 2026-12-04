@@ -38,7 +38,7 @@ async fn page_server_reads_refuses_unrelated_companions_before_configuration_or_
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();

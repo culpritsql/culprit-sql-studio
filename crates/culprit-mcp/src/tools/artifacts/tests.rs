@@ -162,7 +162,7 @@ async fn malformed_private_arguments_and_foreign_output_are_refused_without_echo
 fn record(request: &WarehouseArtifactQuery, payload: WarehouseArtifactText) -> WarehouseArtifactRecord {
     WarehouseArtifactRecord {
         reference: request.references[0].clone(),
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         scope: WarehouseArtifactScope::Database {
             database: request.resource.database.clone(),
             label: "presentation original".into(),
@@ -239,7 +239,7 @@ async fn an_injected_inventory_cannot_smuggle_a_complete_body_as_a_chunk_or_plan
         WarehouseArtifactText::Complete {
             payload: DefinitionPayload::sql_with_grammar(
                 "SELECT private_inventory_body",
-                culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
             ),
         },
     ));

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Engine, telemetry::*};
+use culprit_core::telemetry::*;
 
 struct Original {
     read: ActivityCensusRead,
@@ -15,7 +15,7 @@ impl Original {
         let row = &mut read.observations[0];
         row.statement = DefinitionPayload::sql_with_grammar(
             "SELECT original_column FROM original_table WHERE secret='private-literal-canary'",
-            culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         );
         let context = row.session_context.as_deref_mut().unwrap();
         let SessionNativeContext::Mssql(native) = context.native.as_deref_mut().unwrap() else {
@@ -37,7 +37,7 @@ impl Original {
         }
         read.source.partition = SourcePartition::InstanceLocal {
             member: Some(SharedResourceIdentity {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 kind: SharedResourceKind::Instance,
                 namespace: NativeIdentity::new("fixture-machine"),
                 native: NativeIdentity::new("fixture-member"),

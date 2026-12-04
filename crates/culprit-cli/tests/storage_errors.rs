@@ -336,7 +336,8 @@ fn configured_mcp_startup_sanitizes_store_failures_and_missing_names() {
 async fn configured_stdio_starts_for_a_hidden_row_and_agent_init_keeps_owner_validation() {
     const CONFIGURED: &str = "configured";
     let dir = home("configured-stdio-and-agent-init");
-    let ws = culprit_workspace::Workspace::open_in(&dir.0, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws =
+        culprit_workspace::Workspace::open_in(&dir.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     ws.add_connection(culprit_workspace::NewConnection {
         name: CONFIGURED.into(),
         input: "postgres://reader@fixture.invalid/orders".into(),
@@ -400,7 +401,7 @@ fn saved_json_alias(home: &Path) -> culprit_workspace::Workspace {
     use culprit_core::AuthKind;
     use culprit_workspace::{NewConnection, Workspace, reports};
 
-    let ws = Workspace::open_in(home, Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home, Arc::new(culprit_portable_roster::builtin_roster()));
     ws.add_connection(NewConnection {
         name: JSON_ALIAS.into(),
         input: "postgres://reader@example.invalid/shop".into(),
@@ -550,7 +551,8 @@ fn corrupt_connection_metadata_cannot_redirect_a_saved_json_alias_to_a_file() {
 #[tokio::test]
 async fn local_json_alias_prefers_the_saved_report_even_when_agent_access_is_off() {
     let home = home("local-json-alias");
-    let ws = culprit_workspace::Workspace::open_in(&home.0, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws =
+        culprit_workspace::Workspace::open_in(&home.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let name = "fixture.json";
     ws.add_connection_in(culprit_workspace::NewConnection {
         name: name.into(),

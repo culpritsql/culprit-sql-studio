@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{DatabaseIdentity, Engine, SourceOutcome, SourceState, telemetry::*};
+use culprit_core::{DatabaseIdentity, SourceOutcome, SourceState, telemetry::*};
 const FROM: &str = "2026-11-15T12:00:00.123456Z";
 const UNTIL: &str = "2026-11-15T12:00:01.123456Z";
 fn metadata() -> TimescaleJobsMetadata {
@@ -76,9 +76,14 @@ fn report() -> Box<Report> {
     let mut report: Box<Report> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pg-demo.report.json")))
             .unwrap();
-    let database =
-        DatabaseIdentity::server(Engine::Postgres, "private-job-database", "private-job-host.invalid", 5432, None);
-    report.snapshot.server.engine = database.engine;
+    let database = DatabaseIdentity::server(
+        culprit_core::engine_ids::POSTGRES,
+        "private-job-database",
+        "private-job-host.invalid",
+        5432,
+        None,
+    );
+    report.snapshot.server.engine = database.engine.clone();
     report.snapshot.server.database = database.database.clone();
     report.snapshot.bind_identity(database.clone());
     let mut observations = (0..8).map(state).collect::<Vec<_>>();
@@ -188,9 +193,9 @@ fn valid_foreign_carriers_are_refused_even_when_a_cached_report_claims_matching_
         let mut report = report();
         match changed {
             "database" => report.snapshot.server.database = "different-database".into(),
-            "engine" => report.snapshot.server.engine = Engine::Mysql,
+            "engine" => report.snapshot.server.engine = culprit_core::engine_ids::MYSQL,
             "endpoint" => report.snapshot.bind_identity(DatabaseIdentity::server(
-                Engine::Postgres,
+                culprit_core::engine_ids::POSTGRES,
                 "private-job-database",
                 "different.invalid",
                 5432,
@@ -257,10 +262,10 @@ fn source_only_failure_remains_explicit_and_a_stale_cached_view_cannot_resurrect
 #[test]
 fn agent_projection_identifies_original_jobs_and_steps_without_borrowing_current_definitions() {
     let mut report = report();
-    report.snapshot.server.engine = Engine::Mssql;
+    report.snapshot.server.engine = culprit_core::engine_ids::MSSQL;
     report.snapshot.identity = None;
     let member = SharedResourceIdentity {
-        engine: Engine::Mssql,
+        engine: culprit_core::engine_ids::MSSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("PRIVATE-AGENT-MACHINE"),
         native: NativeIdentity::new("PRIVATE-AGENT-SERVER"),

@@ -5,7 +5,7 @@ fn report() -> SuspectPageHistoryReport {
         context: Some(ObservationReadContext::Native {
             context: Box::new(NativeReadContext {
                 target: culprit_core::DatabaseIdentity::server(
-                    culprit_core::Engine::Mssql,
+                    culprit_core::engine_ids::MSSQL,
                     "shop",
                     "private-host",
                     1433,
@@ -14,7 +14,7 @@ fn report() -> SuspectPageHistoryReport {
                 .into(),
                 partition: SourcePartition::InstanceLocal {
                     member: Some(SharedResourceIdentity {
-                        engine: culprit_core::Engine::Mssql,
+                        engine: culprit_core::engine_ids::MSSQL,
                         kind: SharedResourceKind::Instance,
                         namespace: NativeIdentity::new("private-machine"),
                         native: NativeIdentity::new("private-member"),

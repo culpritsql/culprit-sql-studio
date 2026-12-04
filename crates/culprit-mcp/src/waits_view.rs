@@ -93,7 +93,7 @@ pub fn report_in(report: &culprit_core::ResolvedReport<'_>) -> culprit_core::Res
 
 #[cfg(test)]
 fn render_fixture_report(report: &Report) -> culprit_core::Result<Value> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     report_in(&culprit_workspace::resolve_report(report, &roster)?)
 }
 
@@ -323,12 +323,12 @@ pub fn sample_in(s: &WaitSample, profile: &culprit_core::Profile) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Engine, SignalScope, SignalUnit};
+    use culprit_core::{SignalScope, SignalUnit};
 
     #[test]
     fn admitted_waits_keep_the_saved_connection_and_source() {
         let saved: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let admitted = culprit_workspace::resolve_report(&saved, &roster).unwrap();
         let reply = report_in(&admitted).unwrap();
         assert_eq!(reply["connection"], "mssql-demo");
@@ -623,11 +623,11 @@ mod tests {
     #[test]
     fn compilation_comparisons_are_bounded_exact_and_do_not_repeat_the_original_native_namespace() {
         use culprit_core::{
-            CompilationChange, CompilationComparisonIssue, CompilationComparisonReport, DatabaseIdentity, Engine,
-            ScanReference,
+            CompilationChange, CompilationComparisonIssue, CompilationComparisonReport, DatabaseIdentity, ScanReference,
         };
         let mut data = compilation_report_data(COMPILATION_ENTRIES + 3);
-        let mut database = DatabaseIdentity::server(Engine::Mssql, "db", "private-prior-native-host", 1433, None);
+        let mut database =
+            DatabaseIdentity::server(culprit_core::engine_ids::MSSQL, "db", "private-prior-native-host", 1433, None);
         database.incarnation = Some("private-prior-native-incarnation".into());
         let compilation = data.query_compilation.as_mut().unwrap();
         compilation.comparison = Some(CompilationComparisonReport {
@@ -1028,7 +1028,7 @@ mod tests {
             let measured = Signal::new("measured", "Measured signal", value, unit, SignalScope::Sampled);
             report_data.snapshot.pressure.as_mut().unwrap().signals = vec![measured.clone()];
             let sampled = WaitSample {
-                engine: Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 taken_at: report_data.snapshot.taken_at.clone(),
                 seconds: 30.0,
                 method: "Two counter readings".into(),
@@ -1038,7 +1038,7 @@ mod tests {
                 active_sessions: None,
                 notes: vec![],
             };
-            let engine = culprit_core::builtin_roster().require(&sampled.engine).unwrap();
+            let engine = culprit_portable_roster::builtin_roster().require(&sampled.engine).unwrap();
             for response in [render_fixture_report(&report_data).unwrap(), sample_in(&sampled, engine.spec())] {
                 assert_eq!(response["signals"][0]["value"].as_f64(), Some(value));
                 assert_eq!(response["signals"][0]["unit"], serde_json::to_value(unit).unwrap());

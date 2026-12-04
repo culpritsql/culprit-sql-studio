@@ -161,7 +161,7 @@ mod tests;
 
 #[cfg(test)]
 fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, culprit_plans::admission::PlanReadError> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     culprit_plans::admission::PlanRoster::new(&roster, culprit_plans::admission::BUILTIN_PLAN_FORMATS).parse(
         text,
         None,
@@ -187,7 +187,7 @@ mod admission_tests {
     #[tokio::test]
     async fn parse_keeps_the_codec_error_with_the_desktop_roster() {
         let app = tauri::test::mock_app();
-        assert!(app.manage(workspace(culprit_core::builtin_roster())));
+        assert!(app.manage(workspace(culprit_portable_roster::builtin_roster())));
         let error = parse_plan(app.state(), UNREADABLE.into()).await.unwrap_err();
         let raw_error = fixture_parse_plan(UNREADABLE).unwrap_err().into_error();
         assert_eq!(error.code, raw_error.code);
@@ -197,7 +197,7 @@ mod admission_tests {
 
     #[tokio::test]
     async fn parse_refuses_an_excluded_owner_before_the_codec() {
-        let ws = workspace(Roster::new([]).unwrap());
+        let ws = workspace(culprit_portable_roster::builtin_subset(&[]).unwrap());
         for document in [VALID, UNREADABLE] {
             let error = parse_plan_in(ws.clone(), document.into(), BUILTIN_PLAN_FORMATS, |step, _| {
                 panic!("excluded plan reached {step:?}");
@@ -212,11 +212,12 @@ mod admission_tests {
 
     #[tokio::test]
     async fn parse_refuses_a_missing_parser_before_the_codec() {
-        let error = parse_plan_in(workspace(culprit_core::builtin_roster()), UNREADABLE.into(), &[], |step, _| {
-            panic!("plan with no parser reached {step:?}");
-        })
-        .await
-        .unwrap_err();
+        let error =
+            parse_plan_in(workspace(culprit_portable_roster::builtin_roster()), UNREADABLE.into(), &[], |step, _| {
+                panic!("plan with no parser reached {step:?}");
+            })
+            .await
+            .unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::Unsupported);
         assert_eq!(error.message, "This JSON isn't a plan Culprit knows");
         assert_eq!(error.hint.as_deref(), Some("postgres"));
@@ -225,7 +226,7 @@ mod admission_tests {
     #[tokio::test]
     async fn comparison_and_export_keep_the_first_owner_refusal() {
         let app = tauri::test::mock_app();
-        assert!(app.manage(workspace(Roster::new([]).unwrap())));
+        assert!(app.manage(workspace(culprit_portable_roster::builtin_subset(&[]).unwrap())));
         let ws = || app.state::<Arc<Workspace>>();
         let a = fixture_parse_plan(VALID).unwrap();
         let b = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();

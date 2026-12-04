@@ -147,7 +147,7 @@ mod tests {
         let batch = AlertBatchInput {
             evaluated_at: "2026-11-25T12:00:00Z".into(),
             incidents: vec![IncidentAlertInput {
-                engine: Some(culprit_core::Engine::Postgres),
+                engine: Some(culprit_core::engine_ids::POSTGRES),
                 target_id: "db:postgres:shop".into(),
                 original_scope_id: "s1".into(),
                 original_source: "postgres.activity".into(),

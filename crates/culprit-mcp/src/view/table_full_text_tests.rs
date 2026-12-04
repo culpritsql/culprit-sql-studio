@@ -32,9 +32,9 @@ fn single_table_schema_projects_original_native_catalog_values_and_never_a_stale
     report.snapshot.tables[0].mssql = None;
     assert!(super::table(&report, &name).unwrap().get("full_text").is_none());
     report.snapshot.tables[0].mssql = retained;
-    report.snapshot.server.engine = culprit_core::Engine::Postgres;
+    report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
     assert!(super::table(&report, &name).is_err());
-    report.snapshot.server.engine = culprit_core::Engine::Mssql;
+    report.snapshot.server.engine = culprit_core::engine_ids::MSSQL;
     report.snapshot.sources.iter_mut().find(|source| source.source == culprit_core::source_id::TABLES).unwrap().state =
         culprit_core::SourceState::Unavailable;
     assert!(super::table(&report, &name).is_err());
@@ -99,7 +99,7 @@ fn selected_table_storage_configuration_preserves_native_nulls_scope_and_unavail
         unknown["storage_configuration"]["source_qualification"],
         culprit_core::t!("view.table_catalog.unknown_source")
     );
-    report.snapshot.server.engine = culprit_core::Engine::Postgres;
+    report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
     assert!(super::table(&report, &name).unwrap().get("storage_configuration").is_none());
 }
 
@@ -152,6 +152,6 @@ fn selected_table_cdc_enrollment_keeps_unknown_and_partial_catalogs_distinct_fro
     assert!(super::table(&report, &name).unwrap().get("change_data_capture").is_none());
     report.snapshot.sources.retain(|source| source.source != culprit_core::source_id::TABLES);
     assert_eq!(super::table(&report, &name).unwrap()["change_data_capture"]["source_state"], Value::Null);
-    report.snapshot.server.engine = culprit_core::Engine::Postgres;
+    report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
     assert!(super::table(&report, &name).unwrap().get("change_data_capture").is_none());
 }

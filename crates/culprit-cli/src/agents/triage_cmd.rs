@@ -60,7 +60,7 @@ pub struct TriageLintGate {
 pub struct WarehouseTriageReport {
     pub resource_alias: String,
     pub database_name: String,
-    pub engine: culprit_core::Engine,
+    pub engine: culprit_core::EngineId,
     pub window: PublishedResourceWindow,
     pub active_incidents: u32,
     pub high_findings: u32,
@@ -244,7 +244,7 @@ fn render_pr_markdown(
 fn load_or_empty_snapshot(
     ws: &Workspace,
     path: Option<&Path>,
-    engine: culprit_core::Engine,
+    engine: &culprit_core::EngineId,
     db: &str,
     format: Format,
 ) -> Result<culprit_core::Snapshot> {
@@ -257,7 +257,7 @@ fn load_or_empty_snapshot(
     if let Some(p) = path {
         return Ok(ws.analyze_file(p)?.snapshot);
     }
-    let engine = ws.roster().require(&engine)?;
+    let engine = ws.roster().require(engine)?;
     Ok(culprit_core::Snapshot {
         observations: Vec::new(),
         format: culprit_core::SNAPSHOT_FORMAT,
@@ -379,7 +379,7 @@ pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result
 
     let alias = selected.connection_alias.as_deref().unwrap_or(&selected.database_name);
     let snapshot =
-        load_or_empty_snapshot(ws, args.report.as_deref(), selected.engine, &selected.database_name, out.format())?;
+        load_or_empty_snapshot(ws, args.report.as_deref(), &selected.engine, &selected.database_name, out.format())?;
     let triage = evaluate_triage_brief(TriageEvaluationInput {
         alias,
         database_name: &selected.database_name,
@@ -415,19 +415,20 @@ mod tests {
 
     #[test]
     fn triage_format_precedes_resolution_of_the_selected_engine() {
-        use culprit_core::{Engine, Roster};
         use std::sync::Arc;
 
         let ws = Workspace::open_in(
             std::env::temp_dir().join("culprit-triage-format"),
-            Arc::new(Roster::new([Engine::Sqlite]).unwrap()),
+            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()),
         );
-        let refused = load_or_empty_snapshot(&ws, None, Engine::Postgres, "shop", Format::Sarif).unwrap_err();
+        let refused =
+            load_or_empty_snapshot(&ws, None, &culprit_core::engine_ids::POSTGRES, "shop", Format::Sarif).unwrap_err();
         assert_eq!(refused.message, t!("cli.no_sarif"));
         assert!(refused.hint.is_none());
         let unavailable = ws.paths().data.join("missing.json");
         let error =
-            load_or_empty_snapshot(&ws, Some(&unavailable), Engine::Postgres, "shop", Format::Sarif).unwrap_err();
+            load_or_empty_snapshot(&ws, Some(&unavailable), &culprit_core::engine_ids::POSTGRES, "shop", Format::Sarif)
+                .unwrap_err();
         assert_eq!(error.code, culprit_core::ErrorCode::NotFound);
     }
 
@@ -440,7 +441,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("culprit-triage-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let report = ws.analyze_file(&fixture).unwrap();
         let table = &report.snapshot.tables[0].name;
         let window =
@@ -451,7 +452,7 @@ mod tests {
         let blocked = evaluate_triage_brief(TriageEvaluationInput {
             alias: "orders-prod",
             database_name: "orders",
-            engine: ws.roster().require(&culprit_core::Engine::Postgres).unwrap(),
+            engine: ws.roster().require(&culprit_core::engine_ids::POSTGRES).unwrap(),
             window: window.clone(),
             active_incidents: 0,
             high_findings: 1,
@@ -472,7 +473,7 @@ mod tests {
         let passed = evaluate_triage_brief(TriageEvaluationInput {
             alias: "orders-prod",
             database_name: "orders",
-            engine: ws.roster().require(&culprit_core::Engine::Postgres).unwrap(),
+            engine: ws.roster().require(&culprit_core::engine_ids::POSTGRES).unwrap(),
             window,
             active_incidents: 0,
             high_findings: 1,

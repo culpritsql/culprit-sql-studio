@@ -344,7 +344,7 @@ mod tests {
             },
             records: vec![WarehouseArtifactRecord {
                 reference,
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 scope: WarehouseArtifactScope::Database { database: host.selector().database, label: "ExactDB".into() },
                 source: "mssql.query-store".into(),
                 native_clock: WindowNativeClock::Unknown,
@@ -401,7 +401,7 @@ mod tests {
             rows: vec![WarehouseFleetRow {
                 resource_id: culprit_core::telemetry::digest(b"r1"),
                 selector: host.selector(),
-                engine: culprit_core::Engine::Mssql,
+                engine: culprit_core::engine_ids::MSSQL,
                 database_name: "ExactDB".into(),
                 connection_alias: Some("orders-prod".into()),
                 environment: Some("production".into()),

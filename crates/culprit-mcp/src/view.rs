@@ -910,13 +910,13 @@ mod tests {
     fn query_view_admits_the_report_before_rendering_but_after_selection() {
         let report: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         let id = &report.snapshot.queries()[0].id;
-        let full = culprit_core::builtin_roster();
+        let full = culprit_portable_roster::builtin_roster();
         let admitted = query_in(&report, id, AgentAccess::Stats, &full).unwrap();
         assert_eq!(admitted["query"]["id"], "7");
         assert_eq!(admitted["query"]["executions"], 1200.0);
         assert!(admitted["query"]["captured_plan"].is_object());
 
-        let excluded = culprit_core::Roster::new([]).unwrap();
+        let excluded = culprit_portable_roster::builtin_subset(&[]).unwrap();
         let missing = missing_query("absent");
         let scoped_missing = query_in(&report, "absent", AgentAccess::Stats, &excluded).unwrap_err();
         assert_eq!((missing.code, missing.message), (scoped_missing.code, scoped_missing.message));
@@ -928,8 +928,11 @@ mod tests {
 
     #[test]
     fn request_page_server_transport_keeps_exact_native_text_and_omits_numeric_placeholders() {
-        let mut observed =
-            culprit_core::QueryProgress::unobserved("42", culprit_core::Engine::Mssql, "2020-01-01T12:00:00Z".into());
+        let mut observed = culprit_core::QueryProgress::unobserved(
+            "42",
+            culprit_core::engine_ids::MSSQL,
+            "2020-01-01T12:00:00Z".into(),
+        );
         observed.running = Some(true);
         observed.page_server_reads = Some("9007199254740993".into());
         observed.page_server_reads_report =
@@ -977,7 +980,7 @@ mod tests {
             for plan in &mut selected.plans {
                 plan.is_forced = state;
             }
-            let value = query_in(&report, &id, AgentAccess::Query, &culprit_core::builtin_roster()).unwrap();
+            let value = query_in(&report, &id, AgentAccess::Query, &culprit_portable_roster::builtin_roster()).unwrap();
             let variants = value["query"]["plan_variants"].as_array().unwrap();
             assert!(!variants.is_empty());
             assert!(variants.iter().all(|plan| plan["forced"] == json!(state)));
@@ -1024,7 +1027,7 @@ mod tests {
         let snapshot: culprit_core::Snapshot = serde_json::from_str(&text).expect("snapshot");
         let plan =
             snapshot.workload.as_ref().and_then(|w| w.query("19bd4ff468839ea3")?.plan.clone()).expect("its plan");
-        let view = PlanView::resolve(&plan, &culprit_core::builtin_roster()).unwrap();
+        let view = PlanView::resolve(&plan, &culprit_portable_roster::builtin_roster()).unwrap();
         let tree = plan_tree_in(view);
         assert!(!tree.contains('%'), "{tree}");
         assert!(tree.contains("has no cost of its own in the plan, so no share is given"), "{tree}");
@@ -1053,7 +1056,7 @@ mod tests {
             }
         }]);
         use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let plan = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS).parse(&native.to_string(), None, |_, _| {}).unwrap();
         let expected =
             json!({"hottest": "Seq Scan part_0", "hottest_cost_pct": 60.0, "kind": "actual", "warnings": []});

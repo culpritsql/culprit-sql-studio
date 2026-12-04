@@ -54,7 +54,7 @@ impl DefinitionKind {
     }
 
     pub fn accepts_primary(self, source: &culprit_core::telemetry::CollectionDescription) -> bool {
-        if source.target.engine() != culprit_core::Engine::Mssql || source.target.database().is_none() {
+        if source.target.engine() != culprit_core::engine_ids::MSSQL || source.target.database().is_none() {
             return false;
         }
         match self {

@@ -48,7 +48,7 @@ fn definition_read_profiles_require_their_actual_native_primary_dataset_and_engi
     assert!(!DefinitionKind::QueryStoreCompilation.accepts_primary(&case.definitions.unwrap().0));
     let mut foreign = case.current.0;
     let culprit_core::telemetry::CollectionTarget::Database(database) = &mut foreign.target else { panic!() };
-    database.engine = culprit_core::Engine::Postgres;
+    database.engine = culprit_core::engine_ids::POSTGRES;
     assert!(!DefinitionKind::QueryStoreCompilation.accepts_primary(&foreign));
     assert!(!DefinitionKind::CachedStatement.accepts_primary(&foreign));
 }
@@ -64,7 +64,7 @@ async fn malformed_or_reused_companion_ranges_fail_before_configuration_and_cred
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();

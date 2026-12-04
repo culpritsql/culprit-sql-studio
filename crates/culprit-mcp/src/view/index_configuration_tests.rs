@@ -89,7 +89,7 @@ fn selected_configuration_cannot_promote_unavailable_foreign_or_changed_native_p
                     .unwrap()
                     .state = SourceState::Unavailable
             }
-            "engine" => report.snapshot.server.engine = culprit_core::Engine::Postgres,
+            "engine" => report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES,
             _ => {
                 report.snapshot.indexes[0].mssql_mut().configuration.as_mut().unwrap().parent_name = "Different".into()
             }

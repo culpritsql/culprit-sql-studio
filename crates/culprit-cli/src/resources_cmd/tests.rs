@@ -19,7 +19,7 @@ fn report(n: usize) -> PublishedResources {
                     namespace_id: "e".repeat(64),
                     database: IncidentDatabaseSelector::from_key(&"f".repeat(64)).unwrap(),
                 },
-                engine: culprit_core::Engine::Postgres,
+                engine: culprit_core::engine_ids::POSTGRES,
                 database_name: "<script>db\u{1b}[2J</script>".into(),
                 connection_alias: None,
                 source_name: "native\nsource".into(),
@@ -51,13 +51,13 @@ fn report(n: usize) -> PublishedResources {
     }
 }
 fn human(report: &PublishedResources) -> String {
-    let owners = admit_resources(report, &culprit_core::builtin_roster()).unwrap();
+    let owners = admit_resources(report, &culprit_portable_roster::builtin_roster()).unwrap();
     super::human(report, &owners)
 }
 
 #[test]
 fn resource_reply_refuses_an_excluded_engine_before_using_its_label() {
-    let error = admit_resources(&report(1), &culprit_core::Roster::new([]).unwrap()).unwrap_err();
+    let error = admit_resources(&report(1), &culprit_portable_roster::builtin_subset(&[]).unwrap()).unwrap_err();
     assert_eq!(error.message, "Can't tell which database engine this is");
     assert_eq!(error.hint.as_deref(), Some("postgres"));
 }

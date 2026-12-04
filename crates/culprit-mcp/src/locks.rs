@@ -223,7 +223,7 @@ mod tests {
         live.sessions = vec![session("51", Some("52")), session("52", None)];
         live.notes.push("Other lock owners are not visible.".into());
         live.blocking = culprit_core::blocking::analyze_in(
-            culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().spec(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().spec(),
             &live.sessions,
             &[],
             &[],
@@ -243,7 +243,7 @@ mod tests {
         owner.application = Some("original-program".into());
         live.sessions = vec![owner, session("10", Some("20"))];
         live.blocking = culprit_core::blocking::analyze_in(
-            culprit_core::builtin_roster().require(&culprit_core::Engine::Postgres).unwrap().spec(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().spec(),
             &live.sessions,
             &[],
             &[],
@@ -270,7 +270,7 @@ mod tests {
         waiter.sql = Some("SELECT qualified_waiter".into());
         live.sessions = vec![session("30", None), middle, waiter];
         live.blocking = culprit_core::blocking::analyze_in(
-            culprit_core::builtin_roster().require(&culprit_core::Engine::Postgres).unwrap().spec(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().spec(),
             &live.sessions,
             &[],
             &["20".into()],

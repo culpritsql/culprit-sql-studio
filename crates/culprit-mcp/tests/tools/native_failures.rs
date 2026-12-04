@@ -39,7 +39,7 @@ impl NativeFailure {
 
 #[async_trait]
 impl Provider for NativeFailure {
-    fn engine(&self) -> Engine {
+    fn engine(&self) -> culprit_core::EngineId {
         self.native.engine()
     }
 
@@ -105,7 +105,7 @@ impl Provider for NativeFailure {
 }
 
 fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
-    let native: Box<dyn Provider> = if spec.engine == Some(Engine::Mssql) {
+    let native: Box<dyn Provider> = if spec.engine == Some(culprit_core::engine_ids::MSSQL) {
         assert_eq!(spec.host, "127.0.0.1");
         Box::new(culprit_mssql_provider::native_test_support::loopback_statement_provider(spec.port.unwrap()))
     } else {
@@ -114,11 +114,15 @@ fn provider(spec: &ConnectionSpec) -> Result<Box<dyn Provider>> {
     Ok(Box::new(NativeFailure { native }))
 }
 
-fn fixture_with_native_source(tag: &str, engine: Engine, input: impl FnOnce(&std::path::Path) -> String) -> Fixture {
+fn fixture_with_native_source(
+    tag: &str,
+    engine: culprit_core::EngineId,
+    input: impl FnOnce(&std::path::Path) -> String,
+) -> Fixture {
     let dir = std::env::temp_dir().join(format!("culprit-mcp-native-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        engine,
+    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        engine.clone(),
         culprit_workspace::ProviderRegistration::new(
             Arc::new(|spec, _| provider(spec)),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -129,9 +133,9 @@ fn fixture_with_native_source(tag: &str, engine: Engine, input: impl FnOnce(&std
     ws.add_connection(NewConnection {
         name: "native-demo".into(),
         input: input(&dir).into(),
-        engine: Some(engine),
+        engine: Some(engine.clone()),
         environment: culprit_core::Environment::Development,
-        password: (engine != Engine::Sqlite).then(|| "fixture-password".into()),
+        password: (engine != culprit_core::engine_ids::SQLITE).then(|| "fixture-password".into()),
         ..Default::default()
     })
     .unwrap();
@@ -139,7 +143,7 @@ fn fixture_with_native_source(tag: &str, engine: Engine, input: impl FnOnce(&std
 }
 
 fn sqlite_source(tag: &str) -> Fixture {
-    fixture_with_native_source(tag, Engine::Sqlite, |dir| {
+    fixture_with_native_source(tag, culprit_core::engine_ids::SQLITE, |dir| {
         let path = dir.join("empty.sqlite");
         std::fs::File::create(&path).unwrap();
         path.to_string_lossy().into()
@@ -215,7 +219,7 @@ async fn approved_read_publishes_native_detail_and_stops_if_its_alias_moves() {
     f.ws.add_connection(NewConnection {
         name: "replacement".into(),
         input: f.dir.join("empty.sqlite").to_string_lossy().into_owned().into(),
-        engine: Some(Engine::Sqlite),
+        engine: Some(culprit_core::engine_ids::SQLITE),
         ..Default::default()
     })
     .unwrap();
@@ -272,10 +276,10 @@ async fn pre_native_alias_reassignment_stops_blocking_and_both_explain_paths() {
             panic!("a provider opened after the admitted route moved")
         });
         let ws = Arc::new(
-            Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()))
+            Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
                 .with_secrets(secrets.clone())
                 .with_provider(
-                    Engine::Postgres,
+                    culprit_core::engine_ids::POSTGRES,
                     culprit_workspace::ProviderRegistration::new(
                         never_open,
                         culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -312,7 +316,7 @@ struct ReassignOnGet {
 impl SecretStore for ReassignOnGet {
     fn get(&self, account: &str) -> Result<Option<Secret>> {
         assert!(!self.observed.swap(true, Ordering::SeqCst));
-        let ws = Workspace::open_in(&self.dir, std::sync::Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(&self.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         ws.rename_connection("replay-demo", "original")?;
         ws.rename_connection("replacement", "replay-demo")?;
         self.memory.get(account)
@@ -379,9 +383,10 @@ async fn postgres_read(listener: &TcpListener) {
 
 #[tokio::test]
 async fn postgres_and_yugabyte_rejections_use_sql_received_by_the_wire_peer() {
-    for (tag, engine, scheme) in
-        [("postgres", Engine::Postgres, "postgres"), ("yugabyte", Engine::Yugabyte, "yugabyte")]
-    {
+    for (tag, engine, scheme) in [
+        ("postgres", culprit_core::engine_ids::POSTGRES, "postgres"),
+        ("yugabyte", culprit_core::engine_ids::YUGABYTE, "yugabyte"),
+    ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let f = fixture_with_native_source(tag, engine, |_| {
@@ -401,7 +406,7 @@ async fn postgres_and_yugabyte_rejections_use_sql_received_by_the_wire_peer() {
 async fn sql_server_rejection_uses_sql_received_by_the_tds_peer() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("mssql", Engine::Mssql, |_| {
+    let f = fixture_with_native_source("mssql", culprit_core::engine_ids::MSSQL, |_| {
         format!("Server=127.0.0.1,{port};Database=fixture;User ID=fixture;Encrypt=false")
     });
     let peer = tokio::spawn(async move {
@@ -543,7 +548,7 @@ mod mysql_wire {
 async fn mysql_rejection_uses_sql_received_by_the_statement_peer() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("mysql", Engine::Mysql, |_| {
+    let f = fixture_with_native_source("mysql", culprit_core::engine_ids::MYSQL, |_| {
         format!("mysql://fixture@127.0.0.1:{port}/db?sslmode=disabled")
     });
     let peer = tokio::spawn(async move {
@@ -559,7 +564,7 @@ async fn mysql_rejection_uses_sql_received_by_the_statement_peer() {
 async fn clickhouse_discards_the_statement_derived_body_at_both_grants() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let f = fixture_with_native_source("clickhouse", Engine::Clickhouse, |_| {
+    let f = fixture_with_native_source("clickhouse", culprit_core::engine_ids::CLICKHOUSE, |_| {
         format!("clickhouse://fixture@127.0.0.1:{port}/db?sslmode=disable")
     });
     let peer = std::thread::spawn(move || {

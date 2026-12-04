@@ -1,13 +1,13 @@
 use super::*;
 use culprit_core::{
-    Engine, SourceOverheadEvidence,
+    SourceOverheadEvidence,
     telemetry::{CaptureIdentity, CollectionStatus, CollectionStop},
 };
 
 fn evidence() -> SourceOverheadEvidence {
     SourceOverheadEvidence {
         capture: CaptureIdentity { observation_id: "capture".into(), revision: None },
-        engine: Some(Engine::Postgres),
+        engine: Some(culprit_core::engine_ids::POSTGRES),
         source: None,
         status: CollectionStatus::Complete,
         started_at: "2026-11-17T12:00:00.000000001Z".into(),

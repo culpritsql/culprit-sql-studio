@@ -155,7 +155,7 @@ mod tests {
         s.tables[0].rows = Some(500_000.0);
         let table = s.tables[0].name.clone();
         let sql = format!("-- migration header\nSELECT 1;\nCREATE INDEX idx_blocking ON {table} (created_at);\n");
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let snapshot = culprit_workspace::resolve_snapshot(&s, &roster).unwrap();
         let findings = culprit_workspace::lint_sql_in(&snapshot, &sql).unwrap();
         let refs: Vec<&Finding> = findings.iter().collect();

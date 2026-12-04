@@ -14,7 +14,7 @@ mod sign_in_page;
 pub fn run_app() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let started = Instant::now();
     let trace = std::env::var_os("CULPRIT_TRACE_STARTUP").is_some();
-    let workspace = Workspace::open(std::sync::Arc::new(culprit_core::builtin_roster()))?;
+    let workspace = Workspace::open(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))?;
     tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())

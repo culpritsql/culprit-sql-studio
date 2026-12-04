@@ -7,7 +7,7 @@ fn plan() -> Plan {
 }
 
 fn project(plan: &Plan) -> Option<Value> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     value(PlanView::resolve(plan, &roster).unwrap())
 }
 
@@ -44,7 +44,7 @@ fn schema() -> MssqlCurrentTypeSchema {
 fn native_type_units_and_current_clock_survive_the_compact_plan_projection() {
     let mut plan = plan();
     plan.facts_mut().current_type_schema = Some(Box::new(schema()));
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let view = culprit_core::engines::PlanView::resolve(&plan, &roster).unwrap();
     let output = super::super::plan_in(view);
     let context = &output["current_type_schema"];

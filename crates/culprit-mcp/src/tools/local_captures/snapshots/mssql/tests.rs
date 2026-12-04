@@ -162,7 +162,7 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
     std::fs::create_dir(&directory.0).unwrap();
     let workspace = culprit_workspace::Workspace::open_in(
         directory.0.join("workspace"),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
     let path = directory.0.join("snapshot.json");
     for (native, expected) in [
@@ -183,7 +183,7 @@ fn bounded_database_property_disclosure_retains_recorded_check_metadata_without_
             &mut snapshot,
             Some(Box::new(DatabasePropertiesRead {
                 target: culprit_core::DatabaseIdentity::server(
-                    culprit_core::Engine::Mssql,
+                    culprit_core::engine_ids::MSSQL,
                     "sample",
                     "fixture.invalid",
                     1433,

@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{
-    AuthKind, Engine, Environment, Error, ExplainMode, LiveState, Plan, Provider, ServerInfo, Snapshot, SnapshotOptions,
+    AuthKind, Environment, Error, ExplainMode, LiveState, Plan, Provider, ServerInfo, Snapshot, SnapshotOptions,
 };
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use std::sync::{
@@ -12,8 +12,8 @@ struct Writer(Arc<AtomicUsize>);
 
 #[async_trait::async_trait]
 impl Provider for Writer {
-    fn engine(&self) -> Engine {
-        Engine::Postgres
+    fn engine(&self) -> culprit_core::EngineId {
+        culprit_core::engine_ids::POSTGRES
     }
     async fn execute(&self, _: &str, _: usize) -> Result<ResultSet> {
         self.0.fetch_add(1, Ordering::SeqCst);
@@ -82,8 +82,8 @@ async fn desktop_production_approval_stays_with_the_original_route() {
     let home = Home(std::env::temp_dir().join(format!("culprit-editor-approval-{}", std::process::id())));
     let factories = Arc::new(AtomicUsize::new(0));
     let writes = Arc::new(AtomicUsize::new(0));
-    let workspace = Workspace::open_in(&home.0, Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
+    let workspace = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        culprit_core::engine_ids::POSTGRES,
         ProviderRegistration::new(
             Arc::new({
                 let (factories, writes) = (factories.clone(), writes.clone());

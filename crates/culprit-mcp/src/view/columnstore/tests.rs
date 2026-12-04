@@ -66,7 +66,7 @@ fn foreign_engine_unavailable_source_changed_index_or_malformed_metadata_cannot_
     for case in ["engine", "unavailable", "name", "owner", "ordinal"] {
         let mut report = fixture();
         match case {
-            "engine" => report.snapshot.server.engine = culprit_core::Engine::Postgres,
+            "engine" => report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES,
             "unavailable" => {
                 report
                     .snapshot

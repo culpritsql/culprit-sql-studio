@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{
-    ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, DatabaseIdentity, Engine, MeasurementScope, telemetry::*,
+    ConnectionOutcomeObservation, ConnectionOutcomeSnapshot, DatabaseIdentity, MeasurementScope, telemetry::*,
 };
 use std::collections::BTreeMap;
 
@@ -8,8 +8,13 @@ fn report_with_rows(rows: usize) -> Box<Report> {
     let mut report: Box<Report> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/pg-demo.report.json")))
             .unwrap();
-    let target =
-        DatabaseIdentity::server(Engine::Postgres, "application", "private-connection-host.invalid", 5432, None);
+    let target = DatabaseIdentity::server(
+        culprit_core::engine_ids::POSTGRES,
+        "application",
+        "private-connection-host.invalid",
+        5432,
+        None,
+    );
     report.snapshot.server.database = "application".into();
     report.snapshot.bind_identity(target.clone());
     report.snapshot.pressure.get_or_insert_default().connection_outcomes = Some(Box::new(ConnectionOutcomeSnapshot {
@@ -150,7 +155,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
         .identity
         .id
         .clear();
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let admitted = culprit_workspace::resolve_snapshot(&original.snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
     assert!(shared.pressure.as_ref().unwrap().connection_outcomes.is_none());
@@ -159,7 +164,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     std::fs::write(&path, serde_json::to_vec(&shared).unwrap()).unwrap();
     let workspace = culprit_workspace::Workspace::open_in(
         directory.0.join("workspace"),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     );
     let mut reanalyzed = workspace.analyze_file(&path).unwrap();
     assert!(reanalyzed.connection_outcomes.is_none());

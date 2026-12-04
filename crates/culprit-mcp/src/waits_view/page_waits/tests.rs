@@ -1,6 +1,6 @@
 use culprit_core::{
-    Engine, PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport,
-    PageWaitTaskReference, Report, SourceState, telemetry::*,
+    PageWaitExplanation, PageWaitRecordedIncident, PageWaitRecordedRequest, PageWaitReport, PageWaitTaskReference,
+    Report, SourceState, telemetry::*,
 };
 use serde_json::{Value, json};
 
@@ -89,7 +89,7 @@ fn task_report(sql: DefinitionPayload) -> Report {
 fn zero_current_waits_retain_only_the_recorded_context_without_private_receipts_or_unredacted_sql() {
     let original = incident(DefinitionPayload::sql_with_grammar(
         "SELECT recorded_waiter_payload FROM dbo.orders WHERE customer=N'private-literal-canary'",
-        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     let report = report(Some(original.clone()));
     let value = compact(&report);
@@ -153,7 +153,7 @@ fn recorded_statement_previews_bound_unicode_without_exporting_the_remaining_bod
         assert_eq!(text.chars().count(), characters);
         let original = incident(DefinitionPayload::sql_with_grammar(
             &text,
-            culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         ));
         let report = report(Some(original));
         let value = compact(&report);
@@ -186,7 +186,7 @@ fn task_request_context_has_an_earlier_clock_and_bounded_sql_without_receipts_or
     let text = format!("SELECT [{}] FROM private_tail", "界".repeat(600));
     let report = task_report(DefinitionPayload::sql_with_grammar(
         &text,
-        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     let original = report.page_waits.as_ref().unwrap().entries[0].recorded_request.as_ref().unwrap();
     let value = compact(&report);
@@ -243,7 +243,7 @@ fn every_earlier_task_statement_reason_stays_explicit_without_a_replacement_sql_
 fn an_unbound_task_request_does_not_synthesize_an_earlier_context_or_discard_the_wait() {
     let mut report = task_report(DefinitionPayload::sql_with_grammar(
         "SELECT earlier_marker",
-        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     report.page_waits.as_mut().unwrap().entries[0].recorded_request = None;
     let value = compact(&report);

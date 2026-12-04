@@ -1849,7 +1849,7 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
         self.owner = next(owner for owner in self.manifest.owners if owner.tag == "mysql")
         self.owner_src = Path(self.owner.path) / "src"
         self.write(self.owner_src / "lib.rs",
-                   'mod profile; pub static ID: EngineId = EngineId::from_static("mysql");')
+                   'mod profile; pub const ID: EngineId = EngineId::from_static("mysql");')
         self.profile = self.write(self.owner_src / "profile.rs", """
             use super::ID;
             use culprit_model::dialect::grammar::{GrammarProfile, ReadSafetyProfile};
@@ -1900,9 +1900,18 @@ culprit-engine-owners-derive = { path = "engine-owners-derive" }
                     self.profile_boundary()
         self.profile.write_text(original)
         self.write(self.owner_src / "lib.rs",
-                   'mod profile; pub static ID: EngineId = EngineId::from_static("sqlite");')
+                   'mod profile; pub const ID: EngineId = EngineId::from_static("sqlite");')
         with self.assertRaisesRegex(RuntimeError, "ID must declare engines.toml tag"):
             self.profile_boundary()
+
+    def test_owner_identity_is_public_and_const(self):
+        lib = self.owner_src / "lib.rs"
+        original = (self.root / lib).read_text()
+        for declaration in ("pub static ID", "const ID"):
+            with self.subTest(declaration=declaration):
+                self.write(lib, original.replace("pub const ID", declaration))
+                with self.assertRaisesRegex(RuntimeError, "ID must declare engines.toml tag"):
+                    self.profile_boundary()
 
     def test_registrations_reference_the_declared_owner_id(self):
         self.profile.write_text(self.profile.read_text().replace("use super::ID;", "use super::OTHER as ID;"))

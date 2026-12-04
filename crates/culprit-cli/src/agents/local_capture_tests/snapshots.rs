@@ -260,7 +260,7 @@ async fn compilation_retains_verified_bounded_sql_and_historical_incarnation_wit
             let columns = (0..80).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(",");
             DefinitionPayload::sql_with_grammar(
                 &format!("SELECT {columns} FROM dbo.original_compile_input WHERE private_value='raw-literal-canary'"),
-                culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
             )
         };
         let query_id = native.identity.query_id.clone();

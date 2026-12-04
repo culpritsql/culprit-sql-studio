@@ -2,7 +2,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
-use culprit_core::{AuthKind, Engine, Environment, Error, ResolvedEngine, ResolvedServer, Roster, Secret};
+use culprit_core::{AuthKind, Environment, Error, ResolvedEngine, ResolvedServer, Roster, Secret};
 use culprit_workspace::{ImportSource, NewConnection, Workspace};
 
 use crate::output::Out;
@@ -127,7 +127,7 @@ impl AddArgs {
         self.url.expose_secret()
     }
 
-    pub(crate) fn argv_password_warning(&self, engine: Option<Engine>) -> Option<String> {
+    pub(crate) fn argv_password_warning(&self, engine: Option<culprit_core::EngineId>) -> Option<String> {
         culprit_workspace::connstr::has_password(self.url_text(), engine)
             .then(|| culprit_core::t!("cli.password_in_url_warning"))
     }
@@ -164,7 +164,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
     match command {
         ConnCommand::List => {
             let connections = ws.connections_in()?;
-            out.connections(&admitted_rows(&connections, ws.roster(), |row| row.engine)?);
+            out.connections(&admitted_rows(&connections, ws.roster(), |row| &row.engine)?);
             Ok(0)
         }
         ConnCommand::Test { name } => {
@@ -200,7 +200,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
                 }
             };
             let saved = if args.save { save_discoveries(ws, &found, args.include_production)? } else { Vec::new() };
-            let rows = admitted_rows(&found.items, ws.roster(), |row| row.engine)?;
+            let rows = admitted_rows(&found.items, ws.roster(), |row| &row.engine)?;
             out.discovered(&rows, &saved, found.has_more, &found.warnings);
             Ok(0)
         }
@@ -229,7 +229,7 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
             });
             let new: Vec<_> = found.iter().filter(|c| c.saved_as.is_none()).cloned().collect();
             let saved = if args.dry_run || new.is_empty() { Vec::new() } else { ws.import_connections_in(&new)? };
-            let rows = admitted_rows(&found, ws.roster(), |row| row.engine)?;
+            let rows = admitted_rows(&found, ws.roster(), |row| &row.engine)?;
             out.imported(&rows, &saved, args.dry_run);
             Ok(0)
         }
@@ -255,14 +255,14 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
         }
         ConnCommand::Add(args) => {
             let engine = args.engine.map(|e| match e {
-                EngineArg::Clickhouse => Engine::Clickhouse,
-                EngineArg::Postgres => Engine::Postgres,
-                EngineArg::Yugabyte => Engine::Yugabyte,
-                EngineArg::Mssql => Engine::Mssql,
-                EngineArg::Mysql => Engine::Mysql,
-                EngineArg::Sqlite => Engine::Sqlite,
+                EngineArg::Clickhouse => culprit_core::engine_ids::CLICKHOUSE,
+                EngineArg::Postgres => culprit_core::engine_ids::POSTGRES,
+                EngineArg::Yugabyte => culprit_core::engine_ids::YUGABYTE,
+                EngineArg::Mssql => culprit_core::engine_ids::MSSQL,
+                EngineArg::Mysql => culprit_core::engine_ids::MYSQL,
+                EngineArg::Sqlite => culprit_core::engine_ids::SQLITE,
             });
-            let argv_warning = args.argv_password_warning(engine);
+            let argv_warning = args.argv_password_warning(engine.clone());
             if let Some(warning) = &argv_warning {
                 out.warning(warning);
             }
@@ -341,9 +341,9 @@ pub(crate) async fn run(ws: &Workspace, command: ConnCommand, out: &Out) -> culp
 fn admitted_rows<'a, T>(
     rows: &'a [T],
     roster: &Roster,
-    id: impl Fn(&T) -> Engine,
+    id: impl Fn(&T) -> &culprit_core::EngineId,
 ) -> culprit_core::Result<Vec<(&'a T, ResolvedEngine)>> {
-    rows.iter().map(|row| Ok((row, roster.require(&id(row))?))).collect()
+    rows.iter().map(|row| Ok((row, roster.require(id(row))?))).collect()
 }
 
 fn save_discoveries(
@@ -377,11 +377,11 @@ mod tests {
 
     #[test]
     fn connection_list_admits_the_owner_and_keeps_the_saved_mariadb_label() {
-        use super::{Engine, NewConnection, Roster, Workspace, admitted_rows};
+        use super::{NewConnection, Workspace, admitted_rows};
         use std::sync::Arc;
 
         let home = crate::test_home::home("connection-label");
-        let ws = Workspace::open_in(&home.0, Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
         let mut connection = ws
             .add_connection_in(NewConnection {
                 name: "shop".into(),
@@ -401,24 +401,24 @@ mod tests {
             .unwrap(),
         );
         let rows = [connection];
-        let admitted = admitted_rows(&rows, ws.roster(), |row| row.engine).unwrap();
+        let admitted = admitted_rows(&rows, ws.roster(), |row| &row.engine).unwrap();
         let (connection, owner) = admitted[0];
         assert_eq!(crate::output::engine_name(connection, owner), "MariaDB");
 
-        let excluded = Roster::new([Engine::Sqlite]).unwrap();
-        let error = admitted_rows(&rows, &excluded, |row| row.engine).unwrap_err();
+        let excluded = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+        let error = admitted_rows(&rows, &excluded, |row| &row.engine).unwrap_err();
         assert_eq!(error.message, "Can't tell which database engine this is");
         assert_eq!(error.hint.as_deref(), Some("mysql"));
     }
 
     #[test]
     fn discovery_save_checks_all_aliases_before_writing_any_row() {
-        use super::{AuthKind, Engine, Environment, NewConnection, Workspace, save_discoveries};
+        use super::{AuthKind, Environment, NewConnection, Workspace, save_discoveries};
         use culprit_workspace::{Cloud, DiscoveredDatabase, DiscoveryResult};
         use std::sync::Arc;
 
         let home = crate::test_home::home("discovery-batch");
-        let ws = Workspace::open_in(&home.0, Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(&home.0, Arc::new(culprit_portable_roster::builtin_roster()));
         ws.add_connection(NewConnection {
             name: "taken".into(),
             input: "postgres://reader@existing.example/orders".into(),
@@ -428,7 +428,7 @@ mod tests {
         let row = |alias: &str, host: &str| DiscoveredDatabase {
             alias: alias.into(),
             cloud: Cloud::Aws,
-            engine: Engine::Postgres,
+            engine: culprit_core::engine_ids::POSTGRES,
             environment: Environment::Development,
             server: alias.into(),
             host: host.into(),
@@ -506,7 +506,8 @@ mod tests {
             ("parenthesized list", "jdbc:mysql://(host=db.invalid,PwD = example-password)/shop"),
         ] {
             assert!(
-                culprit_workspace::connstr::parse_with_roster(input, &culprit_core::builtin_roster()).is_err(),
+                culprit_workspace::connstr::parse_with_roster(input, &culprit_portable_roster::builtin_roster())
+                    .is_err(),
                 "{form}"
             );
             assert!(has_password(input, None), "{form}");

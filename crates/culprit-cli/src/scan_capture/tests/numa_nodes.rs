@@ -29,10 +29,10 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
     let offline = Workspace::open_in(
         fixture.directory.parent().unwrap().join("offline"),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
             Arc::new(|_, _context| panic!("source-free replay must not construct a provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -43,7 +43,7 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     let saved = offline.analyze_file(&path).unwrap();
     assert_eq!(&culprit_core::facts::mssql::numa_nodes(&saved.snapshot)[0], original);
     assert_eq!(serde_json::to_value(&saved.numa_nodes).unwrap(), serde_json::to_value(&report.numa_nodes).unwrap());
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let snapshot = culprit_workspace::resolve_snapshot(&report.snapshot, &roster).unwrap();
     let shared = culprit_core::redact::redact_snapshot_in(&snapshot).unwrap();
     let shared = culprit_checks::analyze_admitted(shared, &[], &roster, snapshot.engine()).unwrap();
@@ -51,7 +51,7 @@ async fn selected_native_node_original_survives_real_cli_save_offline_replay_and
     assert!(withdrawn.context.is_none() && withdrawn.populations.is_empty());
     assert!(!withdrawn.read_complete);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let engine = culprit_core::builtin_roster().require(&report.snapshot.server.engine).unwrap();
+    let engine = culprit_portable_roster::builtin_roster().require(&report.snapshot.server.engine).unwrap();
     let compact = crate::output::compact_report_in(&report, &path, engine.spec());
     assert_eq!(compact["numa_nodes"][0]["populations"].as_array().unwrap().len(), 2);
     let text = crate::output::observations::instance_resources(view);

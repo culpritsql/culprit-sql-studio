@@ -34,7 +34,7 @@ struct LiveReplay {
 
 #[async_trait]
 impl Provider for LiveReplay {
-    fn engine(&self) -> Engine {
+    fn engine(&self) -> culprit_core::EngineId {
         self.inner.engine()
     }
     async fn probe(&self) -> Result<ServerInfo> {
@@ -72,7 +72,7 @@ impl Provider for LiveReplay {
         .map(|row| serde_json::from_value(row).unwrap())
         .into();
         live.blocking = culprit_core::blocking::analyze_in(
-            culprit_core::builtin_roster().require(&self.engine()).unwrap().spec(),
+            culprit_portable_roster::builtin_roster().require(&self.engine()).unwrap().spec(),
             &live.sessions,
             &[],
             &[],
@@ -250,7 +250,7 @@ impl culprit_core::Check for ReadGate {
             id: "paused-report-read".into(),
             title: "Paused report read".into(),
             category: culprit_core::Category::Configuration,
-            engines: vec![Engine::Mssql],
+            engines: vec![culprit_core::engine_ids::MSSQL],
             requires: vec![],
             description: String::new(),
         }
@@ -302,14 +302,14 @@ async fn gated_read(
     let gate = Arc::new(ReadGate { live_pause, started, resume: Mutex::new(receiver) });
     let f = disclosure_fixture(&format!("{tag}-{tool}"), Some(gate.clone()));
     let (s, args) = if tool == "query" {
-        let workspace =
-            Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_core::builtin_roster())).with_check(gate.clone());
+        let workspace = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+            .with_check(gate.clone());
         (CulpritMcp::new(Arc::new(workspace), options), json!({"connection":CONNECTION,"query_id":QUERY_ID}))
     } else {
         (server(&f, options), json!({"connection":CONNECTION}))
     };
     setup(&f.ws);
-    let writer = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let writer = Workspace::open_in(&f.dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
     let change = std::thread::spawn(move || match reached.recv_timeout(Duration::from_secs(10)) {
         Ok(()) => {
             edit(&writer);

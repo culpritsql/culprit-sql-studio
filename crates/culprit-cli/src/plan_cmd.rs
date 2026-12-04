@@ -171,14 +171,14 @@ async fn load(
 #[cfg(test)]
 fn fixture_plan(text: &str) -> Result<Plan> {
     use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS).parse(text, None, |_, _| {}).map_err(PlanReadError::into_error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{ErrorCode, Roster};
+    use culprit_core::ErrorCode;
     use std::sync::Arc;
 
     #[derive(Default)]
@@ -191,8 +191,8 @@ mod tests {
 
     #[async_trait::async_trait]
     impl culprit_core::Provider for ComparisonProvider {
-        fn engine(&self) -> culprit_core::Engine {
-            culprit_core::Engine::Postgres
+        fn engine(&self) -> culprit_core::EngineId {
+            culprit_core::engine_ids::POSTGRES
         }
 
         async fn probe(&self) -> Result<culprit_core::ServerInfo> {
@@ -234,8 +234,8 @@ mod tests {
     }
 
     fn comparison_workspace(directory: &Path, calls: Arc<ComparisonCalls>) -> Workspace {
-        let ws = Workspace::open_in(directory, Arc::new(culprit_core::builtin_roster())).with_provider(
-            culprit_core::Engine::Postgres,
+        let ws = Workspace::open_in(directory, Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+            culprit_core::engine_ids::POSTGRES,
             culprit_workspace::ProviderRegistration::new(
                 Arc::new(
                     move |_, _| Ok(Box::new(ComparisonProvider(calls.clone())) as Box<dyn culprit_core::Provider>),
@@ -337,7 +337,7 @@ mod tests {
         let bytes: Vec<u8> = [0xff, 0xfe].into_iter().chain(json.encode_utf16().flat_map(u16::to_le_bytes)).collect();
         std::fs::write(&file, bytes).unwrap();
 
-        let ws = Workspace::open_in(&dir, Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()));
         let result =
             load(&ws, &PlanRoster::new(ws.roster(), BUILTIN_PLAN_FORMATS), file.to_str().unwrap(), false).await;
         std::fs::remove_dir_all(&dir).unwrap();
@@ -355,8 +355,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("plan.json");
         let name = file.to_str().unwrap();
-        let full = Workspace::open_in(&dir, Arc::new(culprit_core::builtin_roster()));
-        let excluded = Workspace::open_in(&dir, Arc::new(Roster::new([]).unwrap()));
+        let full = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_roster()));
+        let excluded = Workspace::open_in(&dir, Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap()));
 
         for document in [UNREADABLE, VALID] {
             std::fs::write(&file, document).unwrap();

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{Cli, Command};
 use clap::Parser;
-use culprit_core::Engine;
+
 #[test]
 fn ordinary_incident_request_requires_database_time_and_archive_config_but_no_manual_hash_or_source_credentials() {
     let cli = Cli::try_parse_from([
@@ -65,7 +65,7 @@ pub(crate) fn incident_report() -> culprit_core::IncidentReadReport {
             identity: None,
             sql: DefinitionPayload::sql_with_grammar(
                 "SELECT name FROM dbo.orders",
-                culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+                culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
             ),
             caller: None,
             evidence: vec![history.entries[0].evidence[0].reference.clone().unwrap()],

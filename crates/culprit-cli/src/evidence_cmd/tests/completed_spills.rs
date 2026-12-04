@@ -30,7 +30,7 @@ async fn invalid_same_or_unrelated_definition_ranges_fail_before_config_or_crede
             run(
                 EvidenceCommand::Analyze(args),
                 &Out::new(Format::Json),
-                std::sync::Arc::new(culprit_core::builtin_roster())
+                std::sync::Arc::new(culprit_portable_roster::builtin_roster())
             )
             .await
             .unwrap_err()
@@ -44,7 +44,7 @@ async fn invalid_same_or_unrelated_definition_ranges_fail_before_config_or_crede
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();

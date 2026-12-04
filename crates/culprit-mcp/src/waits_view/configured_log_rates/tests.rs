@@ -7,8 +7,13 @@ fn report() -> Report {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    let mut target =
-        culprit_core::DatabaseIdentity::server(culprit_core::Engine::Mssql, "app", "private-host-canary", 1433, None);
+    let mut target = culprit_core::DatabaseIdentity::server(
+        culprit_core::engine_ids::MSSQL,
+        "app",
+        "private-host-canary",
+        1433,
+        None,
+    );
     target.incarnation = Some("private-native-incarnation".into());
     report.snapshot.server.database = "app".into();
     report.snapshot.bind_identity(target.clone());
@@ -67,7 +72,7 @@ fn invalid_sharing_marker_remains_unavailable_and_cannot_reuse_a_stale_positive_
         .as_mut()
         .unwrap()
         .instance_bytes_per_second = Some("-1".into());
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let admitted = culprit_workspace::resolve_snapshot(&report.snapshot, &roster).unwrap();
     report.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
     let mut response = json!({});

@@ -126,7 +126,7 @@ fn selected_report_read_bounds_survive_compact_projection_without_native_owner_p
     counters.context = Some(ObservationReadContext::Native {
         context: Box::new(NativeReadContext {
             target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mssql,
+                culprit_core::engine_ids::MSSQL,
                 "original-database",
                 "private-native-host",
                 1433,

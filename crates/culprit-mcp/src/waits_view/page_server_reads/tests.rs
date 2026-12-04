@@ -167,7 +167,7 @@ fn stale_derived_report_cannot_replace_missing_or_invalid_native_facts() {
 #[test]
 fn sharing_then_reanalysis_preserves_exact_facts_and_an_invalid_body_marker_without_leaking_native_metadata() {
     let mut data = data(1);
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let admitted = culprit_workspace::resolve_snapshot(&data.snapshot, &roster).unwrap();
     data.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
     let value = compact(&data);
@@ -179,7 +179,7 @@ fn sharing_then_reanalysis_preserves_exact_facts_and_an_invalid_body_marker_with
         panic!()
     };
     statistics.last_pages = Some("-1".into());
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let admitted = culprit_workspace::resolve_snapshot(&data.snapshot, &roster).unwrap();
     data.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
     data.page_server_reads = None;

@@ -7,7 +7,7 @@ use super::*;
 use clap::Parser;
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_core::{
-    AuthKind, Engine, ExplainMode, LiveState, Plan, Provider, ServerInfo, Snapshot, SnapshotOptions,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, ServerInfo, Snapshot, SnapshotOptions,
     telemetry::{CollectionStop, SourceShutdown},
 };
 use culprit_evidence::analytical::test_support::MemoryClerkCase;
@@ -82,8 +82,8 @@ impl Drop for PendingSnapshot {
 struct ScanProvider(Arc<AtomicUsize>, Option<Arc<PendingScan>>, Option<&'static str>);
 #[async_trait::async_trait]
 impl Provider for ScanProvider {
-    fn engine(&self) -> Engine {
-        Engine::Mssql
+    fn engine(&self) -> culprit_core::EngineId {
+        culprit_core::engine_ids::MSSQL
     }
     fn source_shutdown(&self) -> SourceShutdown {
         SourceShutdown::Quiescent
@@ -130,10 +130,10 @@ fn workspace_with_incarnation(
 ) -> Workspace {
     let workspace = Workspace::open_in(
         fixture.directory.parent().unwrap().join("workspace"),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
             Arc::new(move |_, _context| {
                 if let Some(pending) = &pending {
@@ -150,7 +150,7 @@ fn workspace_with_incarnation(
         .add_connection(NewConnection {
             name: "local-evidence".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
-            engine: Some(Engine::Mssql),
+            engine: Some(culprit_core::engine_ids::MSSQL),
             auth: Some(AuthKind::None),
             ..Default::default()
         })
@@ -201,10 +201,10 @@ async fn actual_cli_scan_attachment_saves_original_shared_capture_for_offline_de
     let path = workspace.connection_reports_dir("local-evidence").join(format!("{}.json", report.snapshot.id));
     let no_source = Workspace::open_in(
         fixture.directory.parent().unwrap().join("offline-workspace"),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        Engine::Mssql,
+        culprit_core::engine_ids::MSSQL,
         ProviderRegistration::new(
             Arc::new(|_, _context| panic!("saved report reanalysis must not construct a provider")),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -509,7 +509,7 @@ async fn attaching_a_local_original_never_scans_a_replacement_alias() {
                 self.workspace.replace_connection_in(NewConnection {
                     name: "local-evidence".into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
-                    engine: Some(Engine::Mssql),
+                    engine: Some(culprit_core::engine_ids::MSSQL),
                     auth: Some(AuthKind::None),
                     ..Default::default()
                 })?;
@@ -584,7 +584,7 @@ async fn a_local_original_cannot_be_attached_under_another_saved_id() {
         .add_connection_in(NewConnection {
             name: "other".into(),
             input: "Server=fixture.invalid;Database=fixture".into(),
-            engine: Some(Engine::Mssql),
+            engine: Some(culprit_core::engine_ids::MSSQL),
             auth: Some(AuthKind::None),
             ..Default::default()
         })

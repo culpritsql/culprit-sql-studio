@@ -180,7 +180,7 @@ async fn blocking_presentation_limits_graph_details_without_truncating_original_
                 "SELECT '{PRIVATE_OWNER_LITERAL}', {}, 'private-literal-canary' FROM orders",
                 (0..100).map(|index| format!("column_{index}")).collect::<Vec<_>>().join(",")
             ),
-            culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
         );
         rows.push(owner.into());
     }
@@ -231,7 +231,10 @@ async fn idle_or_prepared_owners_never_gain_previous_sql_or_a_current_administra
             assert!(owner.idle && owner.key.request.is_none());
             owner.statement = DefinitionPayload::sql_with_grammar(
                 "SELECT private_prior_batch_column FROM orders WHERE tenant_id=9264",
-                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar(),
+                culprit_portable_roster::builtin_roster()
+                    .require(&culprit_core::engine_ids::POSTGRES)
+                    .unwrap()
+                    .grammar(),
             );
         }
         let mut fixture = LocalCaptureFixture::activity(source, rows).await;

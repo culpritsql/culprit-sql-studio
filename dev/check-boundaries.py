@@ -1976,7 +1976,7 @@ def verify_owner_profile(root, rust, owner, model_modules, model_names):
 
     profile, products = verify_owner_statics(modules, resolve)
     ids = []
-    declaration = re.compile(r"\bstatic\s+ID\s*:\s*(?:\w+\s*::\s*)*EngineId\s*=")
+    declaration = re.compile(r"\bpub\s+const\s+ID\s*:\s*(?:\w+\s*::\s*)*EngineId\s*=")
     initializer = re.compile(r'(?:\w+\s*::\s*)*EngineId\s*::\s*from_static\s*\(\s*("[a-z][a-z0-9-]*")\s*\)')
     for module in modules:
         for match in declaration.finditer(module_item_surface(module.surface)):

@@ -1,7 +1,7 @@
 //! Actual CLI startup installs an evidence-only host grant without saved native routes or source credentials.
 use super::*;
 use clap::Parser;
-use culprit_core::Engine;
+
 use culprit_core::Secret;
 use culprit_workspace::{ProviderConstructionPolicy, ProviderRegistration};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -64,10 +64,10 @@ async fn real_mcp_warehouse_startup_needs_no_native_connection_and_refuses_forge
     let called = calls.clone();
     let secrets = Arc::new(NoSourceSecrets(AtomicUsize::new(0)));
     let workspace =
-        Workspace::open_in(directory.join("workspace"), std::sync::Arc::new(culprit_core::builtin_roster()))
+        Workspace::open_in(directory.join("workspace"), std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(secrets.clone())
             .with_provider(
-                Engine::Mssql,
+                culprit_core::engine_ids::MSSQL,
                 ProviderRegistration::new(
                     Arc::new(move |_, _| {
                         called.fetch_add(1, Ordering::SeqCst);

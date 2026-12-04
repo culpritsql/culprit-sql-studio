@@ -16,7 +16,7 @@ fn data() -> Report {
     let mut waiter = CompilerWaiterObservation { observed_at: "2026-11-16T10:00:00Z".into(), request };
     waiter.request.statement = DefinitionPayload::sql_with_grammar(
         "SELECT private_value FROM compiler_raw_sql_body_canary",
-        culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     );
     culprit_core::facts::mssql::set_compiler_admission(
         &mut data.snapshot,
@@ -24,7 +24,7 @@ fn data() -> Report {
             source: culprit_core::source_id::COMPILATION_GATEWAYS.into(),
             context: Some(NativeReadContext {
                 target: culprit_core::DatabaseIdentity::server(
-                    culprit_core::Engine::Mssql,
+                    culprit_core::engine_ids::MSSQL,
                     "app",
                     "private-native-owner-canary.invalid",
                     1433,

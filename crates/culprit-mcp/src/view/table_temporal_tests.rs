@@ -46,7 +46,7 @@ fn selected_table_exposes_only_its_canonical_configuration_and_keeps_native_null
             .unwrap()
             .state = culprit_core::SourceState::Partial;
         assert_eq!(super::table(&report, &name).unwrap()["temporal_configuration"]["source_state"], "partial");
-        report.snapshot.server.engine = culprit_core::Engine::Postgres;
+        report.snapshot.server.engine = culprit_core::engine_ids::POSTGRES;
         assert!(super::table(&report, &name).is_err());
     }
 }

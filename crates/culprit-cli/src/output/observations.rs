@@ -801,7 +801,7 @@ mod tests {
             context: ObservationReadContext::Native {
                 context: Box::new(NativeReadContext {
                     target: culprit_core::DatabaseIdentity::server(
-                        culprit_core::Engine::Mysql,
+                        culprit_core::engine_ids::MYSQL,
                         "app",
                         "private-cli-replication-member.invalid",
                         3306,
@@ -1283,7 +1283,7 @@ mod tests {
         };
         report.context = Some(Box::new(culprit_core::telemetry::NativeReadContext {
             target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Mysql,
+                culprit_core::engine_ids::MYSQL,
                 "app",
                 "fixture.invalid",
                 3306,

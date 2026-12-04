@@ -1,7 +1,7 @@
 use super::*;
 use crate::commands::{activity::read_live, editor::run_read_or_statement, reports::scan_report};
 use culprit_core::error::{DatabaseCode, DatabaseFailure};
-use culprit_core::{AuthKind, Engine, ErrorCode, ProviderAcquisitionReport};
+use culprit_core::{AuthKind, ErrorCode, ProviderAcquisitionReport};
 use culprit_workspace::{NewConnection, ProviderConstructionPolicy, ProviderRegistration, Workspace};
 use serde_json::Value;
 use std::{path::Path, sync::Arc};
@@ -39,15 +39,16 @@ fn assert_disk_excludes_detail(directory: &Path) {
 async fn desktop_read_and_failed_scan_release_native_detail_only_on_the_wire() {
     let directory = std::env::temp_dir().join(format!("culprit-app-operation-error-{}", std::process::id()));
     std::fs::create_dir(&directory).unwrap();
-    let workspace = Workspace::open_in(&directory, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Postgres,
-        ProviderRegistration::new(
-            Arc::new(|_, _| Err(database_failure())),
-            ProviderConstructionPolicy::DeferredNativeWork,
-            Vec::new(),
-        )
-        .unwrap(),
-    );
+    let workspace = Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
+        .with_provider(
+            culprit_core::engine_ids::POSTGRES,
+            ProviderRegistration::new(
+                Arc::new(|_, _| Err(database_failure())),
+                ProviderConstructionPolicy::DeferredNativeWork,
+                Vec::new(),
+            )
+            .unwrap(),
+        );
     workspace
         .add_connection(NewConnection {
             name: "shop".into(),
@@ -95,7 +96,7 @@ fn desktop_projection_preserves_the_base_shape_without_a_native_failure() {
     assert_eq!(tauri::ipc::InvokeError::from(DesktopError::for_call(Some(true))(error)).0, expected);
 
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/postgres-demo.json");
-    let report = culprit_workspace::reading::open_in(&path, &culprit_core::builtin_roster()).unwrap();
+    let report = culprit_workspace::reading::open_in(&path, &culprit_portable_roster::builtin_roster()).unwrap();
     let probe = ObservedProbeAttempt {
         outcome: ProbeOutcome::Connected { server: report.snapshot.server.clone() },
         acquisition: ProviderAcquisitionReport::Unavailable { reason: "sample".into() },

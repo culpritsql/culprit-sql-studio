@@ -172,7 +172,7 @@ async fn window_without_workload_refuses_a_typed_excluded_blocking_context() {
     *full_reader.value.lock().unwrap() = reader.value.lock().unwrap().clone();
     let (full, _) = host.install(full_reader.clone());
     let (_, delegation) = host.install(reader.clone());
-    let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
     let ws = culprit_workspace::Workspace::open_in(host.server.ws.paths().config.clone(), roster);
     let server = CulpritMcp::new(Arc::new(ws), crate::Options::default()).with_warehouse(delegation);
     let result = server.handle("window-test", WINDOW_TOOL, arguments(&host)).await;

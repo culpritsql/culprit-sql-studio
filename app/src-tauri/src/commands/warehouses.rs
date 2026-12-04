@@ -112,11 +112,11 @@ pub(crate) async fn warehouse_fleet(
                     .request
                     .filter
                     .engine
-                    .into_iter()
-                    .chain(report.rows.iter().map(|row| row.engine))
-                    .chain(report.collector_targets.iter().flatten().map(|target| target.engine))
+                    .iter()
+                    .chain(report.rows.iter().map(|row| &row.engine))
+                    .chain(report.collector_targets.iter().flatten().map(|target| &target.engine))
                 {
-                    ws.roster().require(&engine)?;
+                    ws.roster().require(engine)?;
                 }
                 Ok(report)
             };

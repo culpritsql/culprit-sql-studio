@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{AuthKind, Engine, ErrorDetail};
+use culprit_core::{AuthKind, ErrorDetail};
 use culprit_workspace::{
     AgentAccess, LocalCaptureReader, LocalCaptureRequest, LocalCaptureTask, NewConnection, Workspace,
 };
@@ -19,17 +19,18 @@ struct Host {
 }
 impl Host {
     fn new() -> Self {
-        Self::with_saved_connection(Engine::Mssql, "Server=localhost,14333;Database=fixture")
+        Self::with_saved_connection(culprit_core::engine_ids::MSSQL, "Server=localhost,14333;Database=fixture")
     }
 
-    fn with_saved_connection(engine: Engine, input: &str) -> Self {
+    fn with_saved_connection(engine: culprit_core::EngineId, input: &str) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let directory = std::env::temp_dir().join(format!(
             "culprit-local-capture-mcp-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::SeqCst)
         ));
-        let workspace = Arc::new(Workspace::open_in(&directory, std::sync::Arc::new(culprit_core::builtin_roster())));
+        let workspace =
+            Arc::new(Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster())));
         workspace
             .add_connection(NewConnection {
                 name: "local-evidence".into(),
@@ -294,7 +295,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                     .replace_connection_in(NewConnection {
                         name: ALIAS.into(),
                         input: "mssql://reader@replacement.example.test/orders".into(),
-                        engine: Some(Engine::Mssql),
+                        engine: Some(culprit_core::engine_ids::MSSQL),
                         auth: Some(AuthKind::None),
                         ..Default::default()
                     })
@@ -316,7 +317,7 @@ async fn excluded_local_capture_routes_have_the_same_complete_reply_as_a_hidden_
                 .add_connection_in(NewConnection {
                     name: ALIAS.into(),
                     input: "mssql://reader@replacement.example.test/orders".into(),
-                    engine: Some(Engine::Mssql),
+                    engine: Some(culprit_core::engine_ids::MSSQL),
                     auth: Some(AuthKind::None),
                     ..Default::default()
                 })

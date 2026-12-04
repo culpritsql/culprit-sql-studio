@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use culprit_core::{AuthKind, Engine, Plan, PlanKind, Snapshot};
+use culprit_core::{AuthKind, Plan, PlanKind, Snapshot};
 use culprit_workspace::{NewConnection, Workspace, reports};
 use serde_json::{Value, json};
 
@@ -15,7 +15,7 @@ struct Case {
 
 fn parse_fixture(native: &str) -> Plan {
     use culprit_plans::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS).parse(native, None, |_, _| {}).unwrap()
 }
 fn pg_plan(root: Value) -> Plan {
@@ -92,10 +92,10 @@ fn cases() -> Vec<Case> {
 #[tokio::test]
 async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
     let h = home("plan-parity");
-    let ws = Arc::new(Workspace::open_in(&h.0, std::sync::Arc::new(culprit_core::builtin_roster())));
+    let ws = Arc::new(Workspace::open_in(&h.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster())));
     for (name, input, engine) in [
-        ("mssql-demo", "Server=localhost,14333;Database=culprit_demo", Engine::Mssql),
-        ("pg-demo", "postgres://localhost:55432/demo", Engine::Postgres),
+        ("mssql-demo", "Server=localhost,14333;Database=culprit_demo", culprit_core::engine_ids::MSSQL),
+        ("pg-demo", "postgres://localhost:55432/demo", culprit_core::engine_ids::POSTGRES),
     ] {
         ws.add_connection(NewConnection {
             name: name.into(),
@@ -124,7 +124,7 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         if let Some(index) = &node.index {
             label.push_str(&format!(" ({index})"));
         }
-        let source = if plan.engine == Engine::Mssql {
+        let source = if plan.engine == culprit_core::engine_ids::MSSQL {
             include_str!("../../../../fixtures/mssql-demo.json")
         } else {
             include_str!("../../../../fixtures/postgres-demo.json")
@@ -135,7 +135,7 @@ async fn cli_mcp_and_viewer_select_the_same_plan_operator() {
         queries.truncate(1);
         queries[0].plan = Some(plan);
         let query_id = queries[0].id.clone();
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let engine = roster.require(&snapshot.server.engine).unwrap();
         let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
         reports::save_for_connection(&ws, &connection, &report).unwrap();

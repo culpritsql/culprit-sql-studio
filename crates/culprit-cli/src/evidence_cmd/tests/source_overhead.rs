@@ -30,7 +30,7 @@ async fn invalid_overhead_selectors_and_bounds_fail_before_configuration_or_cred
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -47,7 +47,7 @@ async fn invalid_overhead_selectors_and_bounds_fail_before_configuration_or_cred
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();

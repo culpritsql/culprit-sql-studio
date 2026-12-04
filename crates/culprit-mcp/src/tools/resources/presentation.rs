@@ -27,7 +27,7 @@ pub(super) fn value(report: &PublishedResources) -> Result<Value> {
 #[derive(Serialize)]
 struct Resource<'a> {
     selector: &'a PublishedResourceSelector,
-    engine: Engine,
+    engine: &'a culprit_core::EngineId,
     database_name: String,
     connection_alias: Option<String>,
     source_name: String,
@@ -51,7 +51,7 @@ impl<'a> Resource<'a> {
         let text_truncated = name.truncated || alias.as_ref().is_some_and(|text| text.truncated) || source.truncated;
         Ok(Self {
             selector: &resource.selector,
-            engine: resource.engine,
+            engine: &resource.engine,
             database_name: name.text,
             connection_alias: alias.map(|text| text.text),
             source_name: source.text,

@@ -9,8 +9,8 @@ struct ObservedReplay {
 }
 #[async_trait]
 impl Provider for ObservedReplay {
-    fn engine(&self) -> Engine {
-        Engine::Mssql
+    fn engine(&self) -> culprit_core::EngineId {
+        culprit_core::engine_ids::MSSQL
     }
     fn source_shutdown(&self) -> SourceShutdown {
         if self.unconfirmed { SourceShutdown::Unconfirmed } else { SourceShutdown::Quiescent }
@@ -19,10 +19,10 @@ impl Provider for ObservedReplay {
         self.inner.probe().await
     }
     async fn snapshot(&self, name: &str, options: &SnapshotOptions) -> Result<Snapshot> {
-        let reader = self.context.reader(Engine::Mssql);
+        let reader = self.context.reader(culprit_core::engine_ids::MSSQL);
         reader.setup_included();
         let metrics = ReadMetricsRecorder::with_grammar(
-            culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         );
         let id = metrics.begin("SELECT N'private-mcp-template-9264'");
         metrics.finish(id.as_deref(), Duration::from_millis(1), &ReadProgress::default(), &ReadTaskOutcome::default());

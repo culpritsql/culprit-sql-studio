@@ -16,7 +16,7 @@ use super::*;
 use clap::Parser;
 use culprit_collector::analytical::test_support::LocalCaptureFixture;
 use culprit_collector::outbox::CompletedCaptureBudget;
-use culprit_core::{AuthKind, Engine, SourceState, telemetry::*};
+use culprit_core::{AuthKind, SourceState, telemetry::*};
 use culprit_evidence::analytical::test_support::page_server_read_evidence_cases;
 use culprit_workspace::{LocalCaptureAnalysisKind, NewConnection, OutboxCaptureReader, ProviderRegistration};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -41,19 +41,20 @@ fn local_originals_require_one_explicit_startup_directory_and_never_per_tool_sou
 }
 
 fn server(fixture: &LocalCaptureFixture, native_calls: Arc<AtomicUsize>) -> culprit_mcp::CulpritMcp {
-    let engine = fixture.manifest.description.as_ref().map_or(Engine::Mssql, |source| source.target.engine());
-    let input = match engine {
-        Engine::Mssql => "Server=localhost,14333;Database=fixture",
-        Engine::Postgres => "postgres://reader@localhost/fixture",
-        Engine::Mysql => "mysql://reader@localhost/fixture",
+    let engine =
+        fixture.manifest.description.as_ref().map_or(culprit_core::engine_ids::MSSQL, |source| source.target.engine());
+    let input = match engine.as_str() {
+        "mssql" => "Server=localhost,14333;Database=fixture",
+        "postgres" => "postgres://reader@localhost/fixture",
+        "mysql" => "mysql://reader@localhost/fixture",
         _ => panic!("the local capture fixture needs a saved {engine:?} connection"),
     };
     let workspace = Workspace::open_in(
         fixture.directory.parent().unwrap().join("workspace"),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .with_provider(
-        engine,
+        engine.clone(),
         ProviderRegistration::new(
             Arc::new(move |_, _context| {
                 native_calls.fetch_add(1, Ordering::SeqCst);

@@ -22,6 +22,7 @@ culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-auth-azure.workspace = true
 culprit-core.workspace = true
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-collector.workspace = true
 culprit-notify.workspace = true
 culprit-workspace = { workspace = true, features = ["store-adx", "store-clickhouse", "recovery-azure", "recovery-s3", "notify-all"] }

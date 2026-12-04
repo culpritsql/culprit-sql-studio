@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Engine, Roster, telemetry::*};
+use culprit_core::{Roster, telemetry::*};
 use culprit_evidence::{
     analytical::{
         read_store::AnalyticalReadStore,
@@ -105,12 +105,15 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     // The writer strips Showplan under a PostgreSQL owner. The Plans codec seam tests that shape directly.
     // These captured MySQL bodies retain their authenticated text through the command's ordinary read path.
     let (source, mut query_rows) = test_support::query_cohort_evidence(test_support::QueryCohortCase::PlanVariation);
-    assert_eq!(source.target.engine(), Engine::Postgres);
+    assert_eq!(source.target.engine(), culprit_core::engine_ids::POSTGRES);
     for row in &mut query_rows {
         if let TelemetryRecord::PlanDefinition(plan) = row {
             plan.plan = DefinitionPayload::plan_in(
                 FOREIGN_PLAN,
-                culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().plan_policy(),
+                culprit_portable_roster::builtin_roster()
+                    .require(&culprit_core::engine_ids::POSTGRES)
+                    .unwrap()
+                    .plan_policy(),
             );
         }
     }
@@ -118,7 +121,7 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
 
     let (source, mut cached_rows) = test_support::object_definition_evidence_cases()
         .into_iter()
-        .find(|(source, _)| source.target.engine() == Engine::Postgres)
+        .find(|(source, _)| source.target.engine() == culprit_core::engine_ids::POSTGRES)
         .unwrap();
     let mut found = false;
     for row in &mut cached_rows {
@@ -126,7 +129,10 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
         let ObjectDefinitionFact::RetainedPlan(retained) = &mut definition.fact else { continue };
         retained.definition.plan = DefinitionPayload::plan_in(
             FOREIGN_PLAN,
-            culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().plan_policy(),
+            culprit_portable_roster::builtin_roster()
+                .require(&culprit_core::engine_ids::POSTGRES)
+                .unwrap()
+                .plan_policy(),
         );
         *definition = ObjectDefinitionRecord::new(definition.source.clone(), definition.fact.clone()).unwrap();
         found = true;
@@ -136,8 +142,9 @@ async fn command_plan_replay_keeps_foreign_formats_unavailable_on_both_rosters()
     for (fixture, mode, reason) in
         [(&query_fixture, "queries", "plan-unavailable"), (&cached_fixture, "cached-plans", "unusable-plan")]
     {
-        let full = service(fixture, culprit_core::builtin_roster());
-        let narrow = service(fixture, Roster::new([Engine::Postgres]).unwrap());
+        let full = service(fixture, culprit_portable_roster::builtin_roster());
+        let narrow =
+            service(fixture, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
         let mut expected = Vec::new();
         let mut actual = Vec::new();
         assert_eq!(analyze(fixture, &full, mode, Format::Json, &mut expected).await.unwrap(), 0);
@@ -170,13 +177,14 @@ async fn command_refuses_an_excluded_wait_capture_and_an_excluded_empty_plan_cap
 
     for (mode, fixture) in [("wait-counters", &waits), ("cached-plans", &cached)] {
         let mut output = Vec::new();
-        let scoped = service(fixture, Roster::new([Engine::Sqlite]).unwrap());
+        let scoped =
+            service(fixture, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
         let refused = analyze(fixture, &scoped, mode, Format::Json, &mut output).await.unwrap_err();
-        let expected = scoped.roster().require(&Engine::Mssql).unwrap_err();
+        let expected = scoped.roster().require(&culprit_core::engine_ids::MSSQL).unwrap_err();
         assert_eq!((refused.code, refused.message, refused.hint), (expected.code, expected.message, expected.hint));
         assert!(output.is_empty());
 
-        let full = service(fixture, culprit_core::builtin_roster());
+        let full = service(fixture, culprit_portable_roster::builtin_roster());
         for format in [Format::Json, Format::Text] {
             let mut output = Vec::new();
             assert_eq!(analyze(fixture, &full, mode, format, &mut output).await.unwrap(), 0);
@@ -211,7 +219,10 @@ async fn command_does_not_disclose_an_owner_for_a_missing_original() {
     };
     let token = CollectionCancellation::default();
     let mut previous = None;
-    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+    ] {
         let scoped = service(&fixture, roster);
         let Err(refusal) = read_captures(&scoped, &request, &Default::default(), &token).await else {
             panic!("missing original must fail archive selection");
@@ -230,10 +241,13 @@ async fn compiler_selectors_refuse_duplicate_ranges_before_the_archive_opens() {
     let mut args = analyze_args("compilation", &["--compilation-baseline", &range]);
     args.common.range = range;
     args.common.config = std::env::temp_dir().join("archive-config-must-not-open.json");
-    let refusal =
-        run(EvidenceCommand::Analyze(args), &Out::new(Format::Json), Arc::new(Roster::new([Engine::Sqlite]).unwrap()))
-            .await
-            .unwrap_err();
+    let refusal = run(
+        EvidenceCommand::Analyze(args),
+        &Out::new(Format::Json),
+        Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(refusal.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
 }
 
@@ -241,11 +255,11 @@ async fn compiler_selectors_refuse_duplicate_ranges_before_the_archive_opens() {
 async fn metadata_only_source_overhead_refuses_before_emitting() {
     let (source, rows) = test_support::task_space_evidence_cases().remove(0);
     let fixture = ReadOnlyFixture::capture(source, rows).await;
-    let admitted = service(&fixture, culprit_core::builtin_roster());
+    let admitted = service(&fixture, culprit_portable_roster::builtin_roster());
     let token = CollectionCancellation::default();
     let mut session = admitted.session(EvidenceReadBudget::default(), &token).unwrap();
     let metadata = session.read_metadata(&fixture.manifest.range_id).await.unwrap();
-    let narrow = Roster::new([Engine::Sqlite]).unwrap();
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
     let mut output = Vec::new();
     let mut sink =
         EvidenceOutput { format: Format::Json, limit: bounded_output::DEFAULT_JSON_BYTES, writer: &mut output };
@@ -272,8 +286,8 @@ async fn command_admits_retained_history_and_resources_before_output() {
     for (mode, (source, rows)) in cases {
         let owner = source.target.engine();
         let fixture = ReadOnlyFixture::capture(source, rows).await;
-        let full = service(&fixture, culprit_core::builtin_roster());
-        let restricted = service(&fixture, Roster::new([]).unwrap());
+        let full = service(&fixture, culprit_portable_roster::builtin_roster());
+        let restricted = service(&fixture, culprit_portable_roster::builtin_subset(&[]).unwrap());
         let mut output = Vec::new();
         let expected = restricted.roster().require(&owner).unwrap_err();
         let error = analyze(&fixture, &restricted, mode, Format::Json, &mut output).await.unwrap_err();
@@ -303,10 +317,10 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
             budget: EvidenceReadBudget::default(),
         };
         let token = CollectionCancellation::default();
-        let roster = Roster::new([]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[]).unwrap();
         let expected = roster.require(&owner).unwrap_err();
         let excluded = service(&fixture, roster);
-        let admitted = service(&fixture, Roster::new([owner]).unwrap());
+        let admitted = service(&fixture, culprit_portable_roster::builtin_subset(&[owner]).unwrap());
         let mut text = Vec::new();
         let inputs = read_captures(&excluded, &request, &plan.companions, &token).await.unwrap();
         let mut output = EvidenceOutput { format, limit: bounded_output::DEFAULT_JSON_BYTES, writer: &mut text };
@@ -327,16 +341,16 @@ async fn raw_and_saved_resource_routes_admit_the_selected_original_before_output
 async fn memory_failures_qualifies_the_native_dataset_before_admission() {
     let (source, rows) = test_support::native_failure_evidence_cases()
         .into_iter()
-        .find(|(source, _)| source.target.engine() == Engine::Mssql)
+        .find(|(source, _)| source.target.engine() == culprit_core::engine_ids::MSSQL)
         .unwrap();
     let wrong = ReadOnlyFixture::capture(source, rows).await;
     let (source, rows) = test_support::memory_failure_evidence();
     let matching = ReadOnlyFixture::capture(source, rows).await;
-    let restricted = || Roster::new([Engine::Sqlite]).unwrap();
+    let restricted = || culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
     for (fixture, roster, expected) in [
-        (&wrong, culprit_core::builtin_roster(), DeliveryProblem::UnsupportedSchema.error()),
+        (&wrong, culprit_portable_roster::builtin_roster(), DeliveryProblem::UnsupportedSchema.error()),
         (&wrong, restricted(), DeliveryProblem::UnsupportedSchema.error()),
-        (&matching, restricted(), restricted().require(&Engine::Mssql).unwrap_err()),
+        (&matching, restricted(), restricted().require(&culprit_core::engine_ids::MSSQL).unwrap_err()),
     ] {
         let scoped = service(fixture, roster);
         let mut output = Vec::new();
@@ -344,7 +358,8 @@ async fn memory_failures_qualifies_the_native_dataset_before_admission() {
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::to_value(expected).unwrap());
         assert!(output.is_empty());
     }
-    let scoped = service(&matching, Roster::new([Engine::Mssql]).unwrap());
+    let scoped =
+        service(&matching, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap());
     let mut output = Vec::new();
     assert_eq!(analyze(&matching, &scoped, "memory-failures", Format::Json, &mut output).await.unwrap(), 0);
     assert!(!output.is_empty());
@@ -412,7 +427,11 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
         };
         let token = CollectionCancellation::default();
         for excluded in [false, true] {
-            let roster = if excluded { Roster::new([Engine::Sqlite]).unwrap() } else { culprit_core::builtin_roster() };
+            let roster = if excluded {
+                culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()
+            } else {
+                culprit_portable_roster::builtin_roster()
+            };
             let service = service(&both, roster);
             let inputs = read_captures(&service, &request, &plan.companions, &token).await.unwrap();
             let mut text = Vec::new();
@@ -423,7 +442,7 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
                 let expected = if wrong_scope {
                     CollectionStop::InvalidPage.error()
                 } else {
-                    service.roster().require(&Engine::Mssql).unwrap_err()
+                    service.roster().require(&culprit_core::engine_ids::MSSQL).unwrap_err()
                 };
                 assert_eq!(serde_json::to_value(result.unwrap_err()).unwrap(), serde_json::to_value(expected).unwrap());
                 assert!(text.is_empty());
@@ -433,7 +452,7 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
             }
         }
         plan.companions.activity = Some(digest(b"uncommitted-order-activity"));
-        let narrow = service(&both, Roster::new([]).unwrap());
+        let narrow = service(&both, culprit_portable_roster::builtin_subset(&[]).unwrap());
         let error = read_captures(&narrow, &request, &plan.companions, &token).await.err().unwrap();
         assert_eq!(error.detail, DeliveryProblem::NotReady.error().detail);
     }
@@ -443,7 +462,7 @@ async fn page_wait_companion_with_an_exact_receipt_must_match_the_native_scope_f
 async fn blocking_command_keeps_the_focused_postgres_backend_context() {
     let (source, rows) = test_support::blocking_evidence_with_backend_context();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
-    let full = service(&fixture, culprit_core::builtin_roster());
+    let full = service(&fixture, culprit_portable_roster::builtin_roster());
     let original = full
         .read(
             &EvidenceRequest {
@@ -460,7 +479,10 @@ async fn blocking_command_keeps_the_focused_postgres_backend_context() {
     assert_eq!(saved.report.relationships.len(), 1);
     assert!(saved.report.blocking.is_some());
     let expected = serde_json::to_value(&saved).unwrap();
-    for service in [full, service(&fixture, Roster::new([Engine::Postgres]).unwrap())] {
+    for service in [
+        full,
+        service(&fixture, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap()),
+    ] {
         let mut output = Vec::new();
         assert_eq!(analyze(&fixture, &service, "blocking", Format::Json, &mut output).await.unwrap(), 0);
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&output).unwrap(), expected);
@@ -474,7 +496,10 @@ async fn malformed_focus_refuses_before_excluded_owner_on_retained_blocking() {
     // Both rows remain exportable, but the complete frame retains a blocker disconnected from the focus.
     waiter.wait.as_mut().unwrap().owners.clear();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
-    for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+    for roster in [
+        culprit_portable_roster::builtin_roster(),
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+    ] {
         let scoped = service(&fixture, roster);
         let mut output = Vec::new();
         let error = analyze(&fixture, &scoped, "blocking", Format::Json, &mut output).await.unwrap_err();
@@ -498,7 +523,7 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
     };
     native.statement = DefinitionPayload::sql_with_grammar(
         "SELECT status FROM dbo.orders OPTION(RECOMPILE)",
-        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     );
     native.origin = StatementOrigin::Application;
     let definitions = ReadOnlyFixture::capture_at(
@@ -530,7 +555,7 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
         ReadOnlyFixture::capture_at(source, rows, 813, "2020-01-01T12:00:00Z", "2020-01-01T12:00:01Z").await;
     let token = CollectionCancellation::default();
     let read = async |fixture: &ReadOnlyFixture, families| {
-        service(fixture, culprit_core::builtin_roster())
+        service(fixture, culprit_portable_roster::builtin_roster())
             .read(
                 &EvidenceRequest {
                     range_id: fixture.manifest.range_id.clone(),
@@ -570,13 +595,16 @@ async fn compilation_checks_conflicting_original_sql_before_admission_and_baseli
     };
     let integrity = DeliveryProblem::Integrity.error();
     for add_second_fault in [false, true] {
-        for roster in [culprit_core::builtin_roster(), Roster::new([Engine::Sqlite]).unwrap()] {
+        for roster in [
+            culprit_portable_roster::builtin_roster(),
+            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+        ] {
             let error = present(&conflict, add_second_fault, roster).await;
             assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&integrity).unwrap());
         }
     }
-    let narrow = Roster::new([Engine::Sqlite]).unwrap();
-    let expected = narrow.require(&Engine::Mssql).unwrap_err();
+    let narrow = culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap();
+    let expected = narrow.require(&culprit_core::engine_ids::MSSQL).unwrap_err();
     let error = present(&matched, false, narrow).await;
     assert_eq!(serde_json::to_vec(&error).unwrap(), serde_json::to_vec(&expected).unwrap());
 }
@@ -589,13 +617,13 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
     let compilation = ReadOnlyFixture::capture(compilation.current.0, compilation.current.1).await;
     for (mode, fixture) in [("native-failures", &failures), ("compilation", &compilation)] {
         let original_engine = fixture.manifest.source.target.engine();
-        let scoped = service(fixture, Roster::new([]).unwrap());
+        let scoped = service(fixture, culprit_portable_roster::builtin_subset(&[]).unwrap());
         let expected = scoped.roster().require(&original_engine).unwrap_err();
         let mut output = Vec::new();
         let refusal = analyze(fixture, &scoped, mode, Format::Json, &mut output).await.unwrap_err();
         assert_eq!((refusal.code, refusal.message, refusal.hint), (expected.code, expected.message, expected.hint));
         assert!(output.is_empty());
-        let full = service(fixture, culprit_core::builtin_roster());
+        let full = service(fixture, culprit_portable_roster::builtin_roster());
         for format in [Format::Json, Format::Text] {
             let mut output = Vec::new();
             assert_eq!(analyze(fixture, &full, mode, format, &mut output).await.unwrap(), 0);
@@ -638,12 +666,12 @@ async fn command_admits_failures_compilation_and_maintenance_before_presentation
     let selection::EvidenceSelection { common, plan } =
         selection::EvidenceSelection::from_command(EvidenceCommand::Analyze(args)).unwrap();
     let token = CollectionCancellation::default();
-    let full = service(&maintenance, culprit_core::builtin_roster());
-    let blocker = service(&blocking, culprit_core::builtin_roster());
+    let full = service(&maintenance, culprit_portable_roster::builtin_roster());
+    let blocker = service(&blocking, culprit_portable_roster::builtin_roster());
     for (format, roster) in [
-        (Format::Text, culprit_core::builtin_roster()),
-        (Format::Json, culprit_core::builtin_roster()),
-        (Format::Json, Roster::new([]).unwrap()),
+        (Format::Text, culprit_portable_roster::builtin_roster()),
+        (Format::Json, culprit_portable_roster::builtin_roster()),
+        (Format::Json, culprit_portable_roster::builtin_subset(&[]).unwrap()),
     ] {
         let primary = full.read(&common.request(plan.families.clone(), format).unwrap(), &token).await.unwrap();
         let companion = blocker

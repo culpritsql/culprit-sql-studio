@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use culprit_core::{
-    AuthKind, Engine, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet, ServerInfo, Snapshot,
-    SnapshotOptions,
+    AuthKind, ExplainMode, LiveState, Plan, Provider, Report, Result, ResultSet, ServerInfo, Snapshot, SnapshotOptions,
 };
 use culprit_mcp::{CulpritMcp, Options};
 use culprit_workspace::{AgentAccess, AuditOutcome, NewConnection, Workspace, reports};
@@ -28,10 +27,12 @@ mod progress_reply;
 
 #[tokio::test]
 async fn progress_tool_refuses_a_foreign_native_plan_child_under_both_rosters() {
-    use culprit_core::{EngineRefusal, Error, Roster};
+    use culprit_core::{EngineRefusal, Error};
 
-    for (narrow, roster) in [(true, Roster::new([Engine::Postgres]).unwrap()), (false, culprit_core::builtin_roster())]
-    {
+    for (narrow, roster) in [
+        (true, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap()),
+        (false, culprit_portable_roster::builtin_roster()),
+    ] {
         let tag = format!("progress-native-child-{narrow}");
         let fixture = fixture(&tag);
         let args = json!({"connection": progress_reply::CONNECTION, "session": progress_reply::SESSION});
@@ -60,8 +61,8 @@ mod native_failures;
 
 #[async_trait]
 impl Provider for Replay {
-    fn engine(&self) -> Engine {
-        Engine::Mssql
+    fn engine(&self) -> culprit_core::EngineId {
+        culprit_core::engine_ids::MSSQL
     }
 
     async fn probe(&self) -> Result<ServerInfo> {
@@ -138,8 +139,8 @@ fn fixture_configured(
     let dir = std::env::temp_dir().join(format!("culprit-mcp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let replay = Arc::new(report());
-    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster())).with_provider(
-        Engine::Mssql,
+    let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster())).with_provider(
+        culprit_core::engine_ids::MSSQL,
         culprit_workspace::ProviderRegistration::new(
             factory.unwrap_or_else(|| Arc::new(move |_, _context| Ok(Box::new(Replay { report: replay.clone() })))),
             culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
@@ -153,7 +154,7 @@ fn fixture_configured(
         ws.add_connection(NewConnection {
             name: name.into(),
             input: "Server=localhost,14333;Database=culprit_demo".into(),
-            engine: Some(Engine::Mssql),
+            engine: Some(culprit_core::engine_ids::MSSQL),
             auth: Some(AuthKind::None),
             ..Default::default()
         })
@@ -196,9 +197,9 @@ async fn missing_saved_finding_and_query_win_over_an_unused_excluded_collection(
 
     let opened = Arc::new(AtomicUsize::new(0));
     let count = opened.clone();
-    let roster = Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap());
+    let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap());
     let restricted = Workspace::open_in(&full.dir, roster).with_provider(
-        Engine::Postgres,
+        culprit_core::engine_ids::POSTGRES,
         culprit_workspace::ProviderRegistration::new(
             Arc::new(move |_, _| {
                 count.fetch_add(1, Ordering::SeqCst);

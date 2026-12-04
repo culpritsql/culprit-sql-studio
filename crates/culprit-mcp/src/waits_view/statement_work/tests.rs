@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::{
-    DatabaseIdentity, Engine, ErrorCode, MeasurementScope, Metric, SourceState, StatementWorkReport, telemetry::*,
+    DatabaseIdentity, ErrorCode, MeasurementScope, Metric, SourceState, StatementWorkReport, telemetry::*,
 };
 
 const SOURCE: &str = "private-native-counter-source-canary";
@@ -15,8 +15,14 @@ fn data(count: usize) -> Box<Report> {
     data.snapshot.id = "private-snapshot-id-canary".into();
     data.snapshot.server.database = DATABASE.into();
     let context = NativeReadContext {
-        target: DatabaseIdentity::server(Engine::Mysql, DATABASE, "private-native-route-canary.invalid", 3306, None)
-            .into(),
+        target: DatabaseIdentity::server(
+            culprit_core::engine_ids::MYSQL,
+            DATABASE,
+            "private-native-route-canary.invalid",
+            3306,
+            None,
+        )
+        .into(),
         partition: SourcePartition::Target,
         observed_from: "2020-01-01T12:00:00Z".into(),
         observed_until: "2020-01-01T12:00:01Z".into(),
@@ -237,13 +243,19 @@ fn local_member_epoch_and_uninterpreted_native_qualifiers_never_leak_into_compac
     let mut native = *data.snapshot.take_statement_work().unwrap();
     let member = culprit_core::engines::ysql_node_member("0123456789abcdef0123456789abcdef").unwrap();
     let context = native.context.as_mut().unwrap();
-    context.target =
-        DatabaseIdentity::server(Engine::Yugabyte, DATABASE, "private-native-route-canary.invalid", 5433, None).into();
+    context.target = DatabaseIdentity::server(
+        culprit_core::engine_ids::YUGABYTE,
+        DATABASE,
+        "private-native-route-canary.invalid",
+        5433,
+        None,
+    )
+    .into();
     context.partition = SourcePartition::InstanceLocal {
         member: Some(member.clone()),
         epoch: Some("private-native-epoch-canary".into()),
     };
-    data.snapshot.server.engine = Engine::Yugabyte;
+    data.snapshot.server.engine = culprit_core::engine_ids::YUGABYTE;
     data.snapshot.bind_identity(context.target.database().unwrap().clone());
     let culprit_core::ObservationBody::StatementCounters(point) = &mut native.observations[0].body else { panic!() };
     point.member = Some(member);

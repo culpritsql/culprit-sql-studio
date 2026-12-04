@@ -1,6 +1,6 @@
 use super::*;
 use culprit_core::telemetry::MssqlDataset;
-use culprit_core::{DatabaseIdentity, Engine, ErrorCode, SourceState};
+use culprit_core::{DatabaseIdentity, ErrorCode, SourceState};
 
 const SOURCE: &str = "private-completed-spill-source-canary";
 const EXACT_COUNT: &str = "9007199254740993";
@@ -13,8 +13,13 @@ fn data(count: usize) -> Box<Report> {
         "/../../fixtures/mssql-demo.report.json"
     )))
     .unwrap();
-    let mut database =
-        DatabaseIdentity::server(Engine::Mssql, "owned-spill-db", "private-spill-route.invalid", 1433, None);
+    let mut database = DatabaseIdentity::server(
+        culprit_core::engine_ids::MSSQL,
+        "owned-spill-db",
+        "private-spill-route.invalid",
+        1433,
+        None,
+    );
     database.incarnation = Some("private-spill-database-incarnation".into());
     data.snapshot.server.database = database.database.clone();
     data.snapshot.bind_identity(database.clone());
@@ -77,7 +82,7 @@ fn data(count: usize) -> Box<Report> {
             continuity: SourceContinuity::Unverified,
             partition: SourcePartition::InstanceLocal {
                 member: Some(SharedResourceIdentity {
-                    engine: Engine::Mssql,
+                    engine: culprit_core::engine_ids::MSSQL,
                     kind: SharedResourceKind::Instance,
                     namespace: NativeIdentity::new("private-spill-machine"),
                     native: NativeIdentity::new("private-spill-member"),

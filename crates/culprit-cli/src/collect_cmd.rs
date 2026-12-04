@@ -392,7 +392,7 @@ pub(crate) fn schema(args: SchemaArgs, out: &Out) -> Result<u8> {
 fn test_recipes() -> &'static [culprit_core::telemetry::RecipeDescriptor] {
     static RECIPES: std::sync::OnceLock<Vec<culprit_core::telemetry::RecipeDescriptor>> = std::sync::OnceLock::new();
     RECIPES.get_or_init(|| {
-        culprit_core::builtin_roster()
+        culprit_portable_roster::builtin_roster()
             .engines()
             .filter_map(|engine| culprit_workspace::registry::registration(engine.id()).ok())
             .flat_map(|registration| registration.telemetry_recipes().to_vec())
@@ -451,7 +451,7 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("resource.json");
         let identity = SharedResourceIdentity {
-            engine: culprit_core::Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             kind: SharedResourceKind::Pool,
             namespace: NativeIdentity::new("fixture-server"),
             native: NativeIdentity::new("fixture-pool"),

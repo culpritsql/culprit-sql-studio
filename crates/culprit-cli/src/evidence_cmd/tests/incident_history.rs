@@ -17,7 +17,7 @@ async fn current_population_or_source_companions_cannot_be_attached_to_incident_
     let error = run(
         EvidenceCommand::Analyze(args),
         &Out::new(Format::Json),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .await
     .unwrap_err();

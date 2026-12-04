@@ -13,6 +13,7 @@ doctest = false
 [dependencies]
 culprit-read.workspace = true
 culprit-core.workspace = true
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
 culprit-plans.workspace = true
 culprit-workspace.workspace = true
 chrono.workspace = true

@@ -3,7 +3,7 @@ use super::*;
 use crate::{ToolMode, WarehouseDelegation};
 use culprit_core::Secret;
 use culprit_core::{
-    AuthKind, DerivedAttributionStatus, DerivedDisplayContext, DerivedIncident, DerivedIncidentQuery, Engine,
+    AuthKind, DerivedAttributionStatus, DerivedDisplayContext, DerivedIncident, DerivedIncidentQuery,
     IncidentDatabaseSelector, IncidentHistoryReport, IncidentReadReport, PublishedDatabaseResource,
     PublishedResourceCoverage, PublishedResourceGap, PublishedResourceRequest, PublishedResourceSelector,
     PublishedResourceTime, PublishedResources, collected_analysis::CollectedEvidenceMetrics, telemetry::*,
@@ -56,10 +56,10 @@ impl Host {
         let native = Arc::new(AtomicUsize::new(0));
         let called = native.clone();
         let secrets = Arc::new(Secrets(AtomicUsize::new(0)));
-        let mut ws = Workspace::open_in(&directory, std::sync::Arc::new(culprit_core::builtin_roster()))
+        let mut ws = Workspace::open_in(&directory, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
             .with_secrets(secrets.clone())
             .with_provider(
-                Engine::Mssql,
+                culprit_core::engine_ids::MSSQL,
                 ProviderRegistration::new(
                     Arc::new(move |_, _| {
                         called.fetch_add(1, Ordering::SeqCst);
@@ -90,7 +90,13 @@ impl Host {
     }
 
     pub(in crate::tools) fn database(&self) -> culprit_core::DatabaseIdentity {
-        culprit_core::DatabaseIdentity::server(Engine::Mssql, "ExactDB", "fixture.invalid", 14333, None)
+        culprit_core::DatabaseIdentity::server(
+            culprit_core::engine_ids::MSSQL,
+            "ExactDB",
+            "fixture.invalid",
+            14333,
+            None,
+        )
     }
     pub(in crate::tools) fn selector(&self) -> PublishedResourceSelector {
         PublishedResourceSelector {
@@ -152,7 +158,7 @@ fn resources(host: &Host) -> PublishedResources {
             },
             logical_source_id: digest(b"logical source"),
             selector: host.selector(),
-            engine: Engine::Mssql,
+            engine: culprit_core::engine_ids::MSSQL,
             database_name: "ExactDB".into(),
             connection_alias: None,
             source_name: "Original counters".into(),
@@ -192,7 +198,7 @@ pub(in crate::tools) fn report(database: &culprit_core::DatabaseIdentity) -> Inc
         identity: None,
         sql: DefinitionPayload::sql_with_grammar(
             "SELECT name FROM dbo.orders",
-            culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
         ),
         caller: None,
         evidence: vec![original.clone()],
@@ -619,7 +625,7 @@ async fn forged_native_tools_are_denied_before_provider_observation_even_for_ena
         .add_connection(NewConnection {
             name: "native-production".into(),
             input: "Server=fixture.invalid,14333;Database=ExactDB".into(),
-            engine: Some(Engine::Mssql),
+            engine: Some(culprit_core::engine_ids::MSSQL),
             auth: Some(AuthKind::None),
             ..Default::default()
         })

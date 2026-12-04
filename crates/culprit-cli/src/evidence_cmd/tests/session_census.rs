@@ -20,7 +20,7 @@ async fn unrelated_population_options_are_rejected_before_archive_configuration_
     let error = run(
         EvidenceCommand::Analyze(args),
         &Out::new(Format::Json),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .await
     .unwrap_err();

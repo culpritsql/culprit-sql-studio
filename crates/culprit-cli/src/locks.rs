@@ -271,7 +271,7 @@ mod tests {
             {"id":"10","state":"active","blocked_by":"20","waiting_on_lock":true,"sql":"SELECT waiting_request","wait_ms":5000.0}
         ])).unwrap();
         let blocking = culprit_core::blocking::analyze_in(
-            culprit_core::builtin_roster().require(&culprit_core::Engine::Postgres).unwrap().spec(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().spec(),
             &sessions,
             &[],
             unqualified,

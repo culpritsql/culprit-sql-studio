@@ -1,13 +1,13 @@
 //! Project only the selected table's original native catalog, with its source qualification.
 use super::*;
-use culprit_core::{Engine, Snapshot, SourceState, TableStat, source_id, t};
+use culprit_core::{Snapshot, SourceState, TableStat, source_id, t};
 
 struct CatalogSource {
     state: Option<SourceState>,
     qualification: Option<String>,
 }
 fn catalog_source(snapshot: &Snapshot) -> Option<CatalogSource> {
-    if snapshot.server.engine != Engine::Mssql {
+    if snapshot.server.engine != culprit_core::engine_ids::MSSQL {
         return None;
     }
     let source = snapshot.sources.iter().find(|source| source.source == source_id::TABLES);

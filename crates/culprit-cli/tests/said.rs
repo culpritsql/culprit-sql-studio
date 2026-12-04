@@ -245,7 +245,7 @@ fn audit_displays_hypothetical_statements_in_request_order() {
         "with_indexes": ["CREATE INDEX by_total ON shop.orders (total)", "CREATE INDEX by_status ON shop.orders (status)"],
     });
     let entry = serde_json::from_value(row).unwrap();
-    culprit_workspace::Workspace::open_in(&h.0, std::sync::Arc::new(culprit_core::builtin_roster()))
+    culprit_workspace::Workspace::open_in(&h.0, std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
         .audit(&entry)
         .unwrap();
     let output = run(&h, &["--format", "text", "audit"], None);

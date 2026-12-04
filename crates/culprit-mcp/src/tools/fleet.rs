@@ -4,7 +4,7 @@ use super::{
     *,
 };
 use culprit_core::{
-    DEFAULT_WAREHOUSE_FLEET_MAX_AGE_SECONDS, Engine, MAX_WAREHOUSE_FLEET_PAGE_ROWS, PublishedResourceWindow,
+    DEFAULT_WAREHOUSE_FLEET_MAX_AGE_SECONDS, MAX_WAREHOUSE_FLEET_PAGE_ROWS, PublishedResourceWindow,
     WarehouseFleetCursor, WarehouseFleetFilter, WarehouseFleetRequest, WarehouseFleetSort, format,
     telemetry::DeliveryProblem,
 };
@@ -32,7 +32,7 @@ struct FleetAttentionArgs {
     environment: Option<String>,
     #[serde(default)]
     #[schemars(with = "Option<String>")]
-    engine: Option<Engine>,
+    engine: Option<culprit_core::EngineId>,
     /// Return only databases with active/uncertain incidents, high findings, regressions, or collector staleness (default true).
     attention_only: Option<bool>,
     /// Filter to a shared-capacity group (Elastic Pool, Managed Instance, or RDS cluster label).
@@ -52,7 +52,7 @@ pub(super) fn definition(roster: &culprit_core::Roster) -> Tool {
     culprit_core::i18n::scope("en", || {
         let mut schema = schema_for_type::<FleetAttentionArgs>().as_ref().clone();
         let properties = schema.get_mut("properties").and_then(Value::as_object_mut).expect("fleet arguments");
-        let engines: Vec<_> = roster.engines().map(culprit_core::ResolvedEngine::id).collect();
+        let engines: Vec<_> = roster.engines().map(|engine| engine.id()).collect();
         properties.insert("engine".into(), json!({"anyOf":[{"type":"null"},{"type":"string","enum":engines}]}));
         Tool::new(
             FLEET_ATTENTION_TOOL,
@@ -107,6 +107,9 @@ impl CulpritMcp {
         let delegation = self.warehouse_delegation(FLEET_ATTENTION_TOOL)?;
         let cancellation = cancellation.ok_or_else(|| DeliveryProblem::InvalidContract.error())?;
         check(&cancellation)?;
+        if let Some(engine) = &request.filter.engine {
+            self.roster().require(engine).map_err(ToolFailure::InvalidArguments)?;
+        }
         let report = delegation.fleet()?.fleet(&request, &cancellation).await?;
         check(&cancellation)?;
         delegation.check()?;

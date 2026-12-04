@@ -94,7 +94,7 @@ pub(crate) fn checks(ws: Ws<'_>) -> Vec<culprit_core::CheckInfo> {
 #[tauri::command]
 pub(crate) fn check_statement(
     ws: Ws<'_>,
-    engine: culprit_core::Engine,
+    engine: culprit_core::EngineId,
     sql: String,
 ) -> Result<culprit_core::sql::StatementCheck> {
     Ok(culprit_core::sql::check_for_grammar(&sql, ws.roster().require(&engine)?))

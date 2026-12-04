@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Engine, ProviderReadDisposition, ProviderReadKind, ProviderReadObservation, telemetry::*};
+use culprit_core::{ProviderReadDisposition, ProviderReadKind, ProviderReadObservation, telemetry::*};
 fn report(readers: usize, complete: bool) -> ProviderAcquisitionReport {
     let owner =
         ProviderReadObservation::begin("0123456789abcdef0123456789abcdef".into(), ProviderReadKind::Scan).unwrap();
@@ -9,10 +9,10 @@ fn report(readers: usize, complete: bool) -> ProviderAcquisitionReport {
         context.complete_reader_coverage();
     }
     for _ in 0..readers {
-        let reader = context.reader(Engine::Postgres);
+        let reader = context.reader(culprit_core::engine_ids::POSTGRES);
         reader.setup_included();
         let metrics = ReadMetricsRecorder::with_grammar(
-            culprit_core::builtin_roster().require(&Engine::Postgres).unwrap().grammar(),
+            culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::POSTGRES).unwrap().grammar(),
         );
         let id = metrics.begin("SELECT 'private-source-sql-9264'");
         metrics.finish(

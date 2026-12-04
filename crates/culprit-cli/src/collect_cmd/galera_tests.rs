@@ -1,7 +1,7 @@
 use super::*;
 use clap::Parser;
 use culprit_core::telemetry::MysqlDataset;
-use culprit_core::{Engine, telemetry::*};
+use culprit_core::telemetry::*;
 #[test]
 fn galera_collection_requires_explicit_native_instance_and_keeps_bounded_point_selection() {
     let directory = std::env::temp_dir().join(format!(
@@ -12,7 +12,7 @@ fn galera_collection_requires_explicit_native_instance_and_keeps_bounded_point_s
     std::fs::create_dir(&directory).unwrap();
     let path = directory.join("resource.json");
     let resource = SharedResourceIdentity {
-        engine: Engine::Mysql,
+        engine: culprit_core::engine_ids::MYSQL,
         kind: SharedResourceKind::Instance,
         namespace: NativeIdentity::new("native-server"),
         native: NativeIdentity::new("original-observer"),

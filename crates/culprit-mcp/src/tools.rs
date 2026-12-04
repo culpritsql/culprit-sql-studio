@@ -957,7 +957,7 @@ impl CulpritMcp {
                     let sample = source.wait_sample(a.seconds.unwrap_or(10).clamp(1, 30)).await;
                     let sample = self.authorized_result(&source, &a.connection, sample)?;
                     let engine = self.roster().require(&source.engine())?;
-                    culprit_core::EngineAccess::admitted(engine).require_owner(sample.engine)?;
+                    culprit_core::EngineAccess::admitted(engine).require_owner(sample.engine.clone())?;
                     return Ok(crate::waits_view::sample_in(&sample, engine.spec()));
                 }
                 let server = self.clone();
@@ -1366,7 +1366,7 @@ fn unknown_tool(name: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Engine, TileKey};
+    use culprit_core::TileKey;
 
     #[test]
     fn promised_argument_spellings_select_the_same_finding_and_window() {
@@ -1402,14 +1402,14 @@ mod tests {
 
     #[test]
     fn deadlocks_tile_next_tool_respects_engine_abilities() {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         for (engine, expected) in [
-            (Engine::Postgres, Some("deadlocks")),
-            (Engine::Mssql, Some("deadlocks")),
-            (Engine::Mysql, Some("deadlocks")),
-            (Engine::Clickhouse, None),
-            (Engine::Yugabyte, None),
-            (Engine::Sqlite, None),
+            (culprit_core::engine_ids::POSTGRES, Some("deadlocks")),
+            (culprit_core::engine_ids::MSSQL, Some("deadlocks")),
+            (culprit_core::engine_ids::MYSQL, Some("deadlocks")),
+            (culprit_core::engine_ids::CLICKHOUSE, None),
+            (culprit_core::engine_ids::YUGABYTE, None),
+            (culprit_core::engine_ids::SQLITE, None),
         ] {
             let engine = roster.require(&engine).unwrap();
             assert_eq!(view::next_tool_in(TileKey::Deadlocks, engine.spec()), expected);
@@ -1428,7 +1428,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_an_object_schema_and_a_read_only_hint() {
-        let tools = definitions(crate::ToolMode::Standard, false, false, &culprit_core::builtin_roster());
+        let tools = definitions(crate::ToolMode::Standard, false, false, &culprit_portable_roster::builtin_roster());
         let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
         assert_eq!(
             names,
@@ -1477,9 +1477,9 @@ mod tests {
 
     #[test]
     fn engine_spec_declares_server_read_statement_allowlists() {
-        let roster = culprit_core::builtin_roster();
-        let mssql = roster.require(&Engine::Mssql).unwrap().spec();
-        let postgres = roster.require(&Engine::Postgres).unwrap().spec();
+        let roster = culprit_portable_roster::builtin_roster();
+        let mssql = roster.require(&culprit_core::engine_ids::MSSQL).unwrap().spec();
+        let postgres = roster.require(&culprit_core::engine_ids::POSTGRES).unwrap().spec();
         assert!(mssql.validates_statements_on_server());
         assert!(mssql.is_server_read_statement("XML SELECT"));
         assert!(!mssql.is_server_read_statement("SELECT INTO"));

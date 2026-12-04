@@ -12,7 +12,7 @@ CLI_DISPATCH = re.compile(r"(?<![\w:.])(?:entrypoint|run)\s*\(")
 QUALIFIED_DISPATCH = re.compile(r"\b(?:crate|super)\s*::\s*(?:entrypoint|run)\s*\(")
 STACK_FIXTURE = re.compile(r"\bfn saved_report_small_stack_fixture\(\)\s*\{\s*require_fixture_home\(\);")
 STACK_SIZE_PROBE = re.compile(
-    r"\blet request = run\(Command::Checks, &out, std::sync::Arc::new\(culprit_core::builtin_roster\(\)\)\);"
+    r"\blet request = run\(Command::Checks, &out, std::sync::Arc::new\(culprit_portable_roster::builtin_roster\(\)\)\);"
     r"\s*let bytes = std::mem::size_of_val\(&request\);"
 )
 

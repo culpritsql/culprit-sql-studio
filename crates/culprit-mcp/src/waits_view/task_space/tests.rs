@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{Engine, SourceState, TaskAllocationActivity, TaskSpaceReport, telemetry::*};
+use culprit_core::{SourceState, TaskAllocationActivity, TaskSpaceReport, telemetry::*};
 
 fn current(statement: DefinitionPayload) -> TaskSpaceCurrentRequest {
     TaskSpaceCurrentRequest {
@@ -32,7 +32,7 @@ fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_p
     let raw = format!("SELECT {} FROM dbo.orders WHERE note=N'current-mcp-secret-canary'", "列".repeat(700));
     let context = current(DefinitionPayload::sql_with_grammar(
         &raw,
-        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+        culprit_portable_roster::builtin_roster().require(&culprit_core::engine_ids::MSSQL).unwrap().grammar(),
     ));
     let value = entry(&explanation(Some(context.clone())));
     let current = &value["current_request"];
@@ -91,7 +91,10 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
             .map(|_| {
                 explanation(Some(current(DefinitionPayload::sql_with_grammar(
                     "SELECT canonical_task_context WHERE id=9264",
-                    culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+                    culprit_portable_roster::builtin_roster()
+                        .require(&culprit_core::engine_ids::MSSQL)
+                        .unwrap()
+                        .grammar(),
                 ))))
             })
             .collect(),

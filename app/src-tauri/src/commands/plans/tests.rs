@@ -14,10 +14,12 @@ mod progress_reply;
 
 #[tokio::test]
 async fn desktop_progress_checks_native_plan_ownership_before_publication() {
-    use culprit_core::{Engine, EngineRefusal, Error, Roster};
+    use culprit_core::{EngineRefusal, Error};
 
-    for (narrow, roster) in [(true, Roster::new([Engine::Postgres]).unwrap()), (false, culprit_core::builtin_roster())]
-    {
+    for (narrow, roster) in [
+        (true, culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap()),
+        (false, culprit_portable_roster::builtin_roster()),
+    ] {
         let directory = std::env::temp_dir().join(format!("culprit-desktop-progress-{}-{narrow}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         let roster = Arc::new(roster);
@@ -69,7 +71,7 @@ async fn queued_plan_commands_keep_their_language_boundaries() {
     assert!(set_language("en".into()));
     let app = tauri::test::mock_app();
     let dir = std::env::temp_dir().join(format!("culprit-plan-language-{}", std::process::id()));
-    let workspace = Workspace::open_in(dir, Arc::new(culprit_core::builtin_roster()));
+    let workspace = Workspace::open_in(dir, Arc::new(culprit_portable_roster::builtin_roster()));
     assert!(app.manage(Arc::new(workspace)));
     let ws = || app.state::<Arc<Workspace>>();
     let mut plan = fixture_parse_plan(r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}]"#).unwrap();

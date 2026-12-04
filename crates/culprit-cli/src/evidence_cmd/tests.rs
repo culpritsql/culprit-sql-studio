@@ -91,7 +91,7 @@ async fn blocking_rejects_unrelated_population_and_activity_range_selectors_befo
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -103,7 +103,7 @@ async fn blocking_rejects_unrelated_population_and_activity_range_selectors_befo
     let error = run(
         EvidenceCommand::Analyze(args),
         &Out::new(Format::Json),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .await
     .unwrap_err();
@@ -329,7 +329,7 @@ async fn invalid_recovery_limits_fail_before_the_missing_configuration_is_opened
         let error = run(
             EvidenceCommand::Read(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -360,7 +360,7 @@ fn maintenance_text_retains_native_phase_and_exact_counters_without_private_read
         source: "pg_stat_progress_create_index".into(),
         context: NativeReadContext {
             target: culprit_core::DatabaseIdentity::server(
-                culprit_core::Engine::Postgres,
+                culprit_core::engine_ids::POSTGRES,
                 "db",
                 "private-maintenance-cli-route.invalid",
                 5432,
@@ -594,7 +594,7 @@ async fn invalid_or_foreign_cache_baselines_fail_before_configuration_and_creden
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -607,7 +607,7 @@ async fn invalid_or_foreign_cache_baselines_fail_before_configuration_and_creden
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -633,7 +633,7 @@ async fn unrelated_or_invalid_activity_ranges_fail_before_configuration_and_cred
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -645,7 +645,7 @@ async fn unrelated_or_invalid_activity_ranges_fail_before_configuration_and_cred
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -758,7 +758,7 @@ async fn group_selection_on_non_query_analysis_stops_before_opening_configuratio
         let error = run(
             EvidenceCommand::Analyze(args),
             &Out::new(Format::Json),
-            std::sync::Arc::new(culprit_core::builtin_roster()),
+            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
         )
         .await
         .unwrap_err();
@@ -770,7 +770,7 @@ async fn group_selection_on_non_query_analysis_stops_before_opening_configuratio
     let error = run(
         EvidenceCommand::Analyze(args),
         &Out::new(Format::Json),
-        std::sync::Arc::new(culprit_core::builtin_roster()),
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
     )
     .await
     .unwrap_err();

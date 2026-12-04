@@ -25,7 +25,7 @@ pub(crate) async fn connections(ws: Ws<'_>) -> Result<Vec<ConnectionInfo>> {
 pub(crate) fn parse_connection(
     ws: Ws<'_>,
     input: Secret,
-    engine: Option<culprit_core::Engine>,
+    engine: Option<culprit_core::EngineId>,
     ssh: Option<bool>,
 ) -> Result<ParsedConnection> {
     preview_connection(&ws, input.expose_secret(), engine, ssh.unwrap_or(false))
@@ -34,7 +34,7 @@ pub(crate) fn parse_connection(
 fn preview_connection(
     ws: &culprit_workspace::Workspace,
     input: &str,
-    engine: Option<culprit_core::Engine>,
+    engine: Option<culprit_core::EngineId>,
     ssh: bool,
 ) -> Result<ParsedConnection> {
     ws.parse_connection_in(input, engine, ssh)
@@ -167,7 +167,8 @@ impl ConnectionTests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::{Engine, Roster, builtin_roster};
+
+    use culprit_portable_roster::builtin_roster;
     use culprit_workspace::Workspace;
     use std::sync::Arc;
     use tauri::Manager;
@@ -190,7 +191,10 @@ mod tests {
         );
 
         let app = tauri::test::mock_app();
-        let excluded = Arc::new(Workspace::open_in(&home, Arc::new(Roster::new([Engine::Sqlite]).unwrap())));
+        let excluded = Arc::new(Workspace::open_in(
+            &home,
+            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap()),
+        ));
         assert!(app.manage(excluded));
         let error = connections(app.state()).await.unwrap_err();
         std::fs::remove_dir_all(&home).unwrap();
@@ -202,20 +206,21 @@ mod tests {
 #[cfg(test)]
 mod preview_tests {
     use super::*;
-    use culprit_core::{Engine, Roster};
+
     use std::sync::Arc;
 
     #[test]
     fn preview_checks_structure_and_admission_before_tls_wording() {
         let home = std::env::temp_dir();
-        let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
         let ws = culprit_workspace::Workspace::open_in(&home, roster);
         for ssh in [false, true] {
             for malformed in ["postgres://", "postgres://fixture.invalid:bad/shop"] {
-                let expected = culprit_workspace::Workspace::open_in(&home, Arc::new(culprit_core::builtin_roster()))
-                    .parse_connection_in(malformed, None, false)
-                    .err()
-                    .unwrap();
+                let expected =
+                    culprit_workspace::Workspace::open_in(&home, Arc::new(culprit_portable_roster::builtin_roster()))
+                        .parse_connection_in(malformed, None, false)
+                        .err()
+                        .unwrap();
                 let actual = preview_connection(&ws, malformed, None, ssh).err().unwrap();
                 assert_eq!(
                     (actual.code, actual.message, actual.hint),
@@ -224,7 +229,7 @@ mod preview_tests {
             }
             let error =
                 preview_connection(&ws, "postgres://fixture.invalid/shop?sslmode=not-a-mode", None, ssh).err().unwrap();
-            let excluded = ws.roster().require(&Engine::Postgres).err().unwrap();
+            let excluded = ws.roster().require(&culprit_core::engine_ids::POSTGRES).err().unwrap();
             assert_eq!(error.message, excluded.message);
             assert_eq!(error.hint, excluded.hint);
         }

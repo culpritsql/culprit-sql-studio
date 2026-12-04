@@ -492,7 +492,7 @@ const CLI_MAIN_STACK_BYTES: usize = 8 * 1024 * 1024;
 fn main() -> ExitCode {
     run_on_cli_stack(|| {
         update_cmd::remove_stale_old();
-        let roster = std::sync::Arc::new(culprit_core::builtin_roster());
+        let roster = std::sync::Arc::new(culprit_portable_roster::builtin_roster());
         entrypoint(Cli::parse(), roster)
     })
 }
@@ -729,7 +729,7 @@ mod tests {
     #[test]
     fn unrelated_commands_do_not_retain_background_collection_state_on_their_stack() {
         let out = Out::new(Format::Json);
-        let request = run(Command::Checks, &out, std::sync::Arc::new(culprit_core::builtin_roster()));
+        let request = run(Command::Checks, &out, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let bytes = std::mem::size_of_val(&request);
         assert!(bytes <= 4096, "command entry retains {bytes} inline bytes; only the selected handler owns its state");
     }
@@ -876,15 +876,25 @@ mod tests {
                     let out = Out::new(Format::Text);
                     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
                     let err = runtime
-                        .block_on(run(cli.command, &out, std::sync::Arc::new(culprit_core::builtin_roster())))
+                        .block_on(run(
+                            cli.command,
+                            &out,
+                            std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+                        ))
                         .unwrap_err();
                     assert!(err.message.contains("--sql"), "{err:?}");
 
                     let cli = Cli::try_parse_from(["culprit", "--format", "json", "findings", &report_str]).unwrap();
-                    assert_eq!(entrypoint(cli, std::sync::Arc::new(culprit_core::builtin_roster())), ExitCode::SUCCESS);
+                    assert_eq!(
+                        entrypoint(cli, std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
+                        ExitCode::SUCCESS
+                    );
 
                     let cli = Cli::try_parse_from(["culprit", "--format", "text", "dashboard", &report_str]).unwrap();
-                    assert_eq!(entrypoint(cli, std::sync::Arc::new(culprit_core::builtin_roster())), ExitCode::SUCCESS);
+                    assert_eq!(
+                        entrypoint(cli, std::sync::Arc::new(culprit_portable_roster::builtin_roster())),
+                        ExitCode::SUCCESS
+                    );
                 });
             })
             .unwrap()
@@ -929,7 +939,7 @@ mod tests {
     fn saved_file_findings_apply_current_health_rules_without_rewriting_the_file() {
         let dir = std::env::temp_dir().join(format!("culprit-file-reading-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_core::builtin_roster()));
+        let ws = Workspace::open_in(&dir, std::sync::Arc::new(culprit_portable_roster::builtin_roster()));
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/pg-demo.report.json");
         let mut report = ws.analyze_file(&fixture).unwrap();
         let signal =

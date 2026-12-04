@@ -10,9 +10,9 @@ use std::path::Path;
 
 use clap::ValueEnum;
 use culprit_core::{
-    AuthKind, CheckInfo, Engine, Environment, Error, Finding, LockedCheck, QueryStat, Report, ResolvedEngine,
-    ResolvedServer, ServerInfo, SessionActionOutcome, Severity,
-    error::{ErrorDiagnostic, FailureClass, HttpFailure, StorageCode},
+    AuthKind, CheckInfo, Environment, Error, Finding, LockedCheck, QueryStat, Report, ResolvedEngine, ResolvedServer,
+    ServerInfo, SessionActionOutcome, Severity,
+    error::{ErrorDiagnostic, FailureClass, HttpFailure},
     format, t,
 };
 use culprit_workspace::{ConnectionInfo, DiscoveredDatabase, ImportCandidate};
@@ -42,9 +42,13 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
     [
         locator.map(|locator| t!("cli.error.locator", locator = locator)),
         class.map(|class| t!("cli.error.class", class = class.label())),
-        class.and_then(FailureClass::storage_code).map(|code| match code {
-            StorageCode::Os(code) => t!("cli.error.os_code", code = code.to_string()),
-            StorageCode::Native(_) => t!("cli.error.sqlite_code", code = code.number().to_string()),
+        class.and_then(FailureClass::storage_code).and_then(|code| {
+            let number = code.number().to_string();
+            match code.namespace() {
+                "os" => Some(t!("cli.error.os_code", code = number)),
+                "sqlite" => Some(t!("cli.error.sqlite_code", code = number)),
+                _ => None,
+            }
         }),
         retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(f64::from(seconds) * 1_000.0))),
     ]
@@ -828,7 +832,7 @@ impl Out {
     pub fn sources(&self, engines: &[(culprit_core::ResolvedEngine, &[culprit_core::Source])]) {
         if self.format == Format::Json {
             let by_engine: serde_json::Map<String, Value> =
-                engines.iter().map(|(e, s)| (format!("{:?}", e.id()).to_ascii_lowercase(), json!(s))).collect();
+                engines.iter().map(|(e, s)| (e.id().to_string(), json!(s))).collect();
             return self.json(&Value::Object(by_engine));
         }
         for (engine, sources) in engines.iter().filter(|(_, s)| !s.is_empty()) {
@@ -862,8 +866,10 @@ impl Out {
         }
         for (c, engines) in checks.iter().zip(admitted) {
             // The MySQL provider serves MariaDB too, and every MySQL check runs on both.
-            let engines: Vec<&str> =
-                engines.iter().map(|e| if e.id() == Engine::Mysql { "MySQL/MariaDB" } else { e.label() }).collect();
+            let engines: Vec<&str> = engines
+                .iter()
+                .map(|e| if e.id() == culprit_core::engine_ids::MYSQL { "MySQL/MariaDB" } else { e.label() })
+                .collect();
             println!("{}  {}", self.paint(BOLD, &format!("{:<16}", c.id)), c.title);
             println!("{}", self.paint(DIM, &format!("{:<18}{} · {}", "", engines.join(", "), c.description)));
         }
