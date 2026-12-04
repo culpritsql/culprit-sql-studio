@@ -8,4 +8,4 @@ mod profile;
 pub use dialect::GRAMMAR;
 pub use profile::{PLAN_POLICY, PROFILE};
 
-pub static ID: EngineId = EngineId::from_static("sqlite");
+pub const ID: EngineId = EngineId::from_static("sqlite");

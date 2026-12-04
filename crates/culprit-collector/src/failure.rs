@@ -29,9 +29,9 @@ pub(crate) fn ownership_failure(error: Error, cause: &crate::durable_fs::Ownersh
 
 pub(crate) fn sqlite_failure(error: Error, cause: &rusqlite::Error) -> Error {
     let rusqlite::Error::SqliteFailure(code, message) = cause else { return error };
-    let Some(kind) = IoFailure::from_sqlite_code(code.extended_code) else { return error };
+    let Some((kind, code_value)) = StorageCode::classify_native("sqlite", code.extended_code) else { return error };
     error
-        .with_class(FailureClass::Io { kind, code: Some(StorageCode::Sqlite(code.extended_code)) })
+        .with_class(FailureClass::Io { kind, code: Some(code_value) })
         .attach_storage_detail(message.clone().unwrap_or_else(|| code.to_string()), None)
 }
 
@@ -71,8 +71,15 @@ mod tests {
         ] {
             let cause = SqliteError::SqliteFailure(ffi::Error::new(code), Some("native canary".into()));
             let error = sqlite_failure(locate_error!(DeliveryProblem::Storage.error()), &cause);
-            let class = expected.map(|kind| FailureClass::Io { kind, code: Some(StorageCode::Sqlite(code)) });
-            assert_eq!(error.diagnostic().unwrap().class, class, "SQLite code {code}");
+            let class = error.diagnostic().unwrap().class;
+            assert_eq!(
+                class.map(|class| match class {
+                    FailureClass::Io { kind, code: Some(code) } => (kind, code.namespace(), code.number()),
+                    class => panic!("expected a storage code, got {class:?}"),
+                }),
+                expected.map(|kind| (kind, "sqlite", code)),
+                "SQLite code {code}",
+            );
             assert_eq!(
                 local_operation_error_detail(&error).is_some_and(|text| text.contains("native canary")),
                 class.is_some()
@@ -101,10 +108,11 @@ mod tests {
             let SqliteError::SqliteFailure(code, Some(sentence)) = &cause else { panic!("{cause:?}") };
             assert_eq!(code.extended_code, expected);
             let error = sqlite_failure(locate_error!(DeliveryProblem::Storage.error()), &cause);
-            assert_eq!(
-                error.diagnostic().unwrap().class,
-                Some(FailureClass::Io { kind: IoFailure::Other, code: Some(StorageCode::Sqlite(expected)) })
-            );
+            let Some(FailureClass::Io { kind: IoFailure::Other, code: Some(code) }) = error.diagnostic().unwrap().class
+            else {
+                panic!("missing storage diagnostic for result {expected}");
+            };
+            assert_eq!((code.namespace(), code.number()), ("sqlite", expected));
             assert!(local_operation_error_detail(&error).unwrap().contains(sentence));
         }
     }

@@ -58,7 +58,12 @@ fn storage_codes_separate_series_by_namespace_and_number() {
 
     let health = health();
     let mut event = event(CollectionStatus::Incomplete(CollectionStop::StorageFailed));
-    for code in [StorageCode::Os(8), StorageCode::Sqlite(8), StorageCode::Os(8), StorageCode::Os(30)] {
+    for code in [
+        StorageCode::Os(8),
+        StorageCode::classify_native("sqlite", 8).unwrap().1,
+        StorageCode::Os(8),
+        StorageCode::Os(30),
+    ] {
         let error = locate_error!(CollectionStop::StorageFailed.error(), "health.test.storage")
             .with_class(FailureClass::Io { kind: IoFailure::Permission, code: Some(code) });
         let wire = serde_json::to_value(error.diagnostic()).unwrap();

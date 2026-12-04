@@ -207,7 +207,7 @@ async fn journal_fault(outbox: &Outbox, sql: &'static str) {
 
 #[tokio::test]
 async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter() {
-    use culprit_core::error::{FailureClass, IoFailure, StorageCode, local_operation_error_detail};
+    use culprit_core::error::{FailureClass, IoFailure, local_operation_error_detail};
 
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("private-path-canary");
@@ -233,13 +233,10 @@ async fn outbox_reservation_releases_sqlite_detail_only_to_the_local_presenter()
     assert_eq!(error.message, problem(OutboxProblem::Storage).message);
     assert_eq!(error.hint, None);
     let diagnostic = error.diagnostic().unwrap();
-    assert_eq!(
-        diagnostic.class,
-        Some(FailureClass::Io {
-            kind: IoFailure::Permission,
-            code: Some(StorageCode::Sqlite(rusqlite::ffi::SQLITE_READONLY))
-        })
-    );
+    let Some(FailureClass::Io { kind: IoFailure::Permission, code: Some(code) }) = diagnostic.class else {
+        panic!("expected a permission failure with a storage code");
+    };
+    assert_eq!((code.namespace(), code.number()), ("sqlite", rusqlite::ffi::SQLITE_READONLY));
     assert!(diagnostic.locator().unwrap().starts_with("culprit_collector::outbox::journal:"));
     let local = local_operation_error_detail(&error).unwrap();
     assert!(local.contains(&native_text));

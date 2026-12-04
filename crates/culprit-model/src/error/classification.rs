@@ -1,5 +1,8 @@
 use chrono::{DateTime, NaiveDateTime, Utc};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::de::{Error as _, IgnoredAny, MapAccess, Visitor};
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
 use std::io::ErrorKind;
 use ts_rs::TS;
 
@@ -29,60 +32,138 @@ impl From<ErrorKind> for IoFailure {
     }
 }
 
-impl IoFailure {
-    /// Classify a storage result from SQLite's public result-code table (sqlite3.h).
-    pub fn from_sqlite_code(code: i32) -> Option<Self> {
-        const PERM: i32 = 3;
-        const BUSY: i32 = 5;
-        const LOCKED: i32 = 6;
-        const READONLY: i32 = 8;
-        const IOERR: i32 = 10;
-        const CORRUPT: i32 = 11;
-        const FULL: i32 = 13;
-        const CANTOPEN: i32 = 14;
-        const PROTOCOL: i32 = 15;
-        const NOLFS: i32 = 22;
-        const NOTADB: i32 = 26;
-        const READONLY_DBMOVED: i32 = 4;
-        const IOERR_DELETE_NOENT: i32 = 23;
-        const IOERR_AUTH: i32 = 28;
-        const IOERR_DATA: i32 = 32;
-        const IOERR_CORRUPTFS: i32 = 33;
+/// A numeric storage error code in the namespace that issued it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
+pub enum StorageCode {
+    Os(i32),
+    Native(NativeStorageCode),
+}
 
-        // The low byte is the primary code. Only published extensions of these storage families qualify.
-        match (code & 0xff, code >> 8) {
-            (PERM, 0) | (READONLY, 0..=3 | 5..=6) | (IOERR, IOERR_AUTH) => Some(Self::Permission),
-            (FULL, 0) => Some(Self::Full),
-            (CORRUPT, 0..=3) | (NOTADB, 0) | (IOERR, IOERR_DATA | IOERR_CORRUPTFS) => Some(Self::Corrupt),
-            (IOERR, IOERR_DELETE_NOENT) => Some(Self::NotFound),
-            (BUSY, 0..=3)
-            | (LOCKED, 0..=2)
-            | (READONLY, READONLY_DBMOVED)
-            | (IOERR, 0..=36)
-            | (CANTOPEN, 0..=6)
-            | (PROTOCOL | NOLFS, 0) => Some(Self::Other),
-            _ => None,
+/// The wire namespace and result number admitted by its storage owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, crate::EngineOwners)]
+#[engine_owners(api = crate, generic_id)]
+pub struct NativeStorageCode {
+    namespace: &'static str,
+    number: i32,
+}
+
+struct StorageWire {
+    namespace: &'static str,
+    label: &'static str,
+    classes: &'static [(IoFailure, &'static [i32])],
+}
+
+// The journal owns the wire vocabulary. The model uses the same data to validate a reported diagnostic.
+mod storage_wire_data {
+    include!("../../../culprit-collector/schema/storage-code.rs");
+}
+use storage_wire_data::NATIVE_STORAGE;
+
+impl StorageCode {
+    /// Classify a numeric result against the journal owner's published wire vocabulary.
+    pub fn classify_native(namespace: &str, number: i32) -> Option<(IoFailure, Self)> {
+        if namespace != NATIVE_STORAGE.namespace {
+            return None;
+        }
+        NATIVE_STORAGE.classes.iter().find_map(|&(kind, codes)| {
+            codes
+                .contains(&number)
+                .then_some((kind, Self::Native(NativeStorageCode { namespace: NATIVE_STORAGE.namespace, number })))
+        })
+    }
+
+    pub fn namespace(self) -> &'static str {
+        match self {
+            Self::Os(_) => "os",
+            Self::Native(code) => code.namespace,
+        }
+    }
+
+    pub fn number(self) -> i32 {
+        match self {
+            Self::Os(number) => number,
+            Self::Native(code) => code.number,
         }
     }
 }
 
-/// A numeric storage error code. OS and SQLite codes belong to independent namespaces.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(api = crate, generic_id)]
-pub enum StorageCode {
-    Os(i32),
-    Sqlite(i32),
+impl fmt::Display for StorageCode {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{}.{}", self.namespace(), self.number())
+    }
 }
 
-impl std::fmt::Display for StorageCode {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Os(code) => write!(formatter, "os.{code}"),
-            Self::Sqlite(code) => write!(formatter, "sqlite.{code}"),
+impl Serialize for StorageCode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry(self.namespace(), &self.number())?;
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for StorageCode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TaggedCode;
+
+        impl<'de> Visitor<'de> for TaggedCode {
+            type Value = StorageCode;
+
+            fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+                out.write_str("one storage code namespace and number")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<StorageCode, A::Error> {
+                let (namespace, number) =
+                    map.next_entry::<String, i32>()?.ok_or_else(|| A::Error::invalid_length(0, &self))?;
+                if map.next_key::<IgnoredAny>()?.is_some() {
+                    return Err(A::Error::invalid_length(2, &self));
+                }
+                if namespace == "os" {
+                    Ok(StorageCode::Os(number))
+                } else {
+                    StorageCode::classify_native(&namespace, number)
+                        .map(|(_, code)| code)
+                        .ok_or_else(|| A::Error::custom("unrecognized storage code"))
+                }
+            }
         }
+
+        deserializer.deserialize_map(TaggedCode)
+    }
+}
+
+impl TS for StorageCode {
+    type WithoutGenerics = Self;
+    type OptionInnerType = Self;
+    const IS_ENUM: bool = true;
+
+    fn docs() -> Option<String> {
+        let doc = format!(
+            " A numeric storage error code. OS and {} codes belong to independent namespaces.",
+            NATIVE_STORAGE.label
+        );
+        Some(ts_rs::format_docs(&[doc.as_str()]))
+    }
+
+    fn name(_: &ts_rs::Config) -> String {
+        "StorageCode".into()
+    }
+
+    fn inline(_: &ts_rs::Config) -> String {
+        format!(r#"{{ "os": number }} | {{ "{}": number }}"#, NATIVE_STORAGE.namespace)
+    }
+
+    fn decl(config: &ts_rs::Config) -> String {
+        format!("type StorageCode = {};", Self::inline(config))
+    }
+
+    fn decl_concrete(config: &ts_rs::Config) -> String {
+        Self::decl(config)
+    }
+
+    fn output_path() -> Option<std::path::PathBuf> {
+        Some("StorageCode.ts".into())
     }
 }
 
@@ -106,10 +187,10 @@ fn deserialize_storage_failure<'de, D: Deserializer<'de>>(
     let code = match code {
         // OS result numbers differ by platform. An event can come from another machine.
         Some(ReportedCode::Valid(code @ StorageCode::Os(number))) if number > 0 => Some(code),
-        Some(ReportedCode::Valid(code @ StorageCode::Sqlite(number)))
-            if IoFailure::from_sqlite_code(number) == Some(kind) =>
-        {
-            Some(code)
+        Some(ReportedCode::Valid(StorageCode::Native(code))) => {
+            StorageCode::classify_native(code.namespace, code.number)
+                .filter(|(observed, _)| *observed == kind)
+                .map(|(_, code)| code)
         }
         _ => None,
     };
@@ -376,8 +457,16 @@ mod tests {
         use serde_json::json;
         for (kind, code, wire) in [
             (IoFailure::Other, StorageCode::Os(13), json!({"os": 13})),
-            (IoFailure::Full, StorageCode::Sqlite(13), json!({"sqlite": 13})),
-            (IoFailure::Other, StorageCode::Sqlite(1032), json!({"sqlite": 1032})),
+            (
+                IoFailure::Full,
+                StorageCode::classify_native(NATIVE_STORAGE.namespace, 13).unwrap().1,
+                json!({(NATIVE_STORAGE.namespace): 13}),
+            ),
+            (
+                IoFailure::Other,
+                StorageCode::classify_native(NATIVE_STORAGE.namespace, 1032).unwrap().1,
+                json!({(NATIVE_STORAGE.namespace): 1032}),
+            ),
         ] {
             let class = FailureClass::Io { kind, code: Some(code) };
             let wire = json!({"io": {"kind": kind, "code": wire}});
@@ -393,9 +482,9 @@ mod tests {
             json!({"os": 0}),
             json!({"os": i32::MIN}),
             json!({"os": i64::from(i32::MAX) + 1}),
-            json!({"sqlite": -1}),
-            json!({"sqlite": i64::from(i32::MAX) + 1}),
-            json!({"os": 13, "sqlite": 13}),
+            json!({(NATIVE_STORAGE.namespace): -1}),
+            json!({(NATIVE_STORAGE.namespace): i64::from(i32::MAX) + 1}),
+            json!({"os": 13, (NATIVE_STORAGE.namespace): 13}),
         ] {
             let decoded: crate::error::ErrorDiagnostic =
                 serde_json::from_value(json!({"class": {"io": {"kind": "other", "code": code}}})).unwrap();
@@ -404,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn incoming_sqlite_codes_must_name_a_storage_error_of_the_reported_kind() {
+    fn incoming_native_codes_must_name_a_storage_error_of_the_reported_kind() {
         use serde_json::json;
         for (code, kind) in [
             (0, IoFailure::Full),
@@ -419,10 +508,21 @@ mod tests {
             (14, IoFailure::NotFound),     // CANTOPEN has several causes.
             (1032, IoFailure::Permission), // READONLY_DBMOVED is Other.
         ] {
-            let decoded: crate::error::ErrorDiagnostic =
-                serde_json::from_value(json!({"class": {"io": {"kind": kind, "code": {"sqlite": code}}}})).unwrap();
-            assert_eq!(decoded.class, Some(FailureClass::Io { kind, code: None }), "SQLite code {code}");
+            let decoded: crate::error::ErrorDiagnostic = serde_json::from_value(
+                json!({"class": {"io": {"kind": kind, "code": {(NATIVE_STORAGE.namespace): code}}}}),
+            )
+            .unwrap();
+            assert_eq!(decoded.class, Some(FailureClass::Io { kind, code: None }), "native code {code}");
         }
+    }
+
+    #[test]
+    fn storage_code_binding_keeps_its_published_bytes() {
+        let config = ts_rs::Config::new();
+        assert_eq!(
+            StorageCode::export_to_string(&config).unwrap(),
+            include_str!("../../../../app/src/gen/StorageCode.ts"),
+        );
     }
 
     #[test]

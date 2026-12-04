@@ -8,7 +8,7 @@ mod profile;
 pub use dialect::{RESERVED_IDENTIFIERS, Yugabyte};
 pub use profile::{PLAN_POLICY, PROFILE, session_target};
 
-pub static ID: EngineId = EngineId::from_static("yugabyte");
+pub const ID: EngineId = EngineId::from_static("yugabyte");
 
 /// Alternative names accepted by the connection CLI.
 pub const ALIASES: &[&str] = &["yugabytedb", "ysql"];

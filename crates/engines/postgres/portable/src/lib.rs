@@ -9,7 +9,7 @@ mod timescale;
 pub use dialect::{Postgres, RESERVED_IDENTIFIERS};
 pub use profile::{PLAN_POLICY, PRIMARY_PRODUCT, PROFILE, TIMESCALE_FRESHNESS_OPTION};
 
-pub static ID: EngineId = EngineId::from_static("postgres");
+pub const ID: EngineId = EngineId::from_static("postgres");
 
 #[cfg(test)]
 mod tests {

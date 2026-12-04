@@ -147,10 +147,12 @@ async fn run_worker_with_fault(fault: WorkerFault) -> (culprit_core::Error, Vec<
 #[tokio::test]
 async fn an_early_analytical_journal_error_is_clean_at_the_range_reporter_and_worker_exit() {
     let (error, reports) = run_worker_with_fault(WorkerFault::CorruptAnalyticalManifest).await;
-    let class =
-        FailureClass::Io { kind: IoFailure::Corrupt, code: Some(StorageCode::Sqlite(rusqlite::ffi::SQLITE_CORRUPT)) };
     assert_eq!(error.detail, Some(culprit_core::ErrorDetail::Delivery(DeliveryProblem::Storage)));
-    assert_eq!(error.diagnostic().unwrap().class, Some(class));
+    let Some(FailureClass::Io { kind: IoFailure::Corrupt, code: Some(code) }) = error.diagnostic().unwrap().class
+    else {
+        panic!("expected a corruption failure with a storage code");
+    };
+    assert_eq!((code.namespace(), code.number()), ("sqlite", rusqlite::ffi::SQLITE_CORRUPT));
     let (_, range_error) = reports.iter().find(|(range, _)| *range).expect("range-specific journal error");
     assert_eq!(range_error.detail, error.detail);
     assert_eq!(range_error.diagnostic(), error.diagnostic());

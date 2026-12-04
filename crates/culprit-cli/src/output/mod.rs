@@ -44,7 +44,7 @@ pub(crate) fn diagnostic_lines(diagnostic: Option<&ErrorDiagnostic>) -> impl Ite
         class.map(|class| t!("cli.error.class", class = class.label())),
         class.and_then(FailureClass::storage_code).map(|code| match code {
             StorageCode::Os(code) => t!("cli.error.os_code", code = code.to_string()),
-            StorageCode::Sqlite(code) => t!("cli.error.sqlite_code", code = code.to_string()),
+            StorageCode::Native(_) => t!("cli.error.sqlite_code", code = code.number().to_string()),
         }),
         retry.map(|seconds| t!("cli.error.retry_after", delay = format::duration(f64::from(seconds) * 1_000.0))),
     ]
