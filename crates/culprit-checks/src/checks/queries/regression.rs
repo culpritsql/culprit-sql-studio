@@ -162,7 +162,7 @@ fn regression_of<'s>(
     let since_epoch = parse_epoch_seconds(since)?;
     let end_epoch = parse_epoch_seconds(&timeline.end)?;
     let after_hours = ((end_epoch - since_epoch) / 3600.0).max(1.0 / 60.0);
-    let workload_after: f64 = timeline.time_ms[s.start..].iter().sum();
+    let workload_after = measured_time(&timeline.time_ms[s.start..])?;
     if workload_after <= 0.0 {
         return None;
     }
@@ -211,6 +211,20 @@ fn regression_of<'s>(
     })
 }
 
+/// A measured zero contributes to the sum. A missing bucket cannot establish the workload denominator.
+fn measured_time(buckets: &[Option<f64>]) -> Option<f64> {
+    buckets.iter().try_fold(0.0, |total, time| Some(total + (*time)?))
+}
+
+fn regression_verdict(case: &Regression<'_>) -> culprit_check_kit::Verdict {
+    culprit_check_kit::Verdict {
+        severity: case.severity,
+        confidence: case.confidence,
+        actionability: culprit_model::finding::Actionability::OptionalImprovement,
+        category: Category::Queries,
+    }
+}
+
 fn regression_finding(
     snapshot: &Snapshot,
     (access, regression): (culprit_core::EngineAccess, Regression<'_>),
@@ -218,7 +232,8 @@ fn regression_finding(
     let Regression { query: q, shift: s, since, after_hours, .. } = &regression;
     let (q, since, after_hours) = (*q, *since, *after_hours);
     let when = when_phrase(since);
-    let mut f = finding("regression", &q.id, Category::Queries, subject(SubjectKind::Query, &q.id));
+    let verdict = regression_verdict(&regression);
+    let mut f = finding("regression", &q.id, verdict.category, subject(SubjectKind::Query, &q.id));
     f.facts.focuses_plan_view = true;
     if let Some(impact) = &regression.impact {
         apply_impact(snapshot, &mut f, impact);
@@ -229,8 +244,9 @@ fn regression_finding(
     f.impact.score = regression.score;
     let factor = times(s.factor());
     f.impact.set_label(t!("common.impact.times_slower", factor = factor.clone()));
-    f.severity = regression.severity;
-    f.confidence = regression.confidence;
+    f.severity = verdict.severity;
+    f.confidence = verdict.confidence;
+    f.actionability = verdict.actionability;
     if regression.restarted {
         f.caveats.push(t!(
             "check.regression.caveat.restarted",
@@ -464,6 +480,12 @@ mod tests {
             time_ms: means.iter().map(|m| Some(m * runs)).collect(),
             executions: means.iter().map(|_| Some(runs)).collect(),
         }
+    }
+
+    #[test]
+    fn workload_denominator_distinguishes_zero_from_an_unknown_bucket() {
+        assert_eq!(measured_time(&[Some(0.0), Some(200.0)]), Some(200.0));
+        assert_eq!(measured_time(&[None, Some(200.0)]), None);
     }
 
     #[test]

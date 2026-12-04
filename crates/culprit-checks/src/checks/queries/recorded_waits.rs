@@ -1,5 +1,6 @@
 //! A native lock total is an observation, not a causal assignment to the statement's slow calls.
-use culprit_core::{QueryStat, Snapshot, WorkloadKind, telemetry::WaitClass};
+use culprit_core::Snapshot;
+use culprit_model::{WorkloadKind, waits::WaitClass, workload::QueryStat};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum LockTotal {
@@ -21,7 +22,11 @@ pub(super) enum WaitSource {
 }
 impl WaitSource {
     pub(super) fn of(snapshot: &Snapshot) -> Self {
-        match snapshot.workload.as_ref().and_then(|workload| workload.kind()) {
+        Self::from_workload(snapshot.workload.as_ref().and_then(|workload| workload.kind()))
+    }
+
+    fn from_workload(kind: Option<WorkloadKind>) -> Self {
+        match kind {
             Some(WorkloadKind::QueryStore) => Self::QueryStore,
             _ => Self::Engine,
         }
@@ -42,12 +47,17 @@ pub(super) struct RecordedLocks {
 }
 impl RecordedLocks {
     pub fn read(snapshot: &Snapshot, query: &QueryStat) -> Option<Self> {
+        let kind = snapshot.workload.as_ref().and_then(|workload| workload.kind());
+        Self::from_query(query, kind)
+    }
+
+    pub(super) fn from_query(query: &QueryStat, kind: Option<WorkloadKind>) -> Option<Self> {
         let total = if let Some(ms) = query.measured_wait_ms(WaitClass::Lock) {
             LockTotal::Measured(ms)
         } else {
             LockTotal::Observed(query.observed_wait_ms(WaitClass::Lock).filter(|ms| *ms > 0.0)?)
         };
-        Some(Self { source: WaitSource::of(snapshot), total })
+        Some(Self { source: WaitSource::from_workload(kind), total })
     }
 }
 

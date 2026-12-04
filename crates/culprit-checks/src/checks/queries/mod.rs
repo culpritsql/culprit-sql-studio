@@ -51,6 +51,9 @@ pub(crate) const CHECKS: &[&dyn Check] = &[
     &TempSpillCheck,
 ];
 
+/// Completed portable registrations, in the same relative order as the legacy query checks.
+pub(crate) const PORTABLE_CHECKS: &[&dyn culprit_check_kit::Check] = &[&repeated_request::RepeatedRequestDiagnosis];
+
 pub(crate) const HEAVY_SHARE: f64 = 0.05;
 
 /// What Culprit's own scans measured of a statement whose entry is recent, on a source of running totals: at least half

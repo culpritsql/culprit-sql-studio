@@ -115,15 +115,14 @@ fn cases_for_queries_in<'s>(
 ) -> Vec<PlanInsightCase<'s>> {
     let mut out: Vec<PlanInsightCase> = Vec::new();
     for q in queries {
-        let Some(plan) = &q.plan else { continue };
         let Some(impact) = query_impact(snapshot, &[q]) else { continue };
         if impact.share < MIN_SHARE {
             continue;
         }
-        let Ok(culprit_plans::insights::PlanInput::Resolved(view)) = crate::views::plan_advice::plan_input(plan, plans)
-        else {
+        let Some(culprit_plans::insights::PlanInput::Resolved(view)) = check_query_plan(q, plans) else {
             continue;
         };
+        let plan = view.wire();
         for (i, plan_share) in crate::views::plan_advice::catalog_insights_with_shares(snapshot, q, view, engine) {
             let weighed_here = WEIGHED_BY_THE_STATEMENT.contains(&i.rule);
             if COVERED.contains(&i.rule) || (i.severity == Severity::Low && !weighed_here) {
