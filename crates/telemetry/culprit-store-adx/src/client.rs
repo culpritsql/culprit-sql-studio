@@ -5,7 +5,7 @@ use crate::{
     http,
 };
 use async_trait::async_trait;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
@@ -29,7 +29,7 @@ impl AdxConfig {
         let origin = self.validated()?;
         let bytes =
             serde_json::to_vec(&(origin, &self.database)).map_err(|_| DeliveryProblem::InvalidContract.error())?;
-        Ok(format!("adx:{}", culprit_core::telemetry::digest(&bytes)))
+        Ok(format!("adx:{}", culprit_evidence::adapter_registration::sha256_digest(&bytes)))
     }
     fn validated(&self) -> Result<String> {
         if self.database.is_empty() || self.database.len() > 256 || self.database.chars().any(char::is_control) {

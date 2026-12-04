@@ -7,9 +7,9 @@ use crate::{
 };
 #[cfg(feature = "write")]
 use culprit_collector::delivery::sink::DeliveryAttempt;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;
 use std::collections::BTreeMap;
 #[cfg(feature = "write")]
@@ -65,7 +65,7 @@ pub(crate) async fn read_rows(
     Ok(AnalyticalReadPage { rows: table.rows, response_bytes: table.response_bytes })
 }
 
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 #[cfg(all(test, feature = "write"))]

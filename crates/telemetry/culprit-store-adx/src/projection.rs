@@ -1,8 +1,8 @@
 //! Kusto physical types and documented timestamp precision; logical scalars and digests remain shared.
 use chrono::{SecondsFormat, Timelike};
-use culprit_core::{Result, telemetry::DeliveryProblem};
 pub use culprit_evidence::analytical::projection::ScalarType;
 pub use culprit_evidence::analytical::projection::digest;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::Value;
 
 pub trait KustoType {
@@ -29,9 +29,9 @@ pub fn source(kind: ScalarType, value: &Value, nullable: bool) -> Result<Value> 
     if kind != ScalarType::Timestamp || value.is_null() {
         return Ok(value);
     }
-    let date = chrono::DateTime::parse_from_rfc3339(value.as_str().ok_or_else(invalid)?).map_err(|_| invalid())?;
+    let date = culprit_model::parse_utc_instant(value.as_str().ok_or_else(invalid)?).map_err(|_| invalid())?;
     let date = date.with_nanosecond(date.nanosecond() / 100 * 100).ok_or_else(invalid)?;
-    Ok(Value::String(date.with_timezone(&chrono::Utc).to_rfc3339_opts(SecondsFormat::Nanos, true)))
+    Ok(Value::String(date.to_rfc3339_opts(SecondsFormat::Nanos, true)))
 }
 pub fn returned(kind: ScalarType, value: &Value, nullable: bool) -> Result<Value> {
     if nullable && matches!(kind, ScalarType::ExactCounter | ScalarType::JsonContainer) && value.as_str() == Some("") {
@@ -39,6 +39,6 @@ pub fn returned(kind: ScalarType, value: &Value, nullable: bool) -> Result<Value
     }
     kind.returned(value, nullable)
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

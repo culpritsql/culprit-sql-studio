@@ -2,7 +2,7 @@ use super::*;
 use crate::response;
 #[cfg(feature = "write")]
 use crate::schema::quote;
-use culprit_core::{
+use culprit_model::{
     error::{FailureClass, HttpFailure},
     locate_error,
 };

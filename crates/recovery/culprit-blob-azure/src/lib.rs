@@ -5,6 +5,7 @@
 use std::path::Path;
 mod config;
 mod http;
+mod registration;
 use culprit_evidence::delivery::object_store::bridge as reader;
 #[cfg(all(test, feature = "write"))]
 mod tests;
@@ -12,12 +13,12 @@ mod tests;
 use async_trait::async_trait;
 pub use config::AzureBlobConfig;
 use config::Endpoint;
-use culprit_auth::BearerTokenProvider;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_auth::{BearerTokenProvider, CredentialResolver, Secret};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::contract::MAX_MANIFEST_BYTES;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
 use culprit_evidence::delivery::object_store::transport::*;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::{
     sync::{Arc, OnceLock},
     time::Duration,
@@ -25,15 +26,17 @@ use std::{
 use tokio::sync::Semaphore;
 
 const STORAGE_VERSION: &str = "2023-11-03";
+pub use registration::READ;
+
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_PARALLEL_REQUESTS: usize = 4;
 
 enum Authorization {
     Azure(Arc<dyn BearerTokenProvider>),
-    #[cfg(test)]
+    #[cfg(all(test, feature = "write"))]
     Emulator {
         account: String,
-        key: culprit_core::Secret<Vec<u8>>,
+        key: Secret<Vec<u8>>,
     },
 }
 pub struct AzureBlobTransport {
@@ -54,7 +57,7 @@ impl AzureBlobTransport {
             Authorization::Azure(credential) => {
                 Ok(RequestAuthorization::Bearer(credential.bearer_token("https://storage.azure.com/").await?))
             }
-            #[cfg(test)]
+            #[cfg(all(test, feature = "write"))]
             Authorization::Emulator { account, key } => {
                 Ok(RequestAuthorization::SharedKey { account: account.clone(), key: key.copy_secret() })
             }
@@ -137,11 +140,11 @@ impl From<WriteCondition<'_>> for Condition {
     }
 }
 enum RequestAuthorization {
-    Bearer(culprit_core::Secret),
+    Bearer(Secret),
     #[cfg(all(test, feature = "write"))]
     SharedKey {
         account: String,
-        key: culprit_core::Secret<Vec<u8>>,
+        key: Secret<Vec<u8>>,
     },
 }
 impl RequestAuthorization {
@@ -152,11 +155,11 @@ impl RequestAuthorization {
         bytes: u64,
         condition: Option<&WriteCondition<'_>>,
         date: &str,
-    ) -> culprit_core::Secret {
+    ) -> Secret {
         match self {
             Self::Bearer(token) => {
                 let _ = (method, path, bytes, condition, date);
-                culprit_core::Secret::new(format!("Bearer {}", token.expose_secret()))
+                Secret::new(format!("Bearer {}", token.expose_secret()))
             }
             #[cfg(all(test, feature = "write"))]
             Self::SharedKey { account, key } => {
@@ -190,7 +193,7 @@ fn response_metadata(response: &ureq::http::Response<ureq::Body>) -> Result<(Str
 fn storage_date() -> String {
     chrono::Utc::now().format("%a, %d %b %Y %H:%M:%S GMT").to_string()
 }
-fn transport_error() -> culprit_core::Error {
+fn transport_error() -> culprit_model::Error {
     DeliveryProblem::Transport.error()
 }
 fn agent(secure: bool) -> &'static ureq::Agent {
@@ -216,16 +219,19 @@ mod http_fixture;
 /// Native recovery registration; archive and warehouse policy remain in the shared collector.
 #[cfg(feature = "write")]
 pub struct AzureRecoveryProvider;
+
+#[cfg(feature = "write")]
+pub const WRITE: AzureRecoveryProvider = AzureRecoveryProvider;
 #[cfg(feature = "write")]
 impl culprit_collector::delivery::object_store::provider::RecoveryProvider for AzureRecoveryProvider {
     fn name(&self) -> &str {
-        "azure-blob"
+        READ.name()
     }
     fn configure(
         &self,
         options: &serde_json::Value,
         profile: &str,
-        credentials: &dyn culprit_auth::CredentialResolver,
+        credentials: &dyn CredentialResolver,
     ) -> Result<culprit_collector::delivery::object_store::provider::RecoveryTarget> {
         let configured = configure_transport(options, profile, credentials)?;
         Ok(culprit_collector::delivery::object_store::provider::RecoveryTarget {
@@ -239,15 +245,23 @@ pub struct ConfiguredTransport {
     pub transport: Arc<AzureBlobTransport>,
     pub access_scope: String,
 }
-/// Resolves only the explicitly selected recovery identity; no token, SQL, GET or PUT is acquired here.
+/// Resolve the named credential provider after decoding and validating the backend options.
 pub fn configure_transport(
     options: &serde_json::Value,
     profile: &str,
-    credentials: &dyn culprit_auth::CredentialResolver,
+    credentials: &dyn CredentialResolver,
 ) -> Result<ConfiguredTransport> {
-    let config: AzureBlobConfig =
-        serde_json::from_value(options.clone()).map_err(|_| DeliveryProblem::InvalidContract.error())?;
+    configure(culprit_evidence::adapter_registration::decode_options(options)?, profile, credentials)
+}
+
+fn configure(
+    config: AzureBlobConfig,
+    profile: &str,
+    credentials: &dyn CredentialResolver,
+) -> Result<ConfiguredTransport> {
     let access_scope = config.access_scope()?;
-    let credential = credentials.bearer(profile)?;
-    Ok(ConfiguredTransport { transport: Arc::new(AzureBlobTransport::new(config, credential)?), access_scope })
+    Ok(ConfiguredTransport {
+        transport: Arc::new(AzureBlobTransport::new(config, credentials.bearer(profile)?)?),
+        access_scope,
+    })
 }

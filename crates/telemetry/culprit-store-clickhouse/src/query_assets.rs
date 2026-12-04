@@ -1,10 +1,10 @@
 //! Parameterized read helpers above the shared eligibility templates. No native detector is implemented in SQL.
 use crate::{catalog::SchemaCatalog, eligibility};
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::{
     query_helpers::{QueryExample, QueryHelperAssets, QueryHelperBinding, render_friendly_query},
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
+use culprit_model::{Result, error_detail::DeliveryProblem};
 fn literal(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
 }
@@ -20,7 +20,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         commands.push(eligibility::eligible(schema, EligibilityScope::Namespace));
         commands.push(eligibility::rows(schema, EligibilityScope::Namespace, false));
     }
-    let deadlocks = catalog.get(culprit_core::telemetry::TelemetryStream::DeadlockEvents)?;
+    let deadlocks = catalog.get(culprit_protocol::TelemetryStream::DeadlockEvents)?;
     commands.push(eligibility::eligible(deadlocks, EligibilityScope::Namespace));
     commands.push(eligibility::rows(deadlocks, EligibilityScope::Namespace, true));
     let analyzer = |field: &str| {

@@ -2,8 +2,10 @@
 use super::projection;
 use super::projection::{KustoType, ScalarType};
 use super::response::Column;
-use culprit_core::{Result, telemetry::DeliveryProblem};
-use serde_json::{Value, json};
+use culprit_model::{Result, error_detail::DeliveryProblem};
+use serde_json::Value;
+#[cfg(any(test, feature = "write"))]
+use serde_json::json;
 use std::collections::BTreeSet;
 
 #[cfg(test)]
@@ -23,7 +25,7 @@ pub struct Schema {
     table: &'static str,
     fields: Vec<Field>,
     columns: Vec<OutputColumn>,
-    digest: String,
+    digest: culprit_model::Digest,
 }
 impl Schema {
     pub fn new(table: &'static str, fields: impl IntoIterator<Item = Field>) -> Result<Self> {
@@ -53,13 +55,13 @@ impl Schema {
         }
         let bytes = serde_json::to_vec(&(logical.digest(), "adx-json-presence-100ns-v1"))
             .map_err(|_| DeliveryProblem::Integrity.error())?;
-        Ok(Self { table, fields, columns, digest: culprit_core::telemetry::digest(&bytes) })
+        Ok(Self { table, fields, columns, digest: culprit_evidence::adapter_registration::sha256_digest(&bytes) })
     }
     pub fn table(&self) -> &str {
         self.table
     }
     pub fn digest(&self) -> &str {
-        &self.digest
+        self.digest.as_str()
     }
     pub fn columns(&self) -> &[OutputColumn] {
         &self.columns
@@ -144,6 +146,7 @@ impl Schema {
             .collect::<Vec<_>>()
             .join(", ")
     }
+    #[cfg(feature = "write")]
     pub fn create_table(&self) -> String {
         format!(
             ".create table {} ({})",
@@ -155,9 +158,11 @@ impl Schema {
                 .join(", ")
         )
     }
+    #[cfg(feature = "write")]
     pub fn mapping_name(&self) -> String {
         format!("{}Mapping", self.table)
     }
+    #[cfg(feature = "write")]
     pub fn create_mapping(&self) -> Result<String> {
         let mapping = self.columns.iter().map(|column| json!({"column":column.name,"datatype":column.kind.kusto_type(),"Properties":{"Path":format!("$.{}",column.name)}})).collect::<Vec<_>>();
         let text = serde_json::to_string(&mapping).map_err(|_| DeliveryProblem::Integrity.error())?;

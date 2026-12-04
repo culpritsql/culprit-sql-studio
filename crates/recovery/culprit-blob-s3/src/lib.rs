@@ -4,6 +4,7 @@ use std::io::{Read, Seek};
 #[cfg(feature = "write")]
 use std::path::Path;
 mod config;
+mod registration;
 mod signing;
 #[cfg(all(test, feature = "write"))]
 mod tests;
@@ -17,21 +18,23 @@ use culprit_auth::{AccessKeyProvider, CredentialResolver};
 use culprit_collector::delivery::object_store::provider::RecoveryProvider;
 #[cfg(feature = "write")]
 use culprit_collector::delivery::object_store::provider::RecoveryTarget;
-use culprit_core::{Result, telemetry::DeliveryProblem};
-use culprit_core::{
-    error::{FailureClass, HttpFailure},
-    locate_error,
-};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::contract::MAX_MANIFEST_BYTES;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
 use culprit_evidence::delivery::object_store::bridge;
 use culprit_evidence::delivery::object_store::transport::*;
+use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::{
+    error::{FailureClass, HttpFailure},
+    locate_error,
+};
 use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
 use tokio::sync::Semaphore;
+
+pub use registration::READ;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_PARALLEL_REQUESTS: usize = 4;
@@ -246,10 +249,13 @@ fn agent(secure: bool) -> &'static ureq::Agent {
 }
 #[cfg(feature = "write")]
 pub struct S3RecoveryProvider;
+
+#[cfg(feature = "write")]
+pub const WRITE: S3RecoveryProvider = S3RecoveryProvider;
 #[cfg(feature = "write")]
 impl RecoveryProvider for S3RecoveryProvider {
     fn name(&self) -> &str {
-        "s3"
+        READ.name()
     }
     fn configure(
         &self,
@@ -261,10 +267,10 @@ impl RecoveryProvider for S3RecoveryProvider {
         Ok(RecoveryTarget { transport: configured.transport, access_scope: configured.access_scope })
     }
 }
-fn transport() -> culprit_core::Error {
+fn transport() -> culprit_model::Error {
     DeliveryProblem::Transport.error()
 }
-fn integrity() -> culprit_core::Error {
+fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
@@ -276,14 +282,20 @@ pub struct ConfiguredTransport {
     pub transport: Arc<S3Transport>,
     pub access_scope: String,
 }
-/// Resolves only the explicitly selected recovery identity; no signing key, GET or PUT is acquired here.
+/// Resolve the named credential provider after decoding and validating the backend options.
 pub fn configure_transport(
     options: &serde_json::Value,
     profile: &str,
-    credentials: &dyn CredentialResolver,
+    credentials: &dyn culprit_auth::CredentialResolver,
 ) -> Result<ConfiguredTransport> {
-    let config: S3Config =
-        serde_json::from_value(options.clone()).map_err(|_| DeliveryProblem::InvalidContract.error())?;
+    configure(culprit_evidence::adapter_registration::decode_options(options)?, profile, credentials)
+}
+
+fn configure(
+    config: S3Config,
+    profile: &str,
+    credentials: &dyn culprit_auth::CredentialResolver,
+) -> Result<ConfiguredTransport> {
     let access_scope = config.access_scope()?;
     Ok(ConfiguredTransport {
         transport: Arc::new(S3Transport::new(config, credentials.access_keys(profile)?)?),

@@ -2,7 +2,7 @@
 use crate::client::{ClickHouseClient, ClickHouseConfig, Credentials, InsertData, QueryTransport};
 use async_trait::async_trait;
 use culprit_collector::delivery::sink::Submission;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 

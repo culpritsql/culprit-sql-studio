@@ -5,8 +5,8 @@ use crate::authentication::kusto_origin;
 use crate::response;
 use crate::response::Column;
 use crate::response::QueryTable;
-use culprit_core::{Result, telemetry::DeliveryProblem};
-use culprit_core::{
+use culprit_model::{Result, error_detail::DeliveryProblem};
+use culprit_model::{
     error::{FailureClass, HttpFailure},
     locate_error,
 };
@@ -67,7 +67,7 @@ impl Service {
     }
     pub async fn execute<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&str, &culprit_core::Secret) -> Result<T> + Send + 'static,
+        work: impl FnOnce(&str, &culprit_auth::Secret) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let permit = self.requests.clone().acquire_owned().await.map_err(|_| DeliveryProblem::Transport.error())?;
         let token = self.credential.bearer_token(self.audience().await?.resource()).await?;
@@ -88,7 +88,7 @@ pub(crate) fn request_id() -> Result<String> {
 }
 
 #[cfg(feature = "write")]
-pub(crate) fn command(origin: &str, token: &culprit_core::Secret, command: &str) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn command(origin: &str, token: &culprit_auth::Secret, command: &str) -> Result<Zeroizing<Vec<u8>>> {
     let authorization = Zeroizing::new(format!("Bearer {}", token.expose_secret()));
     let body = serde_json::json!({"csl":command,
         "properties":serde_json::json!({"Options":{"servertimeout":"00:00:30"}}).to_string()});
@@ -146,7 +146,7 @@ pub(crate) fn audience(origin: &str, bytes: &[u8]) -> Result<Audience> {
 }
 pub(crate) fn query(
     origin: &str,
-    token: &culprit_core::Secret,
+    token: &culprit_auth::Secret,
     request_id: &str,
     body: Vec<u8>,
     columns: &[Column],

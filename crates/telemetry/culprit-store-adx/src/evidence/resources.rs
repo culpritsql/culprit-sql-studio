@@ -1,8 +1,8 @@
 //! Bounded Kusto search of existing publication rows. Labels come from authenticated original metadata later.
 use super::*;
 use crate::client::QueryRequest;
-use culprit_core::telemetry::DeliveryProblem;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
+use culprit_model::error_detail::DeliveryProblem;
 use serde_json::json;
 use std::collections::BTreeMap;
 

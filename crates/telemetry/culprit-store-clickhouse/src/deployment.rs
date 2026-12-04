@@ -4,9 +4,9 @@ use crate::{
     catalog::SchemaCatalog,
     schema::{Schema, quote},
 };
-use culprit_core::Result;
 use culprit_evidence::analytical::semantics::stream_semantics;
 use culprit_evidence::analytical::semantics::{CurrentScope, EligibilityScope};
+use culprit_model::Result;
 use serde::Serialize;
 
 #[derive(Clone, Copy, Default)]

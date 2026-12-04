@@ -1,7 +1,6 @@
 //! Read-only Kusto access to explicitly selected, independently verified capture evidence.
 use crate::{catalog::SchemaCatalog, client::QueryTransport, receipts::AdxReadback};
 use async_trait::async_trait;
-use culprit_core::{Result, telemetry::TelemetryStream};
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::evidence::{FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceQuery};
@@ -10,6 +9,8 @@ use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::Result;
+use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 

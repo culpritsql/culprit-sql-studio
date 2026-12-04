@@ -1,5 +1,5 @@
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::delivery::object_store::transport::valid_object_key as object_key;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -31,7 +31,7 @@ impl S3Config {
             || !self.bucket.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             || self.bucket.starts_with('-')
             || self.bucket.ends_with('-')
-            || !culprit_core::aws_region_valid(&self.region)
+            || !valid_region(&self.region)
             || !object_key(&self.prefix)
             || self.prefix.len() > 512
             || self
@@ -76,6 +76,21 @@ impl Endpoint {
         Ok(format!("{}/{key}", self.prefix))
     }
 }
-fn invalid() -> culprit_core::Error {
+fn valid_region(region: &str) -> bool {
+    if region.len() > 25 {
+        return false;
+    }
+    let Some((name, number)) = region.rsplit_once('-') else {
+        return false;
+    };
+    name.contains('-')
+        && name
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()))
+        && !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::InvalidContract.error()
 }

@@ -6,7 +6,6 @@ use crate::{
     schema::quote,
 };
 use async_trait::async_trait;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::evidence::EvidenceReader;
 use culprit_evidence::analytical::evidence::{FleetResourceQuery, IncidentDiscoveryRequest, PublishedResourceQuery};
@@ -15,6 +14,7 @@ use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -40,7 +40,7 @@ impl AnalyticalReadStore for ClickHouseReadStore {
     }
     fn logical_values(
         &self,
-        stream: culprit_core::telemetry::TelemetryStream,
+        stream: culprit_protocol::TelemetryStream,
         row: &[Value],
     ) -> Result<serde_json::Map<String, Value>> {
         self.catalog.get(stream)?.logical_values(row)
@@ -173,7 +173,7 @@ impl AnalyticalReadStore for ClickHouseReadStore {
 fn range_parameter(range: &CommittedRange) -> BTreeMap<String, String> {
     BTreeMap::from([("range".into(), range.manifest().range_id.clone())])
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use culprit_core::{
+use culprit_model::{
     error::{FailureClass, HttpFailure},
     locate_error,
 };

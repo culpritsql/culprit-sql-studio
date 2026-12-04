@@ -1,9 +1,9 @@
 //! Offline deployment output uses exactly the same schemas, mappings and projection contract as the sink.
 use super::catalog::SchemaCatalog;
 use crate::eligibility;
-use culprit_core::Result;
 use culprit_evidence::analytical::semantics::stream_semantics;
 use culprit_evidence::analytical::semantics::{CurrentScope, EligibilityScope};
+use culprit_model::Result;
 use serde::Serialize;
 
 #[derive(Serialize)]

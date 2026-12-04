@@ -1,15 +1,15 @@
 //! Offline namespace-bound helpers consume published Gold; no KQL detector or native current-state inference.
 use crate::{catalog::SchemaCatalog, eligibility};
-use culprit_core::Result;
 use culprit_evidence::analytical::{
     query_helpers::{QueryExample, QueryHelperAssets, QueryHelperBinding, render_friendly_query},
     semantics::{EligibilityScope, NAMESPACE_QUERY_STREAMS},
 };
+use culprit_model::Result;
 pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     binding.validate()?;
     let catalog = SchemaCatalog::new()?;
     if binding.schema_digest != catalog.digest() {
-        return Err(culprit_core::telemetry::DeliveryProblem::UnsupportedSchema.error());
+        return Err(culprit_model::error_detail::DeliveryProblem::UnsupportedSchema.error());
     }
     let mut commands = vec![eligibility::published(&catalog, EligibilityScope::Namespace)];
     for stream in NAMESPACE_QUERY_STREAMS {
@@ -17,11 +17,11 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
         commands.push(eligibility::eligible(schema, EligibilityScope::Namespace));
         commands.push(eligibility::rows(schema, EligibilityScope::Namespace, false));
     }
-    let deadlocks = catalog.get(culprit_core::telemetry::TelemetryStream::DeadlockEvents)?;
+    let deadlocks = catalog.get(culprit_protocol::TelemetryStream::DeadlockEvents)?;
     commands.push(eligibility::eligible(deadlocks, EligibilityScope::Namespace));
     commands.push(eligibility::rows(deadlocks, EligibilityScope::Namespace, true));
     let string = |value: &str| {
-        serde_json::to_string(value).map_err(|_| culprit_core::telemetry::DeliveryProblem::InvalidContract.error())
+        serde_json::to_string(value).map_err(|_| culprit_model::error_detail::DeliveryProblem::InvalidContract.error())
     };
     let analyzer = |field: &str| -> Result<String> {
         let revision = match &binding.policy.analyzer.revision {
@@ -99,6 +99,7 @@ pub fn configured(binding: QueryHelperBinding) -> Result<QueryHelperAssets> {
     });
     examples
         .push(QueryExample { name: "fleet-summary", query: format!("{name}FleetSummary(ago(24h),now(),now(),30m)") });
+    #[cfg(feature = "write")]
     examples.push(QueryExample {
         name: "opt-in-adx-queued-batching",
         query: include_str!("kql/operator_batching_opt_in.kql").into(),

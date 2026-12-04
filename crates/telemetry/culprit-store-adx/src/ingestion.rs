@@ -2,13 +2,11 @@
 use async_trait::async_trait;
 use culprit_collector::analytical::encoding::EncodedBatch;
 use culprit_collector::delivery::sink::DeliveryAttempt;
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, digest, valid_digest},
-};
+use culprit_evidence::adapter_registration::sha256_digest as digest;
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
 use culprit_evidence::delivery::object_store::transport::valid_object_key;
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::{Result, error_detail::DeliveryProblem, valid_digest};
 use std::{
     io::{Cursor, Read},
     sync::Arc,
@@ -54,7 +52,7 @@ impl IngestionBatch {
         attempt.validate()?;
         let (bytes, sha256) = match &payload {
             Payload::Encoded(batch) => (batch.bytes, batch.sha256.clone()),
-            Payload::Publication(bytes) => (bytes.len() as u64, digest(bytes)),
+            Payload::Publication(bytes) => (bytes.len() as u64, digest(bytes).into()),
         };
         if table.is_empty()
             || !table.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')

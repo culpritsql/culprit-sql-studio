@@ -5,9 +5,9 @@ use crate::{
     response::Column,
     schema::Schema,
 };
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -116,7 +116,7 @@ fn page_query(
         byte_limit,
     }
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 

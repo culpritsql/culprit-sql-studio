@@ -2,11 +2,10 @@
 use super::resources::Resources;
 use crate::{http, ingestion::IngestionBatch};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use culprit_core::{
-    Result,
-    telemetry::{DeliveryProblem, digest},
-};
-use culprit_core::{Secret, locate_error};
+use culprit_auth::Secret;
+use culprit_evidence::adapter_registration::sha256_digest as digest;
+use culprit_model::locate_error;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::json;
 use std::io::Read;
 use zeroize::Zeroizing;
@@ -68,6 +67,7 @@ fn storage_date() -> String {
 }
 fn message(database: &str, batch: &IngestionBatch, blob: &Secret, identity: &Secret) -> Result<Secret> {
     let id = digest(batch.key().as_bytes());
+    let id = id.as_str();
     let id = format!("{}-{}-{}-{}-{}", &id[..8], &id[8..12], &id[12..16], &id[16..20], &id[20..32]);
     let message = Zeroizing::new(
         json!({

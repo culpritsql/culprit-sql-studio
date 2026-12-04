@@ -11,7 +11,6 @@ use culprit_collector::analytical::sink::AnalyticalSink;
 use culprit_collector::analytical::sink::AnalyticalStore;
 use culprit_collector::delivery::sink::DeliveryAttempt;
 use culprit_collector::delivery::sink::Submission;
-use culprit_core::Result;
 use culprit_evidence::analytical::ProjectionCatalog;
 use culprit_evidence::analytical::indexes::ProjectionIndexWriter;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
@@ -20,6 +19,7 @@ use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::RecoveryRead;
+use culprit_model::Result;
 use serde_json::Value;
 use std::{path::Path, sync::Arc};
 
@@ -55,7 +55,7 @@ impl AnalyticalReadStore for AdxStore {
     }
     fn logical_values(
         &self,
-        stream: culprit_core::telemetry::TelemetryStream,
+        stream: culprit_protocol::TelemetryStream,
         row: &[Value],
     ) -> Result<serde_json::Map<String, Value>> {
         self.read.logical_values(stream, row)

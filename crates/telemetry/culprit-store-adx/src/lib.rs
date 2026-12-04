@@ -12,6 +12,8 @@ mod http;
 pub mod ingestion;
 pub mod projection;
 pub mod query_assets;
+mod registration;
+pub use registration::READ;
 #[cfg(feature = "write")]
 pub mod queued;
 #[cfg(feature = "write")]
@@ -21,6 +23,10 @@ pub mod response;
 pub mod schema;
 #[cfg(feature = "write")]
 pub mod sink;
+#[cfg(feature = "write")]
+pub mod write;
+#[cfg(feature = "write")]
+pub use write::WRITE;
 
 #[cfg(all(test, feature = "write"))]
 mod emulator;

@@ -1,6 +1,6 @@
 //! Bounded, non-progressive Query V2 replies. HTTP 200 and primary rows alone never prove completion.
 //! https://learn.microsoft.com/kusto/api/rest/response-v2?view=azure-data-explorer
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;

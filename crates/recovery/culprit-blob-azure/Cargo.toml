@@ -16,19 +16,20 @@ write = ["dep:culprit-collector"]
 [dependencies]
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
-culprit-core.workspace = true
+culprit-model = { path = "../../culprit-model", default-features = false }
 culprit-collector = { workspace = true, optional = true }
 async-trait.workspace = true
 chrono.workspace = true
-ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]
+culprit-core.workspace = true
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-collector = { workspace = true, features = ["test-support"] }
 base64.workspace = true
+ring.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

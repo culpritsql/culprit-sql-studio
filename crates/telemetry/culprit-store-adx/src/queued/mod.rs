@@ -11,7 +11,7 @@ use crate::{
     ingestion::{IngestionBatch, IngestionTransport},
 };
 use async_trait::async_trait;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use resources::Resources;
 use std::sync::{
     Arc,

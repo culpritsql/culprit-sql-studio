@@ -13,7 +13,13 @@ mod http_fixture;
 #[cfg(feature = "write")]
 pub mod ingestion;
 pub mod query_assets;
+mod registration;
+pub use registration::READ;
 pub mod response;
 pub mod schema;
 #[cfg(feature = "write")]
 pub mod sink;
+#[cfg(feature = "write")]
+pub mod write;
+#[cfg(feature = "write")]
+pub use write::WRITE;

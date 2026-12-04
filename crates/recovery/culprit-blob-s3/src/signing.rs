@@ -2,8 +2,8 @@
 //! https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-authenticating-requests.html
 use crate::config::Endpoint;
 use culprit_auth::AccessKeyCredential;
-use culprit_core::Secret;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_auth::Secret;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 

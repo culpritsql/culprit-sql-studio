@@ -1,6 +1,5 @@
 use super::*;
 use base64::{Engine, prelude::BASE64_STANDARD};
-use culprit_core::Secret;
 use culprit_evidence::delivery::object_store::bridge::DOWNLOAD_CHUNK_BYTES;
 use std::io::{Read, Write};
 use tokio::{io::AsyncReadExt, sync::mpsc};

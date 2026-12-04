@@ -1,6 +1,6 @@
 //! Service-issued SAS locations and identity evidence stay in memory and expire as one bounded cache entry.
-use culprit_core::Secret;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_auth::Secret;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::Value;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
@@ -188,6 +188,6 @@ fn management_rows(bytes: &[u8], expected: &[&str]) -> Result<Vec<Vec<Value>>> {
         .map(|row| row.as_array().filter(|row| row.len() == expected.len()).cloned().ok_or_else(invalid))
         .collect()
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }

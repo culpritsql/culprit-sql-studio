@@ -7,9 +7,9 @@ use async_trait::async_trait;
 use culprit_collector::analytical::encoding::EncodedBatch;
 #[cfg(feature = "write")]
 use culprit_collector::delivery::sink::Submission;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 #[cfg(feature = "write")]
 use culprit_evidence::delivery::contract::MAX_RANGE_BYTES;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use ring::rand::SecureRandom;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
@@ -34,7 +34,7 @@ impl ClickHouseConfig {
     pub fn destination_id(&self) -> Result<String> {
         let origin = self.origin()?;
         let bytes = serde_json::to_vec(&(origin, &self.database)).map_err(|_| invalid())?;
-        Ok(format!("clickhouse:{}", culprit_core::telemetry::digest(&bytes)))
+        Ok(format!("clickhouse:{}", culprit_evidence::adapter_registration::sha256_digest(&bytes)))
     }
     fn origin(&self) -> Result<String> {
         if self.database.is_empty()
@@ -75,10 +75,10 @@ impl ClickHouseConfig {
 }
 pub struct Credentials {
     username: String,
-    password: culprit_core::Secret,
+    password: culprit_auth::Secret,
 }
 impl Credentials {
-    pub fn new(username: String, password: culprit_core::Secret) -> Result<Self> {
+    pub fn new(username: String, password: culprit_auth::Secret) -> Result<Self> {
         if username.is_empty()
             || username.len() > 256
             || username.chars().any(char::is_control)
@@ -214,9 +214,9 @@ fn request_id() -> Result<String> {
     ring::rand::SystemRandom::new().fill(&mut bytes).map_err(|_| transport())?;
     Ok(format!("culprit-{}", bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>()))
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::InvalidContract.error()
 }
-fn transport() -> culprit_core::Error {
+fn transport() -> culprit_model::Error {
     DeliveryProblem::Transport.error()
 }

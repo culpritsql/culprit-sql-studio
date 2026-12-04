@@ -1,6 +1,6 @@
 //! Public service metadata is validated before requesting a token from the embedding runtime.
 pub use culprit_auth::BearerTokenProvider as TokenProvider;
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::{Result, error_detail::DeliveryProblem};
 
 #[derive(Clone)]
 pub struct Audience(String);
@@ -25,7 +25,7 @@ pub(crate) fn kusto_origin(endpoint: &str) -> Result<String> {
     }
     Ok(origin)
 }
-fn configuration_error() -> culprit_core::Error {
+fn configuration_error() -> culprit_model::Error {
     DeliveryProblem::InvalidContract.error()
 }
 

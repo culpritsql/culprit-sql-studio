@@ -435,6 +435,7 @@ Captured
     assert!(namespace.contains("CulpritDeadlocksV1NamespaceEligible(contract,store,captured_from,asof)"));
 }
 
+#[cfg(feature = "write")]
 #[test]
 fn optional_queued_batching_is_adx_owned_and_never_part_of_helper_or_dashboard_installation() {
     let assets = configured(binding()).unwrap();

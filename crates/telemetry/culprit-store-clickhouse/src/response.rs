@@ -1,5 +1,5 @@
 //! A complete typed JSONCompact document is mandatory; HTTP 200 alone cannot prove query success.
-use culprit_core::{Result, telemetry::DeliveryProblem};
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -49,7 +49,7 @@ pub fn parse(bytes: &[u8], columns: &[Column], row_limit: usize, byte_limit: usi
     }
     Ok(QueryTable { columns: response.meta, rows: response.data, response_bytes: bytes.len() })
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 #[cfg(test)]

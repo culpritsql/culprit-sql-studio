@@ -1,9 +1,10 @@
 //! Candidate filters never establish original native identity or incident causality.
 use super::*;
 use crate::client::QueryRequest;
-use culprit_core::telemetry::{DeliveryProblem, TelemetryStream};
 use culprit_evidence::analytical::evidence::IncidentCandidatePosition;
 use culprit_evidence::analytical::evidence::IncidentCandidateSelection;
+use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::TelemetryStream;
 use serde_json::json;
 use std::collections::BTreeMap;
 

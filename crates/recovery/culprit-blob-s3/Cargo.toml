@@ -17,7 +17,7 @@ write = ["dep:culprit-collector"]
 culprit-evidence.workspace = true
 culprit-auth.workspace = true
 culprit-collector = { workspace = true, optional = true }
-culprit-core.workspace = true
+culprit-model = { path = "../../culprit-model", default-features = false }
 async-trait.workspace = true
 chrono.workspace = true
 ring.workspace = true
@@ -29,6 +29,7 @@ ureq.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+culprit-core.workspace = true
 culprit-evidence = { workspace = true, features = ["test-support"] }
 culprit-store-clickhouse = { workspace = true, features = ["write"] }
 tempfile.workspace = true

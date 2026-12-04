@@ -1,7 +1,7 @@
 //! Candidate lookup shares native projection and limits with ordinary authenticated reads.
 use super::*;
-use culprit_core::telemetry::TelemetryStream;
 use culprit_evidence::analytical::evidence::IncidentCandidateSelection;
+use culprit_protocol::TelemetryStream;
 
 pub(super) async fn read(
     store: &ClickHouseReadStore,

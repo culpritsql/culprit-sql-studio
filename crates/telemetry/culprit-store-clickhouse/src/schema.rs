@@ -1,24 +1,28 @@
 //! Native Nullable columns and DateTime64(9) preserve logical nulls and nanoseconds without Kusto presence fields.
 use crate::response::Column;
-use culprit_core::{Result, telemetry::DeliveryProblem};
 use culprit_evidence::analytical::RowProjection;
 use culprit_evidence::analytical::projection;
 use culprit_evidence::analytical::projection::ScalarType;
 use culprit_evidence::analytical::schema::LogicalSchema;
 use culprit_evidence::analytical::schema::OutputColumn;
 use culprit_evidence::analytical::schema::encode_row;
+use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::Value;
 
 pub struct Schema {
     logical: LogicalSchema,
     columns: Vec<OutputColumn>,
-    digest: String,
+    digest: culprit_model::Digest,
 }
 impl Schema {
     pub fn new(logical: LogicalSchema) -> Result<Self> {
         let bytes =
             serde_json::to_vec(&(logical.digest(), "clickhouse-nullable-datetime64nanos-v1")).map_err(|_| invalid())?;
-        Ok(Self { columns: logical.columns(), logical, digest: culprit_core::telemetry::digest(&bytes) })
+        Ok(Self {
+            columns: logical.columns(),
+            logical,
+            digest: culprit_evidence::adapter_registration::sha256_digest(&bytes),
+        })
     }
     pub fn table(&self) -> &str {
         self.logical.table()
@@ -113,7 +117,7 @@ impl RowProjection for Schema {
         self.table()
     }
     fn digest(&self) -> &str {
-        &self.digest
+        self.digest.as_str()
     }
     fn columns(&self) -> &[OutputColumn] {
         self.columns()
@@ -136,7 +140,7 @@ impl RowProjection for Schema {
 }
 /// Reject DateTime64(9) overflow before dispatch; never silently round or wrap a native timestamp.
 fn timestamp_nanos(value: &Value) -> Result<i64> {
-    chrono::DateTime::parse_from_rfc3339(value.as_str().ok_or_else(invalid)?)
+    culprit_model::parse_utc_instant(value.as_str().ok_or_else(invalid)?)
         .map_err(|_| invalid())?
         .timestamp_nanos_opt()
         .ok_or_else(invalid)
@@ -153,7 +157,7 @@ fn verification_name(column: &OutputColumn) -> String {
 pub fn quote(name: &str) -> String {
     format!("`{}`", name.replace('\\', "\\\\").replace('`', "\\`"))
 }
-fn invalid() -> culprit_core::Error {
+fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
 
