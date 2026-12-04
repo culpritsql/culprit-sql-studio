@@ -1,0 +1,163 @@
+//! Query Store settings produce configuration cases independently of Agent collection and report wording.
+
+use culprit_model::i18n::CatalogKey;
+
+pub const ACTUAL_STATE: &str = "query_store_options.actual_state_desc";
+pub const READ_ONLY_REASON: &str = "query_store_options.readonly_reason";
+pub const SIZE_MB: &str = "query_store_options.current_storage_size_mb";
+pub const MAX_SIZE_MB: &str = "query_store_options.max_storage_size_mb";
+pub const CLEANUP_MODE: &str = "query_store_options.size_based_cleanup_mode_desc";
+pub const CAPTURE_MODE: &str = "query_store_options.query_capture_mode_desc";
+pub const WAIT_MODE: &str = "query_store_options.wait_stats_capture_mode_desc";
+
+pub const SETTINGS: &[&str] =
+    &[ACTUAL_STATE, READ_ONLY_REASON, SIZE_MB, MAX_SIZE_MB, CLEANUP_MODE, CAPTURE_MODE, WAIT_MODE];
+
+const BUSY_STATEMENTS: f64 = 5000.0;
+const STORAGE_HIGH_WATERMARK: f64 = 0.9;
+
+const DATABASE_READ_ONLY: u64 = 1;
+const SINGLE_USER: u64 = 2;
+const EMERGENCY: u64 = 4;
+const SECONDARY: u64 = 8;
+const SIZE_LIMIT: u64 = 65_536;
+const STATEMENT_LIMIT: u64 = 131_072;
+const FLUSH_MEMORY: u64 = 262_144;
+const DISK_FULL: u64 = 524_288;
+const BY_DESIGN: u64 = DATABASE_READ_ONLY | SINGLE_USER | EMERGENCY | SECONDARY;
+
+pub const REASONS: &[(u64, CatalogKey<'static>)] = &[
+    (DATABASE_READ_ONLY, culprit_model::catalog_key!("check.config.query_store_read_only.reason.database_read_only")),
+    (SINGLE_USER, culprit_model::catalog_key!("check.config.query_store_read_only.reason.single_user")),
+    (EMERGENCY, culprit_model::catalog_key!("check.config.query_store_read_only.reason.emergency")),
+    (SECONDARY, culprit_model::catalog_key!("check.config.query_store_read_only.reason.secondary")),
+    (SIZE_LIMIT, culprit_model::catalog_key!("check.config.query_store_read_only.reason.size_limit")),
+    (STATEMENT_LIMIT, culprit_model::catalog_key!("check.config.query_store_read_only.reason.statements")),
+    (FLUSH_MEMORY, culprit_model::catalog_key!("check.config.query_store_read_only.reason.flush_memory")),
+    (DISK_FULL, culprit_model::catalog_key!("check.config.query_store_read_only.reason.disk_full")),
+];
+
+pub struct QueryStoreInput<'a> {
+    pub actual_state: Option<&'a str>,
+    pub read_only_reason: Option<u64>,
+    pub used_mb: Option<f64>,
+    pub max_mb: Option<f64>,
+    pub cleanup_mode: Option<&'a str>,
+    pub capture_mode: Option<&'a str>,
+    pub wait_mode: Option<&'a str>,
+    pub window_statements: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadOnlyFix {
+    Room,
+    Capture,
+    Disk,
+    Wait,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum QueryStoreCase {
+    Off,
+    ReadOnly { reason: u64, fix: ReadOnlyFix, max_mb: Option<f64> },
+    Size { used_mb: f64, max_mb: f64 },
+    CaptureAll { busy: bool, statements: Option<f64> },
+    WaitsOff,
+}
+
+/// Retain case order and leave verdict, wording and SQL construction to the existing check.
+pub fn evaluate(input: QueryStoreInput<'_>) -> Vec<QueryStoreCase> {
+    let mut cases = Vec::new();
+    let state = input.actual_state.map(str::to_ascii_uppercase);
+    if let Some(state) = state.as_deref() {
+        if state.contains("OFF") {
+            cases.push(QueryStoreCase::Off);
+        } else if state.contains("READ_ONLY")
+            && let Some(reason) = input.read_only_reason.filter(|reason| *reason != 0 && *reason & BY_DESIGN == 0)
+        {
+            cases.push(QueryStoreCase::ReadOnly { reason, fix: read_only_fix(reason), max_mb: input.max_mb });
+        }
+    }
+
+    let read_write = state.as_deref() == Some("READ_WRITE");
+    let readable = matches!(state.as_deref(), Some("READ_WRITE" | "READ_ONLY" | "READ_CAPTURE_SECONDARY"));
+    if read_write
+        && input.cleanup_mode.is_none_or(|mode| !mode.eq_ignore_ascii_case("AUTO"))
+        && let (Some(used_mb), Some(max_mb)) = (input.used_mb, input.max_mb)
+        && max_mb > 0.0
+        && used_mb / max_mb >= STORAGE_HIGH_WATERMARK
+    {
+        cases.push(QueryStoreCase::Size { used_mb, max_mb });
+    }
+    if readable && input.capture_mode.is_some_and(|mode| mode.eq_ignore_ascii_case("ALL")) {
+        cases.push(QueryStoreCase::CaptureAll {
+            busy: input.window_statements.is_some_and(|count| count >= BUSY_STATEMENTS),
+            statements: input.window_statements.filter(|count| *count > 0.0),
+        });
+    }
+    if readable && input.wait_mode.is_some_and(|mode| mode.eq_ignore_ascii_case("OFF")) {
+        cases.push(QueryStoreCase::WaitsOff);
+    }
+    cases
+}
+
+fn read_only_fix(reason: u64) -> ReadOnlyFix {
+    if reason & SIZE_LIMIT != 0 {
+        ReadOnlyFix::Room
+    } else if reason & STATEMENT_LIMIT != 0 {
+        ReadOnlyFix::Capture
+    } else if reason & DISK_FULL != 0 {
+        ReadOnlyFix::Disk
+    } else {
+        ReadOnlyFix::Wait
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(state: &str) -> QueryStoreInput<'_> {
+        QueryStoreInput {
+            actual_state: Some(state),
+            read_only_reason: Some(SIZE_LIMIT | DISK_FULL),
+            used_mb: Some(90.0),
+            max_mb: Some(100.0),
+            cleanup_mode: None,
+            capture_mode: Some("ALL"),
+            wait_mode: Some("OFF"),
+            window_statements: Some(5000.0),
+        }
+    }
+
+    #[test]
+    fn read_only_reason_priority_and_intentional_non_recording_are_preserved() {
+        let cases = evaluate(input("read_only"));
+        assert_eq!(
+            cases[0],
+            QueryStoreCase::ReadOnly { reason: SIZE_LIMIT | DISK_FULL, fix: ReadOnlyFix::Room, max_mb: Some(100.0) }
+        );
+        let intentional = QueryStoreInput { read_only_reason: Some(SIZE_LIMIT | SECONDARY), ..input("READ_ONLY") };
+        assert!(!evaluate(intentional).iter().any(|case| matches!(case, QueryStoreCase::ReadOnly { .. })));
+        assert_eq!(evaluate(input("OFF")), vec![QueryStoreCase::Off]);
+    }
+
+    #[test]
+    fn size_and_statement_thresholds_preserve_absence_and_secondary_policy() {
+        assert_eq!(
+            evaluate(input("READ_WRITE")),
+            vec![
+                QueryStoreCase::Size { used_mb: 90.0, max_mb: 100.0 },
+                QueryStoreCase::CaptureAll { busy: true, statements: Some(5000.0) },
+                QueryStoreCase::WaitsOff,
+            ]
+        );
+        let secondary = QueryStoreInput { window_statements: None, ..input("READ_CAPTURE_SECONDARY") };
+        assert_eq!(
+            evaluate(secondary),
+            vec![QueryStoreCase::CaptureAll { busy: false, statements: None }, QueryStoreCase::WaitsOff,]
+        );
+        let auto = QueryStoreInput { cleanup_mode: Some("AUTO"), ..input("READ_WRITE") };
+        assert!(!evaluate(auto).iter().any(|case| matches!(case, QueryStoreCase::Size { .. })));
+    }
+}
