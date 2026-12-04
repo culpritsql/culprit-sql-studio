@@ -3,7 +3,13 @@ pub mod bridge;
 #[doc(hidden)]
 pub mod state;
 pub mod transport;
-use super::{contract::*, coverage::coverage_key, evidence::*, recovery::*};
+use super::{
+    contract::*,
+    coverage::coverage_key,
+    evidence::{NativeRange, range_id_for},
+    range::{RangeDomain, RangeManifest},
+    recovery::*,
+};
 use async_trait::async_trait;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -17,12 +23,15 @@ use transport::*;
 fn integrity() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()
 }
-pub struct ObjectRecoveryReader {
+pub type ObjectRecoveryReader = TypedRecoveryReader<NativeRange>;
+
+pub struct TypedRecoveryReader<D: RangeDomain> {
     id: String,
     contract: Contract,
     transport: Arc<dyn ObjectReadTransport>,
+    domain: std::marker::PhantomData<D>,
 }
-impl ObjectRecoveryReader {
+impl<D: RangeDomain> TypedRecoveryReader<D> {
     /// Constructing a reference proves no remote state. Each read validates the current authoritative root.
     pub fn from_namespace(
         transport: Arc<dyn ObjectReadTransport>,
@@ -33,7 +42,7 @@ impl ObjectRecoveryReader {
         if !valid_digest(&store_id) {
             return Err(locate_error!(integrity()));
         }
-        Ok(Self { id: store_id, contract, transport })
+        Ok(Self { id: store_id, contract, transport, domain: std::marker::PhantomData })
     }
     pub fn contract(&self) -> &Contract {
         &self.contract
@@ -44,7 +53,7 @@ impl ObjectRecoveryReader {
             .await?
             .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         root.validate(&contract)?;
-        Ok(Self { id: root.store_id, contract, transport })
+        Ok(Self { id: root.store_id, contract, transport, domain: std::marker::PhantomData })
     }
     pub async fn root(&self) -> Result<(Root, String)> {
         let (root, etag) = read_json::<Root>(&*self.transport, ROOT_KEY, MAX_ROOT_BYTES)
@@ -66,7 +75,7 @@ impl ObjectRecoveryReader {
         }
         Ok(index)
     }
-    pub async fn manifest(&self, index: &CommitIndex) -> Result<RangeManifest> {
+    pub async fn manifest(&self, index: &CommitIndex) -> Result<RangeManifest<D>> {
         let value = self
             .transport
             .get(&index.manifest_key())
@@ -76,7 +85,7 @@ impl ObjectRecoveryReader {
         if digest(&bytes) != index.manifest_digest {
             return Err(locate_error!(integrity(), "evidence.committed_manifest.digest"));
         }
-        let manifest: RangeManifest = serde_json::from_slice(&bytes)
+        let manifest: RangeManifest<D> = serde_json::from_slice(&bytes)
             .map_err(|_| locate_error!(integrity(), "evidence.committed_manifest.json"))?;
         manifest.validate()?;
         if manifest.contract != self.contract || manifest.range_id != index.range_id {
@@ -107,18 +116,18 @@ impl ObjectRecoveryReader {
             return Err(locate_error!(integrity(), "evidence.coverage_index.commit_binding"));
         }
         let manifest = self.manifest(index).await?;
-        if coverage_key(&manifest.source.captured_range()?)? != coverage_key(requested)? {
+        if coverage_key(&D::captured_range(&manifest.source)?)? != coverage_key(requested)? {
             return Err(locate_error!(integrity(), "evidence.coverage_index.range_binding"));
         }
         Ok(manifest.capture)
     }
 }
 #[async_trait]
-impl RecoveryRead for ObjectRecoveryReader {
+impl<D: RangeDomain> RecoveryRead<D> for TypedRecoveryReader<D> {
     fn id(&self) -> &str {
         &self.id
     }
-    async fn load(&self, range_id: &str) -> Result<RangeManifest> {
+    async fn load(&self, range_id: &str) -> Result<RangeManifest<D>> {
         if !valid_digest(range_id) {
             return Err(locate_error!(integrity(), "evidence.recovery_load.range_id"));
         }
@@ -129,7 +138,7 @@ impl RecoveryRead for ObjectRecoveryReader {
             .ok_or_else(|| locate_error!(DeliveryProblem::NotReady.error()))?;
         self.manifest(&index).await
     }
-    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest> {
+    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest<D>> {
         let manifest = self.load(&range_id_for(&self.contract, capture)?).await?;
         if &manifest.capture != capture {
             return Err(locate_error!(integrity(), "evidence.recovery_capture.identity"));
@@ -199,3 +208,6 @@ pub async fn read_bytes(mut value: ObjectRead, limit: usize) -> Result<Vec<u8>> 
     }
     Ok(bytes)
 }
+
+#[cfg(test)]
+mod typed_reader_tests;

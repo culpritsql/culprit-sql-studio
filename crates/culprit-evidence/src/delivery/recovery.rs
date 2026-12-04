@@ -1,6 +1,7 @@
 //! Read-only committed recovery capabilities. No local journal, source or scheduler is linked here.
-use super::evidence::*;
-pub use super::object::RecoveryRecords;
+use super::evidence::{BatchManifest, NativeRange};
+pub use super::object::{RecoveryRecords, TypedRecoveryRecords};
+use super::range::{RangeDomain, RangeManifest};
 use async_trait::async_trait;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -22,24 +23,24 @@ impl From<&BatchManifest> for PayloadObject {
 }
 
 #[async_trait]
-pub trait RecoveryRead: Send + Sync {
+pub trait RecoveryRead<D: RangeDomain = NativeRange>: Send + Sync {
     fn id(&self) -> &str;
-    async fn load(&self, range_id: &str) -> Result<RangeManifest>;
-    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest>;
+    async fn load(&self, range_id: &str) -> Result<RangeManifest<D>>;
+    async fn capture_manifest(&self, capture: &culprit_model::CaptureIdentity) -> Result<RangeManifest<D>>;
     async fn open_object(&self, batch: &PayloadObject) -> Result<RecoveryReader>;
 }
 /// Deliberately not deserializable: reopening a journal requires asking the recovery store for the committed manifest.
 #[derive(Clone)]
-pub struct CommittedRange {
-    manifest: Arc<RangeManifest>,
+pub struct CommittedRange<D: RangeDomain = NativeRange> {
+    manifest: Arc<RangeManifest<D>>,
     store_id: String,
     digest: String,
 }
-impl CommittedRange {
-    pub(crate) fn acknowledged(manifest: Arc<RangeManifest>, store_id: String, digest: String) -> Self {
+impl<D: RangeDomain> CommittedRange<D> {
+    pub(crate) fn acknowledged(manifest: Arc<RangeManifest<D>>, store_id: String, digest: String) -> Self {
         Self { manifest, store_id, digest }
     }
-    pub fn manifest(&self) -> &RangeManifest {
+    pub fn manifest(&self) -> &RangeManifest<D> {
         &self.manifest
     }
     pub fn store_id(&self) -> &str {
@@ -49,7 +50,7 @@ impl CommittedRange {
         &self.digest
     }
 }
-pub async fn reopen(store: &dyn RecoveryRead, range_id: &str) -> Result<CommittedRange> {
+pub async fn reopen<D: RangeDomain>(store: &dyn RecoveryRead<D>, range_id: &str) -> Result<CommittedRange<D>> {
     let manifest = store.load(range_id).await?;
     manifest.validate()?;
     if manifest.range_id != range_id {
@@ -67,8 +68,8 @@ pub enum RecoveryOrder {
     NewestFirst,
 }
 #[derive(Clone)]
-pub struct RecoveryPage {
-    pub ranges: Vec<RangeManifest>,
+pub struct RecoveryPage<D: RangeDomain = NativeRange> {
+    pub ranges: Vec<RangeManifest<D>>,
     pub next_cursor: Option<String>,
     pub high_sequence: u64,
 }

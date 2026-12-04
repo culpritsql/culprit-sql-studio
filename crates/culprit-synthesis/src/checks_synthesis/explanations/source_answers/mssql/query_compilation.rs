@@ -24,7 +24,7 @@ pub fn append(
     {
         return Err(locate_error!(invalid()));
     }
-    let read = result_original.operational_read()?;
+    let read = crate::original_projection::operational_read(result_original)?;
     let outcome = super::super::super::source(&read, culprit_core::source_id::QUERY_COMPILATION)?;
     let context = NativeReadContext::from_snapshot(result_original.source())?;
     let observations = read.observations.iter().collect::<Vec<_>>();

@@ -30,6 +30,14 @@ impl PublicationDomain<CollectionDescription, ExportedRecord> for LegacyPublicat
 }
 
 pub fn input(catalog: &dyn ProjectionCatalog, range: &CommittedRange) -> Result<Value> {
+    input_in(catalog, range, &LegacyPublication)
+}
+
+pub fn input_in(
+    catalog: &dyn ProjectionCatalog,
+    range: &CommittedRange,
+    domain: &dyn PublicationDomain<CollectionDescription, ExportedRecord>,
+) -> Result<Value> {
     let manifest = range.manifest();
     let receipts = manifest.receipts_digest()?;
     let publication_id =
@@ -41,7 +49,7 @@ pub fn input(catalog: &dyn ProjectionCatalog, range: &CommittedRange) -> Result<
         Ok(json!({"batch_id":batch.batch_id,"stream":batch.stream,"table":table,"rows":batch.rows.len(),
             "native_object":batch.object,"native_sha256":batch.sha256,"bytes":batch.bytes,"delivery_required":batch.delivery_required}))
     }).collect::<Result<Vec<_>>>()?;
-    let observation = catalog.publication_domain().observation(PublicationSource { source: &manifest.source })?;
+    let observation = domain.observation(PublicationSource { source: &manifest.source })?;
     let read_metrics =
         manifest.read_metrics.as_ref().map(|metrics| metrics.summary(Some(&manifest.source))).transpose()?;
     // Coverage is public analytical evidence; raw target identities remain in the private recovery manifest.

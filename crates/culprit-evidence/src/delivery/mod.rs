@@ -11,5 +11,6 @@ pub mod object_store;
 pub mod originals;
 #[doc(hidden)]
 pub mod pending;
+pub mod range;
 pub mod receipts;
 pub mod recovery;

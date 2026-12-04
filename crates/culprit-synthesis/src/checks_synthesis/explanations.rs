@@ -217,7 +217,7 @@ fn from_report(
     }
 }
 pub fn native_rows(original: &dyn OriginalProjection) -> Result<CapturedOperationalRead> {
-    original.operational_read()
+    crate::original_projection::operational_read(original)
 }
 fn source(read: &CapturedOperationalRead, name: &str) -> Result<SourceOutcome> {
     let coverage = read.source_coverage(name).ok_or_else(|| locate_error!(invalid()))?;

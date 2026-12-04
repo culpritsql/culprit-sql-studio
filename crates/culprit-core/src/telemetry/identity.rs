@@ -157,6 +157,32 @@ impl culprit_protocol::CaptureExport for TelemetryRecord {
     }
 }
 
+impl culprit_protocol::RetainedRecord for TelemetryRecord {
+    fn source_owner(source: &CollectionDescription) -> crate::EngineId {
+        source.target.engine()
+    }
+
+    fn stream(&self) -> super::TelemetryStream {
+        TelemetryRecord::stream(self)
+    }
+
+    fn native_identity(&self) -> super::NativeRecordIdentity {
+        TelemetryRecord::native_identity(self)
+    }
+
+    fn is_valid(&self) -> bool {
+        TelemetryRecord::is_valid(self)
+    }
+
+    fn measurement_references_resolved(&self) -> Option<bool> {
+        self.measurement_key().map(|key| key.references.is_resolved())
+    }
+
+    fn validate_retained(&self, source: &CollectionDescription) -> Result<()> {
+        self.validate_retained_native_row(source)
+    }
+}
+
 // The source gives shared native formats their owner while the walk checks both inputs.
 #[derive(crate::EngineOwners)]
 #[engine_owners(owner = Self::admission_owner)]

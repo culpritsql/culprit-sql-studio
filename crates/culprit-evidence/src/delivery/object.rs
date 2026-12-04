@@ -28,7 +28,7 @@ enum State {
     Failed,
 }
 impl VerifiedReader {
-    async fn open(store: &dyn RecoveryRead, batch: &BatchManifest) -> Result<Self> {
+    async fn open<D: super::range::RangeDomain>(store: &dyn RecoveryRead<D>, batch: &BatchManifest) -> Result<Self> {
         if batch.bytes > MAX_RANGE_BYTES {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
@@ -84,24 +84,31 @@ impl VerifiedReader {
 }
 
 /// One record is retained at a time. The final None requires complete byte and checksum verification.
-pub struct RecoveryRecords {
+pub type RecoveryRecords = TypedRecoveryRecords<ExportedRecord>;
+
+pub struct TypedRecoveryRecords<Row> {
     reader: VerifiedReader,
     buffer: Vec<u8>,
     offset: usize,
     end: usize,
     line: Vec<u8>,
+    row: std::marker::PhantomData<Row>,
 }
-impl RecoveryRecords {
-    pub async fn open(store: &dyn RecoveryRead, batch: &BatchManifest) -> Result<Self> {
+impl<Row: serde::de::DeserializeOwned> TypedRecoveryRecords<Row> {
+    pub async fn open<D: super::range::RangeDomain>(
+        store: &dyn RecoveryRead<D>,
+        batch: &BatchManifest,
+    ) -> Result<Self> {
         Ok(Self {
             reader: VerifiedReader::open(store, batch).await?,
             buffer: vec![0; RECOVERY_CHUNK_BYTES],
             offset: 0,
             end: 0,
             line: Vec::new(),
+            row: std::marker::PhantomData,
         })
     }
-    pub async fn next(&mut self) -> Result<Option<ExportedRecord>> {
+    pub async fn next(&mut self) -> Result<Option<Row>> {
         loop {
             if self.offset == self.end {
                 self.end = self.reader.read(&mut self.buffer).await?;
@@ -124,7 +131,7 @@ impl RecoveryRecords {
             }
         }
     }
-    fn decode(&mut self) -> Result<ExportedRecord> {
+    fn decode(&mut self) -> Result<Row> {
         let row = serde_json::from_slice(&self.line)
             .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.recovery_record.json"))?;
         self.line.clear();

@@ -229,7 +229,7 @@ async fn sql_server_archive_reports_keep_the_parent_bytes_of_three_source_states
         let engine = RetainedAccess::bind(&roster, owner, database.engine.clone()).unwrap();
         let mut snapshot = snapshot(&original, database, None, false, &policy, engine).unwrap();
         if case.is_some() {
-            let raw = original.operational_read().unwrap();
+            let raw = crate::original_projection::operational_read(&original).unwrap();
             let read = SuspectPageHistoryRead::from_source(
                 &raw.description,
                 &raw.observations.iter().collect::<Vec<_>>(),
@@ -353,7 +353,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
     );
 
     let kind = culprit_core::LocalCaptureAnalysisKind::Mssql(MssqlCaptureAnalysis::RequestMemory);
-    let mut local = empty.verified_original().unwrap().operational_read().unwrap();
+    let mut local = crate::original_projection::operational_read(&empty.verified_original().unwrap()).unwrap();
     assert!(matches!(
         crate::operational_reports::explain(kind, &local, culprit_portable_roster::builtin_roster().require(&(local).description.target.engine()).unwrap()).unwrap(),
         culprit_core::LocalSnapshotReport::Mssql(culprit_core::local_capture_analysis::MssqlSnapshotReport::RequestMemory(report))
@@ -372,7 +372,7 @@ async fn standalone_empty_failure_and_memory_reports_are_bound_to_the_original_s
         &[EvidenceFamily::OperationalSamples],
     )
     .await;
-    let foreign = foreign.verified_original().unwrap().operational_read().unwrap();
+    let foreign = crate::original_projection::operational_read(&foreign.verified_original().unwrap()).unwrap();
     assert_eq!(
         crate::operational_reports::explain(
             kind,

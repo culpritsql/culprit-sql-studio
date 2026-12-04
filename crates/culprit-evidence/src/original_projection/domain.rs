@@ -1,6 +1,7 @@
 //! Portable binding checks for a row in an already authenticated original.
+use crate::delivery::evidence::RowReceipt;
 use culprit_model::{CaptureIdentity, EngineId, EngineOwners, Result, error_detail::DeliveryProblem, locate_error};
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{ExportedRecord, RetainedRecord, TelemetryStream};
 
 /// The composition root supplies the native envelope, row and receipt types.
 pub trait CaptureDomain {
@@ -16,6 +17,41 @@ pub trait CaptureDomain {
     /// Validate the row against its source scope and collection bounds.
     fn matches_source(&self, source: &Self::Source, capture: &CaptureIdentity, row: &Self::Row) -> Result<bool>;
     fn validate_retained(&self, source: &Self::Source, payload: &Self::Payload) -> Result<()>;
+}
+
+/// Receipt binding for the protocol's export envelope. Only the producer interprets its payload.
+pub(crate) struct ExportCapture<Row>(std::marker::PhantomData<fn() -> Row>);
+
+impl<Row> ExportCapture<Row> {
+    pub(crate) const fn new() -> Self {
+        Self(std::marker::PhantomData)
+    }
+}
+
+impl<Row: RetainedRecord> CaptureDomain for ExportCapture<Row> {
+    type Source = Row::Source;
+    type Row = ExportedRecord<Row>;
+    type Payload = Row;
+    type Receipt = RowReceipt;
+
+    fn source_owner(&self, source: &Row::Source) -> EngineId {
+        Row::source_owner(source)
+    }
+    fn payload<'a>(&self, row: &'a Self::Row) -> &'a Row {
+        &row.record
+    }
+    fn binding<'a>(&self, row: &'a Self::Row) -> RecordBinding<'a> {
+        RecordBinding { capture: &row.capture, batch_id: &row.batch_id, stream: row.record.stream() }
+    }
+    fn receipt(&self, row: &Self::Row, ordinal: u32) -> Result<RowReceipt> {
+        RowReceipt::from_export(row, ordinal)
+    }
+    fn matches_source(&self, source: &Row::Source, capture: &CaptureIdentity, row: &Self::Row) -> Result<bool> {
+        Ok(ExportedRecord::new(source, capture, row.record.clone())? == *row)
+    }
+    fn validate_retained(&self, source: &Row::Source, payload: &Row) -> Result<()> {
+        payload.validate_retained(source)
+    }
 }
 
 #[derive(PartialEq, Eq)]

@@ -218,6 +218,22 @@ pub trait CaptureExport: Sized {
     fn validate_canonical(reference: &DiagnosticEvidenceRef, source: &Self::Source, record: &Self) -> Result<()>;
 }
 
+/// Native validation of a payload after the durable envelope and receipt have been matched.
+pub trait RetainedRecord:
+    CaptureExport<Source: culprit_model::EngineOwners<culprit_model::EngineId>>
+    + culprit_model::EngineOwners<culprit_model::EngineId>
+    + Clone
+    + PartialEq
+    + Serialize
+{
+    fn source_owner(source: &Self::Source) -> culprit_model::EngineId;
+    fn stream(&self) -> TelemetryStream;
+    fn native_identity(&self) -> NativeRecordIdentity;
+    fn is_valid(&self) -> bool;
+    fn measurement_references_resolved(&self) -> Option<bool>;
+    fn validate_retained(&self, source: &Self::Source) -> Result<()>;
+}
+
 impl<Row: CaptureExport> ExportedRecord<Row> {
     pub fn new(source: &Row::Source, capture: &CaptureIdentity, record: Row) -> Result<Self> {
         Row::export(source, capture, record)

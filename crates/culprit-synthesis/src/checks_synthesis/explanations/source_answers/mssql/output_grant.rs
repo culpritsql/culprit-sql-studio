@@ -15,7 +15,7 @@ pub fn append(
     if matching.next().is_some() {
         return Err(locate_error!(invalid()));
     }
-    let read = original.operational_read()?;
+    let read = crate::original_projection::operational_read(original)?;
     let coverage = source(&read, &read.description.source)?;
     let engine =
         EngineAccess::admitted(roster.ok_or(EngineRefusal::InvalidSource)?.require(&read.description.target.engine())?);

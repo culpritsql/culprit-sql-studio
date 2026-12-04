@@ -3,38 +3,26 @@
 use crate::analytical::evidence::EvidenceCapture;
 use culprit_core::telemetry::*;
 use culprit_model::locate_error;
-use culprit_model::{
-    CaptureIdentity, EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkError, Result, Roster,
-    error_detail::DeliveryProblem,
-};
+use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::EvidenceGap;
 use culprit_protocol::TelemetryStream;
-use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef, ReferenceCoverage};
+use culprit_protocol::{DiagnosticCaptureRef, ReferenceCoverage};
 
 mod domain;
-mod legacy;
-pub(crate) use domain::authenticate_row;
+mod proof;
+pub use proof::{
+    ExportProjection, OriginalOwners, OriginalProjection, OriginalProjectionRecord, OriginalProjectionTypes,
+    validate_native_records_in,
+};
+
 pub use domain::{CaptureDomain, RecordBinding};
-pub(crate) use legacy::LegacyCapture;
-pub use legacy::LegacyProjection;
-
-#[derive(culprit_model::EngineOwners)]
-#[engine_owners(api = culprit_model, id = culprit_model::EngineId, owner = Self::admission_owner)]
-struct OriginalRowOwners<'a, P> {
-    engine: EngineId,
-    record: &'a P,
-}
-
-impl<P> OriginalRowOwners<'_, P> {
-    fn admission_owner(&self) -> Option<EngineId> {
-        Some(self.engine.clone())
-    }
-}
+pub(crate) use domain::{ExportCapture, authenticate_row};
+pub type LegacyProjection = ExportProjection<TelemetryRecord>;
 
 /// Admit the selected rows after the reader has authenticated their receipt and membership.
-pub fn admit_records_in<'a>(
-    source: &CollectionDescription,
-    rows: impl IntoIterator<Item = &'a ExportedRecord>,
+pub fn admit_records_in<'a, Row: culprit_protocol::RetainedRecord + 'a>(
+    source: &Row::Source,
+    rows: impl IntoIterator<Item = &'a culprit_protocol::ExportedRecord<Row>>,
     roster: &Roster,
 ) -> Result<()> {
     let mut owners = OriginalOwners::default();
@@ -42,120 +30,22 @@ pub fn admit_records_in<'a>(
     owners.admit(roster)
 }
 
-/// Complete the structural walk over all selected originals before disclosing a roster refusal.
-#[derive(Default)]
-pub struct OriginalOwners(Vec<EngineId>);
-
 impl OriginalOwners {
-    pub fn include<'a>(
+    pub fn include<'a, Row: culprit_protocol::RetainedRecord + 'a>(
         &mut self,
-        source: &CollectionDescription,
-        rows: impl IntoIterator<Item = &'a ExportedRecord>,
+        source: &Row::Source,
+        rows: impl IntoIterator<Item = &'a culprit_protocol::ExportedRecord<Row>>,
     ) -> Result<()> {
-        self.include_in(&LegacyCapture, source, rows)
-    }
-
-    pub fn include_in<'a, D: CaptureDomain>(
-        &mut self,
-        domain: &D,
-        source: &D::Source,
-        rows: impl IntoIterator<Item = &'a D::Row>,
-    ) -> Result<()>
-    where
-        D::Row: 'a,
-    {
-        self.inspect(source)?;
-        let engine = domain.source_owner(source);
-        for row in rows {
-            self.inspect(&OriginalRowOwners { engine: engine.clone(), record: domain.payload(row) })?;
-        }
-        Ok(())
-    }
-
-    fn inspect(&mut self, value: &impl EngineOwners<EngineId>) -> Result<()> {
-        OwnerVisitor::walk(value, &mut |id| {
-            if !self.0.contains(id) {
-                self.0.push(id.clone());
-            }
-            true
-        })
-        .map_err(|error| match error {
-            OwnerWalkError::DepthLimit => EngineRefusal::DepthLimit,
-            _ => EngineRefusal::InvalidSource,
-        })?;
-        Ok(())
-    }
-
-    pub fn admit(self, roster: &Roster) -> Result<()> {
-        for owner in self.0 {
-            roster.require(&owner)?;
-        }
-        Ok(())
-    }
-
-    pub fn agree_with(&self, owner: EngineId) -> bool {
-        self.0.iter().all(|id| *id == owner)
+        self.include_in(&ExportCapture::<Row>::new(), source, rows)
     }
 }
 
 /// Validate row-to-original structure independently of the caller's roster.
-pub fn validate_native_records<'a>(
-    source: &CollectionDescription,
-    rows: impl IntoIterator<Item = &'a ExportedRecord>,
+pub fn validate_native_records<'a, Row: culprit_protocol::RetainedRecord + 'a>(
+    source: &Row::Source,
+    rows: impl IntoIterator<Item = &'a culprit_protocol::ExportedRecord<Row>>,
 ) -> Result<()> {
-    validate_native_records_in(&LegacyCapture, source, rows)
-}
-
-pub fn validate_native_records_in<'a, D: CaptureDomain>(
-    domain: &D,
-    source: &D::Source,
-    rows: impl IntoIterator<Item = &'a D::Row>,
-) -> Result<()>
-where
-    D::Row: 'a,
-{
-    let engine = domain.source_owner(source);
-    let mut foreign = false;
-    for row in rows {
-        let record = domain.payload(row);
-        domain.validate_retained(source, record).map_err(|_| locate_error!(invalid()))?;
-        let value = OriginalRowOwners { engine: engine.clone(), record };
-        OwnerVisitor::walk(&value, &mut |id| {
-            foreign |= *id != engine;
-            true
-        })
-        .map_err(|_| locate_error!(invalid()))?;
-    }
-    if foreign {
-        return Err(locate_error!(invalid()));
-    }
-    Ok(())
-}
-
-pub struct OriginalProjectionRecord<'a, Row = ExportedRecord> {
-    row: &'a Row,
-    original_ordinal: u32,
-    payload_sha256: String,
-}
-impl<'a, Row> OriginalProjectionRecord<'a, Row> {
-    /// A pure borrowed analysis row. This constructor confers no source or read-proof authority.
-    pub fn new(row: &'a Row, original_ordinal: u32, payload_sha256: String) -> Self {
-        Self { row, original_ordinal, payload_sha256 }
-    }
-    pub fn row(&self) -> &'a Row {
-        self.row
-    }
-    pub fn row_ordinal(&self) -> u32 {
-        self.original_ordinal
-    }
-    pub fn native_payload_sha256(&self) -> &str {
-        &self.payload_sha256
-    }
-}
-impl OriginalProjectionRecord<'_, ExportedRecord> {
-    pub fn batch_id(&self) -> &str {
-        &self.row.batch_id
-    }
+    validate_native_records_in(&ExportCapture::<Row>::new(), source, rows)
 }
 
 /// Structural row qualification remains below the transport-specific proof wrappers. Every ordinal here is
@@ -169,53 +59,6 @@ pub struct VerifiedOriginal<'a> {
     collected_from: &'a str,
     collected_until: &'a str,
     gaps: &'a [EvidenceGap],
-}
-/// Native interpretation for a borrowed projection. The authenticated reference stays portable.
-pub trait OriginalProjectionTypes {
-    type Source;
-    type Row;
-    type OperationalRead;
-
-    fn reference(
-        source: &Self::Source,
-        original: &DiagnosticCaptureRef,
-        row: &OriginalProjectionRecord<'_, Self::Row>,
-    ) -> Result<DiagnosticEvidenceRef>;
-    fn operational_read(
-        source: &Self::Source,
-        original: &DiagnosticCaptureRef,
-        records: &[OriginalProjectionRecord<'_, Self::Row>],
-        complete: bool,
-    ) -> Result<Self::OperationalRead>;
-}
-
-/// Borrowed pure-analysis input. Only the existing custody carriers establish original-read authority.
-pub trait OriginalProjection<D: OriginalProjectionTypes = LegacyProjection> {
-    fn source(&self) -> &D::Source;
-    fn original(&self) -> &DiagnosticCaptureRef;
-    fn records(&self) -> &[OriginalProjectionRecord<'_, D::Row>];
-    fn reference_coverage(&self) -> &ReferenceCoverage;
-    fn captured_rows(&self, stream: TelemetryStream) -> Option<u32>;
-    fn selected_streams(&self) -> Box<dyn Iterator<Item = TelemetryStream> + '_>;
-    fn collected_from(&self) -> &str;
-    fn collected_until(&self) -> &str;
-    fn gaps(&self) -> &[EvidenceGap];
-    fn capture(&self) -> &CaptureIdentity {
-        &self.original().capture
-    }
-    fn capture_manifest_sha256(&self) -> &str {
-        &self.original().manifest_sha256
-    }
-    fn is_read_complete(&self) -> bool {
-        self.gaps().is_empty()
-    }
-    fn reference(&self, position: usize) -> Result<DiagnosticEvidenceRef> {
-        let row = self.records().get(position).ok_or_else(|| locate_error!(invalid()))?;
-        D::reference(self.source(), self.original(), row)
-    }
-    fn operational_read(&self) -> Result<D::OperationalRead> {
-        D::operational_read(self.source(), self.original(), self.records(), self.is_read_complete())
-    }
 }
 impl OriginalProjection for VerifiedOriginal<'_> {
     fn source(&self) -> &CollectionDescription {
@@ -262,11 +105,11 @@ impl EvidenceCapture {
             .records()
             .iter()
             .map(|row| {
-                Ok(OriginalProjectionRecord {
-                    row: row.row(),
-                    original_ordinal: row.row_ordinal().checked_sub(1).ok_or_else(|| locate_error!(invalid()))?,
-                    payload_sha256: row.native_payload_sha256().into(),
-                })
+                Ok(OriginalProjectionRecord::new(
+                    row.row(),
+                    row.row_ordinal().checked_sub(1).ok_or_else(|| locate_error!(invalid()))?,
+                    row.native_payload_sha256().into(),
+                ))
             })
             .collect::<Result<Vec<_>>>()?;
         let captured_rows = self
@@ -296,7 +139,7 @@ fn invalid() -> culprit_model::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_model::OwnerWalkResult;
+    use culprit_model::{EngineId, EngineOwners, EngineRefusal, OwnerVisitor, OwnerWalkResult};
 
     struct NestedRow(u16);
 

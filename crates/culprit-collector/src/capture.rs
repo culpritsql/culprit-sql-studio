@@ -11,87 +11,22 @@ use culprit_core::telemetry::{
 use culprit_model::CaptureIdentity;
 use culprit_model::error_detail::CollectionStop;
 use culprit_model::{Error, Result, error::ErrorDiagnostic};
+#[cfg(test)]
+use culprit_protocol::CollectionBudget;
 use culprit_protocol::CollectionStatus;
-use culprit_protocol::{CollectionBudget, SourceShutdown, TelemetryStream};
+use culprit_protocol::{SourceShutdown, TelemetryStream};
 use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 use tokio::time::Instant;
 use writer::ObservationWriter;
 
-pub(crate) const SOURCE_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
-pub const SOURCE_ADMISSION_START_WINDOW: Duration = Duration::from_secs(5);
+pub use crate::admission::{CollectionAdmissionWindow, SOURCE_ADMISSION_START_WINDOW};
+pub(crate) use crate::admission::{CaptureStop, SOURCE_SHUTDOWN_TIMEOUT};
 
 /// A sealed artifact and its live diagnostic. Only the manifest goes to disk.
 #[derive(Debug)]
 pub struct CaptureResult {
     pub manifest: CollectionManifest,
     pub diagnostic: Option<Box<ErrorDiagnostic>>,
-}
-
-#[derive(Debug)]
-pub(crate) struct CaptureStop {
-    pub reason: CollectionStop,
-    error: Box<Error>,
-}
-
-impl CaptureStop {
-    pub fn from_error(error: Error) -> Self {
-        Self::with_reason(CollectionStop::from_error(&error), error)
-    }
-
-    pub fn with_reason(reason: CollectionStop, error: Error) -> Self {
-        let error = if error.diagnostic().and_then(ErrorDiagnostic::locator).is_some() {
-            error
-        } else {
-            locate_error!(error, "capture.stream.source_error")
-        };
-        Self { reason, error: Box::new(error) }
-    }
-
-    pub fn diagnostic(&self) -> Option<&ErrorDiagnostic> {
-        self.error.diagnostic()
-    }
-
-    pub fn into_error(self) -> Error {
-        self.reason.error().with_diagnostic_from(&self.error)
-    }
-}
-
-/// An already persisted fleet reservation. Slow storage/authentication cannot move its native work window.
-#[derive(Clone, Copy, Debug)]
-pub struct CollectionAdmissionWindow {
-    start_before: Instant,
-    finish_before: Instant,
-    settle_before: Instant,
-}
-impl CollectionAdmissionWindow {
-    pub fn new(admitted_at: Instant, budget: &CollectionBudget) -> Result<Self> {
-        budget.validate()?;
-        let start_before = admitted_at
-            .checked_add(SOURCE_ADMISSION_START_WINDOW)
-            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
-        let finish_before = start_before
-            .checked_add(Duration::from_millis(budget.total_timeout_ms.into()))
-            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
-        let settle_before = finish_before
-            .checked_add(SOURCE_SHUTDOWN_TIMEOUT)
-            .ok_or_else(|| locate_error!(CollectionStop::TimedOut.error()))?;
-        Ok(Self { start_before, finish_before, settle_before })
-    }
-    pub fn check_start(&self) -> Result<()> {
-        if Instant::now() >= self.start_before {
-            return Err(locate_error!(CollectionStop::TimedOut.error()));
-        }
-        Ok(())
-    }
-    pub fn start_before(&self) -> Instant {
-        self.start_before
-    }
-    pub fn finish_before(&self) -> Instant {
-        self.finish_before
-    }
-    pub fn settle_before(&self) -> Instant {
-        self.settle_before
-    }
 }
 
 /// Composition supplies the roster that can admit the source of a capture.

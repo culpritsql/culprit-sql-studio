@@ -100,7 +100,7 @@ pub(crate) fn analyze_operational_original_registered(
 
     let mut contributions = culprit_check_kit::Contributions::default();
     if let Some(projection) = meaning {
-        let read = original.operational_read()?;
+        let read = crate::original_projection::operational_read(original)?;
         let identity = snapshot.database_identity();
         let id = snapshot.id.clone();
         let taken_at = snapshot.taken_at.clone();
@@ -165,7 +165,7 @@ fn populate_projection(
 }
 
 fn populate_operational(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
-    let read = original.operational_read()?;
+    let read = crate::original_projection::operational_read(original)?;
     if let Some(projection) = super::native_operations::for_source(&read.description) {
         return populate_projection(projection, &read, snapshot);
     }
@@ -234,7 +234,7 @@ fn record_posture_collected(snapshot: &mut Snapshot) {
 }
 
 fn populate_cleanup(original: &dyn OriginalProjection, snapshot: &mut Snapshot) -> Result<()> {
-    let read = original.operational_read()?;
+    let read = crate::original_projection::operational_read(original)?;
     for name in [source_id::OPEN_TRANSACTIONS, source_id::VERSION_STORE, source_id::PERSISTENT_VERSION_STORE] {
         if let Some(coverage) = read.source_coverage(name) {
             set_source_state(snapshot, name, coverage.state, original.is_read_complete());

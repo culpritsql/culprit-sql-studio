@@ -144,7 +144,7 @@ fn populate_plan_cache(
     snapshot: &mut Snapshot,
     _engine: RetainedAccess<'_>,
 ) -> Result<()> {
-    let read = original.operational_read()?;
+    let read = crate::original_projection::operational_read(original)?;
     let mut gauges = BTreeMap::<&str, u64>::new();
     for row in &read.observations {
         if row.source != source_id::PLAN_CACHE_USE {

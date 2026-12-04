@@ -17,7 +17,6 @@ pub mod schema;
 pub mod semantics;
 mod worker_contexts;
 
-use culprit_core::telemetry::{CollectionDescription, ExportedRecord};
 use culprit_model::Result;
 use culprit_protocol::TelemetryStream;
 use schema::OutputColumn;
@@ -40,9 +39,6 @@ pub trait ProjectionCatalog: Send + Sync {
     fn schema(&self, stream: TelemetryStream) -> Result<&dyn RowProjection>;
     fn streams(&self) -> Vec<(TelemetryStream, &dyn RowProjection)>;
     fn publication(&self) -> &dyn RowProjection;
-    fn publication_domain(&self) -> &dyn publication::PublicationDomain<CollectionDescription, ExportedRecord> {
-        &publication::LegacyPublication
-    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

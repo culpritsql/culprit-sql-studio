@@ -1,6 +1,6 @@
 //! The delivery manifest carries exact row membership, independently from physical submission attempts.
 use super::contract::*;
-use crate::original_projection::{CaptureDomain, LegacyCapture, RecordBinding, authenticate_row};
+use crate::original_projection::{CaptureDomain, ExportCapture, RecordBinding, authenticate_row};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -9,10 +9,9 @@ use culprit_model::plan::digest;
 use culprit_model::{CaptureIdentity, valid_digest};
 use culprit_protocol::TelemetryStream;
 use culprit_protocol::{
-    CapturedRange, EXPORT_FORMAT_VERSION, NativeRecordIdentity, REPRESENTATION_VERSION, ReferenceCoverage, batch_id,
+    EXPORT_FORMAT_VERSION, ExportedRecord, NativeRecordIdentity, REPRESENTATION_VERSION, RetainedRecord, batch_id,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 /// One canonical identity for a committed capture inside its exact delivery contract.
 pub fn range_id_for(contract: &Contract, capture: &CaptureIdentity) -> Result<String> {
@@ -42,7 +41,7 @@ pub struct RowReceipt {
     pub critical_fields_valid: bool,
 }
 impl RowReceipt {
-    pub fn from_export(row: &ExportedRecord, row_ordinal: u32) -> Result<Self> {
+    pub fn from_export<Row: RetainedRecord>(row: &ExportedRecord<Row>, row_ordinal: u32) -> Result<Self> {
         let revision = row
             .capture
             .revision
@@ -54,8 +53,7 @@ impl RowReceipt {
             || row.batch_id != batch_id(&row.capture.observation_id, row.record.stream())?
             || row_ordinal == 0
             || row.record_id.as_deref().is_some_and(|id| !valid_digest(id))
-            || row.record.measurement_key().is_some_and(|key| key.references.is_resolved() != row.record_id.is_some())
-            || row.record_id.is_none() && row.record.measurement_key().is_none_or(|key| key.references.is_resolved())
+            || row.record.measurement_references_resolved().unwrap_or(true) != row.record_id.is_some()
         {
             return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.row_receipt.shape"));
         }
@@ -95,14 +93,14 @@ pub struct BatchManifest {
 }
 impl BatchManifest {
     /// Verify a one-based row position against both its native source and its exact committed receipt.
-    pub fn validate_row(
+    pub fn validate_row<Row: RetainedRecord>(
         &self,
-        source: &CollectionDescription,
+        source: &Row::Source,
         capture: &CaptureIdentity,
         ordinal: usize,
-        row: &ExportedRecord,
+        row: &ExportedRecord<Row>,
     ) -> Result<RowReceipt> {
-        self.validate_row_in(&LegacyCapture, source, capture, ordinal, row)
+        self.validate_row_in(&ExportCapture::<Row>::new(), source, capture, ordinal, row)
     }
 
     pub fn validate_row_in<D: CaptureDomain<Receipt = RowReceipt>>(
@@ -159,180 +157,45 @@ impl StreamAdvance {
         })
     }
 
-    fn is_file_feed(&self) -> bool {
+    pub(super) fn is_file_feed(&self) -> bool {
         self.stream_key.strip_prefix("file-feed/").is_some_and(valid_digest)
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct RangeManifest {
-    pub contract: Contract,
-    pub range_id: String,
-    pub capture: CaptureIdentity,
-    /// Digest of the original sealed CollectionManifest bytes, attested at preparation.
-    pub capture_manifest_sha256: String,
-    /// Admitted investigation ownership survives native failure and is independent of the native source result.
-    pub investigation: Option<DiagnosticInvestigationLineage>,
-    pub source: CollectionDescription,
-    /// Original acquisition integrity and semantic definition coverage; neither is inferred from row IDs.
-    pub reference_coverage: ReferenceCoverage,
-    /// Collector clock readings, separate from native measurement and observation times.
-    pub collected_from: String,
-    pub collected_until: String,
-    pub source_queries: u32,
-    pub read_metrics: Option<ReadWorkMetrics>,
-    pub batches: Vec<BatchManifest>,
-    pub advances: Vec<StreamAdvance>,
-}
-impl RangeManifest {
-    pub fn receipts_digest(&self) -> Result<String> {
-        let rows = self
-            .expected_receipts()
-            .map(|receipt| (&receipt.key, receipt))
-            .collect::<std::collections::BTreeMap<_, _>>();
-        Ok(digest(&serde_json::to_vec(&rows.into_values().collect::<Vec<_>>()).map_err(|_| {
-            locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.receipts_serialize")
-        })?))
+#[derive(Clone, Debug, PartialEq)]
+pub struct NativeRange;
+
+impl super::range::RangeDomain for NativeRange {
+    type Source = CollectionDescription;
+    type Investigation = DiagnosticInvestigationLineage;
+    type ReadMetrics = ReadWorkMetrics;
+
+    fn streams(source: &CollectionDescription) -> &[TelemetryStream] {
+        source.observation.collection().streams()
     }
-    pub fn validate(&self) -> Result<()> {
-        self.contract.validate()?;
-        self.validate_investigation()?;
-        if chrono::DateTime::parse_from_rfc3339(&self.collected_from).is_err()
-            || chrono::DateTime::parse_from_rfc3339(&self.collected_until).is_err()
-        {
-            return Err(locate_error!(
-                DeliveryProblem::Integrity.error(),
-                "evidence.range_manifest.collection_timestamps"
-            ));
-        }
-        if self.read_metrics.as_ref().is_some_and(|metrics| !metrics.is_valid() || metrics.has_unconfirmed_work()) {
-            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.read_metrics"));
-        }
-        if !valid_digest(&self.range_id)
-            || !valid_digest(&self.capture_manifest_sha256)
-            || self.capture.revision.is_none()
-            || self.batches.len() > MAX_BATCHES
-        {
-            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.header_shape"));
-        }
-        let identity = range_id_for(&self.contract, &self.capture)?;
-        if identity != self.range_id {
-            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.range_id"));
-        }
-        let revision = self
-            .capture
-            .revision
-            .as_ref()
-            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.revision"))?;
-        let epoch =
-            revision.owner_epoch.parse::<u64>().ok().filter(|value| *value > 0).ok_or_else(|| {
-                locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.owner_epoch")
-            })?;
-        let sequence = revision
-            .sequence
-            .parse::<u64>()
-            .ok()
-            .filter(|value| *value > 0)
-            .ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.sequence"))?;
-        if !bounded_id(&self.capture.observation_id)
-            || !bounded_id(&revision.outbox_id)
-            || self.batches.len() != self.source.observation.collection().streams().len()
-            || !self.source.observation.covers_request()
-            || !self.source.partition_is_consistent()
-            || !self.reference_coverage.is_valid()
-            || !self.reference_coverage.integrity_complete
-        {
-            return Err(locate_error!(
-                DeliveryProblem::Integrity.error(),
-                "evidence.range_manifest.capture_and_source_shape"
-            ));
-        }
-        self.source.captured_range()?;
-        let mut batches = BTreeSet::new();
-        let mut rows = BTreeSet::new();
-        let mut native_rows = std::collections::HashSet::new();
-        let mut semantic_rows = BTreeSet::new();
-        let mut bytes = 0u64;
-        for batch in &self.batches {
-            bytes = bytes.checked_add(batch.bytes).ok_or_else(|| locate_error!(DeliveryProblem::Capacity.error()))?;
-            if batch.batch_id != batch_id(&self.capture.observation_id, batch.stream)?
-                || !self.source.observation.collection().streams().contains(&batch.stream)
-                || !valid_digest(&batch.batch_id)
-                || !valid_digest(&batch.sha256)
-                || !bounded_id(&batch.object)
-                || !batches.insert(&batch.batch_id)
-                || batch.delivery_required != (batch.stream.delivery_required())
-            {
-                return Err(locate_error!(
-                    DeliveryProblem::Integrity.error(),
-                    "evidence.range_manifest.batch_metadata"
-                ));
-            }
-            for (index, row) in batch.rows.iter().enumerate() {
-                if row.key.batch_id != batch.batch_id
-                    || row.key.row_ordinal as usize != index + 1
-                    || row.key.observation_id != self.capture.observation_id
-                    || row.key.owner_epoch != epoch
-                    || row.key.sequence != sequence
-                    || row.record_id.as_deref().is_some_and(|id| !valid_digest(id))
-                    || row.record_id.is_none()
-                        && (self.reference_coverage.complete
-                            || !matches!(
-                                &row.native_key,
-                                NativeRecordIdentity::Runtime(_) | NativeRecordIdentity::Waits { .. }
-                            ))
-                    || row.record_id.as_ref().is_some_and(|id| !semantic_rows.insert(id))
-                    || !valid_digest(&row.payload_digest)
-                    || !row.critical_fields_valid
-                    || row.key.representation_version == 0
-                    || row.key.representation_version != REPRESENTATION_VERSION
-                    || !row.native_key.is_valid()
-                    || row.native_key.stream() != batch.stream
-                    || !native_rows.insert(&row.native_key)
-                    || !rows.insert(&row.key)
-                {
-                    return Err(locate_error!(
-                        DeliveryProblem::Integrity.error(),
-                        "evidence.range_manifest.row_receipt"
-                    ));
-                }
-            }
-        }
-        if bytes > MAX_RANGE_BYTES || rows.len() > MAX_RANGE_RECORDS {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
-        let expected = self.source.observation.file_feed_range().map(StreamAdvance::from_file_range).transpose()?;
-        if !self.advances.iter().filter(|advance| advance.is_file_feed()).eq(expected.iter()) {
-            return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.file_feed_advance"));
-        }
-        let mut checkpoints = BTreeSet::new();
-        for advance in &self.advances {
-            if !bounded_id(&advance.stream_key)
-                || !checkpoints.insert(&advance.stream_key)
-                || advance.previous.as_ref().is_some_and(|cursor| cursor.len() > MAX_CURSOR_BYTES)
-                || advance.next.is_empty()
-                || advance.next.len() > MAX_CURSOR_BYTES
-            {
-                return Err(locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.checkpoints"));
-            }
-        }
-        if serde_json::to_vec(self)
-            .map_err(|_| locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.size_serialize"))?
-            .len()
-            > MAX_MANIFEST_BYTES
-        {
-            return Err(locate_error!(DeliveryProblem::Capacity.error()));
-        }
-        Ok(())
+
+    fn source_is_complete(source: &CollectionDescription) -> bool {
+        source.observation.covers_request() && source.partition_is_consistent()
     }
-    fn validate_investigation(&self) -> Result<()> {
-        let Some(owner) = &self.investigation else { return Ok(()) };
-        let intent = owner.intent_for_source(&self.source).map_err(|_| {
+
+    fn captured_range(source: &CollectionDescription) -> Result<culprit_protocol::CapturedRange> {
+        source.captured_range()
+    }
+
+    fn read_work_is_settled(metrics: &ReadWorkMetrics) -> bool {
+        metrics.is_valid() && !metrics.has_unconfirmed_work()
+    }
+
+    fn file_feed_advance(source: &CollectionDescription) -> Result<Option<StreamAdvance>> {
+        source.observation.file_feed_range().map(StreamAdvance::from_file_range).transpose()
+    }
+
+    fn validate_investigation(source: &CollectionDescription, owner: &DiagnosticInvestigationLineage) -> Result<()> {
+        let intent = owner.intent_for_source(source).map_err(|_| {
             locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.investigation_intent")
         })?;
         let request = CollectionRequest {
-            subject: match &self.source.target {
+            subject: match &source.target {
                 CollectionTarget::Database(_) => CollectionSubject::Database,
                 CollectionTarget::ConfiguredConnection(_) => {
                     return Err(locate_error!(
@@ -350,19 +213,12 @@ impl RangeManifest {
         if !owner.matches_request(&request) {
             return Err(invalid_binding());
         }
-        self.source.matches_request(&request).map_err(|mismatch| invalid_binding().with_diagnostic_from(&mismatch))?;
-        if !intent.matches_result_source(&self.source) {
+        source.matches_request(&request).map_err(|mismatch| invalid_binding().with_diagnostic_from(&mismatch))?;
+        if !intent.matches_result_source(source) {
             return Err(invalid_binding());
         }
         Ok(())
     }
-    pub fn digest(&self) -> Result<String> {
-        self.validate()?;
-        Ok(digest(&serde_json::to_vec(self).map_err(|_| {
-            locate_error!(DeliveryProblem::Integrity.error(), "evidence.range_manifest.digest_serialize")
-        })?))
-    }
-    pub fn expected_receipts(&self) -> impl Iterator<Item = &RowReceipt> {
-        self.batches.iter().filter(|batch| batch.delivery_required).flat_map(|batch| batch.rows.iter())
-    }
 }
+
+pub type RangeManifest = super::range::RangeManifest<NativeRange>;
