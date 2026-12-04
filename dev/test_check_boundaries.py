@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import runpy
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -743,6 +744,89 @@ class DependencyBoundaryTests(unittest.TestCase):
                 (root / "dev/build-wasm.py").write_text(actual.replace(previous, replacement, 1))
                 with self.assertRaisesRegex(RuntimeError, "package/target/features"):
                     BOUNDARIES.verify_wasm_build_selection(root)
+
+
+class FinalArchitectureTests(unittest.TestCase):
+    def setUp(self):
+        self.guard = runpy.run_path(str(BOUNDARIES.WAREHOUSE_GUARD))
+
+    def fixture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "Cargo.toml").write_text('[workspace.dependencies]\nculprit-core = "1"\n')
+            return self.guard["Workspace"](root)
+
+    def test_final_roots_refuse_core_through_direct_transitive_and_optional_edges(self):
+        knowledge = [(tag, f"culprit-{tag}", set(), set())
+                     for tag in (*sorted(BOUNDARIES.ENGINE_DIRS), "postgres-family")]
+        for root in sorted(BOUNDARIES.FINAL_ROOTS | {entry[1] for entry in knowledge}):
+            for kind in ("direct", "transitive", "optional-build"):
+                with self.subTest(root=root, kind=kind):
+                    workspace = self.fixture()
+                    manifests = workspace.packages
+                    core = {"workspace": True}
+                    manifests[root] = {"dev-dependencies": {"culprit-core": core}}
+                    BOUNDARIES.verify_final_manifest_graphs(workspace, {root}, [])
+                    if kind == "direct":
+                        manifests[root]["dependencies"] = {"culprit-core": core}
+                    elif kind == "transitive":
+                        manifests[root]["dependencies"] = {"relay": {"package": "culprit-relay"}}
+                        manifests["culprit-relay"] = {"dependencies": {"culprit-core": core}}
+                    else:
+                        manifests[root]["target"] = {
+                            'cfg(windows)': {"build-dependencies": {"culprit-core": {**core, "optional": True}}}
+                        }
+                        manifests[root]["features"] = {"feature-a": ["feature-b"], "feature-b": ["dep:culprit-core"]}
+                        workspace.reject_dependencies(root, (), {"culprit-core"})
+                        workspace.reject_dependencies(root, ("default",), {"culprit-core"})
+                    knowledge_root = [entry for entry in knowledge if entry[1] == root]
+                    generic_root = set() if knowledge_root else {root}
+                    with self.assertRaisesRegex(RuntimeError, rf"{root} .*forbidden manifest dependencies culprit-core"):
+                        BOUNDARIES.verify_final_manifest_graphs(workspace, generic_root, knowledge_root)
+
+    def test_all_features_includes_implicit_optional_edges(self):
+        workspace = self.fixture()
+        workspace.packages["culprit-read"] = {
+            "target": {'cfg(unix)': {"dependencies": {"facade": {"package": "culprit-core", "optional": True}}}},
+        }
+        self.assertEqual(workspace.all_features("culprit-read"), ("facade",))
+        with self.assertRaisesRegex(RuntimeError, "culprit-read.*culprit-core"):
+            BOUNDARIES.verify_final_manifest_graphs(workspace, {"culprit-read"}, [])
+
+    def test_reader_refuses_target_specific_feature_activation(self):
+        workspace = self.guard["Workspace"](BOUNDARIES.ROOT)
+        cloud = "culprit-store-adx"
+        target = workspace.packages["culprit-warehouse"].setdefault("target", {}).setdefault('cfg(windows)', {})
+        target["build-dependencies"] = {cloud: {"optional": True, "default-features": False, "features": ["write"]}}
+        with self.assertRaisesRegex(AssertionError, r"writer features .*culprit-store-adx"):
+            workspace.assert_reader(("warehouse-adx", "evidence-azure"))
+
+    def test_resolved_reader_and_writer_matrices_are_distinct(self):
+        def graphs(package, features, fmt, target):
+            self.assertEqual((package, fmt, target), ("culprit-workspace", "{p}|{f}", "all"))
+            selection = tuple(features.split(","))
+            for expected, store, recovery in self.guard["WRITER_FEATURES"]:
+                if expected == selection:
+                    return ["culprit-collector v1|", f"{store} v1|write", f"{recovery} v1|write"]
+            self.assertIn(selection, self.guard["READ_FEATURES"])
+            return [f"{name} v1|read" for name in self.guard["selected_adapters"](selection)]
+
+        with patch.object(BOUNDARIES, "tree_output", side_effect=graphs) as tree, redirect_stdout(StringIO()):
+            BOUNDARIES.verify_warehouse_compositions(self.guard)
+            self.assertEqual(tree.call_count, 8)
+        with patch.object(BOUNDARIES, "tree_output", return_value=["culprit-store-adx v1|write"]):
+            with self.assertRaisesRegex(RuntimeError, "forbidden read dependencies"):
+                BOUNDARIES.verify_warehouse_compositions(self.guard)
+
+
+    def test_resolved_reader_refuses_write_on_a_selected_backend(self):
+        def graphs(package, features, fmt, target):
+            selected = self.guard["selected_adapters"](features.split(","))
+            return [f"{name} v1|{'write' if name == 'culprit-store-adx' else 'read'}" for name in selected]
+
+        with patch.object(BOUNDARIES, "tree_output", side_effect=graphs), redirect_stdout(StringIO()):
+            with self.assertRaisesRegex(RuntimeError, r"culprit-workspace enables ingestion features on culprit-store-adx: write"):
+                BOUNDARIES.verify_warehouse_compositions(self.guard)
 
 
 class PlanManifestBoundaryTests(unittest.TestCase):

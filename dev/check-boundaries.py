@@ -99,6 +99,12 @@ MSSQL_KNOWLEDGE_SCOPE = "engines/mssql/knowledge"
 KNOWLEDGE_IO = DATABASE_DRIVERS | NATIVE_IO | LOCAL_DATABASE_FILES | {"dirs", "same-file", "ureq", "walkdir"}
 ALL_FEATURES = object()
 
+FINAL_SERVICES = {"culprit-collector", "culprit-evidence", "culprit-checks", "culprit-synthesis", "culprit-warehouse"}
+FINAL_LOWER = {"culprit-read", "culprit-admission", "culprit-auth", "culprit-check-kit", "culprit-protocol"} | AUTHENTICATION
+FINAL_ROOTS = FINAL_SERVICES | FINAL_LOWER
+FINAL_SELECTIONS = ((None, None), ("", None), (ALL_FEATURES, None), (ALL_FEATURES, "all"))
+WAREHOUSE_GUARD = ROOT / "dev/warehouse-read-boundary.py"
+
 
 def tree_output(package, features, output_format, target=None, *, incoming=False):
     # None proves the shipped default package. An explicit empty selection proves the adapter's read-only build.
@@ -132,14 +138,21 @@ def feature_names(enabled):
     return {feature.strip() for feature in features.split(",") if feature.strip()}
 
 
-def verify_read_features(package, features=None):
-    for line in tree_output(package, features, "{p}|{f}"):
+def adapter_features(graph):
+    result = {}
+    for line in graph:
         identity, _, enabled = line.partition("|")
-        if not identity.strip():
-            continue
-        adapter = identity.split()[0]
-        if adapter in STORES | RECOVERY and {"default", "write"} & feature_names(enabled):
-            raise RuntimeError(f"{package} enables ingestion features on {adapter}: {enabled}")
+        if identity.strip() and (adapter := identity.split()[0]) in STORES | RECOVERY:
+            result.setdefault(adapter, set()).update(feature_names(enabled))
+    return result
+
+
+def verify_read_features(package, features=None, *, target=None, graph=None):
+    if graph is None:
+        graph = tree_output(package, features, "{p}|{f}", target)
+    for adapter, enabled in adapter_features(graph).items():
+        if leaks := {"default", "write"} & enabled:
+            raise RuntimeError(f"{package} enables ingestion features on {adapter}: {', '.join(sorted(leaks))}")
     print(f"{package}: warehouse and recovery adapters have read-only features")
 
 
@@ -214,17 +227,134 @@ def verify(package, features, forbidden, *, target=None, allowed_workspace=None)
     print(f"{package} [{selection}]: normal/build dependency boundary verified")
 
 
-def verify_foundation_dependencies():
+def verify_foundation_dependencies(*, include_knowledge=True):
     verify("culprit-engine-owners-derive", ALL_FEATURES, set(), target="all", allowed_workspace=set())
     for package, allowed in FOUNDATION_LAYERS.items():
+        if package == "culprit-mssql" and not include_knowledge:
+            continue
         forbidden = KNOWLEDGE_IO if package in {"culprit-mssql", MODEL_PACKAGE} else set()
         verify(package, ALL_FEATURES, forbidden, target="all", allowed_workspace=allowed)
 
+    if include_knowledge:
+        verify_knowledge_consumers("culprit-mssql", {"culprit-core", "culprit-mssql-provider"})
+
+
+def verify_knowledge_consumers(package, allowed):
     # Check direct consumers. A front door may reach knowledge through Core or its provider.
-    consumers = package_names(tree_output("culprit-mssql", ALL_FEATURES, "{p}", "all", incoming=True))
-    if forbidden := consumers - {"culprit-mssql", "culprit-core", "culprit-mssql-provider"}:
-        raise RuntimeError(f"culprit-mssql has forbidden direct normal/build consumers: {', '.join(sorted(forbidden))}")
-    print("culprit-mssql: direct normal/build consumer boundary verified")
+    consumers = package_names(tree_output(package, ALL_FEATURES, "{p}", "all", incoming=True)) - {package}
+    if forbidden := consumers - allowed:
+        raise RuntimeError(f"{package} has forbidden direct normal/build consumers: {', '.join(sorted(forbidden))}")
+    print(f"{package}: direct normal/build consumer boundary verified")
+
+
+def final_knowledge_rules(root):
+    knowledge = root / "crates/engines"
+    owners = roster_manifest(root).owners
+    scopes = {owner.tag: owner.package for owner in owners}
+    scopes[FAMILY_PATH.parent.name] = FAMILY_PACKAGE
+    packages = {}
+    for owner in sorted(scopes):
+        manifest = knowledge / owner / "knowledge/Cargo.toml"
+        if not manifest.is_file():
+            raise RuntimeError(f"missing final knowledge manifest: {manifest.relative_to(root)}")
+        packages[owner] = tomllib.loads(manifest.read_text())["package"]["name"]
+    if len(set(packages.values())) != len(packages):
+        raise RuntimeError("final knowledge package names must be distinct")
+    family = FAMILY_PATH.parent.name
+    for owner, package in packages.items():
+        allowed = {"culprit-model", "culprit-plans", "culprit-protocol", "culprit-check-kit", scopes[owner]}
+        if owner == family:
+            consumers = {packages[client] for client in FAMILY_CLIENTS}
+        else:
+            consumers = {"culprit-core", f"culprit-{owner}-provider"}
+            if owner in FAMILY_CLIENTS:
+                allowed |= {packages[family], scopes[family]}
+        yield owner, package, allowed, consumers
+
+
+def verify_final_manifest_graphs(workspace, roots, knowledge_rules):
+    for package in sorted(roots | {package for _, package, _, _ in knowledge_rules}):
+        if package not in workspace.packages:
+            raise RuntimeError(f"missing final package: {package}")
+        for features in ((), ("default",), workspace.all_features(package)):
+            workspace.reject_dependencies(package, features, {"culprit-core"})
+
+
+def verify_final_graphs(root=ROOT):
+    knowledge_rules = list(final_knowledge_rules(root))
+    workspace_guard = runpy.run_path(str(root / "dev/warehouse-read-boundary.py"))
+    workspace = workspace_guard["Workspace"](root)
+    verify_final_manifest_graphs(workspace, FINAL_ROOTS, knowledge_rules)
+    for package in sorted(FINAL_ROOTS):
+        for features, target in FINAL_SELECTIONS:
+            verify(package, features, {"culprit-core"}, target=target)
+            if package == "culprit-warehouse":
+                verify_read_features(package, features, target=target)
+    for package in sorted(STORES | RECOVERY):
+        verify(package, "", {"culprit-core"}, target="all")
+        verify_read_features(package, "", target="all")
+    verify_warehouse_compositions(workspace_guard)
+    rust = RustSources(root, strict=True)
+    for owner, package, allowed, consumers in knowledge_rules:
+        for features, target in FINAL_SELECTIONS:
+            verify(package, features, KNOWLEDGE_IO | {"culprit-core"}, target=target, allowed_workspace=allowed)
+        verify_knowledge_consumers(package, consumers)
+        accepted = FAMILY_CLIENTS if owner == FAMILY_PATH.parent.name else {owner}
+        directory = root / "crates/engines" / owner / "knowledge"
+        if sites := list(foundation_engine_sites(root, directory, rust, owners=accepted)):
+            raise RuntimeError("\n".join(sites))
+    verify_final_source(root)
+
+
+def verify_warehouse_compositions(guard):
+    for selected in guard["READ_FEATURES"]:
+        features = ",".join(selected)
+        graph = tree_output("culprit-workspace", features, "{p}|{f}", "all")
+        packages = package_names(line.partition("|")[0] for line in graph)
+        forbidden = guard["FORBIDDEN"] | ((STORES | RECOVERY) - guard["selected_adapters"](selected))
+        if leaks := packages & forbidden:
+            raise RuntimeError(f"{features}: forbidden read dependencies: {', '.join(sorted(leaks))}")
+        verify_read_features("culprit-workspace", features, graph=graph)
+    for selected, store, recovery in guard["WRITER_FEATURES"]:
+        features = ",".join(selected)
+        graph = tree_output("culprit-workspace", features, "{p}|{f}", "all")
+        packages = package_names(line.partition("|")[0] for line in graph)
+        enabled = adapter_features(graph)
+        if "culprit-collector" not in packages or any("write" not in enabled.get(name, ()) for name in (store, recovery)):
+            raise RuntimeError(f"{features}: missing resolved collector or writer adapter features")
+        if set(enabled) - {store, recovery}:
+            raise RuntimeError(f"{features}: unexpected resolved writer adapters")
+
+
+def verify_final_source(root):
+    rust = RustSources(root, strict=True)
+    paths = [root / "Cargo.toml", *root.glob("crates/**/Cargo.toml"), root / "app/src-tauri/Cargo.toml"]
+    generic_paths = []
+    for path in paths:
+        manifest = tomllib.loads(path.read_text())
+        if manifest.get("package", {}).get("name") in FINAL_ROOTS | {"culprit-plans"}:
+            generic_paths.append(path.parent)
+        features = manifest.get("features", {})
+        if "telemetry" in features or any(
+            name.rsplit("/", 1)[-1] == "telemetry" for values in features.values() for name in values
+        ):
+            raise RuntimeError(f"{path.relative_to(root)} still declares or forwards the telemetry feature")
+        sections = [manifest, manifest.get("workspace", {})]
+        for section in sections:
+            for _, _, _, spec in dependency_entries(section):
+                if isinstance(spec, dict) and "telemetry" in spec.get("features", []):
+                    raise RuntimeError(f"{path.relative_to(root)} still enables the telemetry dependency feature")
+    for path in boundary_source_files(root):
+        code = mask_tokens(path.read_text())
+        syntax = mask_tokens(code, literals=True)
+        for match in ATTR.finditer(syntax):
+            end = after_balanced(syntax, match.end(), BRACKETS, "[")
+            attr = code[match.end():end]
+            if re.match(r"\s*cfg(?:_attr)?\s*\(", attr) and re.search(r'\bfeature\s*=\s*"telemetry"', attr):
+                raise RuntimeError(location(path.relative_to(root), code, match.start(), "retired telemetry cfg"))
+    for directory in generic_paths:
+        if sites := list(foundation_engine_sites(root, directory, rust)):
+            raise RuntimeError("\n".join(sites))
 
 
 def verify_owner_derive_target(root=ROOT):
@@ -1128,14 +1258,15 @@ def model_wire_capability_spans(path, code):
     return spans
 
 
-def foundation_engine_sites(root, directory, rust, *, owner=None):
+def foundation_engine_sites(root, directory, rust, *, owner=None, owners=None):
     # The production walk leaves comments, docs and test-only modules outside the boundary.
+    allowed = owners if owners is not None else {owner}
     for path, body in rust.under(directory):
         relative = path.relative_to(root)
         code = without_doc_attributes(body)
         wire_names = model_wire_capability_spans(relative, code)
         for match in ENGINE_NAME.finditer(code):
-            if match[0].lower() != owner and not any(start <= match.start() < end for start, end in wire_names):
+            if match[0].lower() not in allowed and not any(start <= match.start() < end for start, end in wire_names):
                 yield location(relative, body, match.start(), match[0])
 
 
@@ -3120,11 +3251,18 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     print("semantic boundaries: FindingFacts, source-IDs, fail-closed archive-web, and profile ratchets verified")
 
 
-def main():
+def verify_source_only():
     verify_semantic_boundaries(strict=True)
-    verify_foundation_dependencies()
+    subprocess.run([sys.executable, "-B", WAREHOUSE_GUARD], cwd=ROOT, check=True)
+
+
+def main(*, final=False):
+    verify_semantic_boundaries(strict=True)
+    verify_foundation_dependencies(include_knowledge=not final)
     verify_owner_derive_target()
-    subprocess.run([sys.executable, "-B", ROOT / "dev/warehouse-read-boundary.py"], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "-B", WAREHOUSE_GUARD], cwd=ROOT, check=True)
+    if final:
+        verify_final_graphs()
     for package, forbidden in sorted(default_rules().items()):
         verify(package, None, forbidden)
     for features, forbidden in engine_compositions():
@@ -3159,6 +3297,8 @@ if __name__ == "__main__":
     mode.add_argument("--wasm-artifacts", action="store_true", help="Verify the actual built standalone browser distribution")
     mode.add_argument("--browser-catalog-keys", action="store_true", help="Print catalog manifest candidates from the last successful Wasm build")
     mode.add_argument("--plan-viewer-artifacts", action="store_true", help="Verify the built @culpritsql/plan-viewer React distribution")
+    mode.add_argument("--source-only", action="store_true", help="Check source and reader manifests without invoking Cargo")
+    mode.add_argument("--final-architecture", action="store_true", help="Also require the final Stage 8 and 9 boundaries")
     options = parser.parse_args()
     if options.report:
         verify_ceilings(ROOT, report=True, rust=RustSources(ROOT, strict=True))
@@ -3173,5 +3313,7 @@ if __name__ == "__main__":
         verify_plan_viewer_artifacts()
     elif options.portable:
         verify_portable_graphs()
+    elif options.source_only:
+        verify_source_only()
     else:
-        main()
+        main(final=options.final_architecture)

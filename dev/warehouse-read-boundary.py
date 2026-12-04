@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check the workspace-only normal dependency boundary of warehouse read features.
+"""Check the workspace-only normal and build dependency boundary of warehouse read features.
 
-Cargo compilation and `cargo tree --edges normal` remain the authoritative resolved dependency checks.
+Cargo compilation and `cargo tree --edges normal,build` remain the authoritative resolved dependency checks.
 This small manifest check catches accidental feature/dependency regressions without building or resolving crates.
 It deliberately ignores dev dependencies and never reads credentials or opens a source/warehouse.
 """
@@ -14,6 +14,10 @@ import unittest
 
 FORBIDDEN = frozenset({"culprit-collector", "culprit-mssql-provider", "culprit-postgres-provider", "culprit-yugabyte-provider", "culprit-mysql-provider", "culprit-sqlite-provider", "culprit-clickhouse-provider", "culprit-pgwire", "culprit-auth-aws", "culprit-auth-azure", "rusqlite", "tempfile"})
 ADAPTERS = ("culprit-store-adx", "culprit-store-clickhouse", "culprit-blob-azure", "culprit-blob-s3")
+WRITER_FEATURES = (
+    (("store-adx", "recovery-azure"), "culprit-store-adx", "culprit-blob-azure"),
+    (("store-clickhouse", "recovery-s3"), "culprit-store-clickhouse", "culprit-blob-s3"),
+)
 READ_FEATURES = (
     ("evidence",),
     ("warehouse-adx", "evidence-azure"),
@@ -22,6 +26,15 @@ READ_FEATURES = (
     ("warehouse-clickhouse", "evidence-s3"),
     ("warehouse-adx", "warehouse-clickhouse", "evidence-azure", "evidence-s3"),
 )
+
+
+def selected_adapters(features):
+    return {
+        adapter for adapter in ADAPTERS
+        if adapter.replace("culprit-store-", "warehouse-").replace("culprit-blob-", "evidence-") in features
+    }
+
+
 class Workspace:
     def __init__(self, root: Path, overlay: Path | None = None):
         self.root = root
@@ -40,23 +53,31 @@ class Workspace:
         return tomllib.loads(selected.read_text())
     def dependencies(self, package):
         manifest = self.packages[package]
-        values = dict(manifest.get("dependencies", {}))
-        for target in manifest.get("target", {}).values():
-            values.update(target.get("dependencies", {}))
         merged = {}
-        for alias, spec in values.items():
-            spec = {"version": spec} if isinstance(spec, str) else dict(spec)
-            if spec.get("workspace"):
-                parent = self.workspace[alias]
-                parent = {"version": parent} if isinstance(parent, str) else dict(parent)
-                features = parent.get("features", []) + spec.get("features", [])
-                parent.update(spec)
-                parent["features"] = features
-                spec = parent
-            merged[alias] = spec
+        # Consider all target conditions. Declarations of one alias can enable different features.
+        for table in (manifest, *manifest.get("target", {}).values()):
+            for kind in ("dependencies", "build-dependencies"):
+                for alias, spec in table.get(kind, {}).items():
+                    spec = {"version": spec} if isinstance(spec, str) else dict(spec)
+                    if spec.get("workspace"):
+                        parent = self.workspace[alias]
+                        parent = {"version": parent} if isinstance(parent, str) else dict(parent)
+                        features = parent.get("features", []) + spec.get("features", [])
+                        spec = {**parent, **spec, "features": features}
+                    merged.setdefault(alias, []).append(spec)
         return merged
-    def closure(self, selected):
-        states = {"culprit-workspace": set(selected)}
+
+    def all_features(self, package):
+        features = self.packages[package].get("features", {})
+        explicit = {value[4:] for members in features.values() for value in members if value.startswith("dep:")}
+        implicit = {
+            alias for alias, specs in self.dependencies(package).items()
+            if any(spec.get("optional", False) for spec in specs) and alias not in explicit
+        }
+        return tuple(sorted(features.keys() | implicit))
+
+    def closure(self, selected, *, package="culprit-workspace"):
+        states = {package: set(selected)}
         changed = True
         while changed:
             changed = False
@@ -65,7 +86,10 @@ class Workspace:
                     continue
                 manifest = self.packages[package]
                 dependencies = self.dependencies(package)
-                active = {alias for alias, spec in dependencies.items() if not spec.get("optional", False)}
+                active = {
+                    alias for alias, specs in dependencies.items()
+                    if any(not spec.get("optional", False) for spec in specs)
+                }
                 requested = {}
                 frontier = list(enabled)
                 visited = set()
@@ -91,19 +115,23 @@ class Workspace:
                     if feature in dependencies and feature not in manifest.get("features", {}):
                         active.add(feature)
                 for alias in active:
-                    spec = dependencies[alias]
-                    name = spec.get("package", alias)
-                    wanted = set(spec.get("features", [])) | requested.get(alias, set())
-                    if spec.get("default-features", True):
-                        wanted.add("default")
-                    before = set(states.get(name, set()))
-                    if name not in states or not wanted <= before:
-                        states.setdefault(name, set()).update(wanted)
-                        changed = True
+                    for spec in dependencies[alias]:
+                        name = spec.get("package", alias)
+                        wanted = set(spec.get("features", [])) | requested.get(alias, set())
+                        if spec.get("default-features", True):
+                            wanted.add("default")
+                        if name not in states or not wanted <= states[name]:
+                            states.setdefault(name, set()).update(wanted)
+                            changed = True
         return states
+
+    def reject_dependencies(self, package, selected, forbidden):
+        if unexpected := self.closure(selected, package=package).keys() & forbidden:
+            raise RuntimeError(f"{package} {selected}: forbidden manifest dependencies {', '.join(sorted(unexpected))}")
+
     def assert_reader(self, features):
         states = self.closure(features)
-        unexpected = set(states) & FORBIDDEN
+        unexpected = states.keys() & (FORBIDDEN | (set(ADAPTERS) - selected_adapters(features)))
         writer_features = {name for name in ADAPTERS if "write" in states.get(name, set()) or "default" in states.get(name, set())}
         if unexpected or writer_features:
             raise AssertionError(f"{features}: forbidden packages {sorted(unexpected)}, writer features {sorted(writer_features)}")
@@ -119,7 +147,7 @@ class BoundaryControls(unittest.TestCase):
             with self.subTest(features=selected):
                 self.workspace.assert_reader(selected)
     def test_real_writer_compositions_keep_the_existing_collector_and_adapters(self):
-        for selected, adapter, recovery in [(("store-adx", "recovery-azure"), "culprit-store-adx", "culprit-blob-azure"), (("store-clickhouse", "recovery-s3"), "culprit-store-clickhouse", "culprit-blob-s3")]:
+        for selected, adapter, recovery in WRITER_FEATURES:
             states = self.workspace.closure(selected)
             self.assertIn("culprit-collector", states)
             self.assertIn("write", states[adapter])
