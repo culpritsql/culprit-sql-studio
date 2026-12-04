@@ -138,12 +138,17 @@ fn where_the_change_is(
         );
     } else if let Some(waited) = wait_investigation(s, finding, app, profile, sql).filter(|_| !app.is_empty()) {
         said.push(waited.sentence(s, app, profile, plans));
-    } else if sql.fallback {
-        said.push(format!(
+    } else if finding.facts.advice.application == ApplicationAdvice::Preferred {
+        let mut application = format!(
             "The change the fix prefers is in the application's code: find where it sends {these} (search for {their} \
              table and column names) and change {them} the way this project ships query changes (an ORM change or a \
-             query rewrite). The fix's SQL is only the fallback it names, for when the application can't change."
-        ));
+             query rewrite)."
+        );
+        if sql.fallback {
+            application
+                .push_str(" The fix's SQL is only the fallback it names, for when the application can't change.");
+        }
+        said.push(application);
     } else if !app.is_empty() && !declines && !sql.in_the_application && !sql.only_runs_on_the_database() && !index_only
     {
         said.push(
@@ -556,7 +561,6 @@ impl FixSql {
         let code: Vec<&str> = sql.lines().filter(|l| !l.trim_start().starts_with("--")).collect();
         let mut out = FixSql {
             in_the_application: finding.facts.advice.application == ApplicationAdvice::Alternative,
-            fallback: finding.facts.advice.application == ApplicationAdvice::Preferred,
             session_drop: finding.facts.advice.diagnostic_cleanup,
             app_role: sql.contains("<app_role>"),
             ..FixSql::default()
@@ -570,6 +574,7 @@ impl FixSql {
                 .map(str::to_ascii_uppercase)
                 .collect();
             let Some(first) = words.first().map(String::as_str) else { continue };
+            out.fallback = finding.facts.advice.application == ApplicationAdvice::Preferred;
             let word = |i: usize| words.get(i).map(String::as_str).unwrap_or_default();
             let has = |w: &str| words.iter().any(|x| x == w);
             let called = if matches!(first, "EXEC" | "EXECUTE") { word(1) } else { first };
@@ -858,4 +863,39 @@ fn written_tables(app: &[&QueryStat], profile: &Profile, plans: Option<culprit_c
         return "the same tables".into();
     }
     format::list(&names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>())
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+    use culprit_core::{Fix, ResolvedReport, Roster};
+
+    #[test]
+    fn the_brief_only_mentions_a_fallback_when_the_advice_includes_sql() {
+        let report: Report = serde_json::from_str(include_str!("../../../../../fixtures/pg-demo.report.json")).unwrap();
+        let roster = Roster::new([culprit_core::Engine::Postgres]).unwrap();
+        let admitted = ResolvedReport::resolve(&report, &roster).unwrap();
+        let mut finding = report.findings[0].clone();
+        finding.queries.clear();
+        finding.category = Category::Queries;
+        finding.facts.advice.disposition = AdviceDisposition::Change;
+        finding.facts.advice.application = ApplicationAdvice::Preferred;
+        finding.fix =
+            Some(Fix { summary: "Change the calling code.".into(), sql: Some("SELECT 1".into()), cost: None });
+        let fallback = "The fix's SQL is only the fallback it names";
+        let preferred = "The change the fix prefers is in the application's code";
+
+        let shown = super::super::agent_brief_in(&admitted, &finding).unwrap();
+        assert!(shown.contains(preferred) && shown.contains(fallback), "{shown}");
+
+        let mut plugin_finding = finding.clone();
+        plugin_finding.fix.as_mut().unwrap().sql = None;
+        let mut shared_finding = culprit_core::redact::redact_finding_in(&finding, admitted.snapshot()).unwrap();
+        shared_finding.fix.as_mut().unwrap().sql = None;
+        for no_sql in [&plugin_finding, &shared_finding] {
+            let shown = super::super::agent_brief_in(&admitted, no_sql).unwrap();
+            assert!(shown.contains(preferred), "{shown}");
+            assert!(!shown.contains(fallback), "{shown}");
+        }
+    }
 }
