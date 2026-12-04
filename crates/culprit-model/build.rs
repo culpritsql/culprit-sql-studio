@@ -89,6 +89,36 @@ fn browser_policy(keys: &BTreeSet<String>) -> String {
     policy
 }
 
+fn write_storage_wire(manifest: &Path, target: &Path) {
+    let path = manifest.join("schema/storage-code.json");
+    println!("cargo:rerun-if-changed={}", path.display());
+    let text = std::fs::read_to_string(path).expect("read storage code schema");
+    let mut schema: serde_json::Value = serde_json::from_str(&text).expect("parse storage code schema");
+    let classes: Vec<(String, Vec<i32>)> =
+        serde_json::from_value(schema["classes"].take()).expect("storage code classes and numbers");
+    let namespace = schema["namespace"].as_str().expect("storage code namespace");
+    let label = schema["label"].as_str().expect("storage code label");
+    assert!(!namespace.is_empty() && namespace != "os" && !label.is_empty(), "invalid native storage namespace");
+    assert!(!classes.is_empty(), "missing native storage codes");
+
+    let mut rust = format!(
+        "const NATIVE_STORAGE: StorageWire = StorageWire {{\n    namespace: {namespace:?},\n    label: {label:?},\n    classes: &[\n"
+    );
+    let mut seen = BTreeSet::new();
+    for (kind, codes) in classes {
+        assert!(
+            matches!(kind.as_str(), "NotFound" | "Permission" | "Full" | "Corrupt" | "Other"),
+            "unknown storage failure kind: {kind}"
+        );
+        for &code in &codes {
+            assert!(code > 0 && seen.insert(code), "invalid or duplicate storage code: {code}");
+        }
+        writeln!(rust, "        (IoFailure::{kind}, &{codes:?}),").unwrap();
+    }
+    rust.push_str("    ],\n};\n");
+    std::fs::write(target.join("storage_wire.rs"), rust).expect("write storage_wire.rs");
+}
+
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
     let dir = manifest.join("../../locales").canonicalize().expect("the locales directory");
@@ -125,6 +155,7 @@ fn main() {
     out.push_str("];\n");
     let target = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     std::fs::write(target.join("catalogs.rs"), out).expect("write catalogs.rs");
+    write_storage_wire(&manifest, &target);
     if let Some(keys) = browser_keys {
         println!("cargo:rustc-cfg=culprit_browser_catalog");
         std::fs::write(target.join("catalog_policy.rs"), browser_policy(&keys)).expect("write catalog_policy.rs");

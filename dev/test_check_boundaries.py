@@ -2845,7 +2845,15 @@ class SemanticBoundaryTests(unittest.TestCase):
                 'const DOC: &str = include_str!("doc.md");\n'
                 'const DATA: &[u8] = include_bytes!("data.bin");\n'
             )
+            storage = model / "error/classification.rs"
+            storage.parent.mkdir()
+            storage.write_text('include!(concat!(env!("OUT_DIR"), "/storage_wire.rs"));\n')
             BOUNDARIES.verify_rust_source_includes(root)
+
+            storage.write_text('include!("../../../culprit-collector/schema/storage-code.rs");\n')
+            with self.assertRaisesRegex(RuntimeError, r"new Rust source include.*error/classification\.rs:1"):
+                BOUNDARIES.verify_rust_source_includes(root)
+            storage.unlink()
 
             for added in (
                 'include!("escape.inc");',

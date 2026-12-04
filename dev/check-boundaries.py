@@ -2489,7 +2489,8 @@ PATH_SEPARATOR = re.compile(r"\s*::")
 RUST_INCLUDE = re.compile(r"\binclude\s*!\s*([({\[])")
 INCLUDE_ALIAS = re.compile(r"\binclude\s+as\b")
 RUST_SOURCE_INCLUDES = {
-    ("crates/culprit-model/src/error/classification.rs", '"../../../culprit-collector/schema/storage-code.rs"'),
+    # Model compiles its local storage diagnostic wire data alongside its catalogs.
+    ("crates/culprit-model/src/error/classification.rs", 'concat!(env!("OUT_DIR"), "/storage_wire.rs")'),
     # Model's build script generates the embedded language catalogs.
     ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalogs.rs")'),
     ("crates/culprit-model/src/i18n/mod.rs", 'concat!(env!("OUT_DIR"), "/catalog_policy.rs")'),

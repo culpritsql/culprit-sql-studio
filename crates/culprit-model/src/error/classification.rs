@@ -54,14 +54,11 @@ struct StorageWire {
     classes: &'static [(IoFailure, &'static [i32])],
 }
 
-// The journal owns the wire vocabulary. The model uses the same data to validate a reported diagnostic.
-mod storage_wire_data {
-    include!("../../../culprit-collector/schema/storage-code.rs");
-}
-use storage_wire_data::NATIVE_STORAGE;
+// The schema is a wire contract for both native diagnostics and reported errors.
+include!(concat!(env!("OUT_DIR"), "/storage_wire.rs"));
 
 impl StorageCode {
-    /// Classify a numeric result against the journal owner's published wire vocabulary.
+    /// Classify a numeric result against the published storage wire vocabulary.
     pub fn classify_native(namespace: &str, number: i32) -> Option<(IoFailure, Self)> {
         if namespace != NATIVE_STORAGE.namespace {
             return None;
