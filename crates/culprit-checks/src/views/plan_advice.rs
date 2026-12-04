@@ -1045,11 +1045,7 @@ verify: Compare a newly compiled plan, lookup counts, reads and time under equiv
                 let plan: &culprit_core::Plan = &plan;
                 let roster = culprit_core::Roster::new([plan.engine]).unwrap();
                 let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-                culprit_plans::view::with_insights_in(
-                    culprit_plans::insights::PlanInput::Resolved(view),
-                    None,
-                    plan.insights.as_ref(),
-                )
+                culprit_plans::view::plan_view_resolved(view)
             }
             .time_note
             .as_deref()

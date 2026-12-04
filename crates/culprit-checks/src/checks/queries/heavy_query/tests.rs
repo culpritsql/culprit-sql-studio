@@ -430,12 +430,13 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
     (plan.total_cost, plan.root.subtree_cost) = (100.0, 100.0);
     let mut q = snapshot.workload.as_ref().expect("workload").queries[0].clone();
     (q.mean_time_ms, q.logical_reads, q.rows) = (1.0, Some(20.0 * q.executions), Some(2.0 * q.executions));
-    assert!(!{
-        let plan: &culprit_core::Plan = &plan;
-        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+    let roster = culprit_core::Roster::new([snapshot.server.engine]).unwrap();
+    let unit = roster.require(&snapshot.server.engine).unwrap().plan_policy().read_unit();
+    let runs_cheaply = |plan: &culprit_core::Plan| {
         let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        culprit_plans::insights::runs_cheaply_in(culprit_plans::insights::PlanInput::Resolved(view), &q)
-    });
+        culprit_plans::insights::runs_cheaply_in(culprit_plans::insights::PlanInput::Resolved(view), &q, unit)
+    };
+    assert!(!runs_cheaply(&plan));
     // The same plan finding its rows through indexes.
     fn seek(n: &mut PlanNode) {
         if n.kind == NodeKind::Scan {
@@ -444,12 +445,7 @@ fn a_plan_that_reads_a_whole_table_is_not_called_cheap() {
         n.children.iter_mut().for_each(seek);
     }
     seek(&mut plan.root);
-    assert!({
-        let plan: &culprit_core::Plan = &plan;
-        let roster = culprit_core::Roster::new([plan.engine]).unwrap();
-        let view = culprit_core::engines::PlanView::resolve(plan, &roster).unwrap();
-        culprit_plans::insights::runs_cheaply_in(culprit_plans::insights::PlanInput::Resolved(view), &q)
-    });
+    assert!(runs_cheaply(&plan));
 }
 
 #[test]
