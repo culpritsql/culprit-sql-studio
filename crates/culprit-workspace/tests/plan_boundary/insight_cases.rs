@@ -3165,14 +3165,14 @@ fn feedback_disabled(plan: &Plan) -> Option<&culprit_core::plan_facts::PlanMemor
     })
 }
 
-fn fixture_table_catalog(tables: &[CatalogTable], owner: &EngineId) -> culprit_core::Snapshot {
+fn fixture_table_catalog(tables: &[CatalogTable], owner: &EngineId) -> culprit_core::SnapshotDraft {
     let json = if owner == &ids::MSSQL {
         include_str!("../../../../fixtures/mssql-demo.json")
     } else {
         assert_eq!(owner, &ids::POSTGRES);
         include_str!("../../../../fixtures/postgres-demo.json")
     };
-    let mut snapshot: culprit_core::Snapshot = serde_json::from_str(json).unwrap();
+    let mut snapshot: culprit_core::SnapshotDraft = serde_json::from_str(json).unwrap();
     let table_template = snapshot.tables[0].clone();
     let index_template = snapshot.indexes[0].clone();
     snapshot.tables = tables

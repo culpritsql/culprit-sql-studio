@@ -5,6 +5,7 @@
 //! A connection names its log, or Culprit finds it ([`discover`]): frameworks write their log beside the database by
 //! convention (Rails keeps `db/production.sqlite3` and logs to `log/production.log`).
 
+use culprit_core::coverage::CoverageExt as _;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::time::{Duration, Instant};

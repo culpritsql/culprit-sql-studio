@@ -42,7 +42,11 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
     };
     let coverage = &native.sources[0];
     scan.sources.retain(|source| source.source != coverage.source);
-    scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
+    scan.sources.push(SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        state: coverage.state,
+        reason: None,
+    });
     culprit_core::facts::mssql::set_page_waits(
         &mut scan,
         Some(PageWaitSnapshot {
@@ -68,7 +72,11 @@ async fn authenticated_page_targets_reuse_scan_explanations_and_reference_origin
                 .unwrap()
         } else {
             let coverage = &source.observation.snapshot().unwrap().sources[0];
-            let outcome = SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None };
+            let outcome = SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+                state: coverage.state,
+                reason: None,
+            };
             culprit_checks::page_waits::explain(
                 &observations(&rows),
                 Some(&outcome),

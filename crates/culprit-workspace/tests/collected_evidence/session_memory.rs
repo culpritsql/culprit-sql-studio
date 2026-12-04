@@ -34,7 +34,11 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
     };
     let coverage = &native.sources[0];
     scan.sources.retain(|source| source.source != coverage.source);
-    scan.sources.push(SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None });
+    scan.sources.push(SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+        state: coverage.state,
+        reason: None,
+    });
     culprit_core::facts::mysql::set_session_memory(
         &mut scan,
         Some(SessionMemorySnapshot {

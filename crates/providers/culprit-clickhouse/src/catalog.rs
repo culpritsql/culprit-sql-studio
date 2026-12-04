@@ -1,6 +1,7 @@
 use crate::client::Client;
 use culprit_clickhouse_knowledge::reads::{ColumnRow, Columns, DeclaredRead, Identity, TableRow, Tables};
-use culprit_core::{ColumnInfo, Coverage, Result, Source, TableStat, message};
+use culprit_core::{Coverage, Result, Source, message};
+use culprit_model::catalog::{ColumnInfo, TableStat};
 
 fn bounded<T>(coverage: &mut Coverage, source: &Source, result: Result<Vec<T>>, limit: usize) -> Vec<T> {
     let Some(mut rows) = coverage.read_rows(source, result) else {

@@ -129,8 +129,8 @@ impl Check for OwnerCheck {
         let owner = engine.resolved().expect("population analysis holds the admitted scan owner");
         let report = culprit_checks::analyze_admitted(snapshot.clone(), &[], &self.roster, owner).unwrap();
         let mut finding = report.findings.into_iter().next().unwrap();
-        finding.id = "fixture.owner:shared-id".into();
-        finding.check = "fixture.owner".into();
+        finding.check = culprit_core::CheckId::parse("fixture.owner").expect("declared check ID");
+        finding.id = culprit_core::FindingId::new(&finding.check, "shared-id").expect("fixture finding ID");
         finding.subject.kind = culprit_core::SubjectKind::Query;
         finding.title = match snapshot.workload.as_ref().and_then(|workload| workload.population.as_ref()) {
             Some(population) => format!("Group {} evidence", population.id),

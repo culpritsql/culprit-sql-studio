@@ -67,7 +67,11 @@ fn outcomes(source: &CollectionDescription) -> Vec<SourceOutcome> {
         .unwrap()
         .sources
         .iter()
-        .map(|source| SourceOutcome { source: source.source.clone(), state: source.state, reason: None })
+        .map(|source| SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse(&source.source).expect("a valid source identifier"),
+            state: source.state,
+            reason: None,
+        })
         .collect()
 }
 

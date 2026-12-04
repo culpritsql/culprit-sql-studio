@@ -3,6 +3,7 @@ use crate::{
     read::{NativeRead, ReadError, integer, invalid_data, optional_integer, optional_text, text},
     value::Rec,
 };
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::{
     Coverage, Pressure, Replica, ReplicaCondition, ReplicaRole, Result, SnapshotDraft as Snapshot,
     telemetry::{AvailabilityReplicaSample, CollectionStop, GeoReplicationSample, ReplicationFact, canonical_time},

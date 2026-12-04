@@ -492,7 +492,7 @@ mod evidence {
             LocalizedText::raw("Fixture count"),
             SectionProvenance {
                 engine: SEVENTH,
-                scan_id: Some(SCAN_ID.into()),
+                scan_id: SCAN_ID.into(),
                 database: Some(identity.clone()),
                 taken_at: instant(),
             },

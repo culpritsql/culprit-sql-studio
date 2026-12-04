@@ -79,7 +79,11 @@ async fn authenticated_writer_rosters_replay_the_same_native_access_relationship
         let (focus, native) = native(&source, &records);
         let context = NativeReadContext::from_snapshot(&source).unwrap();
         let coverage = &source.observation.snapshot().unwrap().sources[0];
-        let outcome = SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None };
+        let outcome = SourceOutcome {
+            source: culprit_core::coverage::SourceId::parse(&coverage.source).expect("a valid source identifier"),
+            state: coverage.state,
+            reason: None,
+        };
         let expected = culprit_checks::page_waits::explain_writers(
             focus,
             &context,

@@ -124,7 +124,7 @@ fn rule_id_for(f: &Finding) -> String {
     {
         return format!("sql-lint:{kind}");
     }
-    f.check.clone()
+    f.check.to_string()
 }
 
 fn sarif_level(severity: Severity) -> &'static str {

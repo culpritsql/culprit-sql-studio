@@ -47,7 +47,7 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
     fn reaches_retained(
         id: &str,
         edges: &BTreeMap<String, Vec<String>>,
-        retained: &BTreeSet<String>,
+        retained: &BTreeSet<&str>,
         path: &mut BTreeSet<String>,
     ) -> bool {
         if retained.contains(id) {
@@ -64,7 +64,7 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
     }
     let mut removed = 0;
     for (name, report) in demo_reports() {
-        let retained: BTreeSet<_> = report.findings.iter().map(|f| f.id.clone()).collect();
+        let retained: BTreeSet<_> = report.findings.iter().map(|f| f.id.as_str()).collect();
         let mut edges = BTreeMap::new();
         for decision in &report.refinement {
             assert!(
@@ -86,7 +86,8 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
         for check in culprit_checks::all() {
             let info = check.info_in(engines);
             let ran = report.assessments.iter().any(|a| {
-                a.check == info.id && !matches!(a.status, CheckStatus::Unavailable | CheckStatus::NotApplicable)
+                a.check == info.id.as_str()
+                    && !matches!(a.status, CheckStatus::Unavailable | CheckStatus::NotApplicable)
             });
             if !ran {
                 continue;
@@ -94,7 +95,7 @@ fn removed_findings_have_a_trace_to_a_retained_cause() {
             for finding in
                 check.run_in(&report.snapshot, culprit_core::EngineAccess::admitted(admitted.engine()), engines.plans())
             {
-                if retained.contains(&finding.id) {
+                if retained.contains(finding.id.as_str()) {
                     continue;
                 }
                 removed += 1;
@@ -369,7 +370,9 @@ fn an_event_session_is_one_session_created_once_and_stopped() {
                     f.id
                 );
                 let definition = sql[at..].split(';').next().unwrap_or_default().to_string();
-                if let Some((other, first)) = defined.insert(session.to_string(), (definition.clone(), f.id.clone())) {
+                if let Some((other, first)) =
+                    defined.insert(session.to_string(), (definition.clone(), f.id.to_string()))
+                {
                     assert_eq!(other, definition, "{name}: {first} and {} define {session} two ways", f.id);
                 }
             }
@@ -2312,16 +2315,16 @@ fn applying_recommended_index_or_drop_resolves_the_finding() {
             {
                 let mut after = report.snapshot.clone();
                 let idx_leaf = f.subject.name.rsplit('.').next().unwrap_or(&f.subject.name);
-                let fk_before: Vec<String> =
-                    report.findings.iter().filter(|g| g.check == "unindexed-fk").map(|g| g.id.clone()).collect();
+                let fk_before: Vec<_> =
+                    report.findings.iter().filter(|g| g.check == "unindexed-fk").map(|g| g.id.as_str()).collect();
                 after.indexes.retain(|i| !i.name.eq_ignore_ascii_case(idx_leaf));
                 let roster =
                     culprit_portable_roster::builtin_subset(std::slice::from_ref(&after.server.engine)).unwrap();
                 let owner = roster.require(&after.server.engine).unwrap();
                 let next = culprit_checks::analyze_admitted(after, &[], &roster, owner).unwrap();
                 assert!(!next.findings.iter().any(|g| g.id == f.id), "{name}: dropping index did not resolve {}", f.id);
-                let fk_after: Vec<String> =
-                    next.findings.iter().filter(|g| g.check == "unindexed-fk").map(|g| g.id.clone()).collect();
+                let fk_after: Vec<_> =
+                    next.findings.iter().filter(|g| g.check == "unindexed-fk").map(|g| g.id.as_str()).collect();
                 assert_eq!(fk_before, fk_after, "{name}: dropping {} introduced a new unindexed-fk finding", f.id);
                 verified_drops += 1;
             }

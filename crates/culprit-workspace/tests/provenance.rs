@@ -284,9 +284,11 @@ fn point(host: &str, at: &str, id: &str, runs: f64) -> Snapshot {
     w.windowed = false;
     w.window_start = Some("2026-10-01T00:00:00Z".into());
     w.window_end = Some(at.into());
-    w.window_hours = (culprit_core::format::epoch_seconds(at).unwrap()
-        - culprit_core::format::epoch_seconds(w.window_start.as_deref().unwrap()).unwrap())
-        / 3600.0;
+    w.window_hours = Some(
+        (culprit_core::format::epoch_seconds(at).unwrap()
+            - culprit_core::format::epoch_seconds(w.window_start.as_deref().unwrap()).unwrap())
+            / 3600.0,
+    );
     w.total_time_ms = runs * 10.0;
     w.total_executions = runs;
     w.queries.truncate(1);

@@ -1,6 +1,7 @@
 //! Operational failures and allocation limits from the current database's catalogs and statistics.
 use crate::read::QueryRead;
 use crate::{read::query, rows::iso, sources};
+use culprit_core::coverage::CoverageExt as _;
 use culprit_core::operations::{FreezeAge, OperationalCounter, OperationalCounterKind as Kind};
 use culprit_core::{Coverage, FileScope, SnapshotDraft as Snapshot};
 

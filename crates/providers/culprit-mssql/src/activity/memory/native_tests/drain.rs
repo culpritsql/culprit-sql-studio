@@ -227,7 +227,11 @@ mod tests {
         let rows = observations.iter().collect::<Vec<_>>();
         let report = culprit_checks::request_memory::explain_in(
             culprit_checks::request_memory::RequestMemoryEvidence { context: &context, observations: &rows },
-            Some(&SourceOutcome { source: waiter.source.clone(), state: SourceState::Collected, reason: None }),
+            Some(&SourceOutcome {
+                source: culprit_core::coverage::SourceId::parse(&waiter.source).expect("a valid source identifier"),
+                state: SourceState::Collected,
+                reason: None,
+            }),
             culprit_core::EngineAccess::admitted(crate::native_owner()),
         )
         .unwrap();

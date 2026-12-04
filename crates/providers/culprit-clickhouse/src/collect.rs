@@ -4,7 +4,7 @@ use culprit_clickhouse_knowledge::{
     reads::{DeclaredRead, LogTimeline, Window, WorkloadLog, instant, scan_health_reads},
 };
 use culprit_core::{
-    Capability, Coverage, Result, Snapshot, SnapshotNative, SnapshotOptions, facts::clickhouse, message,
+    Capability, Coverage, Result, Snapshot, SnapshotDraft, SnapshotNative, SnapshotOptions, facts::clickhouse, message,
 };
 use culprit_model::{
     UtcInstant,
@@ -12,7 +12,11 @@ use culprit_model::{
 };
 use std::time::Instant;
 
-pub(crate) async fn snapshot(provider: &Provider, connection: &str, options: &SnapshotOptions) -> Result<Snapshot> {
+pub(crate) async fn snapshot(
+    provider: &Provider,
+    connection: &str,
+    options: &SnapshotOptions,
+) -> Result<SnapshotDraft> {
     options.require_default_workload_population()?;
     let client = provider.client.session()?;
     let started = Instant::now();
@@ -90,13 +94,12 @@ pub(crate) async fn snapshot(provider: &Provider, connection: &str, options: &Sn
     Snapshot::from_parts(
         base,
         SnapshotNative {
-            owner: client.engine().id(),
             observations: points.into_iter().map(clickhouse::scan_observation).collect(),
-            options: Some(options.clone()),
             workload: workload_native,
-            ..Default::default()
+            ..SnapshotNative::empty(client.engine().id())
         },
-    )
+    )?
+    .into_draft()
 }
 
 fn request_summary(options: &SnapshotOptions) -> ScanRequestSummary {

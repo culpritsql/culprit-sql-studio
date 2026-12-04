@@ -19,7 +19,11 @@ fn report(case: CounterRatioCase) -> CounterRatioReport {
         })
         .collect::<Vec<_>>();
     let native = &source.observation.snapshot().unwrap().sources[0];
-    let outcome = SourceOutcome { source: native.source.clone(), state: native.state, reason: None };
+    let outcome = SourceOutcome {
+        source: culprit_core::coverage::SourceId::parse(&native.source).expect("a valid source identifier"),
+        state: native.state,
+        reason: None,
+    };
     culprit_checks::counter_ratios::explain(&samples, Some(&outcome), true).unwrap()
 }
 
