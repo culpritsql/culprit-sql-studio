@@ -674,27 +674,18 @@ RETIRED_MODEL_RE = re.compile(r"\b(?:" + "|".join(RETIRED_MODEL_TYPES) + r")\b")
 
 
 def engine_variants(text):
-    """Only Rust declarations can define the enum and array. Require one exhaustive, nonempty Engine::ALL."""
+    """Read the plain variants of the production wire enum, independently of roster order."""
     syntax = mask_tokens(production_source(text), literals=True)
-    surface = module_surface(syntax)
-    enums = list(re.finditer(r"\benum\s+Engine\s*\{", surface))
-    definitions = []
-    for impl in re.finditer(r"\bimpl\s+(?:(?:self|crate(?:\s*::\s*model)?)\s*::\s*)?Engine\s*\{", surface):
-        body = syntax[impl.end():after_balanced(syntax, impl.end(), BRACES, "{") - 1]
-        for declaration in re.finditer(r"\bconst\s+ALL\b", module_surface(body)):
-            definitions.append(body[declaration.end():])
-    if len(enums) == len(definitions) == 1:
+    enums = list(re.finditer(r"\benum\s+Engine\s*\{", module_surface(syntax)))
+    if len(enums) == 1:
         start = enums[0].end()
         enum_body = syntax[start:after_balanced(syntax, start, BRACES, "{") - 1]
-        declared = {name.strip() for _, name in comma_separated(enum_body) if name.strip()}
-        array = re.match(r"\s*:\s*\[\s*(?:Self|Engine)\s*;\s*(\d+)\s*\]\s*=\s*\[([^]]*)\]\s*;", definitions[0])
-        if array:
-            entries = array[2].strip().removesuffix(",").split(",")
-            variants = {m[1] for entry in entries if (m := re.fullmatch(r"(?:Self|Engine)\s*::\s*(\w+)", entry.strip()))}
-            if declared == variants and len(variants) == len(entries) == int(array[1]) and variants:
-                return variants
-    raise RuntimeError("cannot read the variants of Engine::ALL: expected one exhaustive, nonempty production array "
-                       "for the Engine enum in culprit-core/src/model/mod.rs")
+        variants = [name.strip() for _, name in comma_separated(enum_body) if name.strip()]
+        if variants and len(variants) == len(set(variants)) and all(re.fullmatch(r"[A-Za-z_]\w*", name)
+                                                                   for name in variants):
+            return set(variants)
+    raise RuntimeError("expected one nonempty production Engine enum with distinct unit variants "
+                       "in culprit-core/src/model/mod.rs")
 
 
 ENGINE_VARIANTS = engine_variants((ROOT / "crates/culprit-core/src/model/mod.rs").read_text())
@@ -1569,10 +1560,41 @@ def verify_roster_profile_call(root, rust, path):
                                 "with the entry's id in Roster::new"))
 
 
+def verify_builtin_roster_order(root, rust, path, selector_order):
+    syntax = mask_tokens(rust.read(path).code, literals=True)
+    surface = module_surface(syntax)
+    declarations = list(re.finditer(r"\bconst\s+BUILTIN_ORDER\b", surface))
+    constructor = re.search(
+        r"\bpub\s+fn\s+builtin_roster\s*\(\s*\)\s*->\s*Roster\s*\{", surface,
+    )
+    if len(declarations) == 1 and constructor:
+        array = re.match(
+            r"\s*:\s*\[\s*EngineId\s*;\s*(\d+)\s*\]\s*=\s*\[([^]]*)\]\s*;",
+            syntax[declarations[0].end():],
+        )
+        end = after_balanced(syntax, constructor.end(), BRACES, "{") - 1
+        body = syntax[constructor.end():end]
+        if array and re.fullmatch(r"\s*Roster\s*::\s*new\s*\(\s*BUILTIN_ORDER\s*\)"
+                                  r"\s*\.\s*expect\s*\(\s*\)\s*", body):
+            entries = [re.fullmatch(r"Engine\s*::\s*(\w+)", item.strip())
+                       for _, item in comma_separated(array[2]) if item.strip()]
+            if len(entries) == int(array[1]) and all(entries):
+                ids = tuple(entry[1] for entry in entries)
+                if ids == tuple(selector_order):
+                    return
+    raise RuntimeError(f"{path.relative_to(root)}: builtin_roster must use the exhaustive "
+                       "BUILTIN_ORDER array in portable selector order")
+
+
 def verify_native_spec_selector(root, rust, native_module, portable_module, engine_path):
     native_path = native_module.path
     declarations = []
     profile_paths = []
+    for path in boundary_source_files(root):
+        body = path.read_text()
+        if "builtin_profile" in body:
+            syntax = mask_tokens(body, literals=True)
+            profile_paths.extend(path for _ in re.finditer(r"\bbuiltin_profile\b", syntax))
     desktop = root / "app/src-tauri"
     if (desktop / "Cargo.toml").is_file():
         rust.load_crate(desktop)
@@ -1581,9 +1603,6 @@ def verify_native_spec_selector(root, rust, native_module, portable_module, engi
     }
     for path in sorted(paths):
         body = rust.read(path).code
-        if "builtin_profile" in body:
-            syntax = mask_tokens(body, literals=True)
-            profile_paths.extend(path for _ in re.finditer(r"\bbuiltin_profile\b", syntax))
         if "native_spec" in body:
             syntax = mask_tokens(body, literals=True)
             declarations.extend(location(path.relative_to(root), syntax, decl.start(), "native_spec")
@@ -1602,15 +1621,15 @@ def verify_native_spec_selector(root, rust, native_module, portable_module, engi
         r"Engine\s*::\s*(\w+)\s*=>\s*&\s*super\s*::\s*(\w+)\s*::\s*(\w+)", engines, "native_spec",
     )
     roster_path = portable_module.path.with_name("roster.rs")
-    # Until crate separation, pin the selector, shim and Roster::new initializer by production source spelling.
-    # The walk excludes tests and external consumers, and does not expand macros or trace indirect static access.
+    # Until crate separation, pin the private selector and Roster::new initializer by source spelling.
+    # This includes tests. It does not expand macros, trace indirect static access or scan external consumers.
     selector_heads = list(re.finditer(
         r"(?P<visibility>\bpub\b(?:\s*\([^)]*\))?\s*)?(?:(?:const|async|unsafe|extern)\s+)*"
         r"\bfn\s+builtin_profile\s*\(\s*id\s*:\s*EngineId\s*\)\s*->"
         r"\s*&\s*'static\s+Profile\s*\{", portable_module.surface,
     ))
-    if len(selector_heads) != 1 or sorted(profile_paths) != sorted([portable_module.path] * 2 + [roster_path]):
-        raise RuntimeError("builtin_profile must have one definition, one roster call and one Engine::spec shim")
+    if len(selector_heads) != 1 or sorted(profile_paths) != sorted([portable_module.path, roster_path]):
+        raise RuntimeError("builtin_profile must have one definition and one call from Roster::new")
     if selector_heads[0]["visibility"]:
         raise RuntimeError(location(portable_module.path.relative_to(root), portable_module.syntax,
                                     selector_heads[0].start("visibility"), "builtin_profile must be private"))
@@ -1620,19 +1639,8 @@ def verify_native_spec_selector(root, rust, native_module, portable_module, engi
         r"Engine\s*::\s*(\w+)\s*=>\s*&\s*(\w+)\s*::\s*portable\s*::\s*(PROFILE)",
         engines, "builtin_profile",
     )
-    shims = []
-    for impl in re.finditer(r"\bimpl\s+Engine\s*\{", portable_module.surface):
-        close = after_balanced(portable_module.syntax, impl.end(), BRACES, "{") - 1
-        body = portable_module.syntax[impl.end():close]
-        for shim in re.finditer(
-            r"\bpub\s+fn\s+spec\s*\(\s*self\s*\)\s*->\s*&\s*'static\s+Profile\s*\{",
-            module_surface(body),
-        ):
-            end = after_balanced(body, shim.end(), BRACES, "{") - 1
-            shims.append(body[shim.end():end])
-    if len(shims) != 1 or not re.fullmatch(r"\s*builtin_profile\s*\(\s*self\s*\)\s*", shims[0]):
-        raise RuntimeError("Engine::spec must only forward to builtin_profile(self)")
     verify_matching_spec_owners(portable, native)
+    verify_builtin_roster_order(root, rust, roster_path, portable)
     return native_path, selector.start(), end_native
 
 
@@ -2674,131 +2682,34 @@ def verify_native_failure_text(root, rust):
                 raise RuntimeError(location(rel, body, sink.start(), "native failure text reaches a public diagnostic"))
 
 
-# Landing 5 removes this migration guard and the saved forms. It enforces which
-# entries our own lanes may use, not what an external embedder can write.
-# Test-only code is exempt: parity fixtures intentionally exercise saved entry
-# behavior as well as admitted behavior.
-LEGACY_ENGINE_ENTRIES = {
-    "culprit-core/src/engines/inputs.rs": (("EngineAccess", "for_legacy_entry", ("for_legacy_entry",)),),
-    "culprit-core/src/check.rs": (
-        ("dyn Check + '_", "info", ("CheckEngines::Saved",)),
-        ("dyn Check + '_", "run", ("for_legacy_entry", "CheckEngines::Saved")),
-        ("dyn Check + '_", "evidence", ("for_legacy_entry",)),
-    ),
-    "culprit-core/src/provider.rs": (
-        ("dyn Provider + '_", "deadlocks", ("for_legacy_entry",)),
-        ("dyn Provider + '_", "recorded_changes", ("for_legacy_entry",)),
-    ),
-    "culprit-core/src/dialect/snapshot_ddl.rs": (
-        (None, "snapshot_table_ddls", ("for_legacy_entry",)),
-        (None, "table_ddl", ("for_legacy_entry",)),
-    ),
-    "culprit-checks/src/summary.rs": ((None, "summarize", ("for_legacy_entry",)),),
-    "culprit-checks/src/pipeline.rs": (
-        ("Pipeline", "with_check", ("CheckEngines::Saved",)),
-        ("Pipeline", "run", ("for_legacy_entry", "CheckEngines::Saved")),
-    ),
-    "culprit-checks/src/support/mod.rs": ((None, "since_phrase", ("for_legacy_entry",)),),
-    "culprit-checks/src/evidence.rs": (
-        (None, "index_catalog", ("for_legacy_entry",)),
-        (None, "index_catalog_for_table", ("for_legacy_entry",)),
-        (None, "assess", ("for_legacy_entry",)),
-    ),
-    "culprit-checks/src/checks/indexes/mod.rs": ((None, "redundant_indexes", ("for_legacy_entry",)),),
-}
-SAVED_FORMS = re.compile(
-    r"\bfor_legacy_entry\b|\bCheckEngines\s*::\s*(?:Saved\b|\{[^{}]*\bSaved\b[^{}]*\})"
+# Source-level regression guard. Rust visibility and the external signature probes enforce capability types.
+# This scans ordinary spellings in every source file, including tests, and does not resolve aliases or expand macros.
+RETIRED_INPUT_TYPES = r"(?:CheckEngines|PlanInput|DiscoveryScope)"
+RETIRED_ENGINE_ENTRIES = re.compile(
+    rf"\bfor_legacy_entry\b|\b{RETIRED_INPUT_TYPES}\s*::\s*(?:Saved\b|\{{[^{{}}]*\bSaved\b[^{{}}]*\}})"
+    r"|\b(?:Engine|EngineId)\s*::\s*(?:ALL|spec)\b"
 )
-ENGINE_ACCESS_OWNER = "culprit-core/src/engines/inputs.rs"
 
 
-def legacy_access_offsets(syntax, relative, permitted):
-    def refuse(at):
-        raise RuntimeError(location(relative, syntax, at, "saved EngineAccess is limited to legacy entries"))
-
-    module = module_surface(syntax)
-    approved = set()
-    for owner, name, forms in permitted:
-        start, end = 0, len(syntax)
-        if owner is not None:
-            header = rf"\bimpl\s+{re.escape(owner)}\s*\{{"
-            impls = list(re.finditer(header, module))
-            if len(impls) != 1:
-                refuse(impls[0].start() if impls else 0)
-            start = impls[0].end()
-            end = after_balanced(syntax, start, BRACES, "{") - 1
-        members = module_surface(syntax[start:end])
-        declarations = list(re.finditer(rf"\bfn\s+{name}\s*\(", members))
-        if len(declarations) != 1:
-            refuse(start + (declarations[0].start() if declarations else 0))
-        declaration = start + declarations[0].start()
-        parameters = function_params_end(syntax, start + declarations[0].end() - 1)
-        opening = syntax.find("{", parameters, end)
-        if opening < 0 or ";" in syntax[parameters:opening]:
-            refuse(declaration)
-        closing = after_balanced(syntax, opening + 1, BRACES, "{")
-        body = syntax[opening + 1:closing - 1]
-        uses = list(SAVED_FORMS.finditer(syntax, declaration, closing))
-        if tuple(re.sub(r"\s+", "", use[0]) for use in uses) != forms:
-            refuse(declaration)
-        if re.search(r"\b(?:fn|macro_rules)\b|\|", body):
-            refuse(opening)
-        for use in uses:
-            if use[0] == "for_legacy_entry" and not re.match(r"\s*\(", syntax[use.end():]):
-                refuse(use.start())
-        if name == "for_legacy_entry" and re.sub(r"\s+", "", body) != "Self{id,engine:None}":
-            refuse(opening)
-        approved.update(use.start() for use in uses)
-    return approved
-
-
-def verify_legacy_engine_access(root, rust):
-    app = root / "app/src-tauri"
-    if (app / "Cargo.toml").is_file() or (app / "src").is_dir():
-        rust.load_crate(app)
-    paths = [path for path, _ in rust.under(root / "crates")]
-    paths.extend(path for path in rust.modules if path.is_relative_to(app))
-    for path in paths:
-        body = rust.read(path).code
+def verify_retired_engine_entries(root):
+    for path in boundary_source_files(root):
+        body = path.read_text()
         syntax = mask_tokens(body, literals=True)
         relative = path.relative_to(root)
-        file = relative.as_posix().removeprefix("crates/")
-        permitted = LEGACY_ENGINE_ENTRIES.get(file)
-        uses = list(SAVED_FORMS.finditer(syntax))
-        literals = [
-            occurrence for occurrence in re.finditer(r"\bEngineAccess\s*\{", syntax)
-            if not re.search(r"(?:\bstruct\s+|\bimpl\s+|->\s*(?:\w+\s*::\s*)*)$", syntax[:occurrence.start()])
-        ]
-        for literal in literals:
-            raise RuntimeError(location(relative, body, literal.start(), "saved EngineAccess is limited to legacy entries"))
-        if file == "culprit-core/src/check.rs":
-            # Self::Saved is only the existing match arm in the two accessors on CheckEngines.
-            for impl in re.finditer(r"\bimpl\s*<'a>\s+CheckEngines<'a>\s*\{", module_surface(syntax)):
-                close = after_balanced(syntax, impl.end(), BRACES, "{")
-                scope = syntax[impl.end():close - 1]
-                for accessor in ("roster", "where_supported"):
-                    member = re.search(rf"\bfn\s+{accessor}\s*\(", module_surface(scope))
-                    if not member:
-                        raise RuntimeError(location(relative, body, impl.start(), "saved CheckEngines accessor changed"))
-                    opening = scope.index("{", function_params_end(scope, member.end() - 1))
-                    closing = after_balanced(scope, opening + 1, BRACES, "{")
-                    if len(re.findall(r"\bSelf\s*::\s*Saved\b", scope[opening:closing])) != 1:
-                        raise RuntimeError(location(relative, body, impl.start(), "saved CheckEngines accessor changed"))
-                if len(re.findall(r"\bSelf\s*::\s*Saved\b", scope)) != 2:
-                    raise RuntimeError(location(relative, body, impl.start(), "saved CheckEngines is limited to legacy entries"))
-        if file == ENGINE_ACCESS_OWNER and permitted:
-            # The only struct expressions in the type's impl are its two constructors.
-            impl = re.search(r"\bimpl\s+EngineAccess\s*\{", module_surface(syntax))
-            if impl:
-                close = after_balanced(syntax, impl.end(), BRACES, "{")
-                if len(re.findall(r"\bSelf\s*\{", syntax[impl.end():close])) != 4:
-                    raise RuntimeError(location(relative, body, impl.start(), "EngineAccess constructor sites changed"))
-        if not uses and not permitted:
-            continue
-        approved = legacy_access_offsets(syntax, relative, permitted or ())
-        for use in uses:
-            if use.start() not in approved:
-                raise RuntimeError(location(relative, body, use.start(), "saved EngineAccess is limited to legacy entries"))
+        if use := RETIRED_ENGINE_ENTRIES.search(syntax):
+            raise RuntimeError(location(relative, body, use.start(), "retired engine entry; use admitted input"))
+        for declaration in re.finditer(rf"\b(enum|impl(?:\s*<[^>]*>)?)\s+{RETIRED_INPUT_TYPES}"
+                                       r"(?:\s*<[^>]*>)?\s*\{", syntax):
+            start = declaration.end()
+            end = after_balanced(syntax, start, BRACES, "{") - 1
+            contents = syntax[start:end]
+            if declaration[1] == "enum":
+                retired = re.search(r"\bSaved\b", module_surface(contents))
+            else:
+                retired = re.search(r"\bSelf\s*::\s*Saved\b", contents)
+            if retired:
+                raise RuntimeError(location(relative, body, start + retired.start(),
+                                            "retired saved input; use admitted input"))
 
 
 def verify_semantic_boundaries(root=ROOT, *, strict=None):
@@ -2808,7 +2719,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
     verify_declared_source_descriptors(root, rust)
     verify_error_locators(root, rust=rust)
     verify_native_failure_text(root, rust)
-    verify_legacy_engine_access(root, rust)
+    verify_retired_engine_entries(root)
     verify_engine_owner_implementations(root, rust)
     native_selector = verify_native_spec_boundary(root, rust)
     verify_ceilings(root, rust=rust)
@@ -2945,7 +2856,7 @@ def verify_semantic_boundaries(root=ROOT, *, strict=None):
         if rel == "crates/culprit-core/src/engines/mod.rs":
             for lineno, line in enumerate(body.splitlines(), 1):
                 if engine_fact_re.search(line):
-                    raise RuntimeError(f"{rel}:{lineno} references engine-specific facts in Engine::spec dispatcher")
+                    raise RuntimeError(f"{rel}:{lineno} references engine-specific facts in the built-in profile dispatcher")
             continue
         if native_selector and path == native_selector[0]:
             body = blank_ranges(body, (native_selector[1:],))

@@ -1223,17 +1223,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
                 self.write(core + "engines/mod.rs", "mod native { " + extra + "pub trait NativeEngineSpec { fn policy(&self) -> " + result + "; } }")
                 self.assertEqual(len(self.measured("Profile", "engine-named spec result variant")), expected)
 
-    def test_review_engine_all_rejects_decoy_and_ambiguity(self):
-        valid = "impl Engine { const ALL: [Self; 1] = [Self::Mysql]; }"
-        invalid = valid.replace("Self; 1", "Self; Self::COUNT")
-        enum = "enum Engine { Mysql }"
-        self.assertEqual(BOUNDARIES.engine_variants(enum + valid + "mod fixture {" + valid + "}"), {"Mysql"})
-        for definition in (invalid + "#[cfg(test)] mod fixture {" + valid + "}", "mod fixture {" + valid + "}",
-                           valid + valid, "impl Engine { const ALL: [Self; 0] = []; }"):
-            with self.subTest(definition=definition), self.assertRaisesRegex(RuntimeError, "Engine::ALL"):
-                BOUNDARIES.engine_variants(enum + definition)
-        with self.assertRaisesRegex(RuntimeError, "Engine::ALL"):
-            BOUNDARIES.engine_variants("enum Engine { Mysql, Example }" + valid)
+    def test_engine_variants_come_from_only_the_production_wire_enum(self):
+        enum = "enum Engine { Mysql, Example }"
+        decoy = "mod fixture { enum Engine { Removed } }"
+        self.assertEqual(BOUNDARIES.engine_variants(enum + decoy), {"Mysql", "Example"})
+        self.assertEqual(BOUNDARIES.engine_variants(enum + "#[cfg(test)] " + decoy), {"Mysql", "Example"})
+        for source in (decoy, enum + enum, "enum Engine {}", "enum Engine { Mysql, Mysql }",
+                       "enum Engine { Mysql(u32) }"):
+            with self.subTest(source=source), self.assertRaisesRegex(RuntimeError, "production Engine enum"):
+                BOUNDARIES.engine_variants(source)
 
     def test_review_grouped_engine_variants_each_spend_one_reference(self):
         self.write("crates/culprit-warehouse/src/lib.rs", '''
@@ -1564,13 +1562,12 @@ class ArchitectureCeilingTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"(?s)2 direct concrete store.*culprit-store-first.*culprit-store-second"):
                 BOUNDARIES.verify_ceilings(self.root)
 
-    def test_new_engine_in_rust_array_drives_directory_type_and_fact_rules(self):
+    def test_new_engine_in_wire_enum_drives_directory_type_and_fact_rules(self):
         self.write("crates/providers/culprit-example/Cargo.toml", '[package]\nname = "culprit-example"')
         self.write("crates/culprit-core/src/model/mod.rs", '''
             pub enum Engine { Mysql, Example }
             impl Other { const ALL: [Self; 1] = [Self::Unrelated]; }
             impl Engine { fn elsewhere() {} }
-            impl Engine { pub const ALL: [Engine; 2] = [Self::Mysql, /* Self::Removed, */ Self::Example,]; }
         ''')
         script = self.write("dev/check-boundaries.py", Path(BOUNDARIES.__file__).read_text())
         spec = importlib.util.spec_from_file_location("example_boundaries", script)
@@ -1583,8 +1580,8 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.write("crates/culprit-checks/src/shared.rs", "type Leaked = ExampleFact;")
         with self.assertRaisesRegex(RuntimeError, "engine-specific facts outside <engine>/"):
             example.verify_semantic_boundaries(self.root)
-        with self.assertRaisesRegex(RuntimeError, "cannot read the variants of Engine::ALL"):
-            example.engine_variants("impl Engine { const ALL: [Self; 2] = [Self::Mysql, also!()]; }")
+        with self.assertRaisesRegex(RuntimeError, "production Engine enum"):
+            example.engine_variants("enum Engine { Mysql, also!() }")
 
     def test_report_lists_all_measurements_including_zero_and_later_rules_after_an_overrun(self):
         self.write("crates/culprit-workspace/src/shared.rs", 'x.check == "example"')
@@ -1597,7 +1594,15 @@ class ArchitectureCeilingTests(unittest.TestCase):
         self.assertIn("culprit-cli: 0 direct concrete store", output.getvalue())
 
 
+def roster_profile_fixture(variants):
+    ids = ", ".join(f"Engine::{variant}" for variant in variants)
+    return f"const BUILTIN_ORDER: [EngineId; {len(variants)}] = [{ids}];\n" + ROSTER_PROFILE_FIXTURE
+
+
 ROSTER_PROFILE_FIXTURE = """
+    pub fn builtin_roster() -> Roster {
+        Roster::new(BUILTIN_ORDER).expect("exhaustive presentation order")
+    }
     impl Roster {
         pub fn new(ids: impl IntoIterator<Item = EngineId>) -> Result<Self, RosterBuildError> {
             Ok(Self {
@@ -1826,10 +1831,9 @@ core_bridge = { package = "culprit-core", path = "../culprit-core" }
     def test_assembly_requires_all_six_production_owner_files(self):
         names = sorted(BOUNDARIES.ENGINE_VARIANTS)
         roster = ", ".join(names)
-        all_cases = ", ".join("Self::" + name for name in names)
         (self.src.parent / "Cargo.toml").write_text('[package]\nname="culprit-core"\nversion="0.1.0"\n')
         self.write("lib.rs", "pub mod engines; pub mod model; pub mod dialect;")
-        self.write("model/mod.rs", f"pub enum Engine {{ {roster} }} impl Engine {{ const ALL: [Self; 6] = [{all_cases}]; }}")
+        self.write("model/mod.rs", f"pub enum Engine {{ {roster} }}")
         portable_arms = []
         native_arms = []
         owners = []
@@ -1845,12 +1849,9 @@ core_bridge = { package = "culprit-core", path = "../culprit-core" }
             use crate::model::Engine;
             use profile::Profile;
         """ + "\n".join(owners) + """
-            impl Engine {
-                pub fn spec(self) -> &'static Profile { builtin_profile(self) }
-            }
             fn builtin_profile(id: EngineId) -> &'static Profile { match id {
         """ + "\n".join(portable_arms) + "} }")
-        self.write("engines/roster.rs", ROSTER_PROFILE_FIXTURE)
+        self.write("engines/roster.rs", roster_profile_fixture(names))
         self.write("engines/native.rs", """
             use super::Engine;
             pub trait NativeEngineSpec { fn read(&self) {} }
@@ -1872,7 +1873,6 @@ class NativeSpecBoundaryTests(unittest.TestCase):
         self.write(self.src / "lib.rs", "pub mod engines; pub mod model;")
         self.write(self.src / "model/mod.rs", """
             pub enum Engine { First, Second }
-            impl Engine { const ALL: [Self; 2] = [Self::First, Self::Second]; }
             pub struct Snapshot;
             pub enum WaitMechanism { Waiting }
         """)
@@ -1886,11 +1886,6 @@ class NativeSpecBoundaryTests(unittest.TestCase):
             pub use native::{NativeEngineSpec, native_spec};
             mod profile { pub struct Profile { enabled: bool } }
             use profile::Profile;
-            impl Engine {
-                pub fn spec(self) -> &'static Profile {
-                    builtin_profile(self)
-                }
-            }
             fn builtin_profile(id: EngineId) -> &'static Profile {
                 match id {
                     Engine::First => &first::portable::PROFILE,
@@ -1899,7 +1894,7 @@ class NativeSpecBoundaryTests(unittest.TestCase):
             }
         """)
         self.roster = self.src / "engines/roster.rs"
-        self.write(self.roster, ROSTER_PROFILE_FIXTURE)
+        self.write(self.roster, roster_profile_fixture(("First", "Second")))
         for owner in ("First", "Second"):
             self.write(self.src / f"engines/{owner.lower()}.rs", f"""
                 use super::*;
@@ -1964,13 +1959,35 @@ class NativeSpecBoundaryTests(unittest.TestCase):
         self.write(self.root / "crates/culprit-other/src/lib.rs", "fn builtin_profile(id: EngineId) {}")
         self.reject("builtin_profile must have one definition")
 
-    def test_enum_shim_may_only_forward_its_own_id(self):
-        self.replace_in(self.portable, "builtin_profile(self)", "builtin_profile(Engine::First)")
-        self.reject(r"Engine::spec must only forward")
+    def test_retired_enum_shim_is_a_second_selector_caller(self):
+        self.replace_in(self.portable, "fn builtin_profile(", """
+            impl Engine {
+                pub fn spec(self) -> &'static Profile { builtin_profile(self) }
+            }
+            fn builtin_profile(
+        """)
+        self.reject("builtin_profile must have one definition and one call from Roster::new")
+
+    def test_builtin_roster_requires_complete_ordered_ids(self):
+        BOUNDARIES.verify_native_spec_boundary(self.root)
+        original = self.roster.read_text()
+        for ids in ("Engine::Second, Engine::First", "Engine::First, Engine::First", "Engine::First"):
+            with self.subTest(ids=ids):
+                self.roster.write_text(original.replace("Engine::First, Engine::Second", ids))
+                self.reject("builtin_roster must use the exhaustive BUILTIN_ORDER array")
+
+    def test_builtin_roster_must_construct_from_the_ordered_ids(self):
+        self.replace_in(self.roster, "Roster::new(BUILTIN_ORDER)", "Roster::new([Engine::Second])")
+        self.reject("builtin_roster must use the exhaustive BUILTIN_ORDER array")
 
     def test_no_additional_caller_of_builtin_profile(self):
         self.write(self.root / "crates/culprit-other/src/lib.rs", "fn bypass(id: EngineId) { builtin_profile(id); }")
         self.reject("builtin_profile must have one definition")
+
+    def test_tests_cannot_select_a_profile_outside_a_roster(self):
+        self.write(self.src / "engines/test_selector.rs",
+                   "#[test] fn bypass() { let _ = super::builtin_profile(Engine::First); }")
+        self.reject("builtin_profile must have one definition and one call from Roster::new")
 
     def test_builtin_profile_must_be_private(self):
         source = self.portable.read_text()
@@ -2430,54 +2447,56 @@ class SemanticBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "unrecognized production check registration"):
                     BOUNDARIES.check_registrations(owner, f"macro_rules! other {{ () => {{ check!({form}) }} }}")
 
-    def test_saved_engine_access_is_only_constructed_at_legacy_entries(self):
+    def test_retired_engine_entries_are_refused_in_production_and_tests(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            crate = root / "crates/culprit-checks"
-            (crate / "src").mkdir(parents=True)
-            (crate / "Cargo.toml").write_text('[package]\nname = "culprit-checks"\n')
-            (crate / "src/lib.rs").write_text("mod summary;")
-            source = crate / "src/summary.rs"
-            constructor = "EngineAccess::for_legacy_entry(id)"
-            legacy = f"fn summarize() {{ {constructor}; }}\n"
-            def verify():
-                BOUNDARIES.verify_legacy_engine_access(root, BOUNDARIES.RustSources(root))
-
-            source.write_text(legacy + f"#[cfg(test)] mod tests {{ fn fixture() {{ {constructor}; }} }}")
-            verify()
-            for mutation in (
-                legacy + f"fn summarize_admitted() {{ {constructor}; }}",
-                legacy + "use EngineAccess::for_legacy_entry as saved;",
-                legacy + f"impl Other {{ fn summarize() {{ {constructor}; }} }}",
-                legacy + f"mod nested {{ fn summarize() {{ {constructor}; }} }}",
-                legacy + f"fn outside() {{ EngineAccess {{ id, engine: None }}; }}",
-                legacy + "fn extra() { CheckEngines::Saved; }",
-                legacy + "use CheckEngines::{Admitted, Saved};",
-                f"fn summarize() {{ let manufacture = || {constructor}; manufacture(); }}",
-                f"fn summarize() {{ fn manufacture() {{ {constructor}; }} manufacture(); }}",
-                f"fn summarize() {{ macro_rules! manufacture {{ () => {{ {constructor} }} }} manufacture!(); }}",
-                f"fn summarize() {{ {constructor}; {constructor}; }}",
-                "fn summarize() { let downgrade = EngineAccess::for_legacy_entry; }",
-                "fn summarize() {}",
+            production = root / "crates/culprit-checks/src/summary.rs"
+            integration = root / "crates/culprit-checks/tests/summary.rs"
+            for source in (production, integration):
+                source.parent.mkdir(parents=True)
+            for spelling in (
+                "EngineAccess::for_legacy_entry(id)",
+                "use EngineAccess::for_legacy_entry as saved;",
+                "use CheckEngines::{Admitted, Saved};",
+                "PlanInput::Saved(plan)",
+                "DiscoveryScope::Saved",
+                "Engine::ALL",
+                "EngineId::spec(id)",
             ):
-                source.write_text(mutation)
-                with self.subTest(mutation=mutation), self.assertRaisesRegex(RuntimeError, r"summary\.rs:\d+.*legacy entries"):
-                    verify()
+                for path, body in (
+                    (production, f"fn summary() {{ {spelling}; }}"),
+                    (production, f"#[cfg(test)] mod tests {{ fn fixture() {{ {spelling}; }} }}"),
+                    (integration, f"fn fixture() {{ {spelling}; }}"),
+                ):
+                    with self.subTest(spelling=spelling, body=body):
+                        path.write_text(body)
+                        with self.assertRaisesRegex(RuntimeError, r"summary\.rs:\d+ retired engine entry"):
+                            BOUNDARIES.verify_retired_engine_entries(root)
+                        path.unlink()
 
-    def test_saved_check_engines_requires_the_declared_pipeline_impl(self):
-        path = Path("crates/culprit-checks/src/pipeline.rs")
-        legacy = (
-            "impl Pipeline { fn with_check(self) { CheckEngines::Saved; } "
-            "fn run(&self) { EngineAccess::for_legacy_entry(id); CheckEngines::Saved; } }"
-        )
-        permitted = BOUNDARIES.LEGACY_ENGINE_ENTRIES["culprit-checks/src/pipeline.rs"]
-        self.assertEqual(len(BOUNDARIES.legacy_access_offsets(legacy, path, permitted)), 3)
-        for mutation in (
-            legacy.replace("impl Pipeline", "impl Shadow"),
-            legacy.replace("CheckEngines::Saved;", "CheckEngines::Saved; CheckEngines::Saved;"),
-        ):
-            with self.subTest(mutation=mutation), self.assertRaisesRegex(RuntimeError, "legacy entries"):
-                BOUNDARIES.legacy_access_offsets(mutation, path, permitted)
+    def test_saved_input_declarations_and_self_references_have_no_exemption(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "crates/demo/src/lib.rs"
+            source.parent.mkdir(parents=True)
+            for name in ("PlanInput", "CheckEngines", "DiscoveryScope"):
+                for body in (f"enum {name}<'a> {{ Saved(&'a Plan) }}",
+                             f"impl<'a> {name}<'a> {{ fn saved() {{ Self::Saved; }} }}"):
+                    with self.subTest(body=body):
+                        source.write_text(body)
+                        with self.assertRaisesRegex(RuntimeError, "retired saved input"):
+                            BOUNDARIES.verify_retired_engine_entries(root)
+            source.write_text("""
+                enum Draft { Saved }
+                impl Draft { fn construct() -> Self { Self::Saved } }
+                fn check() {
+                    let _ = resolved.spec();
+                    let _ = PlanInput::Resolved(view);
+                    let _ = "Engine::ALL";
+                    // PlanInput::Saved(plan)
+                }
+            """)
+            BOUNDARIES.verify_retired_engine_entries(root)
 
     def test_explicit_error_locators_are_unique_across_production_targets(self):
         with tempfile.TemporaryDirectory() as temporary:

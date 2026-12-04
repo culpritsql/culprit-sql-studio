@@ -51,6 +51,28 @@ CORE_PROBES = tuple(
 ADMITTED_CALLS = PROFILE.replace("CALL", ";\n".join(call.replace("OWNER", "admitted_postgres") for call in CALLS.values()))
 
 
+RETIRED_ENGINE_PROBES = tuple(
+    Probe(name, f"pub fn exercise() {{ let _ = {expression}; }}", code="E0599")
+    for name, expression in (
+        ("bare engine profile", "culprit_core::Engine::Postgres./*arg*/spec/*end*/()"),
+        ("bare engine grammar", "culprit_core::Engine::Postgres./*arg*/grammar/*end*/()"),
+        ("bare engine list", "culprit_core::Engine::/*arg*/ALL/*end*/"),
+        ("legacy access constructor", "culprit_core::EngineAccess::/*arg*/for_legacy_entry/*end*/"),
+        ("saved check context", "culprit_core::CheckEngines::/*arg*/Saved/*end*/"),
+    )
+)
+RETIRED_PLAN_PROBE = Probe(
+    "saved plan policy",
+    "pub fn exercise(plan: &culprit_core::Plan) { let _ = culprit_plans::insights::PlanInput::/*arg*/Saved/*end*/(plan); }",
+    code="E0599",
+)
+ADMITTED_PLAN_INPUT = """
+    pub fn exercise(view: culprit_core::engines::PlanView<'_>) {
+        let _ = culprit_plans::insights::PlanInput::Resolved(view);
+    }
+"""
+
+
 # Every public plan/snapshot scoped entry is inventoried. Transitional saved APIs remain visible
 # only for current lane callers, which is tracked explicitly here and at each declaration.
 PLAN_ENTRIES = {
@@ -64,7 +86,12 @@ PLAN_ENTRIES = {
         "no_share_reason_in": "", "finding_no_share_reason_in": "", "shares_note_in": "",
         "workload_finding_no_share_reason_in": "",
     },
-    "export/mod.rs": {"export_plan_in": "", "export_diff_in": "", "format_plan_tree_in": ""},
+    "export/mod.rs": {
+        "export_plan_in": "", "export_diff_in": "", "format_plan_tree_in": "",
+        "plan_native_in": "", "prepared_in": "", "plan_engine_label_in": "", "share_in": "", "top_costs_in": "",
+    },
+    "export/html.rs": {"plan_html_in": "export::plan_html_in"},
+    "export/markdown.rs": {"plan_markdown_in": "export::plan_markdown_in"},
     "export/svg.rs": {"diagram_in": ""},
     "insights/catalog/snapshot.rs": {"mark_plan_in": "insights::mark_plan_in",
                                     "mark_report_plan_in": "insights::mark_report_plan_in",
@@ -75,10 +102,11 @@ PLAN_ENTRIES = {
     "insights/statistics.rs": {"stale_index_statistics_in": "insights::stale_index_statistics_in"},
     "insights/conversions.rs": {"conversion_evidence_in": None},
     "insights/mod.rs": {
-        "insight_set_in": "", "coverage_note_in": None, "insights_in": None,
+        "annotate_in": "", "insight_set_in": "", "coverage_note_in": None, "insights_in": None,
         "whole_read_matters_in": None, "runs_cheaply_in": None, "has_insight_in": None, "working_step_in": None,
     },
-    "plan_diff.rs": {"plan_diff_for_views": "", "plan_diff_in": None},
+    "plan_diff.rs": {"plan_diff_for_views": "", "verify_hypothetical_index_in": ""},
+    "plan_compare.rs": {"compare_native_pair_in": ""},
 }
 
 
@@ -94,8 +122,6 @@ SAVED_PLAN_OPERANDS = {
     "runs_cheaply_in": [(0, "PlanInput")],
     "has_insight_in": [(0, "PlanInput")],
     "working_step_in": [(0, "PlanInput")],
-    "plan_diff_in": [(0, "Plan"), (2, "Plan")],
-    "PlanRunContext::from_query": [(0, "Plan")],
     "PlanRoster::open": [(1, "Plan")],
     "PlanRoster::open_pair": [(1, "Plan"), (2, "Plan")],
     "NativeRuntimeInputPair::from_native": [(0, "Plan"), (1, "Plan")],
@@ -103,7 +129,6 @@ SAVED_PLAN_OPERANDS = {
 
 PLAN_CONSTRUCTORS = {
     ("insights/runs.rs", "WorkloadPlan::open"): "insights::WorkloadPlan::open",
-    ("insights/runs.rs", "PlanRunContext::from_query"): None,
     ("plan_compare.rs", "CompareCatalog::from_snapshot"): "CompareCatalog::from_snapshot",
     ("admission.rs", "PlanRoster::open"): None,
     ("admission.rs", "PlanRoster::open_pair"): None,
@@ -129,6 +154,8 @@ PLAN_OPERANDS = {
     "compare_plans_in": [(0, "PlanView"), (2, "PlanView")],
     "export_diff_in": [(0, "PlanView"), (1, "PlanView")],
     "plan_diff_for_views": [(0, "PlanView"), (2, "PlanView")],
+    "verify_hypothetical_index_in": [(0, "PlanView"), (1, "PlanView")],
+    "compare_native_pair_in": [(1, "PlanView"), (2, "PlanView")],
     "finding_no_share_reason_in": [(0, "PlanView"), (2, "WorkloadPlan")],
     "no_share_reason_in": [(0, "PlanView"), (2, "WorkloadPlan")],
     "shares_note_in": [(0, "PlanView"), (1, "WorkloadPlan")],
@@ -222,7 +249,7 @@ def plan_probes(path, name, signature, target):
     for argument in arguments(signature):
         kind = argument.split(":", 1)[1]
         if "PlanView" in kind:
-            value, wrong = "view", "culprit_plans::insights::PlanInput::Saved(plan)"
+            value, wrong = "view", "plan"
             operand = "({}, \"sample\")" if kind.strip().startswith("(") else "{}"
         elif "ResolvedSnapshot" in kind:
             value, wrong, operand = "snapshot", "saved_snapshot", "{}"
@@ -286,7 +313,7 @@ class SignatureProbeTests(unittest.TestCase):
             "crates/culprit-core/Cargo.toml", "culprit_core", {"default", "locales", "telemetry"}
         ) as args:
             check_success("admitted public API", ADMITTED_CALLS, args)
-            for probe in CORE_PROBES:
+            for probe in (*CORE_PROBES, *RETIRED_ENGINE_PROBES):
                 with self.subTest(probe=probe.name):
                     check(probe, args)
 
@@ -523,6 +550,8 @@ class SignatureProbeTests(unittest.TestCase):
             "crates/culprit-plans/Cargo.toml", "culprit_plans", {"default", "locales", "telemetry"},
             additional=(("culprit_core", "crates/culprit-core/Cargo.toml"),),
         ) as build:
+            check_success(RETIRED_PLAN_PROBE.name, ADMITTED_PLAN_INPUT, build)
+            check(RETIRED_PLAN_PROBE, build)
             for positive, negative in [*probes, old_export_signature_probe()]:
                 with self.subTest(probe=negative.name):
                     check_success(negative.name, positive, build)
