@@ -958,13 +958,13 @@ REFINE_VIEW_SWITCH_CEILING = 0
 CHECK_ID_CEILINGS = {
     # (.check comparisons, other check-ID and plan-rule operations)
     "culprit-checks": (2, 24),
-    "culprit-synthesis": (1, 6),
+    "culprit-synthesis": (0, 0),
     "culprit-workspace": (0, 0),
 }
 ENGINE_REFERENCE_CEILINGS = {
-    "culprit-plans/src/insights": 172,
+    "culprit-plans/src/insights": 0,
     "culprit-workspace": 72,
-    "culprit-synthesis": 29,
+    "culprit-synthesis": 0,
     "culprit-warehouse": 0,
     "culprit-collector": 7,
     "culprit-evidence": 0,
