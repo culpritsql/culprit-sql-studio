@@ -440,7 +440,12 @@ fn tool<T: JsonSchema + 'static>(name: &'static str, title: &'static str, descri
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))
 }
 
-pub fn definitions(mode: crate::ToolMode, local_captures: bool, warehouse: bool) -> Vec<Tool> {
+pub fn definitions(
+    mode: crate::ToolMode,
+    local_captures: bool,
+    warehouse: bool,
+    roster: &culprit_core::Roster,
+) -> Vec<Tool> {
     let mut tools = if mode == crate::ToolMode::Standard { native_definitions() } else { vec![] };
     tools.push(native_events::definition());
     tools.push(native_events::xel_definition());
@@ -450,7 +455,7 @@ pub fn definitions(mode: crate::ToolMode, local_captures: bool, warehouse: bool)
     if warehouse {
         tools.extend([
             resources::definition(),
-            fleet::definition(),
+            fleet::definition(roster),
             incidents::definition(),
             windows::definition(),
             artifacts::definition(),
@@ -1251,7 +1256,7 @@ impl CulpritMcp {
         let current = self.publication_connection(&source, name)?;
         let mut live = live?;
         if current.agent_access != AgentAccess::Query {
-            view::redact_live_statements(&mut live, source.engine());
+            view::redact_live_statements(&mut live, self.roster().require(&source.engine())?.grammar());
         }
         Ok(live)
     }
@@ -1397,12 +1402,18 @@ mod tests {
 
     #[test]
     fn deadlocks_tile_next_tool_respects_engine_abilities() {
-        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Postgres), Some("deadlocks"));
-        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Mssql), Some("deadlocks"));
-        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Mysql), Some("deadlocks"));
-        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Clickhouse), None);
-        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Yugabyte), None);
-        assert_eq!(view::next_tool(TileKey::Deadlocks, Engine::Sqlite), None);
+        let roster = culprit_core::builtin_roster();
+        for (engine, expected) in [
+            (Engine::Postgres, Some("deadlocks")),
+            (Engine::Mssql, Some("deadlocks")),
+            (Engine::Mysql, Some("deadlocks")),
+            (Engine::Clickhouse, None),
+            (Engine::Yugabyte, None),
+            (Engine::Sqlite, None),
+        ] {
+            let engine = roster.require(&engine).unwrap();
+            assert_eq!(view::next_tool_in(TileKey::Deadlocks, engine.spec()), expected);
+        }
     }
 
     #[test]
@@ -1417,7 +1428,7 @@ mod tests {
 
     #[test]
     fn every_tool_has_an_object_schema_and_a_read_only_hint() {
-        let tools = definitions(crate::ToolMode::Standard, false, false);
+        let tools = definitions(crate::ToolMode::Standard, false, false, &culprit_core::builtin_roster());
         let names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
         assert_eq!(
             names,
@@ -1466,9 +1477,12 @@ mod tests {
 
     #[test]
     fn engine_spec_declares_server_read_statement_allowlists() {
-        assert!(Engine::Mssql.spec().validates_statements_on_server());
-        assert!(Engine::Mssql.spec().is_server_read_statement("XML SELECT"));
-        assert!(!Engine::Mssql.spec().is_server_read_statement("SELECT INTO"));
-        assert!(!Engine::Postgres.spec().validates_statements_on_server());
+        let roster = culprit_core::builtin_roster();
+        let mssql = roster.require(&Engine::Mssql).unwrap().spec();
+        let postgres = roster.require(&Engine::Postgres).unwrap().spec();
+        assert!(mssql.validates_statements_on_server());
+        assert!(mssql.is_server_read_statement("XML SELECT"));
+        assert!(!mssql.is_server_read_statement("SELECT INTO"));
+        assert!(!postgres.validates_statements_on_server());
     }
 }

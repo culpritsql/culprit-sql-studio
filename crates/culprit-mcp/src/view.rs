@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 
 use culprit_core::engines::PlanView;
 use culprit_core::{
-    BlockNode, Category, Changes, Engine, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result,
-    ResultSet, Session, Severity, Workload, format, redact::redact_sql,
+    BlockNode, Category, Changes, Error, Finding, LiveState, Plan, PlanNode, QueryStat, Report, Result, ResultSet,
+    Session, Severity, Workload, dialect::GrammarProfile, format, redact::redact_sql_for_grammar,
 };
 use culprit_plans::insights;
 use culprit_workspace::AgentAccess;
@@ -236,24 +236,16 @@ pub fn top_queries(report: &Report, by: TopBy, limit: usize) -> Value {
     })
 }
 
-fn query_sql<'a>(text: &'a str, grammar: &culprit_core::dialect::GrammarProfile, access: AgentAccess) -> Cow<'a, str> {
+fn query_sql<'a>(text: &'a str, grammar: &GrammarProfile, access: AgentAccess) -> Cow<'a, str> {
     match access {
         AgentAccess::Query => Cow::Borrowed(text),
-        AgentAccess::Stats | AgentAccess::Off => {
-            Cow::Owned(culprit_core::redact::redact_sql_for_grammar(text, grammar))
-        }
+        AgentAccess::Stats | AgentAccess::Off => Cow::Owned(redact_sql_for_grammar(text, grammar)),
     }
 }
 
 #[cfg(test)]
 pub fn query(report: &Report, id: &str, access: AgentAccess) -> Result<Value> {
-    query_with(report, id, access, None, || Ok(report.snapshot.server.engine.grammar()))
-}
-
-pub fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_core::Roster) -> Result<Value> {
-    query_with(report, id, access, Some(roster), || {
-        Ok(culprit_workspace::resolve_report(report, roster)?.snapshot().engine().grammar())
-    })
+    query_with(report, id, access, || Ok(report.snapshot.server.engine.grammar()), |plan| Ok(plan_summary(plan)))
 }
 
 pub(super) fn no_query_history() -> Error {
@@ -271,12 +263,22 @@ fn select_query<'a>(report: &'a Report, id: &str) -> Result<(&'a Workload, &'a Q
     Ok((workload, query))
 }
 
+pub fn query_in(report: &Report, id: &str, access: AgentAccess, roster: &culprit_core::Roster) -> Result<Value> {
+    query_with(
+        report,
+        id,
+        access,
+        || Ok(culprit_workspace::resolve_report(report, roster)?.snapshot().engine().grammar()),
+        |plan| Ok(plan_summary_in(PlanView::resolve(plan, roster)?)),
+    )
+}
+
 fn query_with(
     report: &Report,
     id: &str,
     access: AgentAccess,
-    roster: Option<&culprit_core::Roster>,
-    grammar: impl FnOnce() -> Result<&'static culprit_core::dialect::GrammarProfile>,
+    grammar: impl FnOnce() -> Result<&'static GrammarProfile>,
+    summarize: impl FnOnce(&Plan) -> Result<Value>,
 ) -> Result<Value> {
     let (w, q) = select_query(report, id)?;
     let mut row = query_row(w, q);
@@ -309,14 +311,7 @@ fn query_with(
             }))
             .collect::<Vec<_>>()
     );
-    let summary = q
-        .plan
-        .as_ref()
-        .map(|plan| {
-            let view = roster.map(|roster| PlanView::resolve(plan, roster)).transpose()?;
-            Ok::<_, Error>(plan_summary_with(plan, view))
-        })
-        .transpose()?;
+    let summary = q.plan.as_ref().map(summarize).transpose()?;
     row["captured_plan"] = json!(summary);
     row["findings"] = json!(
         report
@@ -331,11 +326,14 @@ fn query_with(
 
 #[cfg(test)]
 fn plan_summary(plan: &Plan) -> Value {
-    plan_summary_with(plan, None)
+    plan_summary_with(plan, culprit_plans::view::hottest_step(plan))
 }
 
-fn plan_summary_with(plan: &Plan, view: Option<PlanView<'_>>) -> Value {
-    let hot = view.map_or_else(|| culprit_plans::view::hottest_step(plan), culprit_plans::view::hottest_step_in);
+fn plan_summary_in(view: PlanView<'_>) -> Value {
+    plan_summary_with(view.wire(), culprit_plans::view::hottest_step_in(view))
+}
+
+fn plan_summary_with(plan: &Plan, hot: Option<(&PlanNode, culprit_plans::view::StepShare)>) -> Value {
     json!({
         "kind": plan.kind,
         "hottest": hot.map(|(node, _)| node_label(node)),
@@ -534,28 +532,28 @@ fn plan_value(view: PlanView<'_>, found: &culprit_core::PlanInsights) -> Value {
     })
 }
 
-pub(super) fn redact_live_statements(live: &mut LiveState, engine: Engine) {
-    fn redact_session(session: &mut Session, engine: Engine) {
+pub(super) fn redact_live_statements(live: &mut LiveState, grammar: &GrammarProfile) {
+    fn redact_session(session: &mut Session, grammar: &GrammarProfile) {
         if let Some(sql) = &mut session.sql {
-            *sql = redact_sql(sql, engine);
+            *sql = redact_sql_for_grammar(sql, grammar);
         }
     }
 
-    fn redact_node(node: &mut BlockNode, engine: Engine) {
+    fn redact_node(node: &mut BlockNode, grammar: &GrammarProfile) {
         if let Some(session) = &mut node.context {
-            redact_session(session, engine);
+            redact_session(session, grammar);
         }
         for child in &mut node.children {
-            redact_node(child, engine);
+            redact_node(child, grammar);
         }
     }
 
     for session in &mut live.sessions {
-        redact_session(session, engine);
+        redact_session(session, grammar);
     }
     if let Some(blocking) = &mut live.blocking {
         for chain in &mut blocking.chains {
-            redact_node(&mut chain.tree, engine);
+            redact_node(&mut chain.tree, grammar);
         }
     }
 }
@@ -942,12 +940,13 @@ mod tests {
         let report: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         let id = &report.snapshot.queries()[0].id;
         let full = culprit_core::builtin_roster();
-        let legacy = query(&report, id, AgentAccess::Stats).unwrap();
         let admitted = query_in(&report, id, AgentAccess::Stats, &full).unwrap();
-        assert_eq!(legacy, admitted);
+        assert_eq!(admitted["query"]["id"], "7");
+        assert_eq!(admitted["query"]["executions"], 1200.0);
+        assert!(admitted["query"]["captured_plan"].is_object());
 
         let excluded = culprit_core::Roster::new([]).unwrap();
-        let missing = query(&report, "absent", AgentAccess::Stats).unwrap_err();
+        let missing = missing_query("absent");
         let scoped_missing = query_in(&report, "absent", AgentAccess::Stats, &excluded).unwrap_err();
         assert_eq!((missing.code, missing.message), (scoped_missing.code, scoped_missing.message));
         let error = query_in(&report, id, AgentAccess::Stats, &excluded).unwrap_err();
@@ -975,14 +974,14 @@ mod tests {
                 investigate: "Separate native observations".into(),
                 verify: "Unknown without request identity".into(),
             }));
-        let value = progress(&observed);
+        let value = progress_in(&observed, None);
         assert_eq!(value["page_server_reads"], "9007199254740993");
         assert_eq!(value["page_server_reads_report"]["metrics"][0]["text"], "9007199254740993");
         assert!(value["page_server_reads_report"]["metrics"][0].get("value").is_none());
         assert!(value["page_server_reads_report"].get("scope").is_none());
         observed.page_server_reads = None;
         observed.page_server_reads_report = None;
-        let value = progress(&observed);
+        let value = progress_in(&observed, None);
         assert!(value["page_server_reads"].is_null() && value["page_server_reads_report"].is_null());
     }
 
@@ -1007,7 +1006,7 @@ mod tests {
             for plan in &mut selected.plans {
                 plan.is_forced = state;
             }
-            let value = query(&report, &id, AgentAccess::Query).unwrap();
+            let value = query_in(&report, &id, AgentAccess::Query, &culprit_core::builtin_roster()).unwrap();
             let variants = value["query"]["plan_variants"].as_array().unwrap();
             assert!(!variants.is_empty());
             assert!(variants.iter().all(|plan| plan["forced"] == json!(state)));
@@ -1054,10 +1053,11 @@ mod tests {
         let snapshot: culprit_core::Snapshot = serde_json::from_str(&text).expect("snapshot");
         let plan =
             snapshot.workload.as_ref().and_then(|w| w.query("19bd4ff468839ea3")?.plan.clone()).expect("its plan");
-        let tree = plan_tree(&plan);
+        let view = PlanView::resolve(&plan, &culprit_core::builtin_roster()).unwrap();
+        let tree = plan_tree_in(view);
         assert!(!tree.contains('%'), "{tree}");
         assert!(tree.contains("has no cost of its own in the plan, so no share is given"), "{tree}");
-        let summary = plan_summary(&plan);
+        let summary = plan_summary_in(view);
         assert!(summary["hottest"].is_null() && summary["hottest_cost_pct"].is_null(), "{summary}");
     }
 
@@ -1084,8 +1084,9 @@ mod tests {
         let plan = culprit_plans::parse_plan(&native.to_string()).unwrap();
         let expected =
             json!({"hottest": "Seq Scan part_0", "hottest_cost_pct": 60.0, "kind": "actual", "warnings": []});
+        let view = PlanView::resolve(&plan, &culprit_core::builtin_roster()).unwrap();
         for _ in 0..256 {
-            assert_eq!(plan_summary(&plan), expected);
+            assert_eq!(plan_summary_in(view), expected);
         }
     }
 }

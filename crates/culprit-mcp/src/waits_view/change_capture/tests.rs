@@ -57,7 +57,9 @@ fn the_explicit_family_group_preserves_absent_and_empty_children_without_legacy_
     let snapshot: culprit_core::Snapshot =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
             .unwrap();
-    let mut report = culprit_checks::analyze(snapshot);
+    let roster = culprit_core::builtin_roster();
+    let engine = roster.require(&snapshot.server.engine).unwrap();
+    let mut report = culprit_checks::analyze_admitted(snapshot, &[], &roster, engine).unwrap();
     report.change_capture = culprit_core::ChangeCaptureReports { cdc: Some(vec![]), change_feed: None };
     let mut response = json!({});
     attach(&mut response, &report);

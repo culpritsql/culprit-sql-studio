@@ -117,7 +117,7 @@ fn compact(data: &Report) -> Value {
 fn compact_output_preserves_exact_counts_bounds_and_original_population_while_bounding_entries() {
     let data = data(ENTRY_LIMIT + 3);
     let before = serde_json::to_value(data.snapshot.statement_work()).unwrap();
-    let value = super::super::report(&data).unwrap();
+    let value = super::super::render_fixture_report(&data).unwrap();
     let evidence = &value["statement_work"];
     assert_eq!(evidence["database"], DATABASE);
     assert_eq!(evidence["source_state"], "partial");
@@ -219,7 +219,7 @@ fn a_withheld_or_mismatched_view_is_explicitly_unavailable_and_never_dumps_nativ
                     "2020-01-01T12:00:02Z".into()
             }
         }
-        let value = super::super::report(&data).unwrap();
+        let value = super::super::render_fixture_report(&data).unwrap();
         assert!(value.get("statement_work").is_none());
         assert_eq!(value["statement_work_unavailable"], culprit_core::t!("view.statement_work.invalid"));
         assert!(value["operations"].get("statement_work").is_none());

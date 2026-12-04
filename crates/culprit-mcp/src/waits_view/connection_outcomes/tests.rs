@@ -150,7 +150,9 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
         .identity
         .id
         .clear();
-    let shared = culprit_core::redact::redact_snapshot(&original.snapshot);
+    let roster = culprit_core::builtin_roster();
+    let admitted = culprit_workspace::resolve_snapshot(&original.snapshot, &roster).unwrap();
+    let shared = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
     assert!(shared.pressure.as_ref().unwrap().connection_outcomes.is_none());
     assert!(shared.source_problem(&[culprit_core::source_id::SESSIONS]).is_some());
     let path = directory.0.join("shared-snapshot.json");
@@ -167,7 +169,7 @@ fn sharing_and_file_reanalysis_preserve_a_withheld_carrier_as_an_explicit_mcp_ga
     );
     // A stale prepared view cannot replace the explicit gap in the current shared input.
     reanalyzed.connection_outcomes = Some(Box::new(stale));
-    let response = crate::waits_view::report(&reanalyzed).unwrap();
+    let response = crate::waits_view::render_fixture_report(&reanalyzed).unwrap();
     assert_eq!(response["connection_outcomes_unavailable"], culprit_core::t!("view.connection_outcomes.invalid"));
     assert!(response.get("connection_outcomes").is_none());
     assert!(response["connection_outcomes_unavailable"].is_string());

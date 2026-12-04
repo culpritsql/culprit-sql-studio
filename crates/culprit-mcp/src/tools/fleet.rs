@@ -12,10 +12,6 @@ use culprit_read::cancellation::CollectionCancellation;
 
 pub(crate) const FLEET_ATTENTION_TOOL: &str = "fleet_attention";
 
-fn optional_engine_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({"anyOf":[{"type":"null"},{"type":"string","enum":Engine::ALL}]})
-}
-
 fn optional_sort_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({"anyOf":[{"type":"null"},{"type":"string","enum":["attention","resource"]}]})
 }
@@ -35,7 +31,7 @@ struct FleetAttentionArgs {
     /// Filter to a specific environment label (e.g. `production`, `staging`).
     environment: Option<String>,
     #[serde(default)]
-    #[schemars(schema_with = "optional_engine_schema")]
+    #[schemars(with = "Option<String>")]
     engine: Option<Engine>,
     /// Return only databases with active/uncertain incidents, high findings, regressions, or collector staleness (default true).
     attention_only: Option<bool>,
@@ -52,8 +48,12 @@ struct FleetAttentionArgs {
     after: Option<WarehouseFleetCursor>,
 }
 
-pub(super) fn definition() -> Tool {
+pub(super) fn definition(roster: &culprit_core::Roster) -> Tool {
     culprit_core::i18n::scope("en", || {
+        let mut schema = schema_for_type::<FleetAttentionArgs>().as_ref().clone();
+        let properties = schema.get_mut("properties").and_then(Value::as_object_mut).expect("fleet arguments");
+        let engines: Vec<_> = roster.engines().map(culprit_core::ResolvedEngine::id).collect();
+        properties.insert("engine".into(), json!({"anyOf":[{"type":"null"},{"type":"string","enum":engines}]}));
         Tool::new(
             FLEET_ATTENTION_TOOL,
             format!(
@@ -63,7 +63,7 @@ pub(super) fn definition() -> Tool {
                     limit = format::count(f64::from(MAX_WAREHOUSE_FLEET_PAGE_ROWS))
                 )
             ),
-            schema_for_type::<FleetAttentionArgs>(),
+            schema,
         )
         .with_title(culprit_core::t!("mcp.fleet_attention.title"))
         .with_annotations(ToolAnnotations::new().read_only(true).destructive(false).open_world(false))

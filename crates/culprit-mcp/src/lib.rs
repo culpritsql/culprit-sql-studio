@@ -487,13 +487,19 @@ impl ServerHandler for CulpritMcp {
             self.options.tool_mode,
             self.local_captures.is_some(),
             self.warehouse.is_some(),
+            self.roster(),
         )))
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
-        tools::definitions(self.options.tool_mode, self.local_captures.is_some(), self.warehouse.is_some())
-            .into_iter()
-            .find(|t| t.name == name)
+        tools::definitions(
+            self.options.tool_mode,
+            self.local_captures.is_some(),
+            self.warehouse.is_some(),
+            self.roster(),
+        )
+        .into_iter()
+        .find(|t| t.name == name)
     }
 
     async fn call_tool(

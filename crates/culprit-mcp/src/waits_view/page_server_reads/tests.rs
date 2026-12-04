@@ -65,7 +65,7 @@ fn compact(data: &Report) -> Value {
 #[test]
 fn compact_output_reanalyzes_raw_facts_bounds_entries_and_keeps_exact_text_without_numeric_placeholders() {
     let data = data(8);
-    let value = super::super::report(&data).unwrap();
+    let value = super::super::render_fixture_report(&data).unwrap();
     let view = &value["page_server_reads"];
     assert_eq!(view["entries_retained"], 8);
     assert_eq!(view["observed_rows"], 8);
@@ -167,7 +167,9 @@ fn stale_derived_report_cannot_replace_missing_or_invalid_native_facts() {
 #[test]
 fn sharing_then_reanalysis_preserves_exact_facts_and_an_invalid_body_marker_without_leaking_native_metadata() {
     let mut data = data(1);
-    data.snapshot = culprit_core::redact::redact_snapshot(&data.snapshot);
+    let roster = culprit_core::builtin_roster();
+    let admitted = culprit_workspace::resolve_snapshot(&data.snapshot, &roster).unwrap();
+    data.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
     let value = compact(&data);
     assert_eq!(value["page_server_reads"]["entries"][0]["executions"], "9007199254740993");
     assert!(!serde_json::to_string(&value).unwrap().contains("private-"));
@@ -177,7 +179,9 @@ fn sharing_then_reanalysis_preserves_exact_facts_and_an_invalid_body_marker_with
         panic!()
     };
     statistics.last_pages = Some("-1".into());
-    data.snapshot = culprit_core::redact::redact_snapshot(&data.snapshot);
+    let roster = culprit_core::builtin_roster();
+    let admitted = culprit_workspace::resolve_snapshot(&data.snapshot, &roster).unwrap();
+    data.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
     data.page_server_reads = None;
     let value = compact(&data);
     assert!(value.get("page_server_reads").is_none());

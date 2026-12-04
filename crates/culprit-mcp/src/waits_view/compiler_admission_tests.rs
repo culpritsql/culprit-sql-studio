@@ -14,8 +14,10 @@ fn data() -> Report {
         "statement":{"state":"unavailable","reason":"not-collected"}
     })).unwrap();
     let mut waiter = CompilerWaiterObservation { observed_at: "2026-11-16T10:00:00Z".into(), request };
-    waiter.request.statement =
-        DefinitionPayload::sql("SELECT private_value FROM compiler_raw_sql_body_canary", culprit_core::Engine::Mssql);
+    waiter.request.statement = DefinitionPayload::sql_with_grammar(
+        "SELECT private_value FROM compiler_raw_sql_body_canary",
+        culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().grammar(),
+    );
     culprit_core::facts::mssql::set_compiler_admission(
         &mut data.snapshot,
         Some(CompilerAdmissionSnapshot {
@@ -78,7 +80,7 @@ fn data() -> Report {
 #[test]
 fn compiler_admission_summary_bounds_both_lanes_and_never_serializes_raw_sql_or_native_owner_context() {
     let data = data();
-    let value = report(&data).unwrap();
+    let value = render_fixture_report(&data).unwrap();
     let admission = &value["compiler_admission"];
     assert_eq!(admission["waiters_retained"], COMPILER_ADMISSION_ENTRIES + 3);
     assert_eq!(admission["gateways_retained"], COMPILER_ADMISSION_ENTRIES + 2);
@@ -110,7 +112,7 @@ fn empty_partial_and_unavailable_compiler_reads_keep_their_original_coverage_in_
         original.source_state = Some(state);
         original.waiters.clear();
         original.gateways.clear();
-        let value = report(&data).unwrap();
+        let value = render_fixture_report(&data).unwrap();
         assert_eq!(value["compiler_admission"]["source_state"], serde_json::to_value(state).unwrap());
         assert_eq!(value["compiler_admission"]["waiters_retained"], 0);
         assert_eq!(value["compiler_admission"]["gateways_retained"], 0);

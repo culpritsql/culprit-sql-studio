@@ -67,7 +67,9 @@ fn invalid_sharing_marker_remains_unavailable_and_cannot_reuse_a_stale_positive_
         .as_mut()
         .unwrap()
         .instance_bytes_per_second = Some("-1".into());
-    report.snapshot = culprit_core::redact::redact_snapshot(&report.snapshot);
+    let roster = culprit_core::builtin_roster();
+    let admitted = culprit_workspace::resolve_snapshot(&report.snapshot, &roster).unwrap();
+    report.snapshot = culprit_core::redact::redact_snapshot_in(&admitted).unwrap();
     let mut response = json!({});
     attach(&mut response, &report);
     assert!(response.get("configured_log_rates").is_none());

@@ -13,9 +13,9 @@ impl Original {
         )))
         .unwrap();
         let row = &mut read.observations[0];
-        row.statement = DefinitionPayload::sql(
+        row.statement = DefinitionPayload::sql_with_grammar(
             "SELECT original_column FROM original_table WHERE secret='private-literal-canary'",
-            Engine::Mssql,
+            culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
         );
         let context = row.session_context.as_deref_mut().unwrap();
         let SessionNativeContext::Mssql(native) = context.native.as_deref_mut().unwrap() else {

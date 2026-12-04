@@ -237,7 +237,10 @@ async fn an_injected_inventory_cannot_smuggle_a_complete_body_as_a_chunk_or_plan
     output.records.push(record(
         &request,
         WarehouseArtifactText::Complete {
-            payload: DefinitionPayload::sql("SELECT private_inventory_body", Engine::Mssql),
+            payload: DefinitionPayload::sql_with_grammar(
+                "SELECT private_inventory_body",
+                culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+            ),
         },
     ));
     let (server, _) = host.install(reader(output, false, false));

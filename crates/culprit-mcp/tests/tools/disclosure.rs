@@ -71,7 +71,12 @@ impl Provider for LiveReplay {
         ]
         .map(|row| serde_json::from_value(row).unwrap())
         .into();
-        live.blocking = culprit_core::blocking::analyze(self.engine(), &live.sessions, &[], &[]);
+        live.blocking = culprit_core::blocking::analyze_in(
+            culprit_core::builtin_roster().require(&self.engine()).unwrap().spec(),
+            &live.sessions,
+            &[],
+            &[],
+        );
         // The native tree can have its own session context, independent of the current session rows.
         let chain = &mut live.blocking.as_mut().unwrap().chains[0];
         chain.tree.children[0].context.as_mut().unwrap().sql = Some("SELECT N'private-tree'".into());

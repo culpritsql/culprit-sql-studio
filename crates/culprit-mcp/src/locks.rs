@@ -222,7 +222,12 @@ mod tests {
         let mut live = live();
         live.sessions = vec![session("51", Some("52")), session("52", None)];
         live.notes.push("Other lock owners are not visible.".into());
-        live.blocking = culprit_core::blocking::analyze(culprit_core::Engine::Mssql, &live.sessions, &[], &[]);
+        live.blocking = culprit_core::blocking::analyze_in(
+            culprit_core::builtin_roster().require(&culprit_core::Engine::Mssql).unwrap().spec(),
+            &live.sessions,
+            &[],
+            &[],
+        );
         let response = blocking(&live);
         assert_eq!(response["waiting"], 1);
         assert_eq!(response["chains"].as_array().unwrap().len(), 1);
@@ -237,7 +242,12 @@ mod tests {
         owner.sql = Some("SELECT original_owner".into());
         owner.application = Some("original-program".into());
         live.sessions = vec![owner, session("10", Some("20"))];
-        live.blocking = culprit_core::blocking::analyze(culprit_core::Engine::Postgres, &live.sessions, &[], &[]);
+        live.blocking = culprit_core::blocking::analyze_in(
+            culprit_core::builtin_roster().require(&culprit_core::Engine::Postgres).unwrap().spec(),
+            &live.sessions,
+            &[],
+            &[],
+        );
         live.sessions[0].sql = Some("DELETE FROM replacement_request".into());
         live.sessions[0].application = Some("replacement-program".into());
         let response = blocking(&live);
@@ -259,8 +269,12 @@ mod tests {
         let mut waiter = session("10", Some("20"));
         waiter.sql = Some("SELECT qualified_waiter".into());
         live.sessions = vec![session("30", None), middle, waiter];
-        live.blocking =
-            culprit_core::blocking::analyze(culprit_core::Engine::Postgres, &live.sessions, &[], &["20".into()]);
+        live.blocking = culprit_core::blocking::analyze_in(
+            culprit_core::builtin_roster().require(&culprit_core::Engine::Postgres).unwrap().spec(),
+            &live.sessions,
+            &[],
+            &["20".into()],
+        );
         let response = blocking(&live);
         let middle = &response["chains"][0]["tree"]["blocks"][0];
         assert_eq!(response["waiting"], 2);

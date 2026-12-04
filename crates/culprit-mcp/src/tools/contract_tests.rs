@@ -51,7 +51,12 @@ fn assert_capacity(result: &CallToolResult) {
 async fn every_registered_tool_rejects_private_unknown_arguments_and_caps_publication() {
     let host = Host::new();
     let server = host.standard_server_with_warehouse().with_local_captures(local_captures::tests::refused_reader());
-    let tools = definitions(server.options.tool_mode, server.local_captures.is_some(), server.warehouse.is_some());
+    let tools = definitions(
+        server.options.tool_mode,
+        server.local_captures.is_some(),
+        server.warehouse.is_some(),
+        server.roster(),
+    );
     fn oversized() -> Result<Value> {
         let value = json!({"value": "\\".repeat(response::MAX_OUTPUT_BYTES / 3)});
         assert!(response::admits(&value).unwrap(), "only the wire envelope exceeds the limit");
@@ -466,7 +471,7 @@ async fn round_three_worker_refusals_precede_receipts() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].connection.as_deref(), Some("shop"), "the first real worker already released the receipt");
     let mut refused = std::collections::BTreeSet::new();
-    for tool in definitions(crate::ToolMode::Standard, true, true) {
+    for tool in definitions(crate::ToolMode::Standard, true, true, &culprit_core::builtin_roster()) {
         let server = host.standard_server_with_warehouse().with_local_captures(local_captures::tests::refused_reader());
         let name = tool.name.as_ref();
         let mut args = valid_arguments(&tool, &host);
@@ -510,18 +515,25 @@ async fn round_three_worker_refusals_precede_receipts() {
 
 #[tokio::test]
 async fn warehouse_optional_fields_and_supported_engines_are_advertised() {
-    for tool in [resources::definition(), fleet::definition(), windows::definition()] {
+    let roster = culprit_core::builtin_roster();
+    for tool in [resources::definition(), fleet::definition(&roster), windows::definition()] {
         let required = tool.input_schema.get("required").and_then(Value::as_array).cloned().unwrap_or_default();
         for optional in ["after", "window", "engine", "sort"] {
             assert!(!required.contains(&json!(optional)), "{} {optional}", tool.name);
         }
     }
-    let fleet = fleet::definition();
-    assert_eq!(fleet.input_schema["properties"]["engine"]["anyOf"][1]["enum"], json!(culprit_core::Engine::ALL));
+    let fleet = fleet::definition(&roster);
+    assert_eq!(
+        fleet.input_schema["properties"]["engine"]["anyOf"][1]["enum"],
+        json!(["mssql", "postgres", "yugabyte", "mysql", "sqlite", "clickhouse"]),
+    );
+    let narrow = Roster::new([Engine::Postgres]).unwrap();
+    let narrowed = fleet::definition(&narrow);
+    assert_eq!(narrowed.input_schema["properties"]["engine"]["anyOf"][1]["enum"], json!(["postgres"]));
     let host = Host::new();
     let mut server = host.standard_server_with_warehouse();
     server.completed_result = Some(|| Ok(json!({"admitted":true})));
-    for engine in culprit_core::Engine::ALL {
+    for engine in roster.engines().map(culprit_core::ResolvedEngine::id) {
         let args = json!({"engine":engine}).as_object().unwrap().clone();
         assert_eq!(body(&server.handle("contract", FLEET_ATTENTION_TOOL, args).await), json!({"admitted":true}));
     }
@@ -605,8 +617,11 @@ async fn session_and_connection_replies_admit_owners_after_grants() {
     full.set_agent_access("shop", AgentAccess::Stats).unwrap();
 
     let args = json!({"connection":"shop","session":"invalid session"}).as_object().unwrap().clone();
-    let legacy =
-        validate_argument(Engine::Postgres.spec().validate_session_id("invalid session")).unwrap_err().into_error();
+    let legacy = validate_argument(
+        full.roster().require(&Engine::Postgres).unwrap().spec().validate_session_id("invalid session"),
+    )
+    .unwrap_err()
+    .into_error();
     let reply = full_server.handle("contract", "query_progress", args.clone()).await;
     assert_eq!(body(&reply)["error"], json!(legacy));
 
@@ -832,7 +847,7 @@ async fn opaque_tokens_are_described_and_tampered_arguments_never_reach_the_read
     let host = Host::new();
     let mut server = host.standard_server_with_warehouse();
     server.completed_result = Some(|| Ok(json!({"admitted":true})));
-    for tool in definitions(crate::ToolMode::Standard, true, true) {
+    for tool in definitions(crate::ToolMode::Standard, true, true, &culprit_core::builtin_roster()) {
         let Some(properties) = tool.input_schema.get("properties") else { continue };
         for field in ["reference", "references", "plan_a", "plan_b", "continuation", "after"] {
             let Some(schema) = properties.get(field) else {
@@ -874,7 +889,8 @@ async fn paging_requires_an_explicit_cutoff_and_a_published_window_view() {
     let host = Host::new();
     let mut server = host.standard_server_with_warehouse();
     server.completed_result = Some(|| Ok(json!({"admitted":true})));
-    for tool in [resources::definition(), fleet::definition(), windows::definition()] {
+    let roster = culprit_core::builtin_roster();
+    for tool in [resources::definition(), fleet::definition(&roster), windows::definition()] {
         let cursor = if tool.name == FLEET_ATTENTION_TOOL {
             json!({"selection_key":"a".repeat(64),"resource_id":"b".repeat(64)})
         } else {
@@ -1420,13 +1436,16 @@ async fn contract_violations(host: &Host, tool: &Tool) -> Vec<String> {
         let malformed = match key.as_str() {
             "sql" => {
                 let text = format!("SELECT $$one;{PRIVATE}$$");
-                assert!(sql::single_statement(&text, culprit_core::Engine::Postgres).is_ok());
-                assert!(sql::single_statement(&text, culprit_core::Engine::Mssql).is_err());
+                let postgres = server.roster().require(&Engine::Postgres).unwrap();
+                let mssql = server.roster().require(&Engine::Mssql).unwrap();
+                assert!(sql::single_statement_for_grammar(&text, postgres.grammar()).is_ok());
+                assert!(sql::single_statement_for_grammar(&text, mssql.grammar()).is_err());
                 json!(text)
             }
             "with_indexes" => json!([format!("SELECT '{PRIVATE}'")]),
             _ => {
-                assert!(culprit_core::Engine::Clickhouse.spec().validate_session_id(PRIVATE).is_ok());
+                let engine = server.roster().require(&Engine::Clickhouse).unwrap();
+                assert!(engine.spec().validate_session_id(PRIVATE).is_ok());
                 json!(PRIVATE)
             }
         };
@@ -1450,7 +1469,7 @@ async fn contract_violations(host: &Host, tool: &Tool) -> Vec<String> {
 async fn every_advertised_field_and_engine_specific_argument_survives_registry_mutations() {
     let host = Host::new();
     add_shop(&host.server);
-    let mut roster = definitions(crate::ToolMode::Standard, true, true);
+    let mut roster = definitions(crate::ToolMode::Standard, true, true, &culprit_core::builtin_roster());
     roster.push(broken_definition());
     let mut failures = std::collections::BTreeMap::new();
     for tool in roster {

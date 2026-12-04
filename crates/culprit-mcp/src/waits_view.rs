@@ -96,6 +96,12 @@ pub fn report_in(report: &culprit_core::ResolvedReport<'_>) -> culprit_core::Res
     report_with(report.wire(), culprit_workspace::explain_waits_in(report.snapshot()))
 }
 
+#[cfg(test)]
+fn render_fixture_report(report: &Report) -> culprit_core::Result<Value> {
+    let roster = culprit_core::builtin_roster();
+    report_in(&culprit_workspace::resolve_report(report, &roster)?)
+}
+
 fn report_with(report: &Report, waits: Option<culprit_core::WaitsReport>) -> culprit_core::Result<Value> {
     let snapshot = &report.snapshot;
     let activity = waits.as_ref().and_then(|w| w.activity.as_ref()).map(|a| {
@@ -330,11 +336,14 @@ mod tests {
     use culprit_core::{Engine, SignalScope, SignalUnit};
 
     #[test]
-    fn admitted_waits_keep_the_legacy_reply_for_the_full_roster() {
+    fn admitted_waits_keep_the_saved_connection_and_source() {
         let saved: Report = serde_json::from_str(include_str!("../../../fixtures/mssql-demo.report.json")).unwrap();
         let roster = culprit_core::builtin_roster();
         let admitted = culprit_workspace::resolve_report(&saved, &roster).unwrap();
-        assert_eq!(report(&saved).unwrap(), report_in(&admitted).unwrap());
+        let reply = report_in(&admitted).unwrap();
+        assert_eq!(reply["connection"], "mssql-demo");
+        assert_eq!(reply["source"], culprit_workspace::explain_waits_in(admitted.snapshot()).unwrap().source);
+        assert!(reply["categories"].is_array());
     }
 
     #[test]
@@ -418,7 +427,7 @@ mod tests {
                 observations: vec![],
             }),
         );
-        let response = report(&data).unwrap();
+        let response = render_fixture_report(&data).unwrap();
         for (name, count) in [("page_waits", PARTICIPANT_ENTRIES + 2), ("task_space", PARTICIPANT_ENTRIES + 3)] {
             assert_eq!(response[name]["entries_retained"], count);
             assert_eq!(response[name]["entries"].as_array().unwrap().len(), PARTICIPANT_ENTRIES);
@@ -462,7 +471,7 @@ mod tests {
                 limitations: vec!["Unknown counters are not zero.".into()],
                 entries: vec![],
             });
-            let response = report(&data).unwrap();
+            let response = render_fixture_report(&data).unwrap();
             for name in ["page_waits", "task_space"] {
                 assert_eq!(response[name]["source_state"], serde_json::to_value(state).unwrap());
                 assert_eq!(response[name]["entries_retained"], 0);
@@ -572,7 +581,7 @@ mod tests {
     fn compilation_output_bounds_entries_preserves_exact_metrics_and_omits_raw_native_and_sql_bodies() {
         let data = compilation_report_data(COMPILATION_ENTRIES + 3);
         let original = data.query_compilation.as_ref().unwrap();
-        let response = report(&data).unwrap();
+        let response = render_fixture_report(&data).unwrap();
         let compilation = &response["query_compilation"];
         assert_eq!(compilation["entries_retained"], original.entries.len());
         assert_eq!(compilation["entries"].as_array().unwrap().len(), COMPILATION_ENTRIES);
@@ -611,7 +620,7 @@ mod tests {
             let mut data = compilation_report_data(0);
             let original = data.query_compilation.as_mut().unwrap();
             original.source_state = Some(state);
-            let response = report(&data).unwrap();
+            let response = render_fixture_report(&data).unwrap();
             let compilation = &response["query_compilation"];
             assert_eq!(compilation["source_state"], serde_json::to_value(state).unwrap());
             assert_eq!(compilation["source_reason"], "native visibility was not qualified");
@@ -660,7 +669,7 @@ mod tests {
                 })
                 .collect(),
         });
-        let response = report(&data).unwrap();
+        let response = render_fixture_report(&data).unwrap();
         let output = &response["query_compilation"]["comparison"];
         assert_eq!(output["entries_retained"], COMPILATION_ENTRIES + 3);
         assert_eq!(output["entries"].as_array().unwrap().len(), COMPILATION_ENTRIES);
@@ -771,7 +780,7 @@ mod tests {
         data.snapshot.workload.as_mut().unwrap().queries[0].text =
             "SELECT private_value FROM cleanup_sql_body_canary".into();
         let original = data.cleanup.as_ref().unwrap();
-        let response = report(&data).unwrap();
+        let response = render_fixture_report(&data).unwrap();
         let cleanup = &response["cleanup"];
         assert_eq!(cleanup["entries_retained"], CLEANUP_ENTRIES + 3);
         assert_eq!(cleanup["entries"].as_array().unwrap().len(), CLEANUP_ENTRIES);
@@ -823,7 +832,7 @@ mod tests {
                 boundaries: vec![],
                 entries: vec![],
             });
-            let response = report(&data).unwrap();
+            let response = render_fixture_report(&data).unwrap();
             let cleanup = &response["cleanup"];
             assert_eq!(cleanup["sources"], serde_json::to_value(&data.cleanup.as_ref().unwrap().sources).unwrap());
             assert_eq!(cleanup["sources"][0]["state"], serde_json::to_value(state).unwrap());
@@ -851,7 +860,7 @@ mod tests {
             wait_ms: 4000.0,
             tasks: None,
         }];
-        let rendered = report(&data).unwrap();
+        let rendered = render_fixture_report(&data).unwrap();
         let category = rendered["categories"].as_array().unwrap().iter().find(|c| c["key"] == "lock").unwrap();
         let query = &category["queries"][0];
         assert_eq!(query["recorded_ms"], 4000.0);
@@ -915,7 +924,7 @@ mod tests {
         failed.cpu_user_fraction = None;
         failed.cpu_system_fraction = None;
         resources.nodes.push(failed);
-        let value = report(&data).unwrap();
+        let value = render_fixture_report(&data).unwrap();
         let resources = &value["node_resources"];
         assert_eq!(resources["nodes"].as_array().unwrap().len(), 12);
         assert_eq!(resources["nodes_retained"], 10_001);
@@ -957,7 +966,7 @@ mod tests {
         let mut older = history.events[0].clone();
         older.reason = culprit_core::TerminationReason::Sigsegv;
         history.events.push(older);
-        let value = report(&data).unwrap();
+        let value = render_fixture_report(&data).unwrap();
         let history = &value["terminations"];
         assert_eq!(history["events"].as_array().unwrap().len(), 12);
         assert_eq!(history["records_retained"], 10_001);
@@ -1005,7 +1014,7 @@ mod tests {
                     .collect(),
             }),
         );
-        let result = report(&data).unwrap();
+        let result = render_fixture_report(&data).unwrap();
         assert!(result["activity"]["period"]["partial"].as_bool().unwrap());
         let category = &result["activity"]["categories"][0];
         assert_eq!(category["events"].as_array().unwrap().len(), 8);
@@ -1039,7 +1048,8 @@ mod tests {
                 active_sessions: None,
                 notes: vec![],
             };
-            for response in [report(&report_data).unwrap(), sample(&sampled)] {
+            let engine = culprit_core::builtin_roster().require(&sampled.engine).unwrap();
+            for response in [render_fixture_report(&report_data).unwrap(), sample_in(&sampled, engine.spec())] {
                 assert_eq!(response["signals"][0]["value"].as_f64(), Some(value));
                 assert_eq!(response["signals"][0]["unit"], serde_json::to_value(unit).unwrap());
             }

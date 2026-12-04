@@ -30,7 +30,10 @@ fn explanation(current_request: Option<TaskSpaceCurrentRequest>) -> TaskSpaceExp
 #[test]
 fn compact_current_request_keeps_its_interval_and_bounded_redacted_sql_without_private_payload_metadata() {
     let raw = format!("SELECT {} FROM dbo.orders WHERE note=N'current-mcp-secret-canary'", "列".repeat(700));
-    let context = current(DefinitionPayload::sql(&raw, Engine::Mssql));
+    let context = current(DefinitionPayload::sql_with_grammar(
+        &raw,
+        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
+    ));
     let value = entry(&explanation(Some(context.clone())));
     let current = &value["current_request"];
     assert_eq!(current["request"], json!(context.request));
@@ -86,14 +89,14 @@ fn regular_waits_uses_the_same_projection_and_its_existing_entry_limit() {
         limitations: vec![],
         entries: (0..super::super::PARTICIPANT_ENTRIES + 1)
             .map(|_| {
-                explanation(Some(current(DefinitionPayload::sql(
+                explanation(Some(current(DefinitionPayload::sql_with_grammar(
                     "SELECT canonical_task_context WHERE id=9264",
-                    Engine::Mssql,
+                    culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().grammar(),
                 ))))
             })
             .collect(),
     });
-    let value = crate::waits_view::report(&report).unwrap()["task_space"].clone();
+    let value = crate::waits_view::render_fixture_report(&report).unwrap()["task_space"].clone();
     assert_eq!(value["entries_retained"], super::super::PARTICIPANT_ENTRIES + 1);
     assert_eq!(value["entries"].as_array().unwrap().len(), super::super::PARTICIPANT_ENTRIES);
     assert_eq!(value["entries"][0], entry(&report.task_space.as_ref().unwrap().entries[0]));
