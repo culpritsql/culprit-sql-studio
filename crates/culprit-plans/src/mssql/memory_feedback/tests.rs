@@ -28,7 +28,7 @@ fn plan(attributes: &str, runtime: &str) -> Plan {
 }
 
 fn feedback(attributes: &str) -> PlanMemoryGrantFeedback {
-    plan(attributes, RUNTIME).facts.memory_grant_feedback.unwrap()
+    plan(attributes, RUNTIME).facts().memory_grant_feedback.clone().unwrap()
 }
 
 fn native(xml: &str, hash: &str) -> culprit_core::Result<Plan> {

@@ -101,11 +101,14 @@ fn selected<'a, 'input>(document: &'a Document<'input>, supplied: &Plan) -> Opti
     }
     let native =
         mssql::read_statement(document, supplied.raw.as_deref()?, StatementSelection::Native(None), None).ok()?;
+    let native_pages = native.mssql_facts().into_iter().flat_map(|facts| &facts.page_server_io);
+    let supplied_pages = supplied.mssql_facts().into_iter().flat_map(|facts| &facts.page_server_io);
     if native.kind != PlanKind::Actual
         || native.statement != supplied.statement
         || native.facts().query_hash != supplied.facts().query_hash
         || native.facts().parameter_context != supplied.facts().parameter_context
         || !same_native_tree(&native.root, &supplied.root)
+        || !native_pages.eq(supplied_pages)
     {
         return None;
     }
@@ -120,6 +123,7 @@ fn same_native_tree(native: &PlanNode, supplied: &PlanNode) -> bool {
         && native.kind == supplied.kind
         && native.object == supplied.object
         && native.index == supplied.index
+        && native.names == supplied.names
         && native.predicate == supplied.predicate
         && native.seek_predicate == supplied.seek_predicate
         && native.est_rows == supplied.est_rows

@@ -1,4 +1,4 @@
-use culprit_core::{Plan, PlanKind, actual::page_server_io::*};
+use culprit_core::{AnyNativePlan, Plan, PlanKind, actual::page_server_io::*};
 
 const HASH: &str = "0x0123456789ABCDEF";
 
@@ -25,7 +25,7 @@ fn plan(threads: &str) -> Plan {
     super::super::parse_native_statement(&xml(&statement(HASH, &population(threads))), Some(HASH)).unwrap()
 }
 fn io(plan: &Plan) -> &PlanPageServerIo {
-    plan.root.runtime.as_ref().unwrap().page_server_io.as_ref().unwrap()
+    &plan.mssql_facts().unwrap().page_server_io[&plan.root.id]
 }
 
 #[test]
@@ -49,9 +49,7 @@ fn original_native_attributes_remain_exact_independent_pages_on_the_selected_ope
     assert_eq!(native.read_aheads.as_deref(), Some("7"));
     assert_eq!(native.lob_reads.as_deref(), Some("10"));
     assert_eq!(native.lob_read_aheads.as_deref(), Some("0"));
-    let runtime = actual.root.runtime.as_ref().unwrap();
-    assert_eq!(runtime.logical_reads, None);
-    assert_eq!(runtime.physical_reads, None, "remote pages do not become generic disk I/O");
+    assert!(actual.root.runtime.is_none(), "remote pages do not become generic disk I/O");
     let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&actual)).unwrap();
     assert_eq!(summary.logical_reads, None);
     assert_eq!(summary.physical_reads, None);
@@ -60,7 +58,8 @@ fn original_native_attributes_remain_exact_independent_pages_on_the_selected_ope
 #[test]
 fn absent_estimated_and_sibling_only_fields_do_not_manufacture_remote_zeroes_or_runtime() {
     let ordinary = plan(&thread("0", ""));
-    assert!(ordinary.root.runtime.as_ref().is_none_or(|runtime| runtime.page_server_io.is_none()));
+    assert!(ordinary.native().is_none());
+    assert!(ordinary.root.runtime.is_none());
     let batch = xml(&format!(
         "{}{}",
         statement(HASH, ""),
@@ -69,9 +68,34 @@ fn absent_estimated_and_sibling_only_fields_do_not_manufacture_remote_zeroes_or_
     let selected = super::super::parse_native_statement(&batch, Some(HASH)).unwrap();
     assert_eq!(selected.kind, PlanKind::Estimated);
     assert!(selected.root.runtime.is_none());
+    assert!(selected.native().is_none());
     assert!(super::super::parse_native_statement(&batch, Some("0x1111111111111111")).is_err());
     let duplicate = xml(&format!("{}{}", statement(HASH, ""), statement(HASH, &population(&thread("0", "")))));
     assert!(super::super::parse_native_statement(&duplicate, Some(HASH)).is_err());
+}
+
+#[test]
+fn page_server_counters_round_trip_by_operator_and_require_a_native_node_id() {
+    let runtime = population(&thread("0", r#"ActualPageServerReads="2""#));
+    let child_runtime = population(&thread("0", r#"ActualPageServerReads="11""#));
+    let batch = xml(&statement(HASH, &runtime).replace(
+        "</IndexScan>",
+        &format!(r#"<RelOp NodeId="10" PhysicalOp="Table Scan">{child_runtime}<TableScan/></RelOp></IndexScan>"#),
+    ));
+    let plan = super::super::parse_native_statement(&batch, Some(HASH)).unwrap();
+    let wire = serde_json::to_string(&plan).unwrap();
+    assert!(wire.contains(r#""native":{"engine":"mssql","facts":{"page_server_io":{"7":"#));
+    assert!(wire.find(r#""7":"#).unwrap() < wire.find(r#""10":"#).unwrap());
+    assert!(plan.root.runtime.is_none());
+    let restored: Plan = serde_json::from_str(&wire).unwrap();
+    let map = &restored.mssql_facts().unwrap().page_server_io;
+    assert_eq!(map.len(), 2);
+    assert_eq!(map[&7].reads.as_deref(), Some("2"));
+    assert_eq!(map[&10].reads.as_deref(), Some("11"));
+    assert!(
+        super::super::parse_native_statement(&batch.replace(r#"NodeId="10""#, r#"NodeId="7""#), Some(HASH)).is_err()
+    );
+    assert!(super::super::parse_native_statement(&batch.replace(r#" NodeId="10""#, ""), Some(HASH)).is_err());
 }
 
 #[test]
@@ -114,15 +138,15 @@ fn duplicate_thread_ids_and_multiple_runtime_populations_cannot_choose_a_represe
 }
 
 #[test]
-fn redaction_preserves_valid_exact_pages_but_discards_invalid_direct_saved_runtime() {
+fn redaction_preserves_valid_exact_pages_and_invalid_native_counters_are_refused() {
     let actual = plan(&thread("0", r#"ActualPageServerReads="9007199254740993" ActualPageServerReadAheads="0""#));
     let shared = crate::redact_plan_in(crate::fixture_plan(&actual));
     assert_eq!(io(&actual), io(&shared));
     assert!(shared.raw.is_none());
-    let mut malformed = actual;
-    malformed.root.runtime.as_mut().unwrap().page_server_io.as_mut().unwrap().reads =
-        Some("private-saved-counter".into());
-    let shared = crate::redact_plan_in(crate::fixture_plan(&malformed));
-    assert!(shared.root.runtime.as_ref().unwrap().page_server_io.is_none());
-    assert!(!serde_json::to_string(&shared).unwrap().contains("private-saved-counter"));
+    let mut verified = actual;
+    let mut malformed = verified.mssql_facts().unwrap().clone();
+    malformed.page_server_io.get_mut(&verified.root.id).unwrap().reads = Some("private-saved-counter".into());
+    assert!(verified.set_native(Some(AnyNativePlan::Mssql(malformed))).is_err());
+    assert_eq!(io(&verified), io(&shared));
+    assert!(!serde_json::to_string(&verified).unwrap().contains("private-saved-counter"));
 }

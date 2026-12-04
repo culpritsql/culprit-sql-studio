@@ -13,9 +13,7 @@ fn table_variable_or_parameter(input: &serde_json::Value) -> bool {
 }
 
 pub(crate) const RAW_CLAIMS: &[RawFact] = &[
-    RawFact::present(FactScope::Plan, "current_type_schema"),
     RawFact::present(FactScope::Plan, "memory_grant_feedback"),
-    RawFact::present(FactScope::Runtime, "page_server_io"),
     RawFact::present(FactScope::Operator, "scan_completion"),
     RawFact::when(FactScope::Operator, "relational_input", table_variable_or_parameter),
     RawFact::present(FactScope::Plan, "parameter_context"),
@@ -42,17 +40,11 @@ mod tests {
     fn raw_showplan_claims_match_the_typed_owners_before_normalization() {
         let baseline =
             crate::parse_fixture_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
-        let mut baseline = serde_json::to_value(baseline).unwrap();
-        baseline["root"]["runtime"] = json!({"thread_rows":[]});
+        let baseline = serde_json::to_value(baseline).unwrap();
         let oracle = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
         let full = culprit_portable_roster::builtin_roster();
         let reader = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS);
-        let schema = culprit_core::telemetry::MssqlCurrentTypeSchema::unavailable(
-            "2026-11-19T12:00:00Z".into(),
-            culprit_core::telemetry::MssqlCurrentTypeSchemaStatus::Restricted,
-        );
         let cases = [
-            ("/facts", "current_type_schema", serde_json::to_value(schema).unwrap(), json!({"observed_at":"invalid"})),
             (
                 "/facts",
                 "memory_grant_feedback",
@@ -60,14 +52,6 @@ mod tests {
                     "state":"unrecognized", "previous_grant_kb":"1", "runtime_observed":false, "issues":[]
                 }),
                 json!({"state":"unrecognized", "previous_grant_kb":"invalid", "runtime_observed":false, "issues":[]}),
-            ),
-            (
-                "/root/runtime",
-                "page_server_io",
-                json!({
-                    "threads_observed":1, "reads":"2", "read_aheads":"0", "lob_reads":"0", "lob_read_aheads":"0", "issues":[]
-                }),
-                json!({"threads_observed":0, "reads":"invalid"}),
             ),
             (
                 "/root/facts",
@@ -150,6 +134,6 @@ mod tests {
             Case::new(Operator, "serial_execution_count", json!("1"), json!("0")),
             Case::number(Operator, "estimated_rows_without_goal"),
         ]);
-        assert_normalization_claims(&RAW_CLAIMS[5..], cases, &[ids::MSSQL]);
+        assert_normalization_claims(&RAW_CLAIMS[3..], cases, &[ids::MSSQL]);
     }
 }

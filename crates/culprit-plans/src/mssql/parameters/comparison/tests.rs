@@ -29,19 +29,38 @@ fn original_native_runtime_integers_are_compared_without_retaining_their_represe
 fn edited_json_facts_or_missing_original_payload_cannot_lend_native_input_or_counter_proof() {
     let a = native("(1)", true);
     let original = native("(1)", false);
-    for change in ["raw", "rows", "reads", "cache", "statement", "engine"] {
-        let mut b = original.clone();
+    for change in ["raw", "rows", "reads", "cache", "statement", "engine", "names"] {
+        let mut portable = original.portable().clone();
         match change {
-            "raw" => b.raw = None,
-            "rows" => b.root.act_rows = Some(999.0),
-            "reads" => b.root.runtime.as_mut().unwrap().logical_reads = Some(1.0),
-            "cache" => b.facts_mut().parameter_context.as_mut().unwrap().retrieved_from_cache = Some(true),
-            "statement" => b.statement = Some("SELECT value FROM foreign.rows WHERE id=@p".into()),
-            "engine" => b.engine = ids::POSTGRES,
+            "raw" => portable.raw = None,
+            "rows" => portable.root.act_rows = Some(999.0),
+            "reads" => portable.root.runtime.as_mut().unwrap().logical_reads = Some(1.0),
+            "cache" => portable.facts.parameter_context.as_mut().unwrap().retrieved_from_cache = Some(true),
+            "statement" => portable.statement = Some("SELECT value FROM foreign.rows WHERE id=@p".into()),
+            "engine" => portable.engine = ids::POSTGRES,
+            "names" => portable.root.names.relation = None,
             _ => unreachable!(),
         }
+        let b = Plan::new(portable).unwrap();
         assert_eq!(compare(&a, &b).relation(), Relation::Unavailable, "{change}");
     }
+}
+
+#[test]
+fn edited_page_server_counters_cannot_lend_original_runtime_parameter_evidence() {
+    let a = native("(1)", true);
+    let original = native("(1)", false);
+    let raw = original
+        .raw
+        .as_deref()
+        .unwrap()
+        .replace(r#"ActualLogicalReads="2000""#, r#"ActualLogicalReads="2000" ActualPageServerReads="2""#);
+    let mut b = crate::mssql::parse(&raw).unwrap();
+    assert_eq!(compare(&a, &b).relation(), Relation::Same);
+    let mut facts = b.mssql_facts().unwrap().clone();
+    facts.page_server_io.get_mut(&b.root.id).unwrap().reads = Some("3".into());
+    b.set_native(Some(culprit_core::AnyNativePlan::Mssql(facts))).unwrap();
+    assert_eq!(compare(&a, &b).relation(), Relation::Unavailable);
 }
 
 fn measured_pair() -> (Plan, Plan) {
@@ -489,19 +508,25 @@ fn terminal_hint_inventory_never_bypasses_original_statement_native_tree_or_vari
         "complete original statement text still agrees"
     );
     for case in ["tree", "runtime", "variant", "raw"] {
-        let mut changed = original.clone();
-        match case {
-            "tree" => changed.root.act_executions = Some(2.0),
-            "raw" => changed.raw = None,
+        let changed = match case {
+            "tree" | "raw" => {
+                let mut portable = original.portable().clone();
+                if case == "tree" {
+                    portable.root.act_executions = Some(2.0);
+                } else {
+                    portable.raw = None;
+                }
+                Plan::new(portable).unwrap()
+            }
             "runtime" => {
-                let raw = changed.raw.as_ref().unwrap().replace(" ParameterRuntimeValue=\"(1)\"", "");
-                changed = crate::mssql::parse(&raw).unwrap();
+                let raw = original.raw.as_ref().unwrap().replace(" ParameterRuntimeValue=\"(1)\"", "");
+                crate::mssql::parse(&raw).unwrap()
             }
             _ => {
-                let raw = changed.raw.as_ref().unwrap().replace("<StmtSimple ", "<StmtSimple QueryVariantID=\"7\" ");
-                changed = crate::mssql::parse(&raw).unwrap();
+                let raw = original.raw.as_ref().unwrap().replace("<StmtSimple ", "<StmtSimple QueryVariantID=\"7\" ");
+                crate::mssql::parse(&raw).unwrap()
             }
-        }
+        };
         assert_eq!(compare(&original, &changed).relation(), Relation::Unavailable, "{case}");
     }
 }

@@ -20,7 +20,7 @@ pub fn parse_cached_definition(definition: &MssqlCachedDefinition, source: &Coll
         &definition.estimated_plan,
         definition.relational_input_proof.as_ref(),
     )?;
-    plan.facts_mut().current_type_schema = definition.current_type_schema.clone().map(Box::new);
+    plan.set_current_type_schema(definition.current_type_schema.clone().map(Box::new))?;
     Ok(plan)
 }
 
@@ -45,8 +45,8 @@ pub fn parse_retained_definition(
     if let Some(proof) = &definition.parameter_context_proof {
         super::parameters::restore(&mut plan, &proof.context)?;
     }
-    plan.facts_mut().current_type_schema = definition.current_type_schema.clone().map(Box::new);
-    crate::mssql::clear_unrecorded_times(&mut plan);
+    plan.set_current_type_schema(definition.current_type_schema.clone().map(Box::new))?;
+    crate::mssql::clear_unrecorded_times(&mut plan)?;
     Ok(plan)
 }
 

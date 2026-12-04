@@ -25,7 +25,7 @@ fn document(statements: &str) -> String {
 }
 
 fn read_context(xml: &str) -> PlanParameterContext {
-    crate::mssql::parse_statement(xml, None).unwrap().facts.parameter_context.unwrap()
+    crate::mssql::parse_statement(xml, None).unwrap().facts().parameter_context.clone().unwrap()
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn compilation_only_missing_runtime_or_hidden_attributes_never_gain_runtime_comp
     let metadata = r#"<ParameterList><ColumnReference Column="@p" ParameterCompiledValue="(4)" ParameterRuntimeValue="(5)"/></ParameterList>"#;
     let plan = crate::mssql::parse_statement(&xml(metadata, ""), None).unwrap();
     assert_eq!(plan.kind, PlanKind::Estimated);
-    let context = plan.facts.parameter_context.unwrap();
+    let context = plan.facts().parameter_context.as_ref().unwrap();
     assert_eq!(context.parameters[0].runtime, State::Unqualified);
     assert_eq!(context.parameters[0].comparison, Comparison::Unavailable);
     let missing = read_context(&xml(
@@ -146,11 +146,11 @@ fn another_statement_or_nested_query_plan_cannot_supply_runtime_proof() {
     let batch = document(&format!("{}{}", statement("0xA", metadata, RUNTIME), statement("0xB", metadata, "")));
     let plan = crate::mssql::parse_statement(&batch, Some("0xB")).unwrap();
     assert_eq!(plan.kind, PlanKind::Estimated);
-    assert_eq!(plan.facts.parameter_context.unwrap().parameters[0].runtime, State::Unqualified);
+    assert_eq!(plan.facts().parameter_context.as_ref().unwrap().parameters[0].runtime, State::Unqualified);
     let nested = format!(r#"{metadata}<UDF><QueryPlan><RelOp>{RUNTIME}</RelOp></QueryPlan></UDF>"#);
     let plan = crate::mssql::parse_statement(&xml(&nested, ""), None).unwrap();
     assert_eq!(plan.kind, PlanKind::Actual, "the existing parser exposes any native runtime plan");
-    assert_eq!(plan.facts.parameter_context.unwrap().parameters[0].runtime, State::Unqualified);
+    assert_eq!(plan.facts().parameter_context.as_ref().unwrap().parameters[0].runtime, State::Unqualified);
 }
 
 #[test]

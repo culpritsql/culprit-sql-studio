@@ -13,11 +13,11 @@ pub(super) fn observe(builder: &mut PlanPageServerIoBuilder, thread: Node<'_, '_
     });
 }
 
-pub(super) fn finish(mut builder: PlanPageServerIoBuilder, population: Node<'_, '_>) -> Option<Box<PlanPageServerIo>> {
+pub(super) fn finish(mut builder: PlanPageServerIoBuilder, population: Node<'_, '_>) -> Option<PlanPageServerIo> {
     if population.parent().is_some_and(|relop| super::children(relop, "RunTimeInformation").take(2).count() != 1) {
         builder.mark_multiple_populations();
     }
-    builder.finish().map(Box::new)
+    builder.finish()
 }
 
 #[cfg(test)]

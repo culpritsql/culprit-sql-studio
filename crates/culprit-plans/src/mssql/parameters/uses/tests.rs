@@ -20,7 +20,7 @@ fn context(operators: &str) -> PlanParameterContext {
 <RelOp NodeId="4294967295" PhysicalOp="Concatenation" LogicalOp="Concatenation" EstimateRows="1"><Concat>{operators}</Concat></RelOp>
 </QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#
     );
-    crate::mssql::parse_statement(&xml, Some("0xA")).unwrap().facts.parameter_context.unwrap()
+    crate::mssql::parse_statement(&xml, Some("0xA")).unwrap().facts().parameter_context.clone().unwrap()
 }
 
 #[test]

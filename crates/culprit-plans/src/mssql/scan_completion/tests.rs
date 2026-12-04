@@ -69,7 +69,11 @@ fn native_eof_counts_preserve_zero_missing_and_large_integers_without_float_or_p
         r#"<RunTimeCountersPerThread Thread="0" ActualRows="1" ActualRowsRead="1" ActualExecutions="1" />"#,
         TABLE,
     );
-    plan.root.props.insert("ActualEndOfScans".into(), "1".into());
+    plan.edit_portable(|portable| {
+        portable.root.props.insert("ActualEndOfScans".into(), "1".into());
+        Ok(())
+    })
+    .unwrap();
     assert!(!plan.root.facts().scan_completion.as_ref().unwrap().is_single_completed_serial_scan());
 }
 

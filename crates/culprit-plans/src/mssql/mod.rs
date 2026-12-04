@@ -1,12 +1,15 @@
 //! Pure SQL Server Showplan parsing and original-input consistency checks.
 //! Native acquisition, permissions, budgets and receipt authentication remain with callers.
 
+use std::collections::BTreeMap;
+
 use culprit_core::engines::ids;
 
 use crate::insights::EXCHANGE_SPILL;
 use culprit_core::{
-    Error, NodeKind, NodeRuntime, PARALLEL_THREADS, Plan, PlanIndexHint, PlanKind, PlanNode, PlanWarning, Properties,
-    Result,
+    AnyNativePlan, Error, MssqlPlanFacts, NodeKind, NodeRuntime, PARALLEL_THREADS, Plan, PlanIndexHint, PlanKind,
+    PlanNode, PlanRelationKind, PlanWarning, PortablePlan, Properties, Result,
+    actual::page_server_io::PlanPageServerIo,
 };
 use roxmltree::{Document, Node};
 use statement_input::StatementInput;
@@ -18,6 +21,7 @@ pub mod deadlocks;
 pub mod events;
 mod hash_join;
 mod memory_feedback;
+mod names;
 #[cfg(all(test, feature = "telemetry"))]
 mod original_batch;
 #[cfg(test)]
@@ -306,7 +310,8 @@ fn read_statement(
     let root_op = child(query_plan, "RelOp")
         .ok_or_else(|| Error::internal(culprit_core::t!("provider.mssql.plan.no_operators")))?;
 
-    let mut root = parse_relop(root_op, 1)?;
+    let mut page_server_io = BTreeMap::new();
+    let mut root = parse_relop(root_op, 1, &mut page_server_io)?;
     relational_inputs::qualify(&mut root, statement, input.as_ref())?;
     let total_cost =
         statement.attribute("StatementSubTreeCost").and_then(|v| v.parse().ok()).unwrap_or(root.subtree_cost);
@@ -381,7 +386,7 @@ fn read_statement(
     {
         parameters::withhold_statement_binding(context);
     }
-    let mut plan = Plan {
+    let portable = PortablePlan {
         facts,
         view: None,
         engine: ids::MSSQL,
@@ -395,6 +400,12 @@ fn read_statement(
         raw: Some(xml.into()),
         insights: None,
     };
+    let native = if page_server_io.is_empty() {
+        None
+    } else {
+        Some(AnyNativePlan::Mssql(MssqlPlanFacts { current_type_schema: None, page_server_io }))
+    };
+    let mut plan = Plan::from_parts(portable, native)?;
     plan.compute_self_costs();
     Ok(plan)
 }
@@ -467,7 +478,7 @@ fn statement_facts(statement: Node, plan: Node) -> culprit_core::PlanFacts {
 
 /// One operator and its inputs, `depth` steps from the root; deeper than [`culprit_core::plan::MAX_PLAN_DEPTH`] is
 /// refused before the recursion can exhaust the stack.
-fn parse_relop(relop: Node, depth: usize) -> Result<PlanNode> {
+fn parse_relop(relop: Node, depth: usize, page_server_io: &mut BTreeMap<u32, PlanPageServerIo>) -> Result<PlanNode> {
     if depth > culprit_core::plan::MAX_PLAN_DEPTH {
         return Err(culprit_core::plan::too_deep());
     }
@@ -554,6 +565,12 @@ fn parse_relop(relop: Node, depth: usize) -> Result<PlanNode> {
     }
 
     let (object, index) = operator.and_then(object_of).unwrap_or((None, None));
+    let native_object = operator.and_then(|operator| {
+        let mut objects = children(operator, "Object");
+        let object = objects.next()?;
+        objects.next().is_none().then_some(object)
+    });
+    let names = native_object.map(names::operator).unwrap_or_default();
     let seek_predicate = operator.and_then(seek_predicate_of);
     let predicate = operator.and_then(predicate_of);
 
@@ -591,7 +608,7 @@ fn parse_relop(relop: Node, depth: usize) -> Result<PlanNode> {
             children(o, "ColumnReference").filter_map(|c| c.attribute("Column")).map(str::to_string).collect()
         }),
         storage: operator.and_then(|o| o.attribute("Storage")).map(str::to_string),
-        mssql_index_parent_kind: operator.and_then(original_index_parent_kind),
+        relation_kind: native_object.and_then(|object| original_index_parent_kind(object, &names)),
         conversions: child(relop, "Warnings")
             .map(|w| {
                 children(w, "PlanAffectingConvert")
@@ -629,6 +646,7 @@ fn parse_relop(relop: Node, depth: usize) -> Result<PlanNode> {
         rows_read,
         actual_rows_read,
         mut runtime,
+        page_server_io: remote_io,
     } = child(relop, "RunTimeInformation").map(|rt| runtime_counters(rt, &mut props, &mut facts)).unwrap_or_default();
     // Sort/hash/exchange spill details say how many pages went to tempdb.
     let spilled: f64 = child(relop, "Warnings")
@@ -650,9 +668,16 @@ fn parse_relop(relop: Node, depth: usize) -> Result<PlanNode> {
     facts.scan_completion =
         operator.filter(|operator| operator.has_tag_name_local("TableScan")).and(execution_population);
 
+    let id = relop.attribute("NodeId").and_then(|v| v.parse().ok());
+    if let Some(io) = remote_io
+        && page_server_io.insert(id.ok_or_else(invalid_data)?, io).is_some()
+    {
+        return Err(invalid_data());
+    }
     let mut node = PlanNode {
         facts,
-        id: relop.attribute("NodeId").and_then(|v| v.parse().ok()).unwrap_or(0),
+        id: id.unwrap_or(0),
+        names,
         kind: node_kind(&op, &logical),
         detail: (!logical.is_empty() && logical != physical && logical != op).then_some(logical),
         op,
@@ -672,7 +697,10 @@ fn parse_relop(relop: Node, depth: usize) -> Result<PlanNode> {
         runtime,
         warnings,
         props,
-        children: child_ops.into_iter().map(|c| parse_relop(c, depth + 1)).collect::<Result<_>>()?,
+        children: child_ops
+            .into_iter()
+            .map(|child| parse_relop(child, depth + 1, page_server_io))
+            .collect::<Result<_>>()?,
     };
     // Rows read across every execution, like `act_rows`: counted by SQL Server when it did (ActualRowsRead), else its
     // estimate per execution times the executions (the measured ones in an actual plan).
@@ -750,17 +778,11 @@ fn node_kind(op: &str, logical: &str) -> NodeKind {
 }
 
 /// Direct native ownership only. Missing/general/unknown kinds do not establish an ordinary table.
-fn original_index_parent_kind(operator: Node) -> Option<culprit_core::telemetry::MssqlIndexParentKind> {
-    let mut objects = children(operator, "Object");
-    let object = objects.next()?;
-    if objects.next().is_some()
-        || object.attribute("Table").is_none_or(|name| unbracket(name).is_empty())
-        || object.attribute("Index").is_none_or(|name| unbracket(name).is_empty())
-    {
-        return None;
-    }
+fn original_index_parent_kind(object: Node, names: &culprit_core::PlanNodeNames) -> Option<PlanRelationKind> {
+    names.relation.as_ref()?;
+    names.index.as_ref()?;
     match object.attribute("IndexKind")? {
-        "ViewClustered" | "ViewNonClustered" => Some(culprit_core::telemetry::MssqlIndexParentKind::IndexedView),
+        "ViewClustered" | "ViewNonClustered" => Some(PlanRelationKind::IndexedView),
         _ => None,
     }
 }
@@ -849,6 +871,7 @@ struct Counters {
     rows_read: Option<f64>,
     actual_rows_read: Option<f64>,
     runtime: Option<NodeRuntime>,
+    page_server_io: Option<PlanPageServerIo>,
 }
 
 /// Totals across threads: rows, executions, reads and CPU add up; elapsed is the slowest thread.
@@ -924,7 +947,6 @@ fn runtime_counters(rt: Node, props: &mut Properties, facts: &mut culprit_core::
     if !seen {
         return Counters::default();
     }
-    runtime.page_server_io = page_server_io::finish(page_server, rt);
     if runtime.thread_rows.len() < 2 {
         runtime.thread_rows.clear();
     }
@@ -953,6 +975,7 @@ fn runtime_counters(rt: Node, props: &mut Properties, facts: &mut culprit_core::
         rows_read,
         actual_rows_read: rows_read.filter(|value| access_complete && value.is_finite() && *value >= 0.0),
         runtime: (!runtime.is_empty()).then_some(runtime),
+        page_server_io: page_server_io::finish(page_server, rt),
     }
 }
 
@@ -1001,23 +1024,27 @@ fn index_hints(query_plan: Node) -> Vec<PlanIndexHint> {
     for group in children(missing, "MissingIndexGroup") {
         let impact = attr_f64(group, "Impact");
         for index in children(group, "MissingIndex") {
-            let schema = index.attribute("Schema").map(unbracket).unwrap_or_default();
-            let table = index.attribute("Table").map(unbracket).unwrap_or_default();
             let mut hint = PlanIndexHint {
-                table: if schema.is_empty() { table } else { format!("{schema}.{table}") },
+                target: names::relation(index),
                 equality: Vec::new(),
                 inequality: Vec::new(),
                 include: Vec::new(),
                 impact_pct: impact,
             };
             for group in children(index, "ColumnGroup") {
-                let columns: Vec<String> =
-                    children(group, "Column").filter_map(|c| c.attribute("Name")).map(unbracket).collect();
-                match group.attribute("Usage") {
-                    Some("EQUALITY") => hint.equality = columns,
-                    Some("INEQUALITY") => hint.inequality = columns,
-                    Some("INCLUDE") => hint.include = columns,
-                    _ => {}
+                let destination = match group.attribute("Usage") {
+                    Some("EQUALITY") => &mut hint.equality,
+                    Some("INEQUALITY") => &mut hint.inequality,
+                    Some("INCLUDE") => &mut hint.include,
+                    _ => continue,
+                };
+                if let Some(columns) =
+                    children(group, "Column").map(|column| names::attribute(column, "Name")).collect()
+                {
+                    *destination = columns;
+                } else {
+                    // A partial key or include list cannot stand in for what Showplan recommended.
+                    hint.target = None;
                 }
             }
             hints.push(hint);
@@ -1256,10 +1283,52 @@ mod tests {
 
         assert_eq!(plan.index_hints.len(), 1);
         let hint = &plan.index_hints[0];
-        assert_eq!(hint.table, "dbo.Orders");
-        assert_eq!(hint.equality, vec!["CustomerId"]);
-        assert_eq!(hint.include, vec!["Body"]);
+        let target = hint.target.as_ref().unwrap();
+        assert_eq!(target.schema.as_ref().unwrap().as_str(), "dbo");
+        assert_eq!(target.relation.as_str(), "Orders");
+        assert!(matches!(hint.equality.as_slice(), [key] if key.as_str() == "CustomerId"));
+        assert!(matches!(hint.include.as_slice(), [column] if column.as_str() == "Body"));
         assert_eq!(hint.impact_pct, 97.5);
+    }
+
+    #[test]
+    fn showplan_names_preserve_native_components_and_display() {
+        let xml = ESTIMATED
+            .replace(
+                r#"Database="[shop]" Schema="[dbo]" Table="[Orders]""#,
+                r#"Database="[shop.archive]" Schema="[sales &amp; billing]" Table="[Order]] Items]""#,
+            )
+            .replace(
+                r#"Index="[PK_Orders]" Alias="[m]""#,
+                r#"Index="[PK]]_Orders]" Alias="&quot;order&quot;&quot;item&quot;""#,
+            )
+            .replace(
+                r#"<Column Name="[CustomerId]" ColumnId="2" />"#,
+                r#"<Column Name="[Customer.Id]]]" ColumnId="2" />"#,
+            );
+        let plan = parse(&xml).unwrap();
+        let scan = &plan.root.children[0];
+        let relation = scan.names.relation.as_ref().unwrap();
+        assert_eq!(relation.catalog.as_ref().unwrap().as_str(), "shop.archive");
+        assert_eq!(relation.schema.as_ref().unwrap().as_str(), "sales & billing");
+        assert_eq!(relation.relation.as_str(), "Order] Items");
+        assert_eq!(scan.names.index.as_ref().unwrap().as_str(), "PK]_Orders");
+        assert_eq!(scan.names.alias.as_ref().unwrap().as_str(), "order\"item");
+        assert_eq!(scan.object.as_deref(), Some("sales & billing.Order]] Items"));
+        assert_eq!(scan.index.as_deref(), Some("PK]]_Orders"));
+        let hint = &plan.index_hints[0];
+        assert_eq!(hint.target.as_ref().unwrap(), relation);
+        assert_eq!(hint.equality[0].as_str(), "Customer.Id]");
+    }
+
+    #[test]
+    fn malformed_native_names_do_not_supply_an_executable_hint_target() {
+        let plan = parse(&ESTIMATED.replace(r#"Name="[CustomerId]""#, r#"Name="[First].[Second]""#)).unwrap();
+        assert!(plan.index_hints[0].target.is_none(), "a malformed key must not leave a usable target");
+
+        let plan = parse(&ESTIMATED.replace(r#"Schema="[dbo]""#, r#"Schema="[First].[Second]""#)).unwrap();
+        assert!(plan.root.children[0].names.relation.is_none());
+        assert!(plan.index_hints[0].target.is_none(), "a malformed schema must not look unqualified");
     }
 
     #[test]
@@ -1277,8 +1346,12 @@ mod tests {
                 clear(c);
             }
         }
-        clear(&mut plan.root);
-        plan.props.clear();
+        plan.edit_portable(|portable| {
+            clear(&mut portable.root);
+            portable.props.clear();
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(
             serde_json::to_value(crate::insights::insights_in(crate::fixture_plan_input(&plan))).unwrap(),
             expected
@@ -1330,9 +1403,13 @@ mod tests {
         let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!((summary.elapsed_ms, summary.cpu_ms, summary.spilled), (Some(61.0), Some(80.0), true));
         assert_eq!(plan.root.facts().parallel_threads, Some(2));
-        plan.root.props.remove(PARALLEL_THREADS);
+        plan.edit_portable(|portable| {
+            portable.root.props.remove(PARALLEL_THREADS);
+            portable.props.clear();
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(plan.root.runs(), 1.0, "native thread facts normalize executions without the display property");
-        plan.props.clear();
         let summary = culprit_core::actual::actual_summary_in(crate::fixture_plan(&plan)).unwrap();
         assert_eq!((summary.elapsed_ms, summary.cpu_ms, summary.workers), (Some(61.0), Some(80.0), Some(2.0)));
         assert_eq!((summary.memory_granted_kb, summary.memory_used_kb), (Some(1024.0), Some(1024.0)));
@@ -1470,7 +1547,8 @@ mod tests {
             </QueryPlan>
           </StmtSimple>
         </Statements></Batch></BatchSequence></ShowPlanXML>"#;
-        let scan = parse(xml).unwrap().root;
+        let plan = parse(xml).unwrap();
+        let scan = &plan.root;
         assert_eq!(scan.rows_read, Some(0.0));
         assert!(!scan.warnings.contains(&PlanWarning::ResidualPredicate), "nothing read, nothing thrown away");
     }
