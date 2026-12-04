@@ -1,0 +1,40 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "notify.github.created_unknown": "9730fd1b131f30b0ec9b6dff279d739704204d3d58ccefce04278e506779a427",
+      "notify.github.forbidden_hint": "d2e78baee3e93707a9ad2419b6d3c0df7896d6d36df41f3f254a90339d11b3ce",
+      "notify.github.invalid_list": "898c18adf58d9042f24a28c1eb95c55a0759e57fb93a50de50191342a7d91ed4",
+      "notify.github.issue_creation_failed": "e69262e149ceb5175a9ebf66658a1e2fc8b2727dcc7ee0640bc2782d51ce00b9",
+      "notify.github.label_access": "dc648107507a388f9fa2e3b394cd9934c456ca897635408fca75315873560195",
+      "notify.github.label_creation_failed": "56fcbf0b687b2bc25bc3dcb9b0c1d32809dbd15002b89897695023b50715d395",
+      "notify.github.label_read_failed": "acce0c1d15ba37001231ebcf7d7a556bf897972ae7014d6ac7b4cfb521516f6a",
+      "notify.github.label_unavailable": "8b7b7da78caed0cf582f6b72a1b640df7f416f348bb34ae0f640837ca0a2c433",
+      "notify.github.list_too_large": "2472dbb2ddf2a31a0895c5431bc59466aed5cd23c2bdadd35ea9a844f91e46ae",
+      "notify.github.lookup_limit": "297ae89a1f1db0e50ea3bf6a4f5592b77a97cc08e8c0d4d337a0424636a06258",
+      "notify.github.push_required": "736cefc45af8a2b39e0fe35770dc66c1c56111ddf77b0f1cc9645d4a7cf0f5eb",
+      "notify.github.rate_limited_hint": "ceba157ad0d619815679be0bcf11af5838257bae7e8ab7f93763146f98901d21",
+      "notify.github.repair_label": "1435938f40fe887dfbd63c5de4b9acab3e3d7708e99a9e71b3f3f09cf88f0242",
+      "notify.github.repository_access": "7f16e63c0d4ba944b4b539731fa58b32a24c7f22a0b776ce050986a688e69a31",
+      "notify.store.byte_limit": "b6197a70cddca6082cf9aea6fe2036dfea4a749038c6bbfda0ed3e1613b23a2c",
+      "notify.store.history_limit": "779e5c20cef61c216489962a953ca4b1a368bb54c2412065bc4f7ed03a20e180",
+      "notify.store.preserved": "1ab44af7ce141ef4362e564aad85aea62b37ae4d2c428e7046dc69bad9c68754"
+    }
+  },
+  "notify.github.created_unknown": "O GitHub criou a issue do alerta, mas o Culprit não conseguiu ler o número. Localize a nova issue e confira se ela tem o rótulo {label} para que o Culprit possa fechá-la quando o alerta for resolvido.",
+  "notify.github.forbidden_hint": "Verifique o acesso ao repositório e se o token tem permissão para gravar issues.",
+  "notify.github.invalid_list": "O GitHub retornou uma lista de issues ilegível. O Culprit não conseguiu determinar se já existe uma issue aberta para o alerta.",
+  "notify.github.issue_creation_failed": "O GitHub não conseguiu criar a issue do alerta (HTTP {status}). Verifique o status do GitHub e tente novamente.",
+  "notify.github.label_access": "O GitHub recusou a verificação de acesso de gravação ao rótulo {label} (HTTP {status}). Verifique o status do GitHub e tente novamente.",
+  "notify.github.label_creation_failed": "O GitHub não conseguiu criar o rótulo {label} que falta no repositório (HTTP {status}). Verifique o status do GitHub e tente novamente.",
+  "notify.github.label_read_failed": "O GitHub não conseguiu ler o rótulo {label} do repositório (HTTP {status}). Verifique o status do GitHub e tente novamente.",
+  "notify.github.label_unavailable": "O GitHub não confirmou que o rótulo {label} está ativo no repositório. Verifique se o rótulo existe e se está disponível para novas issues e tente novamente.",
+  "notify.github.list_too_large": "A lista de issues do GitHub excedeu o limite de tamanho da resposta de {limit}. Reduza a quantidade ou o tamanho das issues abertas com o rótulo e tente novamente.",
+  "notify.github.lookup_limit": "O Culprit atingiu o limite de busca ({limit}) de issues abertas com o rótulo {label}. Feche as issues resolvidas ou remova o rótulo das que não estão relacionadas e tente novamente.",
+  "notify.github.push_required": "O GitHub não confirmou que o usuário do token tem permissão de push. Conceda ao usuário acesso de gravação ao repositório e use um token com permissão de gravação em issues.",
+  "notify.github.rate_limited_hint": "O GitHub limitou as solicitações. Aguarde a redefinição do limite antes de tentar novamente.",
+  "notify.github.repair_label": "O GitHub criou a issue nº {number}, mas o Culprit não conseguiu confirmar o rótulo {label} após tentar adicioná-lo. Aplique o rótulo à issue para que o Culprit possa encontrá-la e fechá-la quando o alerta for resolvido.",
+  "notify.github.repository_access": "O GitHub não conseguiu confirmar o acesso ao repositório (HTTP {status}). Verifique o status do GitHub e tente novamente.",
+  "notify.store.byte_limit": "O diário de notificações ocuparia {size} bytes, excedendo o limite de {limit} bytes. Processe as entregas pendentes ou reduza o tamanho da entrada e tente novamente.",
+  "notify.store.history_limit": "O histórico de notificações excede o limite de {limit} registros por categoria. Processe primeiro os alertas resolvidos ou as entregas pendentes e tente novamente.",
+  "notify.store.preserved": "O Culprit manteve intacto o diário de notificações anterior."
+}

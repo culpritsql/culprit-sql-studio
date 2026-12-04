@@ -1,0 +1,5 @@
+{
+  "_meta": {},
+  "engine.credentials.command_exit": "exit code {code}",
+  "engine.credentials.command_terminated": "process terminated"
+}

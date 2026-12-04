@@ -1,0 +1,14 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "warehouse.connection.invalid": "b2c2d36769f2805375572423fa7febd97c882ae8594063d66726e69df581c8c6",
+      "warehouse.connection.password_unavailable": "e879e60ce3ae8a6facab6d689bd67dc72dbd1d535fa9e340068e5b30d999d2ec",
+      "warehouse.connection.secret_restore_failed": "265e1481674c81d7f9b4378715f844e3b77e2e1e7d6be28a2054cebc66a6faaa",
+      "warehouse.connection.secret_rollback_failed": "f073e457a5e6ece068448d16264ab3470e55f7b6ba72fb350fa8e4c34604ae28"
+    }
+  },
+  "warehouse.connection.invalid": "Les paramètres de connexion à l’archive de télémétrie sont invalides.",
+  "warehouse.connection.password_unavailable": "Le mot de passe enregistré de l’archive est indisponible. Ajoutez de nouveau la connexion avec son identifiant en lecture seule.",
+  "warehouse.connection.secret_restore_failed": "La connexion à l’archive n’a pas pu être supprimée et son mot de passe enregistré n’a pas pu être rétabli après l’échec de la mise à jour des métadonnées. Supprimez à nouveau la connexion, puis ajoutez de nouveau ses informations d’authentification en lecture seule.",
+  "warehouse.connection.secret_rollback_failed": "L’archive n’a pas été enregistrée et son entrée temporaire dans le trousseau n’a pas pu être supprimée."
+}

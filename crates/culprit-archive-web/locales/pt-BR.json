@@ -1,0 +1,18 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "archive_web.cli.about": "54883cfb5fdc099b420f35fa4d7d99a4d1514e4ad37f9bd0f20b4de78cd22439",
+      "archive_web.cli.auth_required": "bd88823c6756b719ad4ef28ac8f6cd4898638299bf341b12d8eeee3fe6da86b7",
+      "archive_web.cli.invalid_config": "ed56b7ce687f14c8b67cb52371fe15d91d246920fac52eb9fe38c7ca069d3753",
+      "archive_web.http.read_only": "af90503eba3d815486bf970da72083e011984e8a2b9e9c937488d3c21eeae350",
+      "archive_web.http.unauthorized": "cae51a282c9cbd0a6216476903bd05d27ad97eb93c9b7e5a03beb9f417fba76d",
+      "archive_web.plan.invalid_request": "06e81654a393b26d574b89c4a27f5361b0c53f370ac5a91fd4632d2fd1f42e5b"
+    }
+  },
+  "archive_web.cli.about": "Servir o visualizador somente leitura do arquivo de telemetria via HTTP sem drivers de banco de dados ou credenciais do coletor.",
+  "archive_web.cli.auth_required": "Escutar fora de loopback requer --require-auth-header ou --allow-unauthenticated-network.",
+  "archive_web.cli.invalid_config": "Não foi possível ler a configuração do visualizador de arquivo somente leitura.",
+  "archive_web.http.read_only": "Este visualizador web é somente leitura e não possui conexões ativas com bancos de dados.",
+  "archive_web.http.unauthorized": "O cabeçalho de autenticação do proxy reverso é necessário para ler este arquivo.",
+  "archive_web.plan.invalid_request": "Não foi possível ler a solicitação de plano: {reason}"
+}

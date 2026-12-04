@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "artifact.kind.plan": "fa8ed0bdabdd6bcb1c0746f1d3e15212f7f3439d74339fbaaf16c60c0a80fb8e",
+      "artifact.reader.partial": "ada42bcbe1458b0b303729178466016a006711253a1fdc813f311b6ad7641676",
+      "artifact.ui.clocks": "3c9af6e493cac55bf9ee99089a0c3cdfab7d6b37c1ced21f172ca8ba3379197a",
+      "artifact.ui.content_match": "ab0d14047b074fb3b31c6c92970ba084cbd58df326ba1852ede82ccab4a9d076",
+      "artifact.ui.evidence": "0359f7cb4fed276be1b2f23642a3c126ae502f9136941c8c57f1173ed8c6bdaa",
+      "artifact.ui.intro": "f13ee3db0e7902523a49791e74760a7e0f3cebaaf31888b314d0f3bfbd09f10e",
+      "artifact.ui.open": "98cf860fdd1d6f27ac38a41d2d63d8dd4ed32170150f675ae3e976baf7065d99",
+      "artifact.ui.record_scope": "597fd1815e2fd260c6a5e769e0ff5e8f1726ea92931dbd74e3efc907e5c71390",
+      "artifact.ui.retained": "f2ed2efcf5110962775d92bc0421d6285934156fba243bbf63a000fe58c4c168",
+      "artifact.ui.selection_unavailable": "f95a3c829e79a9f156128de37476cb82d78091d6e603cbc5855e7dd21670a9e8",
+      "artifact.ui.shared": "f83635665cc88352e49e4637dca6f739a9c77d277cffa9a63f95f901a13c6659",
+      "artifact.ui.slice": "11331a106138112df6b3dd4665aa5be4ca8a7a50c55a0cb57123024dac8248e0",
+      "artifact.ui.title": "8527c4c77b8ed6f87ca73999f584393201dc519ce01079e3a297fa5edbb37f40",
+      "artifact.ui.unavailable": "acaa2ced4561462ab22f82addcf3f5468d4127359adf4b6b87cd2e3d510cabbc",
+      "evidence.deadlocks.database_scope": "bca5bcee47202f6c67558d34b1de2f521d305f90c78936d2a4eb8f3f44540c7d"
+    }
+  },
+  "artifact.kind.plan": "执行计划",
+  "artifact.reader.partial": "部分原始行或原生定义不可用。未用当前数据库或相邻采集的数据替代。",
+  "artifact.ui.clocks": "原始时钟",
+  "artifact.ui.content_match": "SQL 内容匹配并不代表执行主体、调用方或因果角色相同。",
+  "artifact.ui.evidence": "证据与局限",
+  "artifact.ui.intro": "来自所选原始记录的完整留存内容。执行主体与因果角色仍相互独立。",
+  "artifact.ui.open": "查看完整留存 SQL 与执行计划",
+  "artifact.ui.record_scope": "每项留存内容均归属于其对应的原始记录，并不标识获取资源的语句。",
+  "artifact.ui.retained": "显示完整留存 SQL 与执行计划",
+  "artifact.ui.selection_unavailable": "当前所选内容没有关联的原始留存引用。请选择更具体的查询或记录。",
+  "artifact.ui.shared": "共享成员的留存内容；并非所选数据库的查询集合。",
+  "artifact.ui.slice": "此为载荷片段，并非完整的 SQL 语句或执行计划。",
+  "artifact.ui.title": "原始 SQL 与执行计划",
+  "artifact.ui.unavailable": "此原始载荷不可用或受访问限制。",
+  "evidence.deadlocks.database_scope": "该数据源无法按当前数据库统计死锁数量。已记录的死锁事件仍可在死锁历史中查看。"
+}

@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "engine.connection.password_cleanup_warning": "f3c3f50623d0c1186e05359c66b4291d87ca57302b1af49938860c0af2604169",
+      "engine.connstr.bad_port": "64caac7ee0623f04531333bdeb6132078263e0dfbd80a7183d623f906395abfd",
+      "engine.import.entra_elsewhere": "d627e6943b2620c78a3ebbac2f5cccdc9f2f1f8dd57b89dd62edcdde1a66b822",
+      "engine.import.windows_auth": "cd1b11d6cc4a5104d0f7ca005cec73651f774fcd099fc909436e2cb14b7fae5d",
+      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8"
+    }
+  },
+  "engine.connection.password_cleanup_warning": "Uma senha pode permanecer no chaveiro do sistema para o serviço {service} e a conta {account}.",
+  "engine.connstr.bad_port": "A porta do banco de dados deve ser um número entre 0 e 65535.",
+  "engine.import.entra_elsewhere": "Autentica com o Microsoft Entra ID lá, mas este host não é um banco de dados do Azure; o Culprit usa senha.",
+  "engine.import.windows_auth": "Usa autenticação do Windows lá; o Culprit precisa de um login SQL e solicita a senha dele.",
+  "engine.reports.snapshot_format": "Este snapshot usa o formato {found}, e esta versão do Culprit lê o formato {expected}"
+}

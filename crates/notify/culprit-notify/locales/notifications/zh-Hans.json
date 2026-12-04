@@ -1,0 +1,40 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "notify.github.created_unknown": "9730fd1b131f30b0ec9b6dff279d739704204d3d58ccefce04278e506779a427",
+      "notify.github.forbidden_hint": "d2e78baee3e93707a9ad2419b6d3c0df7896d6d36df41f3f254a90339d11b3ce",
+      "notify.github.invalid_list": "898c18adf58d9042f24a28c1eb95c55a0759e57fb93a50de50191342a7d91ed4",
+      "notify.github.issue_creation_failed": "e69262e149ceb5175a9ebf66658a1e2fc8b2727dcc7ee0640bc2782d51ce00b9",
+      "notify.github.label_access": "dc648107507a388f9fa2e3b394cd9934c456ca897635408fca75315873560195",
+      "notify.github.label_creation_failed": "56fcbf0b687b2bc25bc3dcb9b0c1d32809dbd15002b89897695023b50715d395",
+      "notify.github.label_read_failed": "acce0c1d15ba37001231ebcf7d7a556bf897972ae7014d6ac7b4cfb521516f6a",
+      "notify.github.label_unavailable": "8b7b7da78caed0cf582f6b72a1b640df7f416f348bb34ae0f640837ca0a2c433",
+      "notify.github.list_too_large": "2472dbb2ddf2a31a0895c5431bc59466aed5cd23c2bdadd35ea9a844f91e46ae",
+      "notify.github.lookup_limit": "297ae89a1f1db0e50ea3bf6a4f5592b77a97cc08e8c0d4d337a0424636a06258",
+      "notify.github.push_required": "736cefc45af8a2b39e0fe35770dc66c1c56111ddf77b0f1cc9645d4a7cf0f5eb",
+      "notify.github.rate_limited_hint": "ceba157ad0d619815679be0bcf11af5838257bae7e8ab7f93763146f98901d21",
+      "notify.github.repair_label": "1435938f40fe887dfbd63c5de4b9acab3e3d7708e99a9e71b3f3f09cf88f0242",
+      "notify.github.repository_access": "7f16e63c0d4ba944b4b539731fa58b32a24c7f22a0b776ce050986a688e69a31",
+      "notify.store.byte_limit": "b6197a70cddca6082cf9aea6fe2036dfea4a749038c6bbfda0ed3e1613b23a2c",
+      "notify.store.history_limit": "779e5c20cef61c216489962a953ca4b1a368bb54c2412065bc4f7ed03a20e180",
+      "notify.store.preserved": "1ab44af7ce141ef4362e564aad85aea62b37ae4d2c428e7046dc69bad9c68754"
+    }
+  },
+  "notify.github.created_unknown": "GitHub 已为告警创建议题，但 Culprit 未能读取议题编号。请找到新议题并确认它带有 {label} 标签，以便 Culprit 在告警解除时关闭该议题。",
+  "notify.github.forbidden_hint": "请检查仓库访问权限，并确认令牌有权写入议题。",
+  "notify.github.invalid_list": "无法读取 GitHub 返回的议题列表。Culprit 未能确定此告警是否已有处于打开状态的议题。",
+  "notify.github.issue_creation_failed": "GitHub 未能为告警创建议题（HTTP {status}）。请检查 GitHub 的服务状态后重试。",
+  "notify.github.label_access": "GitHub 拒绝了对标签 {label} 的写入权限检查（HTTP {status}）。请检查 GitHub 的服务状态后重试。",
+  "notify.github.label_creation_failed": "GitHub 未能创建仓库中缺少的标签 {label}（HTTP {status}）。请检查 GitHub 的服务状态后重试。",
+  "notify.github.label_read_failed": "GitHub 未能读取仓库标签 {label}（HTTP {status}）。请检查 GitHub 的服务状态后重试。",
+  "notify.github.label_unavailable": "GitHub 未能确认仓库标签 {label} 处于可用状态。请确认该标签存在且可用于新议题，然后重试。",
+  "notify.github.list_too_large": "GitHub 议题列表超过了响应大小上限（{limit}）。请减少带有该标签的打开议题的数量或大小，然后重试。",
+  "notify.github.lookup_limit": "带有 {label} 标签的打开议题数已达到 Culprit 的查找上限（{limit}）。请关闭已解决的议题或从无关议题中移除此标签，然后重试。",
+  "notify.github.push_required": "GitHub 未能确认此令牌所属用户具有推送权限。请授予该用户此仓库的写入权限，并使用具有议题写入权限的令牌。",
+  "notify.github.rate_limited_hint": "GitHub 已限制请求速率。请等待限额重置后重试。",
+  "notify.github.repair_label": "GitHub 已创建议题 #{number}，但 Culprit 尝试添加 {label} 标签后未能确认该标签。请为该议题添加此标签，以便 Culprit 在告警解除时找到并关闭该议题。",
+  "notify.github.repository_access": "GitHub 未能确认仓库访问权限（HTTP {status}）。请检查 GitHub 的服务状态后重试。",
+  "notify.store.byte_limit": "通知日志将占用 {size} 字节，超出 {limit} 字节的限制。请处理待发送的通知或减小输入大小，然后重试。",
+  "notify.store.history_limit": "通知历史记录超出每个类别 {limit} 条的上限。请先处理已解除的告警或待发送的通知，然后重试。",
+  "notify.store.preserved": "Culprit 保留了原有的通知日志，未作更改。"
+}

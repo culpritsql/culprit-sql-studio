@@ -1,0 +1,10 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.sqlite.accepts": "8f92a8e15ba599f366fe6358e46b8184a071a79f1d2317d1f6cd71d1eee1c7a8",
+      "provider.sqlite.error.task_stopped": "da14d235811f992e43bee5034a3be1e0dd588578f6ea727feaac11e81bc598a9"
+    }
+  },
+  "core.engines.sqlite.accepts": "データベースファイルを指定します。Culprit は読み取り専用で開くため、アプリケーション側の変更は不要です。",
+  "provider.sqlite.error.task_stopped": "SQLite タスクが停止しました"
+}

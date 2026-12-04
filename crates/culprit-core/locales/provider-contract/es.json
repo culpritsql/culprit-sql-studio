@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "provider.optional_source.unreported": "aa1a32887ac18c096e6d88a556a9f11fd969ca6bdfc32788d4effa8d62057cc3",
+      "provider.request_memory.details": "87a17bfee665a243e4c51d892911c15ff56ee1d7ba45a9aa279728b8538446fe",
+      "provider.request_memory.unsupported": "e905d79075abef7bc9d132fc99529610997c834aaaf81ce26bed84186258365a",
+      "provider.shared_resources.details": "098d5b55716855cd5b76393b66ec9cf1e2d84b4b4d1c86951f82b29ccce370a3",
+      "provider.shared_resources.unsupported": "d70b1fa8cfb9c2ec4d0d12d1c82a87e5763fb85f089b3657c15b9d4417e8f104"
+    }
+  },
+  "provider.optional_source.unreported": "El análisis solicitó estos registros de diagnóstico, pero el proveedor no indicó si pudo leerlos. No se ha establecido la ausencia de fallos.",
+  "provider.request_memory.details": "evidencia de memoria actual de las consultas",
+  "provider.request_memory.unsupported": "{engine} no proporciona observaciones de memoria actual de las consultas mediante este perfil.",
+  "provider.shared_resources.details": "evidencia detallada de recursos compartidos",
+  "provider.shared_resources.unsupported": "Este proveedor de {engine} no implementa la recopilación detallada de recursos compartidos."
+}

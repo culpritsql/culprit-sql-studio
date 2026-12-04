@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.mysql.accepts": "09d465121cc824a709d0828e5c094c194b49f8855b4348337a749856c2729d18",
+      "provider.mysql.error.certificate": "720941b8234f1ba33973e8a749ea42ffc7fb9d34b5ea57ea3a4faff5c67d5247",
+      "provider.mysql.error.timeout_hint": "82f9b2166493e2e366a618638090329147177403d770d6f97a5710a1a2bf5637",
+      "provider.mysql.source.galera": "04f1cb746ea52e318bc621c654e86f836b078f65785b18d3739283088c29081c",
+      "provider.mysql.source.group_replication": "5efb9f2d8f0b451c23456b80caaa0b4e32b2bfae3d80185f3de6e3a7dd958bab"
+    }
+  },
+  "core.engines.mysql.accepts": "Uma URL mysql://, mariadb:// ou JDBC, uma string de conexão .NET (Server=…;Uid=…) ou host:porta/banco.",
+  "provider.mysql.error.certificate": "Não foi possível verificar o certificado TLS do servidor",
+  "provider.mysql.error.timeout_hint": "O servidor interrompeu a instrução porque o limite de espera por bloqueio ou de tempo de execução foi atingido.",
+  "provider.mysql.source.galera": "Status nativo do nó MariaDB Galera",
+  "provider.mysql.source.group_replication": "membros do Group Replication, certificação e filas de transações"
+}

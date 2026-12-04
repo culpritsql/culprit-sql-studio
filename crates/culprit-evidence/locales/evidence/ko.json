@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "artifact.kind.plan": "fa8ed0bdabdd6bcb1c0746f1d3e15212f7f3439d74339fbaaf16c60c0a80fb8e",
+      "artifact.reader.partial": "ada42bcbe1458b0b303729178466016a006711253a1fdc813f311b6ad7641676",
+      "artifact.ui.clocks": "3c9af6e493cac55bf9ee99089a0c3cdfab7d6b37c1ced21f172ca8ba3379197a",
+      "artifact.ui.content_match": "ab0d14047b074fb3b31c6c92970ba084cbd58df326ba1852ede82ccab4a9d076",
+      "artifact.ui.evidence": "0359f7cb4fed276be1b2f23642a3c126ae502f9136941c8c57f1173ed8c6bdaa",
+      "artifact.ui.intro": "f13ee3db0e7902523a49791e74760a7e0f3cebaaf31888b314d0f3bfbd09f10e",
+      "artifact.ui.open": "98cf860fdd1d6f27ac38a41d2d63d8dd4ed32170150f675ae3e976baf7065d99",
+      "artifact.ui.record_scope": "597fd1815e2fd260c6a5e769e0ff5e8f1726ea92931dbd74e3efc907e5c71390",
+      "artifact.ui.retained": "f2ed2efcf5110962775d92bc0421d6285934156fba243bbf63a000fe58c4c168",
+      "artifact.ui.selection_unavailable": "f95a3c829e79a9f156128de37476cb82d78091d6e603cbc5855e7dd21670a9e8",
+      "artifact.ui.shared": "f83635665cc88352e49e4637dca6f739a9c77d277cffa9a63f95f901a13c6659",
+      "artifact.ui.slice": "11331a106138112df6b3dd4665aa5be4ca8a7a50c55a0cb57123024dac8248e0",
+      "artifact.ui.title": "8527c4c77b8ed6f87ca73999f584393201dc519ce01079e3a297fa5edbb37f40",
+      "artifact.ui.unavailable": "acaa2ced4561462ab22f82addcf3f5468d4127359adf4b6b87cd2e3d510cabbc",
+      "evidence.deadlocks.database_scope": "bca5bcee47202f6c67558d34b1de2f521d305f90c78936d2a4eb8f3f44540c7d"
+    }
+  },
+  "artifact.kind.plan": "실행 계획",
+  "artifact.reader.partial": "일부 원본 행이나 네이티브 정의를 사용할 수 없습니다. 현재 데이터베이스나 인접 캡처로 대체되지 않았습니다.",
+  "artifact.ui.clocks": "원본 시각",
+  "artifact.ui.content_match": "SQL 내용이 일치하더라도 동일한 실행 주체, 호출자 또는 인과 관계가 성립하는 것은 아닙니다.",
+  "artifact.ui.evidence": "근거 및 한계",
+  "artifact.ui.intro": "선택한 원본 레코드의 전체 아티팩트입니다. 실행 주체와 인과적 역할은 서로 독립적입니다.",
+  "artifact.ui.open": "보관된 전체 SQL 및 실행 계획 보기",
+  "artifact.ui.record_scope": "각 아티팩트는 정확히 해당 원본 레코드에 속합니다. 리소스를 획득한 구문을 식별하지는 않습니다.",
+  "artifact.ui.retained": "보관된 전체 SQL 및 실행 계획 표시",
+  "artifact.ui.selection_unavailable": "이 선택 항목에는 연결된 원본 아티팩트 참조가 없습니다. 더 구체적인 쿼리나 레코드를 선택하세요.",
+  "artifact.ui.shared": "공유 멤버 아티팩트이며, 선택한 데이터베이스의 쿼리 모집단이 아닙니다.",
+  "artifact.ui.slice": "전체 SQL 구문이나 실행 계획이 아닌 페이로드 일부입니다.",
+  "artifact.ui.title": "원본 SQL 및 실행 계획",
+  "artifact.ui.unavailable": "이 원본 페이로드는 사용할 수 없거나 제한되어 있습니다.",
+  "evidence.deadlocks.database_scope": "이 소스는 현재 데이터베이스의 교착 상태 횟수를 확정하지 못합니다. 기록된 사고 내역은 교착 상태 기록에서 확인할 수 있습니다."
+}

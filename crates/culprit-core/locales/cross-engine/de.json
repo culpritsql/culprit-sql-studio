@@ -1,0 +1,22 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "check.unstable_query.verify.server_log": "6a5c410877186ed09235e67bddcc6344ecd587d2fa994b576722fc7fee1d39bd",
+      "check.unstable_query.wait.storage_commit": "a153e3bb40cfac69163055c326a885d355cfd2fc65e7fd2d5a34bf241194ebbd",
+      "core.engines.refusal.operator_progress_hint": "55baf51df67f6963bea2eabe97e9bc588b64733da6a70f2fe4a457f29a53f3ac",
+      "provider.shared_resources.not_requested": "fa58844c83f2408d8d7a6cbccc1a5695e128f8fcfb9c64951a742c120dd0ed36",
+      "view.jobs.limit.presentation": "853bb8f0900a8770450c647aa60a100e140e7f0e70099a8e4e0fbe17bb4cf40d",
+      "view.native_failures.cause.allocation.explanation": "707672e53acc6fab4efad8f8b57365a8d160b134c6c4266c0754fe51842a5b2f",
+      "view.native_failures.cause.allocation.investigation": "74a40b200bce7ca5d6f7a3d62bb93363c25c8c8a9d03e2729b2be84b52fa6368",
+      "view.native_failures.cause.allocation.title": "ca35f546ac09cbf9efb121a3d1cf30017a797fbac4de395c7d7e358bcc94d94c"
+    }
+  },
+  "check.unstable_query.verify.server_log": "Serverlog",
+  "check.unstable_query.wait.storage_commit": "auf das Speichersystem (den Log-Flush beim Commit, wenn die Anweisung selbst committet, oder einen Checkpoint)",
+  "core.engines.refusal.operator_progress_hint": "Der Plan einer Anweisung ändert sich während der Ausführung nicht: Rufen Sie ihn einmal ab.",
+  "provider.shared_resources.not_requested": "Für diesen Scan wurde keine detaillierte Erfassung gemeinsamer Ressourcen angefordert.",
+  "view.jobs.limit.presentation": "Es wird nur eine begrenzte Detailliste angezeigt. Ursprüngliche Zeilen und Anzahlen bleiben aufbewahrt; aufgezeichnete Fehler werden vor gewöhnlichen Punkten ausgewählt.",
+  "view.native_failures.cause.allocation.explanation": "Der native Code meldet einen Zuweisungsfehler. Er identifiziert nicht den Verbraucher, der den Ressourcendruck verursacht hat.",
+  "view.native_failures.cause.allocation.investigation": "Vergleichen Sie Speichergrenzen, Prozessnutzung und gleichzeitigen Bedarf für dieselbe Instanz und denselben Zeitraum. Ermitteln Sie den betroffenen Vorgang und den tatsächlichen Verbraucher, bevor Sie Kapazität oder Nebenläufigkeit ändern.",
+  "view.native_failures.cause.allocation.title": "Nativer Zuweisungsfehler"
+}

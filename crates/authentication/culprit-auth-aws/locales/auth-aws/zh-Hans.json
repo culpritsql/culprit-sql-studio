@@ -1,0 +1,8 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "engine.aws.cli_failed": "de566c54ac83b5b6688c130c937242bb0804b603d32a11290df2289733f9f38e"
+    }
+  },
+  "engine.aws.cli_failed": "AWS CLI 调用失败（{status}）"
+}

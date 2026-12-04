@@ -1,0 +1,12 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.yugabyte.accepts": "2504f56fd85057b1ea1b198a31dffb7b4844aec82cd2420e84983f497f391e28",
+      "model.observation.source.ysql": "62177e87517fb57c3728110a98bca6a3042a8fea42f0cd39f99776d946884baa",
+      "model.workload.source.ysql": "f6b1e005e9bb24fdf5cdff95cd0e765192b351a00e36567999848b62e679f090"
+    }
+  },
+  "core.engines.yugabyte.accepts": "YSQL postgres:// 또는 yugabyte:// URL, libpq 매개변수, 또는 host:port/database 형식을 지원합니다.",
+  "model.observation.source.ysql": "{relation} ({scope, select, cluster {구성된 클러스터 뷰} node {노드 {node}} other {노드 식별 정보 알 수 없음}}){limited, select, yes {, 롤 {role}만 해당} other {}}",
+  "model.workload.source.ysql": "YSQL pg_stat_statements {scope, select, cluster {(클러스터)} node {(노드 {node})} other {(노드 식별 정보 알 수 없음)}}{limited, select, yes {; {role} 역할만} other {}}"
+}

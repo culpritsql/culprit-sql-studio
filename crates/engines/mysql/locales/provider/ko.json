@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.mysql.accepts": "09d465121cc824a709d0828e5c094c194b49f8855b4348337a749856c2729d18",
+      "provider.mysql.error.certificate": "720941b8234f1ba33973e8a749ea42ffc7fb9d34b5ea57ea3a4faff5c67d5247",
+      "provider.mysql.error.timeout_hint": "82f9b2166493e2e366a618638090329147177403d770d6f97a5710a1a2bf5637",
+      "provider.mysql.source.galera": "04f1cb746ea52e318bc621c654e86f836b078f65785b18d3739283088c29081c",
+      "provider.mysql.source.group_replication": "5efb9f2d8f0b451c23456b80caaa0b4e32b2bfae3d80185f3de6e3a7dd958bab"
+    }
+  },
+  "core.engines.mysql.accepts": "mysql://, mariadb:// 또는 JDBC URL, .NET 연결 문자열(Server=…;Uid=…), 또는 host:port/database 형식을 지원합니다.",
+  "provider.mysql.error.certificate": "서버의 TLS 인증서를 검증하지 못했습니다",
+  "provider.mysql.error.timeout_hint": "잠금 대기 또는 실행 시간이 한도에 도달해 서버가 구문을 중지했습니다.",
+  "provider.mysql.source.galera": "네이티브 MariaDB Galera 노드 상태",
+  "provider.mysql.source.group_replication": "Group Replication 멤버, 인증(certification) 및 트랜잭션 큐"
+}

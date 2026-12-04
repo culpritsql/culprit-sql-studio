@@ -1,0 +1,14 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "warehouse.connection.invalid": "b2c2d36769f2805375572423fa7febd97c882ae8594063d66726e69df581c8c6",
+      "warehouse.connection.password_unavailable": "e879e60ce3ae8a6facab6d689bd67dc72dbd1d535fa9e340068e5b30d999d2ec",
+      "warehouse.connection.secret_restore_failed": "265e1481674c81d7f9b4378715f844e3b77e2e1e7d6be28a2054cebc66a6faaa",
+      "warehouse.connection.secret_rollback_failed": "f073e457a5e6ece068448d16264ab3470e55f7b6ba72fb350fa8e4c34604ae28"
+    }
+  },
+  "warehouse.connection.invalid": "La configuración de la conexión al archivo de telemetría no es válida.",
+  "warehouse.connection.password_unavailable": "La contraseña guardada del archivo no está disponible. Vuelve a agregar la conexión con su credencial de solo lectura.",
+  "warehouse.connection.secret_restore_failed": "No se ha podido eliminar la conexión del archivo ni restaurar su contraseña guardada tras fallar la actualización de los metadatos. Vuelve a eliminar la conexión y después añade de nuevo su credencial de solo lectura.",
+  "warehouse.connection.secret_rollback_failed": "El archivo no se guardó y no se pudo quitar su entrada temporal del llavero."
+}

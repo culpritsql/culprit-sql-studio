@@ -1,0 +1,32 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "queries.impact.slow_log_share": "efc96a22d440a9ace5596bf729e58ec0804d6b38b1360c7bab25a988690452da",
+      "queries.shows.cheaper_runs": "25aae349e532e9951a89496725baa26e5b163df3c2e203b9dda23c29d93f79e0",
+      "queries.shows.fewer_runs": "1f0399e579839ac04ef36fae25ead65c095a1fb99795b180910da599fee3b612",
+      "queries.step.estimated": "8271939496aff5b36f14977875d1248c84bf9172f528d7b725eb32a9edbf558f",
+      "queries.step.examines": "18818102f7d2e7fe9e338b4d6e3308c7a5105c29bccceaa8ea0a090d7e4b7b99",
+      "queries.step.of": "8d4f118cc4eac6747d3963df58c496938396895c5ea4bdc23dc2f57565faa5e9",
+      "queries.step.op": "28e4051e4c41cf69da2c4de59ecfd312d3257304b55f3318f8e1eece0db22b98",
+      "queries.step.reads": "459ff8939e0d59a1c8d0187794b94453edd584f3162eb1be567da84fd9b7d649",
+      "queries.time_noun": "e3160874bb69806e4a6f547c7800f3f86094194f094a07c7a65f7126553e76c6",
+      "queries.verify.rewritten": "110e011b7b7fabc49651cd5270eed459fc4de540f26ab2dc32f3370a594abffb",
+      "queries.verify.running_totals": "b07dc7ead5a21d2e60d4a5860d5e206425854ec86dddf7d75b8a5115ea98a8bf",
+      "queries.verify.this_query": "57a6224769b1ffb40ad94fa269d635ea5fd581f2c23c0b73a5fd6fb973e6d201",
+      "queries.verify.what_changed": "672bc59485182455fd4f37d0b8a45cd36c17429ba28d2e266a33b38f9a72d9d4"
+    }
+  },
+  "queries.impact.slow_log_share": "기록된 실행 시간의 {share}",
+  "queries.shows.cheaper_runs": "실행당 소요 시간이 줄어들어야 합니다",
+  "queries.shows.fewer_runs": "실행 횟수와 총 소요 시간은 줄어들고, 개별 실행 시간은 그대로이거나 늘어날 수 있습니다",
+  "queries.step.estimated": "{n, plural, other {{rows}개 행}}을 읽을 것으로 추정되는 {object}의 {vowel, select, yes {{op}} other {{op}}}",
+  "queries.step.examines": "실행당 {n, plural, other {{rows}개 행}}을 검사하는 {object}의 {vowel, select, yes {{op}} other {{op}}}",
+  "queries.step.of": "{object}의 {vowel, select, yes {{op}} other {{op}}}",
+  "queries.step.op": "{vowel, select, yes {{op}} other {{op}}}",
+  "queries.step.reads": "{n, plural, other {{rows}개 행}}을 읽는 {object}의 {vowel, select, yes {{op}} other {{op}}}",
+  "queries.time_noun": "{of, select, slow_log {기록된 실행 시간} other {데이터베이스 시간}}",
+  "queries.verify.rewritten": "재작성된 구문은 고유 ID를 가진 새 항목으로 기록되며, 기존 구문은 실행 중지됨으로 표시됩니다.",
+  "queries.verify.running_totals": "{source}은(는) 누적 합계를 유지하므로, 이후 스캔에서 확인하는 {queries}의 실행 횟수, 비중 및 평균에는 변경 이전의 모든 실행이 그대로 포함됩니다.",
+  "queries.verify.this_query": "이 쿼리",
+  "queries.verify.what_changed": "변경 사항 배포 시점에 스캔하고 하루 이상 지난 뒤 다시 스캔한 다음, 변경 내역(What changed)에서 기준 시점(Since)을 배포 시각으로 두고 두 스캔을 비교하세요(`{command}`). 비교 결과에서 {between}."
+}

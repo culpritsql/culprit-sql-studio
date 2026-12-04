@@ -1,0 +1,12 @@
+{
+  "decimal": ".",
+  "direction": "ltr",
+  "english_name": "English",
+  "group": ",",
+  "name": "English",
+  "plural": "en",
+  "source_hashes": {
+    "evidence.cli.completed_spills.definitions_only": "afa5e375101ba31afeee9af290a2082ed91bbe73f430d4e26f151acbb7b8f703",
+    "evidence.cli.completed_spills.definitions_range": "e7fbd079df469c3dcf79a6a218a3dc3a2055ed5c7d52e06163932bdaf2213414"
+  }
+}

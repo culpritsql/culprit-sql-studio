@@ -1,0 +1,11 @@
+{
+  "_meta": {},
+  "check.unstable_query.verify.server_log": "server log",
+  "check.unstable_query.wait.storage_commit": "on storage (the log flush at commit, when it commits on its own, or a checkpoint)",
+  "core.engines.refusal.operator_progress_hint": "Its plan doesn't change while it runs: ask for the plan once.",
+  "provider.shared_resources.not_requested": "Detailed shared-resource collection was not requested for this scan.",
+  "view.jobs.limit.presentation": "Only a bounded detail list is shown. Original rows and counts remain retained; recorded failures are selected before ordinary points.",
+  "view.native_failures.cause.allocation.explanation": "The native code reports an allocation failure. It does not identify the consumer responsible for the pressure.",
+  "view.native_failures.cause.allocation.investigation": "Compare memory limits, process usage and concurrent demand for the same instance and period. Establish the affected operation and actual consumer before changing capacity or concurrency.",
+  "view.native_failures.cause.allocation.title": "Native allocation failure"
+}

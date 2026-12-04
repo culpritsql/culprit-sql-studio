@@ -1,0 +1,14 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "warehouse.connection.invalid": "b2c2d36769f2805375572423fa7febd97c882ae8594063d66726e69df581c8c6",
+      "warehouse.connection.password_unavailable": "e879e60ce3ae8a6facab6d689bd67dc72dbd1d535fa9e340068e5b30d999d2ec",
+      "warehouse.connection.secret_restore_failed": "265e1481674c81d7f9b4378715f844e3b77e2e1e7d6be28a2054cebc66a6faaa",
+      "warehouse.connection.secret_rollback_failed": "f073e457a5e6ece068448d16264ab3470e55f7b6ba72fb350fa8e4c34604ae28"
+    }
+  },
+  "warehouse.connection.invalid": "Die Verbindungseinstellungen für das Telemetriearchiv sind ungültig.",
+  "warehouse.connection.password_unavailable": "Das gespeicherte Archivkennwort ist nicht verfügbar. Fügen Sie die Archivverbindung mit ihren schreibgeschützten Zugangsdaten erneut hinzu.",
+  "warehouse.connection.secret_restore_failed": "Die Archivverbindung konnte nicht entfernt und ihr gespeichertes Passwort nach der fehlgeschlagenen Aktualisierung der Metadaten nicht wiederhergestellt werden. Entfernen Sie die Verbindung erneut und fügen Sie anschließend ihre Zugangsdaten für den Lesezugriff wieder hinzu.",
+  "warehouse.connection.secret_rollback_failed": "Das Archiv wurde nicht gespeichert und sein vorübergehender Schlüsselbundeintrag konnte nicht entfernt werden."
+}

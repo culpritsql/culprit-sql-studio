@@ -1,0 +1,10 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.mysql.mariadb_plan_format": "451c3879a517a5501f28ffbcf68d1cbab15570260611e3ec097822ee103f17d1",
+      "core.engines.mysql.plan_format": "dbf428259381d2879a52347540e641eec91d753b49f574668ae656eee78862a7"
+    }
+  },
+  "core.engines.mysql.mariadb_plan_format": "EXPLAIN FORMAT=JSON 或 ANALYZE FORMAT=JSON",
+  "core.engines.mysql.plan_format": "EXPLAIN FORMAT=JSON、EXPLAIN ANALYZE 或 FORMAT=TREE"
+}

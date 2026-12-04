@@ -1,0 +1,10 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "engine.credentials.command_exit": "2a115912ea357ffa4f33af2a15ea7e5733f3b8d426785d9d06948c3db9a41980",
+      "engine.credentials.command_terminated": "0c596b4b31ecbfb1b65fe1cb455f77e711f4bc20f8a1df7e74473f992fb5d298"
+    }
+  },
+  "engine.credentials.command_exit": "code de sortie {code}",
+  "engine.credentials.command_terminated": "processus interrompu"
+}

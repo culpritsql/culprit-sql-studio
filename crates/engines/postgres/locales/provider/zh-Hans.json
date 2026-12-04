@@ -1,0 +1,10 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.postgres.accepts": "792ab16308bb9c482cf0342b25c9d218387e90dc66da6373eadeed16560a2674",
+      "view.dashboard.connections.postgres_old": "d959347e8facd3fab78c6e7844fd02a38b4f1f92daca5ac0b1024a1dec093a92"
+    }
+  },
+  "core.engines.postgres.accepts": "支持 postgres:// 或 JDBC URL、libpq 的 key=value 键值对、Npgsql 连接字符串，或 host:port/database。",
+  "view.dashboard.connections.postgres_old": "PostgreSQL 自 14 版本起统计会话数；当前服务器版本不支持。"
+}

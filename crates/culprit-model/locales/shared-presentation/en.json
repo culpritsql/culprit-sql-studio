@@ -1,0 +1,39 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "common.signal_scope.cumulative": "3d30dd0e03aa11f032adbf0e3c20cade6331873b0f59f41d888b577ecea2a8f2"
+    }
+  },
+  "common.bring_back.wanted": "{n, plural, one {It doesn't include {columns}; once it's back, the optimizer says whether it still wants it.} other {It doesn't include {columns}; once it's back, the optimizer says whether it still wants them.}}",
+  "common.bytes.kib": "{n} KiB",
+  "common.impact.setting": "Setting",
+  "common.impact.times_slower": "{factor} slower",
+  "common.metric.extra_time": "Extra time",
+  "common.metric.extra_time_per_day": "Extra time per day",
+  "common.metric.pages_read_per_run": "Pages read per run",
+  "common.metric.rows": "Rows",
+  "common.metric.rows_examined_per_run": "Rows examined per run",
+  "common.metric.rows_in_table": "Rows in table",
+  "common.metric.rows_returned": "Rows returned",
+  "common.metric.rows_returned_per_run": "Rows returned per run",
+  "common.metric.runs": "Runs",
+  "common.metric.share_of_db_time": "Share of DB time",
+  "common.metric.size": "Size",
+  "common.noun.time": "{n, plural, one {time} other {times}}",
+  "common.noun.write": "{n, plural, one {write} other {writes}}",
+  "common.plan_kind.actual": "Actual plan",
+  "common.plan_kind.compiled": "Compiled plan",
+  "common.plan_kind.estimated": "Estimated plan",
+  "common.plan_kind.generic": "Generic plan",
+  "common.signal_scope.cumulative": "recorded counters",
+  "common.weekday.fri": "Fri",
+  "common.weekday.mon": "Mon",
+  "common.weekday.sat": "Sat",
+  "common.weekday.sun": "Sun",
+  "common.weekday.thu": "Thu",
+  "common.weekday.tue": "Tue",
+  "common.weekday.wed": "Wed",
+  "common.widen_index.clustered": "{index} is the table's clustered index: it already holds every column, so there is nothing to include in it.",
+  "common.widen_index.held": "{index} already has these keys and includes {columns}.",
+  "common.widen_index.primary_key": "{index} enforces the primary key, and SQL Server won't change a constraint's index to include columns."
+}

@@ -1,0 +1,12 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.clickhouse.plan_format": "653de15b4252fadadd8354903883ce75c8aa1a54399ff38c90701c108c2bafc5",
+      "core.engines.clickhouse.sort_key": "1e216859270c2f91bbbf60890913f7478e094851b64fd6a70f1168ff91545008",
+      "provider.clickhouse.plan": "47824a2717dc7fb89be235d7eda972e4dc6bca80b4bfd317b7bc9d5457afb0e0"
+    }
+  },
+  "core.engines.clickhouse.plan_format": "EXPLAIN PLAN JSON de ClickHouse",
+  "core.engines.clickhouse.sort_key": "Revisa la clave de ordenación y las partes y gránulos seleccionados para esta consulta.",
+  "provider.clickhouse.plan": "ClickHouse devolvió un árbol EXPLAIN PLAN no válido."
+}

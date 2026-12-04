@@ -1,0 +1,13 @@
+{
+  "_meta": {},
+  "core.engines.yugabyte.plan_format": "EXPLAIN (ANALYZE, DIST, FORMAT JSON), including DocDB storage metrics",
+  "engine.plans.format.yugabyte_json": "YugabyteDB EXPLAIN (DIST, FORMAT JSON)",
+  "insight.leading_wildcard.fix.yugabyte": "Use a prefix filter when it preserves the intended search. For substring search, evaluate a supported search index or search service; PostgreSQL trigram GIN support is not assumed for DocDB.",
+  "insight.misestimate.fix.yugabyte": "Refresh YSQL optimizer statistics on {table} and compare a measured plan with representative values.",
+  "insight.non_sargable.fix.yugabyte": "Store {column} in the form you search for, or index the expression with explicit ordered keys, e.g. `CREATE INDEX ON {table} (({function}({column})) ASC)`. Review its tablet distribution and preserve collation and NULL behavior.",
+  "insight.note.yugabyte_actual": "DocDB storage RPCs and rows scanned are distinct from PostgreSQL buffer pages. RPC timings may overlap and are not exclusive shares of execution time.",
+  "insight.note.yugabyte_estimated": "Without EXPLAIN ANALYZE DIST, actual DocDB RPCs, storage rows scanned and execution timings are unknown.",
+  "provider.yugabyte.error.malformed_plan": "YSQL returned malformed plan JSON",
+  "provider.yugabyte.error.no_plan_text": "YSQL returned no native plan text",
+  "provider.yugabyte.error.plan_too_big": "The native YSQL plan exceeds the 8 MiB capture budget"
+}

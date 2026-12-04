@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.mssql.plan_format": "48e89c75c28b59b489a06ba99a7f349ec84bc03db2d73e8dcd3620a2689b1b7e",
+      "core.model.capability.showplan": "a47bf1e736b62753e4fd89fa1bba556ad6c87b95e50f00cf73e2de9f8911a02c",
+      "core.sql.mssql_second_statement_hint": "ddc54ec0fc0fc4d704618e50a3c0bb8ec8b5cad82d896dcd1169e0f0d27ea6bb",
+      "view.plan_page_server_io.limit.partial": "e9ee60e8b5ac4dc323686538e8910fb6deca68b5761afcb5c447117df4bdf044",
+      "view.plan_page_server_io.limit.recorded": "ac2cb0cf506d7aedcf97e2ab0416ed9150b914ee7c8634e793cfe46b1f2dc598",
+      "view.plan_page_server_io.lob_read_aheads": "9b34b88c28f52238ea9aa92aff35b6e7fc1cd26004489551ff9be1bee6c19bf0",
+      "view.plan_page_server_io.lob_reads": "039bc96585067998674636faca049a30e501dd0cdb55ddf424e09462230a7251",
+      "view.plan_page_server_io.read_aheads": "651e2c247b3dca41bec4e806e446b9507172f468834324b057385e5c6abe45b0",
+      "view.plan_page_server_io.reads": "e5335763e8ac3d87a52bf8811f88415516a7e51e5a706a5cc56f934278f0f3e1",
+      "view.plan_page_server_io.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14"
+    }
+  },
+  "core.engines.mssql.plan_format": ".sqlplan или XML showplan (SSMS, Query Store)",
+  "core.model.capability.showplan": "Расчётные планы (SHOWPLAN)",
+  "core.sql.mssql_second_statement_hint": "SQL Server воспринимает `{word}` здесь как начало следующей инструкции. Запускайте или анализируйте по одной инструкции за раз.",
+  "view.plan_page_server_io.limit.partial": "Некоторые нативные счётчики или потоки времени выполнения отсутствуют, некорректны либо превышают лимит сохранения. Их итоговые значения остаются неизвестными.",
+  "view.plan_page_server_io.limit.recorded": "Эти показатели относятся к записанным потокам времени выполнения данного оператора. Они не отражают текущее выполнение, задержку чтения, долю попаданий в кэш или причину инцидента.",
+  "view.plan_page_server_io.lob_read_aheads": "Страницы упреждающего чтения LOB с сервера страниц",
+  "view.plan_page_server_io.lob_reads": "Прочитано страниц LOB с сервера страниц",
+  "view.plan_page_server_io.read_aheads": "Страницы упреждающего чтения с сервера страниц",
+  "view.plan_page_server_io.reads": "Прочитано страниц с сервера страниц",
+  "view.plan_page_server_io.unknown": "Неизвестно"
+}

@@ -1,0 +1,32 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.clickhouse.history": "1c56174012278fffc4f518e37eb08a02a92cf4642ac0026149c5b1196d8ff3fb",
+      "core.engines.clickhouse.inspect_query": "55414cf4fdada812cc6f9003c3b40f7e7296a24673b576f92b458d5bb561f1fc",
+      "core.engines.clickhouse.no_log": "2cffbe124974770d21d04e135cd0d4ad88ec5b4957c0b1588718b3f14a5a575e",
+      "core.engines.clickhouse.reads": "9a8e9d30a99599007430a07311a6e03f66b1e92ca93509ecd810336a0335653d",
+      "core.engines.clickhouse.setting": "f4e6ff7f2479f18acda1d015ceea18e4f4b3b8ef423a328d16f95acfea90b3bb",
+      "core.engines.clickhouse.waits": "dc776b9b225c5260f530e5a59d155775608dd4660a218431276399fc6004568c",
+      "provider.clickhouse.copied": "893a0840f09729d8276cd7bf77cda112be79cd3c0cd5d7a6829cc8098f98eca4",
+      "provider.clickhouse.copy_selection": "640e437c3ed8b0609bea6d76d96086b59a69ba1100ed51a1059b98ee43841b54",
+      "provider.clickhouse.ddl": "d7da7f0e1e6e24e823a5becf38dc4361dd63cb66ae2c0d3f78ae5e596184222d",
+      "provider.clickhouse.execution_only": "c4ff4881c32ce99ef879a1d94491003c094250957a5b599bf68a6d9f4edc2a9a",
+      "provider.clickhouse.health_scope": "348c23f92b3dccce67f1d1d3274c39d38e2c32f778364b98e3406d8628b9f900",
+      "provider.clickhouse.health_title": "b10f5a55ae836d8c316239dcaddad4b0062392cfa49fcb76b29a926c1f2836d1",
+      "provider.clickhouse.part_context": "f4168d7f986eb99fa3af1b5a621aadb86ec317e185a878deb3da9d0359de5293"
+    }
+  },
+  "core.engines.clickhouse.history": "O histórico de consultas cobre as execuções retidas visíveis no nó observado. Regras de log e retenção podem limitar a cobertura.",
+  "core.engines.clickhouse.inspect_query": "Inspecione o ID da consulta registrado e sua exceção final no nó que gerou o relato.",
+  "core.engines.clickhouse.no_log": "volume de log",
+  "core.engines.clickhouse.reads": "Linhas lidas por execução",
+  "core.engines.clickhouse.setting": "Revise {name} no perfil de configurações aplicável do ClickHouse antes de alterá-lo para {value}.",
+  "core.engines.clickhouse.waits": "O ClickHouse informa a duração da consulta e contadores de trabalho sem detalhamento exclusivo de tempo de espera.",
+  "provider.clickhouse.copied": "Seleção copiada para esta execução.",
+  "provider.clickhouse.copy_selection": "Copiar seleção do coletor",
+  "provider.clickhouse.ddl": "Use SHOW CREATE TABLE para inspecionar a definição nativa da tabela do ClickHouse e a chave de ordenação.",
+  "provider.clickhouse.execution_only": "Somente execução",
+  "provider.clickhouse.health_scope": "Inspecione as linhas registradas neste nó e a cobertura de cada tabela de sistema.",
+  "provider.clickhouse.health_title": "Operações do ClickHouse",
+  "provider.clickhouse.part_context": "Incluir histórico de partes"
+}

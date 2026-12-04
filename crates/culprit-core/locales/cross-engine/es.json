@@ -1,0 +1,22 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "check.unstable_query.verify.server_log": "6a5c410877186ed09235e67bddcc6344ecd587d2fa994b576722fc7fee1d39bd",
+      "check.unstable_query.wait.storage_commit": "a153e3bb40cfac69163055c326a885d355cfd2fc65e7fd2d5a34bf241194ebbd",
+      "core.engines.refusal.operator_progress_hint": "55baf51df67f6963bea2eabe97e9bc588b64733da6a70f2fe4a457f29a53f3ac",
+      "provider.shared_resources.not_requested": "fa58844c83f2408d8d7a6cbccc1a5695e128f8fcfb9c64951a742c120dd0ed36",
+      "view.jobs.limit.presentation": "853bb8f0900a8770450c647aa60a100e140e7f0e70099a8e4e0fbe17bb4cf40d",
+      "view.native_failures.cause.allocation.explanation": "707672e53acc6fab4efad8f8b57365a8d160b134c6c4266c0754fe51842a5b2f",
+      "view.native_failures.cause.allocation.investigation": "74a40b200bce7ca5d6f7a3d62bb93363c25c8c8a9d03e2729b2be84b52fa6368",
+      "view.native_failures.cause.allocation.title": "ca35f546ac09cbf9efb121a3d1cf30017a797fbac4de395c7d7e358bcc94d94c"
+    }
+  },
+  "check.unstable_query.verify.server_log": "registro del servidor",
+  "check.unstable_query.wait.storage_commit": "al almacenamiento (el vaciado del registro al confirmar, cuando confirma por sí sola, o un punto de control)",
+  "core.engines.refusal.operator_progress_hint": "Su plan no cambia mientras se ejecuta: pide el plan una sola vez.",
+  "provider.shared_resources.not_requested": "No se solicitó la recopilación detallada de recursos compartidos para este análisis.",
+  "view.jobs.limit.presentation": "Solo se muestra una lista acotada de detalles. Las filas y los recuentos originales siguen retenidos; los fallos registrados se seleccionan antes que los puntos ordinarios.",
+  "view.native_failures.cause.allocation.explanation": "El código nativo indica un fallo de asignación. No identifica al consumidor responsable de la presión.",
+  "view.native_failures.cause.allocation.investigation": "Compare los límites de memoria, el uso del proceso y la demanda simultánea de la misma instancia y período. Identifique la operación afectada y el consumidor real antes de cambiar la capacidad o la concurrencia.",
+  "view.native_failures.cause.allocation.title": "Fallo nativo de asignación"
+}

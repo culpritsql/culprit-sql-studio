@@ -1,0 +1,32 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "activity.cli.about": "5c9a5b9969a8d9028415ab4e32cf6c8494ae60841b0e0015319b204c061d11b8",
+      "activity.cli.analysis_pending": "c16ccbf703e835d3641054433e37ea1be40a3c0ccc0a9bfff24bc59f70e13d6f",
+      "activity.cli.blocked": "40ca9966183598223edac359d608994caf3d45f9d193c2c9fe2a4afda8924647",
+      "activity.cli.complete": "2e6d5d2e04df084b48b662b04a16e8ebb3987efb96f39bdf076c0f563cc20bf9",
+      "activity.cli.interval": "24c4405c49068355100f3572b3287ee394f5bccb3d052a71cea3e93a65713dde",
+      "activity.cli.max_polls": "b423d3bde15642b09d57a933f89881273dc025668c4fd1b8127d3570e8475468",
+      "activity.cli.max_rows": "e50e5f1d48d8c0bbdaa46008d5ea9d3a371bf09f081c5f2e060d437dc4ac1326",
+      "activity.cli.no_window": "86ffb266cfb56114c2def4764d19da1b5b888f50fb1070bf29f372379c99d14f",
+      "activity.cli.output_failed": "334018b37de0ed77b5bc7ff20109ea2c662949da522028620487cbd16303cd9c",
+      "activity.cli.partial": "0effb32683d77b41000260aff9046e1096b83b74f6791eb619a7af113fffdb2d",
+      "activity.cli.running": "5bb567b3606d19ca261e8e64ab19f02127bd69423d786d6ffed6eeb1cb6a026d",
+      "activity.cli.unknown": "a1e052bd77817b3a49a61a0c15fef432a92239d62daaec2b0f74407eeddfb689",
+      "activity.invalid_schedule": "ae17af26d64c7103c9d89ab40780e515a81e46f532177b252d869ad26d3de96d"
+    }
+  },
+  "activity.cli.about": "Surveiller les blocages persistants et les requêtes de longue durée.",
+  "activity.cli.analysis_pending": "La ligne de base d’activité a été enregistrée ; les décomptes de diagnostic ne sont pas encore disponibles.",
+  "activity.cli.blocked": "Démarrer un épisode de blocage après ce nombre de secondes d’attente native.",
+  "activity.cli.complete": "Ligne de base d’activité : {active, plural, one {# épisode actif observé} other {# épisodes actifs observés}} ; {uncertain, plural, one {# épisode incertain} other {# épisodes incertains}}.",
+  "activity.cli.interval": "Délai minimal en secondes entre les collectes d’activité (60–86400 ; 60 par défaut).",
+  "activity.cli.max_polls": "Arrêter après ce nombre de tentatives ; sinon, poursuivre jusqu’à Ctrl+C ou une erreur de stockage ou d’annulation.",
+  "activity.cli.max_rows": "Nombre maximal de lignes natives de sessions et de requêtes dans une observation d’activité.",
+  "activity.cli.no_window": "L’activité actuelle n’a pas de période historique ; omettez --from et --until.",
+  "activity.cli.output_failed": "La sortie du moniteur d’activité n’a pas pu être écrite.",
+  "activity.cli.partial": "La couverture de l’activité native est incomplète : {active, plural, one {# épisode actif observé} other {# épisodes actifs observés}} ; {uncertain, plural, one {# épisode incertain conservé} other {# épisodes incertains conservés}}. L’activité manquante reste inconnue.",
+  "activity.cli.running": "Démarrer un épisode de longue durée après ce nombre de secondes de durée native.",
+  "activity.cli.unknown": "L’activité est inconnue pour cette tentative ; les épisodes de diagnostic existants restent non résolus.",
+  "activity.invalid_schedule": "Choisissez un intervalle de collecte entre 60 secondes et un jour, ainsi qu’un nombre maximal de tentatives positif."
+}

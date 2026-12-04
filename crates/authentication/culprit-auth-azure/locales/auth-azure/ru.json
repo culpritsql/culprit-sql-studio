@@ -1,0 +1,12 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "engine.credentials.command_failure": "76dd58fa7702b6ec10126ad77c79edeae039296a879cbe5e21bce43523f57eb6",
+      "engine.entra.cli_token_failed": "fabff6b700cbfc0f4f060603803757431d7592fe19d2e2491eaf8b2111659054",
+      "engine.http.sign_in_failed": "1afb58caa0eecbeecab5eba46acd53ac1679ef5d80da65d218d56447b1f1289e"
+    }
+  },
+  "engine.credentials.command_failure": "{message} ({status})",
+  "engine.entra.cli_token_failed": "Azure CLI не удалось выдать токен ({status})",
+  "engine.http.sign_in_failed": "Не удалось войти в Microsoft Entra ID"
+}

@@ -1,8 +1,10 @@
 # Catalog ownership. Prefix rules are disjoint and end in a dot.
 # Exact keys cover what cannot be grouped.
-# fragment is a directory. Landing 1 will write <locale>.json there.
+# Each fragment directory contains one JSON dictionary per locale.
 # Browser admission covers Model, families, engine.portable and the linked features marked below.
 # browser_limit caps the current exceptions per owner. Missing limits mean zero.
+
+metadata = "crates/culprit-model/locales/metadata"
 
 [owners."engine.clickhouse.knowledge"]
 fragment = "crates/engines/clickhouse/locales/knowledge"

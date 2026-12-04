@@ -1,0 +1,10 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.clickhouse.plan_format": "653de15b4252fadadd8354903883ce75c8aa1a54399ff38c90701c108c2bafc5",
+      "core.engines.clickhouse.sort_key": "1e216859270c2f91bbbf60890913f7478e094851b64fd6a70f1168ff91545008"
+    }
+  },
+  "core.engines.clickhouse.plan_format": "ClickHouse EXPLAIN PLAN JSON",
+  "core.engines.clickhouse.sort_key": "このクエリのソートキー、および選択されたパートとグラニュールを確認してください。"
+}

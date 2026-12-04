@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "engine.connection.password_cleanup_warning": "f3c3f50623d0c1186e05359c66b4291d87ca57302b1af49938860c0af2604169",
+      "engine.connstr.bad_port": "64caac7ee0623f04531333bdeb6132078263e0dfbd80a7183d623f906395abfd",
+      "engine.import.entra_elsewhere": "d627e6943b2620c78a3ebbac2f5cccdc9f2f1f8dd57b89dd62edcdde1a66b822",
+      "engine.import.windows_auth": "cd1b11d6cc4a5104d0f7ca005cec73651f774fcd099fc909436e2cb14b7fae5d",
+      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8"
+    }
+  },
+  "engine.connection.password_cleanup_warning": "OS のキーチェーンに、サービス {service}、アカウント {account} のパスワードが残っている可能性があります。",
+  "engine.connstr.bad_port": "データベースのポートには 0 から 65535 までの数値を指定してください。",
+  "engine.import.entra_elsewhere": "インポート元では Microsoft Entra ID でサインインしていますが、このホストは Azure データベースではないため、Culprit ではパスワードを使用します。",
+  "engine.import.windows_auth": "インポート元では Windows 認証を使用していますが、Culprit では SQL ログインが必要になるため、そのパスワードの入力を求めます。",
+  "engine.reports.snapshot_format": "このスナップショットは形式 {found} ですが、このバージョンの Culprit は形式 {expected} を読み込みます"
+}

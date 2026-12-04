@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "engine.connection.password_cleanup_warning": "f3c3f50623d0c1186e05359c66b4291d87ca57302b1af49938860c0af2604169",
+      "engine.connstr.bad_port": "64caac7ee0623f04531333bdeb6132078263e0dfbd80a7183d623f906395abfd",
+      "engine.import.entra_elsewhere": "d627e6943b2620c78a3ebbac2f5cccdc9f2f1f8dd57b89dd62edcdde1a66b822",
+      "engine.import.windows_auth": "cd1b11d6cc4a5104d0f7ca005cec73651f774fcd099fc909436e2cb14b7fae5d",
+      "engine.reports.snapshot_format": "57189a696d3a50ba34cd282f3eea93c919cb01148e7a18d3553a3a6b2124edb8"
+    }
+  },
+  "engine.connection.password_cleanup_warning": "운영체제 키체인에 서비스 {service}, 계정 {account}의 비밀번호가 남아 있을 수 있습니다.",
+  "engine.connstr.bad_port": "데이터베이스 포트는 0에서 65535 사이의 숫자여야 합니다.",
+  "engine.import.entra_elsewhere": "원본에서는 Microsoft Entra ID로 로그인하지만 이 호스트는 Azure 데이터베이스가 아니므로 Culprit에서는 비밀번호를 사용합니다.",
+  "engine.import.windows_auth": "원본에서는 Windows 인증을 사용하지만 Culprit에서는 SQL 로그인이 필요하므로 비밀번호를 요청합니다.",
+  "engine.reports.snapshot_format": "이 스냅숏은 형식 {found}을 사용하며 이 버전의 Culprit은 형식 {expected}을 읽습니다"
+}

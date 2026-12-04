@@ -1,0 +1,8 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.refusal.operator_progress_hint": "55baf51df67f6963bea2eabe97e9bc588b64733da6a70f2fe4a457f29a53f3ac"
+    }
+  },
+  "core.engines.refusal.operator_progress_hint": "语句运行期间其执行计划不会改变：只需获取一次执行计划即可。"
+}

@@ -1,0 +1,8 @@
+{
+  "_meta": {},
+  "provider.optional_source.unreported": "The scan requested these diagnostic records, but the provider did not report whether it could read them. The absence of failures is not established.",
+  "provider.request_memory.details": "current query memory evidence",
+  "provider.request_memory.unsupported": "{engine} does not provide current query memory observations through this profile.",
+  "provider.shared_resources.details": "detailed shared-resource evidence",
+  "provider.shared_resources.unsupported": "Detailed shared-resource collection is not implemented by this {engine} provider."
+}

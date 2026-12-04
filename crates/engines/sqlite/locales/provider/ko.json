@@ -1,0 +1,10 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.sqlite.accepts": "8f92a8e15ba599f366fe6358e46b8184a071a79f1d2317d1f6cd71d1eee1c7a8",
+      "provider.sqlite.error.task_stopped": "da14d235811f992e43bee5034a3be1e0dd588578f6ea727feaac11e81bc598a9"
+    }
+  },
+  "core.engines.sqlite.accepts": "데이터베이스 파일을 지정하세요. Culprit은 파일을 읽기 전용으로 열며 애플리케이션 쪽 설정은 필요하지 않습니다.",
+  "provider.sqlite.error.task_stopped": "SQLite 작업이 중단되었습니다"
+}

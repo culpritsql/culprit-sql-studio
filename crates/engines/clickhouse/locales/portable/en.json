@@ -1,0 +1,6 @@
+{
+  "_meta": {},
+  "core.engines.clickhouse.plan_format": "ClickHouse EXPLAIN PLAN JSON",
+  "core.engines.clickhouse.sort_key": "Inspect the sorting key and the parts and granules selected for this query.",
+  "provider.clickhouse.plan": "ClickHouse returned an invalid EXPLAIN PLAN tree."
+}

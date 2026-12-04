@@ -1,0 +1,8 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.yugabyte.plan_format": "b52737a6bd5ed25f01a8bfba53545898a68e44a123871f8428410608098c2d94"
+    }
+  },
+  "core.engines.yugabyte.plan_format": "DocDB 스토리지 지표를 포함한 EXPLAIN (ANALYZE, DIST, FORMAT JSON)"
+}

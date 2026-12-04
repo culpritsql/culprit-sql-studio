@@ -6,7 +6,8 @@
     python3 dev/catalog.py status                   how much of English each language says
     python3 dev/catalog.py prune <code>             drop messages English no longer has, or whose arguments it changed
     python3 dev/catalog.py stale [<code>] [--check]   report changed English and translations without a source fingerprint
-    python3 dev/catalog.py ownership --check        check key ownership, lossless fragments and browser ownership
+    python3 dev/catalog.py ownership --check        check materialized fragments and browser ownership
+    python3 dev/catalog.py ownership --write        refresh fragments from the published locale bundles
     python3 dev/catalog.py review <code>            record that this catalog was reviewed against today's English
     python3 dev/catalog.py track <code>             recover source fingerprints from translation history, once
 
@@ -235,9 +236,9 @@ if __name__ == "__main__":
         prune(args[1])
     elif args == ["status"]:
         status()
-    elif args == ["ownership", "--check"]:
+    elif args in (["ownership", "--check"], ["ownership", "--write"]):
         try:
-            catalog_ownership.check(LOCALES, OWNERSHIP, BROWSER_MANIFEST)
+            catalog_ownership.check(LOCALES, OWNERSHIP, BROWSER_MANIFEST, write=args[1] == "--write")
         except (OSError, ValueError) as error:
             sys.exit(f"catalog ownership: {error}")
     elif args[:1] == ["stale"] and len(args) <= 3:

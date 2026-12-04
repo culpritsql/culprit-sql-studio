@@ -1,0 +1,28 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "agent.triage.about": "dd7b3feb51cc92e5060e7f4878eda3222666a4c88d891aa2afefd41e8ca709cf",
+      "agent.triage.environment": "82e5fc419ed81d2d874c2071f1fcd330d8fc5a144adc303aa9584d31e9dcc29b",
+      "agent.triage.fail_on": "496a586b9e103df3e8039a4ab62c2e328b65964bd708ea232a96339ba9244662",
+      "agent.triage.invalid_sql_file": "5423096114e8cc3f0ee46cd21ad3aaab9fb1b9a3fce43feed2f1cc5cbf5abfcc",
+      "agent.triage.lint_blocked": "33dc33f265edd985043fc2111f0b7f2a7a9f4f5a7cd9ad8a713687b966ca7b79",
+      "agent.triage.nothing_needs_attention": "234bf2e666c64b255d7f46b0a86247d8e25ed4ca77d4a33b2bf2a6e3e821b8b7",
+      "agent.triage.proposed_sql": "ef94c0e9406c22efcc9b7afee928a00f8ed746b4975f958875d65cb4e319f0d8",
+      "agent.triage.report": "2fec9f677e813770af3b90ab8d49bd33b4c11b1fb9538f2a5b20817d2460d309",
+      "agent.triage.resource": "8256265fb9b0e5d3d77a011a75bc730faba785d21edcc6752062cc114c69c4c7",
+      "agent.triage.warehouse_config": "db352ba3b3aba4b34533739f5872387d34be1cf6fc56219c1c03dfefe4d7c987",
+      "agent.triage.window": "f6bb4996a0066e9769169c65b7eafa03efb8a22f878deb172afdc80e96b9c703"
+    }
+  },
+  "agent.triage.about": "Veröffentlichte Archivbefunde triagieren, Quellherkunft extrahieren und die deterministische lint-sql-Migrationsprüfung erzwingen",
+  "agent.triage.environment": "Optionaler Umgebungsfilter (zum Beispiel production oder staging)",
+  "agent.triage.fail_on": "Mindestschweregrad von DDL-Risiken, ab dem die lint-sql-Prüfung fehlschlägt",
+  "agent.triage.invalid_sql_file": "Die vorgeschlagene SQL-Migrationsdatei konnte nicht gelesen werden.",
+  "agent.triage.lint_blocked": "Durch culprit lint-sql blockiert: {count} DDL-Migrationsrisiko(s) erreichte(n) oder überschritt(en) den Schwellenwert.",
+  "agent.triage.nothing_needs_attention": "Keine archivierte Datenbank entsprach dem angeforderten Archiv-Triage-Filter.",
+  "agent.triage.proposed_sql": "Optionale vorgeschlagene SQL-Migrationsdatei zur Prüfung mit culprit lint-sql",
+  "agent.triage.report": "Optionale gespeicherte Katalogberichts- oder Snapshot-JSON-Datei für schemabezogene DDL-Prüfung",
+  "agent.triage.resource": "Optionaler Verbindungsalias oder Datenbankname zur Eingrenzung der Archiv-Triage",
+  "agent.triage.warehouse_config": "Pfad zur schreibgeschützten JSON-Konfigurationsdatei für Archivbelege",
+  "agent.triage.window": "Rückblickfenster in Tagen, Stunden oder Minuten (Standard 24h)"
+}

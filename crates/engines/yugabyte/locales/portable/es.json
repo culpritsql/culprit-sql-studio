@@ -1,0 +1,26 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.yugabyte.plan_format": "b52737a6bd5ed25f01a8bfba53545898a68e44a123871f8428410608098c2d94",
+      "engine.plans.format.yugabyte_json": "76237227776617877e8c05ea7379181c58a35726886e575a022ae5932786b9da",
+      "insight.leading_wildcard.fix.yugabyte": "3a5714d36da430096302cbf10867f54119c51a3791bf522e058b80d1981719dd",
+      "insight.misestimate.fix.yugabyte": "4e976ffa03a0948919b31c6ab1bd90b2b2bd0050d1757e71d3fb08a932bfd7a0",
+      "insight.non_sargable.fix.yugabyte": "33f29c31429a294726ff20e5b70764fc45c3b34c4340712eb4325774676b1c32",
+      "insight.note.yugabyte_actual": "274fb864f59c45dd5739d8f9e2ebc93e98e67466ad00d45b7f4bd304b8d45abd",
+      "insight.note.yugabyte_estimated": "cd75964c8015805d5322a8b947b7ce5155087b9a54132f77f483601e52719b59",
+      "provider.yugabyte.error.malformed_plan": "acb11a4f51a5397c06a489b0005aea7e9023a53d51d0dd56b8f79dc6fc6a8be7",
+      "provider.yugabyte.error.no_plan_text": "afcb423c9c0c304d4cf428fb937f9d0597be1d2606d6ce517d9461ff2fea1a7d",
+      "provider.yugabyte.error.plan_too_big": "bd16b9b80eeffbcaf05ac4fe36affc4bbbcc4d9bcaf394b824438ce46af7b816"
+    }
+  },
+  "core.engines.yugabyte.plan_format": "EXPLAIN (ANALYZE, DIST, FORMAT JSON), incluidas las métricas de almacenamiento de DocDB",
+  "engine.plans.format.yugabyte_json": "YugabyteDB EXPLAIN (DIST, FORMAT JSON)",
+  "insight.leading_wildcard.fix.yugabyte": "Usa un filtro por prefijo cuando conserve la búsqueda que se pretende. Para buscar subcadenas, evalúa un índice o un servicio de búsqueda compatible; no se presupone que DocDB admita GIN de trigramas de PostgreSQL.",
+  "insight.misestimate.fix.yugabyte": "Actualiza las estadísticas del optimizador YSQL de {table} y compara un plan medido con valores representativos.",
+  "insight.non_sargable.fix.yugabyte": "Guarda {column} en la forma en que la buscas, o indexa la expresión con claves ordenadas explícitas, p. ej. `CREATE INDEX ON {table} (({function}({column})) ASC)`. Revisa su distribución entre tablets y conserva la intercalación y el comportamiento con NULL.",
+  "insight.note.yugabyte_actual": "Las RPC de almacenamiento de DocDB y las filas recorridas son distintas de las páginas de búfer de PostgreSQL. Los tiempos de las RPC pueden solaparse y no son partes exclusivas del tiempo de ejecución.",
+  "insight.note.yugabyte_estimated": "Sin EXPLAIN ANALYZE DIST, se desconocen las RPC reales de DocDB, las filas de almacenamiento recorridas y los tiempos de ejecución.",
+  "provider.yugabyte.error.malformed_plan": "YSQL devolvió un JSON de plan mal formado",
+  "provider.yugabyte.error.no_plan_text": "YSQL no devolvió el texto del plan nativo",
+  "provider.yugabyte.error.plan_too_big": "El plan nativo de YSQL supera el límite de captura de 8 MiB"
+}

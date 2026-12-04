@@ -1,0 +1,14 @@
+{
+  "_meta": {},
+  "agent.triage.about": "Triage published warehouse findings, extract source provenance, and enforce the deterministic lint-sql migration gate",
+  "agent.triage.environment": "Optional environment filter (for example production or staging)",
+  "agent.triage.fail_on": "Minimum DDL hazard severity that fails the lint-sql safety gate",
+  "agent.triage.invalid_sql_file": "The proposed SQL migration file could not be read.",
+  "agent.triage.lint_blocked": "Blocked by culprit lint-sql: {count} migration DDL hazard(s) met or exceeded the threshold.",
+  "agent.triage.nothing_needs_attention": "No archived database matched the requested warehouse triage filter.",
+  "agent.triage.proposed_sql": "Optional proposed SQL migration file to validate with culprit lint-sql",
+  "agent.triage.report": "Optional saved catalog report or snapshot JSON file for schema-aware DDL linting",
+  "agent.triage.resource": "Optional connection alias or database name to scope warehouse triage",
+  "agent.triage.warehouse_config": "Path to the read-only warehouse evidence configuration JSON file",
+  "agent.triage.window": "Lookback window in days, hours or minutes (default 24h)"
+}

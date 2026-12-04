@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "engine.collected_analysis.not_captured": "19bdf0d1ede293b0fd4ed865c3e27f799dec35272d3d9f24656e4880580edd5f",
+      "engine.collected_analysis.output_limit_hint": "53c8c65433fa58ee0af0f4ba83ad5a48fde64a2db7b8323ae057c64f164b069a",
+      "engine.collected_analysis.partial_workload": "f7dc57d80c52f36d0a3af40667ff3c6c161eea5c66c6e595dc077fbf59fd1058",
+      "engine.collected_analysis.plan_population": "7685f17d38d2cd2cbafbdb0150f9cc9def6d84f0aa90658d9aa54a527b83f52f",
+      "engine.collected_resources.incomplete_read": "f63cc5bcbf81ca32e5900babea3a347df0d3d2e8d6d6d5e0ce91550adaff76cc"
+    }
+  },
+  "engine.collected_analysis.not_captured": "Esta captura de consultas no incluye la evidencia necesaria para esta evaluación.",
+  "engine.collected_analysis.output_limit_hint": "Elige un grupo de ejecución o lee una captura más pequeña para reducir la salida del análisis.",
+  "engine.collected_analysis.partial_workload": "Solo se evalúan las observaciones de consultas con evidencia nativa completa y representable; las demás observaciones capturadas siguen sin resolverse.",
+  "engine.collected_analysis.plan_population": "Las mediciones de los planes proceden de las filas nativas originales de este intervalo capturado. Las diferencias de duración no establecen su causa ni las entradas utilizadas con cada plan. El plan mostrado se eligió por el tiempo total registrado; su uso actual no está verificado.",
+  "engine.collected_resources.incomplete_read": "Algunas observaciones capturadas no se pudieron leer del almacén. La visibilidad de la fuente sigue incompleta."
+}

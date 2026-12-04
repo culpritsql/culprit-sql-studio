@@ -1,0 +1,7 @@
+{
+  "_meta": {},
+  "warehouse.connection.invalid": "The telemetry archive connection settings are invalid.",
+  "warehouse.connection.password_unavailable": "The saved archive password is unavailable. Add the archive connection again with its read-only credential.",
+  "warehouse.connection.secret_restore_failed": "The archive connection could not be removed, and its saved password could not be restored after the metadata update failed. Remove the connection again, then add its read-only credential.",
+  "warehouse.connection.secret_rollback_failed": "The archive was not saved, and its temporary keychain entry could not be removed."
+}

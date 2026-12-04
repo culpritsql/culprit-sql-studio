@@ -1,0 +1,12 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.yugabyte.accepts": "2504f56fd85057b1ea1b198a31dffb7b4844aec82cd2420e84983f497f391e28",
+      "model.observation.source.ysql": "62177e87517fb57c3728110a98bca6a3042a8fea42f0cd39f99776d946884baa",
+      "model.workload.source.ysql": "f6b1e005e9bb24fdf5cdff95cd0e765192b351a00e36567999848b62e679f090"
+    }
+  },
+  "core.engines.yugabyte.accepts": "YSQL の postgres:// または yugabyte:// URL、libpq パラメーター、あるいは host:port/database を指定できます。",
+  "model.observation.source.ysql": "{relation}（{scope, select, cluster {構成済みクラスタービュー} node {ノード {node}} other {ノード識別情報不明}}）{limited, select, yes {、ロール {role} のみ} other {}}",
+  "model.workload.source.ysql": "YSQL pg_stat_statements {scope, select, cluster {（クラスター）} node {（ノード {node}）} other {（ノード識別情報不明）}}{limited, select, yes {・ロール {role} のみ} other {}}"
+}

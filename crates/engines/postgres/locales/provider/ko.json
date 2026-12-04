@@ -1,0 +1,10 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.postgres.accepts": "792ab16308bb9c482cf0342b25c9d218387e90dc66da6373eadeed16560a2674",
+      "view.dashboard.connections.postgres_old": "d959347e8facd3fab78c6e7844fd02a38b4f1f92daca5ac0b1024a1dec093a92"
+    }
+  },
+  "core.engines.postgres.accepts": "postgres:// 또는 JDBC URL, libpq의 key=value 쌍, Npgsql 연결 문자열, 또는 host:port/database 형식을 지원합니다.",
+  "view.dashboard.connections.postgres_old": "PostgreSQL은 버전 14부터 세션 수를 집계하며, 이 서버에서는 집계하지 않습니다."
+}

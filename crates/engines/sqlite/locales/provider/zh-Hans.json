@@ -1,0 +1,10 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.sqlite.accepts": "8f92a8e15ba599f366fe6358e46b8184a071a79f1d2317d1f6cd71d1eee1c7a8",
+      "provider.sqlite.error.task_stopped": "da14d235811f992e43bee5034a3be1e0dd588578f6ea727feaac11e81bc598a9"
+    }
+  },
+  "core.engines.sqlite.accepts": "选择数据库文件即可。Culprit 以只读方式打开文件，无需对您的应用程序做任何改动。",
+  "provider.sqlite.error.task_stopped": "SQLite 任务已停止"
+}

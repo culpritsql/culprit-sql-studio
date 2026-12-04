@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "artifact.kind.plan": "fa8ed0bdabdd6bcb1c0746f1d3e15212f7f3439d74339fbaaf16c60c0a80fb8e",
+      "artifact.reader.partial": "ada42bcbe1458b0b303729178466016a006711253a1fdc813f311b6ad7641676",
+      "artifact.ui.clocks": "3c9af6e493cac55bf9ee99089a0c3cdfab7d6b37c1ced21f172ca8ba3379197a",
+      "artifact.ui.content_match": "ab0d14047b074fb3b31c6c92970ba084cbd58df326ba1852ede82ccab4a9d076",
+      "artifact.ui.evidence": "0359f7cb4fed276be1b2f23642a3c126ae502f9136941c8c57f1173ed8c6bdaa",
+      "artifact.ui.intro": "f13ee3db0e7902523a49791e74760a7e0f3cebaaf31888b314d0f3bfbd09f10e",
+      "artifact.ui.open": "98cf860fdd1d6f27ac38a41d2d63d8dd4ed32170150f675ae3e976baf7065d99",
+      "artifact.ui.record_scope": "597fd1815e2fd260c6a5e769e0ff5e8f1726ea92931dbd74e3efc907e5c71390",
+      "artifact.ui.retained": "f2ed2efcf5110962775d92bc0421d6285934156fba243bbf63a000fe58c4c168",
+      "artifact.ui.selection_unavailable": "f95a3c829e79a9f156128de37476cb82d78091d6e603cbc5855e7dd21670a9e8",
+      "artifact.ui.shared": "f83635665cc88352e49e4637dca6f739a9c77d277cffa9a63f95f901a13c6659",
+      "artifact.ui.slice": "11331a106138112df6b3dd4665aa5be4ca8a7a50c55a0cb57123024dac8248e0",
+      "artifact.ui.title": "8527c4c77b8ed6f87ca73999f584393201dc519ce01079e3a297fa5edbb37f40",
+      "artifact.ui.unavailable": "acaa2ced4561462ab22f82addcf3f5468d4127359adf4b6b87cd2e3d510cabbc",
+      "evidence.deadlocks.database_scope": "bca5bcee47202f6c67558d34b1de2f521d305f90c78936d2a4eb8f3f44540c7d"
+    }
+  },
+  "artifact.kind.plan": "プラン",
+  "artifact.reader.partial": "一部の元の行またはネイティブ定義を利用できません。現在のデータベースや近隣のキャプチャによる代替は行われていません。",
+  "artifact.ui.clocks": "元のクロック",
+  "artifact.ui.content_match": "SQL 内容の一致は、同一の実行主体・呼び出し元・因果関係を示すものではありません。",
+  "artifact.ui.evidence": "証跡と制約",
+  "artifact.ui.intro": "選択された元のレコードから取得した完全なアーティファクトです。実行主体と因果関係はそれぞれ独立しています。",
+  "artifact.ui.open": "保持されている SQL とプランの全文を表示",
+  "artifact.ui.record_scope": "各アーティファクトは元のレコードそのものに属します。リソースを取得したステートメントを特定するものではありません。",
+  "artifact.ui.retained": "保持されている完全な SQL とプランを表示",
+  "artifact.ui.selection_unavailable": "この選択範囲には境界付きの元のアーティファクト参照がありません。より具体的なクエリまたはレコードを選択してください。",
+  "artifact.ui.shared": "共有メンバーのアーティファクトです。選択されたデータベースのクエリ母集団ではありません。",
+  "artifact.ui.slice": "これはペイロードの一部であり、完全な SQL ステートメントやプランではありません。",
+  "artifact.ui.title": "元の SQL とプラン",
+  "artifact.ui.unavailable": "この元のペイロードは利用できないか、制限されています。",
+  "evidence.deadlocks.database_scope": "このソースからはこのデータベースのデッドロック件数を特定できません。記録されたインシデントはデッドロック履歴で確認できます。"
+}

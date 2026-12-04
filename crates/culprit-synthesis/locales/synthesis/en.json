@@ -1,0 +1,8 @@
+{
+  "_meta": {},
+  "engine.collected_analysis.not_captured": "This query capture does not include the evidence needed for this assessment.",
+  "engine.collected_analysis.output_limit_hint": "Select one execution group or read a smaller capture to reduce the analysis output.",
+  "engine.collected_analysis.partial_workload": "Only the query observations with complete, representable native evidence are assessed; other captured observations remain unresolved.",
+  "engine.collected_analysis.plan_population": "Plan measurements come from the original native rows in this captured interval. Runtime differences do not establish their cause or the inputs used for each plan. The displayed plan was selected by recorded total time; current use is unverified.",
+  "engine.collected_resources.incomplete_read": "Some captured observations could not be read from the store. Source visibility remains incomplete."
+}

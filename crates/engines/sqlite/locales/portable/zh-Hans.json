@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.estimated_plans.explain_query_plan": "24f913565f1f46bbbedb8512bdd06ec9222e226a8b26d906bcb6ba2c68536852",
+      "core.engines.sqlite.plan_format": "197e2884dd26ed4319daf95aa348de9001ee48e6f8b416ad9d05b7e6086a4964",
+      "provider.sqlite.plan.invalid_step": "826aa24a2e3b9972196571869effcec0cbe021194df9c315133e0228df3ebfed",
+      "provider.sqlite.plan.missing_parent_level": "f8ae635d90f600b961576c50aa2b221f49336cc5d456ce1c8a78eba4c6d1f2b5",
+      "provider.sqlite.plan.not_a_step": "b21398a5b6229b41b68e032dc03860f5a5c8b40705dc1eab6668121403ba4615"
+    }
+  },
+  "core.engines.estimated_plans.explain_query_plan": "预估执行计划（EXPLAIN QUERY PLAN）",
+  "core.engines.sqlite.plan_format": "sqlite3 命令行输出的 EXPLAIN QUERY PLAN 格式",
+  "provider.sqlite.plan.invalid_step": "有一行不是执行计划步骤",
+  "provider.sqlite.plan.missing_parent_level": "有一个执行计划步骤跳过了父级",
+  "provider.sqlite.plan.not_a_step": "第 {line} 行不是执行计划步骤"
+}

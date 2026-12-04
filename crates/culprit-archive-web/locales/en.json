@@ -1,0 +1,20 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "archive_web.cli.about": "54883cfb5fdc099b420f35fa4d7d99a4d1514e4ad37f9bd0f20b4de78cd22439",
+      "archive_web.cli.auth_required": "bd88823c6756b719ad4ef28ac8f6cd4898638299bf341b12d8eeee3fe6da86b7",
+      "archive_web.cli.invalid_config": "ed56b7ce687f14c8b67cb52371fe15d91d246920fac52eb9fe38c7ca069d3753",
+      "archive_web.http.read_only": "af90503eba3d815486bf970da72083e011984e8a2b9e9c937488d3c21eeae350",
+      "archive_web.http.unauthorized": "cae51a282c9cbd0a6216476903bd05d27ad97eb93c9b7e5a03beb9f417fba76d"
+    }
+  },
+  "archive_web.cli.about": "Serve the read-only telemetry archive viewer over HTTP without database drivers or collector credentials.",
+  "archive_web.cli.auth_required": "Binding beyond loopback requires --require-auth-header or --allow-unauthenticated-network.",
+  "archive_web.cli.invalid_config": "Could not read the read-only archive viewer configuration.",
+  "archive_web.cli.invalid_public_origin": "--public-origin requires an HTTP or HTTPS origin in the form scheme://host[:port].",
+  "archive_web.cli.public_origin": "Accept this public HTTP or HTTPS origin. Repeat the option for each address.",
+  "archive_web.http.read_only": "This web viewer is read-only and has no live database connections.",
+  "archive_web.http.refused_host": "Archive viewer refused a Host header. Use --public-origin to configure accepted names.",
+  "archive_web.http.unauthorized": "Sign-in header from the reverse proxy is required to read this archive.",
+  "archive_web.plan.invalid_request": "The plan request could not be read: {reason}"
+}

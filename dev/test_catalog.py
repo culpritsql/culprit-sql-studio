@@ -125,6 +125,7 @@ class CatalogOwnership(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
+        self.root = root
         self.map_path = root / "catalog-owners.toml"
         self.browser = root / "browser-catalog.keys"
         self.english_path = root / "en.json"
@@ -135,6 +136,8 @@ class CatalogOwnership(unittest.TestCase):
             "provider.example.denied": "Échec de la lecture.",
         }
         self.rules = """
+metadata = "metadata"
+
 [owners.model]
 fragment = "model/locales"
 prefixes = ["common."]
@@ -152,11 +155,37 @@ prefixes = ["provider.example."]
     def write_english(self):
         self.english_path.write_bytes(catalog_ownership.catalog_text(self.english).encode("utf-8"))
 
-    def check(self):
+    def check(self, *, write=True):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            catalog_ownership.check(self.english_path.parent, self.map_path, self.browser)
+            catalog_ownership.check(self.english_path.parent, self.map_path, self.browser, root=self.root, write=write)
         return output.getvalue()
+
+    def test_disk_fragments_recombine_exact_bytes_and_detect_drift(self):
+        self.check()
+        metadata = json.loads((self.root / "metadata/en.json").read_bytes())
+        self.assertEqual(metadata["source_hashes"], {"removed.key": "old"})
+        path = self.root / "model/locales/en.json"
+        expected = path.read_bytes()
+        self.assertIn(b'"common.read": "fingerprint"', expected)
+        self.check(write=False)
+        path.write_bytes(expected.replace(b"Read", b"Find"))
+        with self.assertRaisesRegex(ValueError, "do not round-trip byte for byte"):
+            self.check(write=False)
+        self.check()
+        self.assertEqual(path.read_bytes(), expected)
+
+    def test_check_refuses_a_message_in_the_wrong_owner(self):
+        self.check()
+        left = self.root / "model/locales/en.json"
+        right = self.root / "engines/example/locales/provider/en.json"
+        model = json.loads(left.read_bytes())
+        engine = json.loads(right.read_bytes())
+        engine["model.explicit"] = model.pop("model.explicit")
+        for path, data in [(left, model), (right, engine)]:
+            path.write_text(catalog_ownership.catalog_text(data), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "fragment differs"):
+            self.check(write=False)
 
     def test_namespace_owns_new_keys_without_map_edits(self):
         self.english["common.write"] = "Write {name}."
@@ -239,6 +268,19 @@ prefixes = ["feature.example."]
         self.browser.write_text("common.read\nprovider.example.denied\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, r"engine\.example\.provider: 1 \(limit 0\)"):
             self.check()
+
+
+class MaterializedCatalogs(unittest.TestCase):
+    def test_published_bundles_recombine_from_disk_in_all_nine_locales(self):
+        ownership = catalog_ownership.Ownership.read(catalog.OWNERSHIP)
+        languages = ("en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-Hans")
+        self.assertEqual({path.stem for path in catalog.LOCALES.glob("*.json")}, set(languages))
+        for language in languages:
+            with self.subTest(language=language):
+                path = catalog.LOCALES / f"{language}.json"
+                metadata, fragments = catalog_ownership.read_projection(catalog.ROOT, ownership, language)
+                self.assertEqual(len(fragments), len(ownership.fragments))
+                catalog_ownership.verify_round_trip(path, path.read_bytes(), metadata, fragments)
 
 
 if __name__ == "__main__":

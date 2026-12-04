@@ -1,0 +1,10 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "core.engines.postgres.accepts": "792ab16308bb9c482cf0342b25c9d218387e90dc66da6373eadeed16560a2674",
+      "view.dashboard.connections.postgres_old": "d959347e8facd3fab78c6e7844fd02a38b4f1f92daca5ac0b1024a1dec093a92"
+    }
+  },
+  "core.engines.postgres.accepts": "URL вида postgres:// или JDBC, пары ключ=значение libpq, строка подключения Npgsql либо host:port/database.",
+  "view.dashboard.connections.postgres_old": "PostgreSQL считает сеансы начиная с версии 14; на этом сервере такой статистики нет."
+}

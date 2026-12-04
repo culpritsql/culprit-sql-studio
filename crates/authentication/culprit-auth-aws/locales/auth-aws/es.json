@@ -1,0 +1,36 @@
+{
+  "_meta": {
+    "source_hashes": {
+      "engine.aws.bad_region": "8576b3b00c93c3a7c953fe4726a4677ddb51ce6eeb6329ec75476f9b1a2e041d",
+      "engine.aws.cli_failed": "de566c54ac83b5b6688c130c937242bb0804b603d32a11290df2289733f9f38e",
+      "engine.aws.cli_missing": "4c4ff47b657df6b3965f43bfa9a2fe5ac4145e47dc23d7b3d097e45c8df93b85",
+      "engine.aws.empty_token": "91810964f5fb6b446668380702e1f24747bdf32115329e3a47de48725796d071",
+      "engine.aws.iam_host_refused": "a8231398c2c078e9fe4ab396b481ab1503d19d2eb7bb0d8d47cf55d5904161f1",
+      "engine.aws.iam_host_refused_hint": "9f486961350e275344ece5344315cd239ebe7b805a4293aea8e68f49004250b1",
+      "engine.aws.iam_unsupported": "02e8d3a16d406963176b3523d3d4bcb79297fe761a00d34957588bfd33c35867",
+      "engine.aws.install_hint.linux": "15291ed522dc0632889a131e683cb716c053720ab654fbcd7983cdd9b3683532",
+      "engine.aws.install_hint.macos": "0efc6f5c23b3db165b8acfd5048f1cefa8908a06563885ce55aac8226c5ac64c",
+      "engine.aws.install_hint.windows": "21aedc7130f6d4f144caf99a6dc7d4d43d385242b5c67915a5c6f1e2c35320d8",
+      "engine.aws.invalid_credentials": "c5d0ab34bb4f002fa87c3eb2ec38f9a8f23827084757de14f09d36ff5212219d",
+      "engine.aws.sign_in_hint": "d43f28528d54e74d328959f98e637c27a09c4a5be619aa197a959e8b1457d6f8",
+      "engine.connection.iam_needs_user": "6cb0fbdb64ab44bf2ad0f6104f39a7833c5170b15c3f51fc5392b6f7e0f1fbc3",
+      "engine.connection.unknown_region": "3f022685443c041f1df93880d977e205ec150f68759a59463318cc0d57d6fe1d",
+      "engine.connection.unknown_region_hint": "02e1f7236665e49a819b7108c79f65a27bf9aae396d654aaec12cbbfa4af3408"
+    }
+  },
+  "engine.aws.bad_region": "«{region}» no es una región de AWS",
+  "engine.aws.cli_failed": "Falló la llamada a la CLI de AWS ({status})",
+  "engine.aws.cli_missing": "No se pudo ejecutar la CLI de AWS",
+  "engine.aws.empty_token": "La CLI de AWS devolvió un token de IAM vacío",
+  "engine.aws.iam_host_refused": "No se enviará un token de IAM de AWS a «{host}», que no es un punto de conexión de Amazon RDS",
+  "engine.aws.iam_host_refused_hint": "La autenticación de base de datos con IAM solo funciona con hosts *.rds.amazonaws.com; usa autenticación con contraseña para otros servidores",
+  "engine.aws.iam_unsupported": "La autenticación de bases de datos con AWS IAM no es compatible con {engine}.",
+  "engine.aws.install_hint.linux": "Instala la CLI de AWS (https://aws.amazon.com/cli/), inicia sesión con `aws login` y vuelve a intentarlo",
+  "engine.aws.install_hint.macos": "Instala la CLI de AWS (`brew install awscli`), inicia sesión con `aws login` y vuelve a intentarlo",
+  "engine.aws.install_hint.windows": "Instala la CLI de AWS (`winget install Amazon.AWSCLI`), inicia sesión con `aws login` y vuelve a intentarlo",
+  "engine.aws.invalid_credentials": "El proveedor de credenciales de AWS devolvió credenciales no válidas o caducadas.",
+  "engine.aws.sign_in_hint": "Inicia sesión con `aws login` (o `aws configure sso` / `aws configure`) y vuelve a buscar",
+  "engine.connection.iam_needs_user": "La autenticación con IAM de AWS necesita un nombre de usuario de base de datos",
+  "engine.connection.unknown_region": "No se puede saber en qué región de AWS está este punto de conexión de RDS",
+  "engine.connection.unknown_region_hint": "Añade ?region=… a la conexión"
+}

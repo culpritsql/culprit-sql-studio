@@ -1,0 +1,16 @@
+{
+  "_meta": {},
+  "activity.cli.about": "Monitor persistent blocking and long-running requests.",
+  "activity.cli.analysis_pending": "The activity baseline was saved; diagnostic counts are not available yet.",
+  "activity.cli.blocked": "Start a blocking episode after this many seconds of native wait time.",
+  "activity.cli.complete": "Activity baseline: {active, plural, one {# observed active episode} other {# observed active episodes}}; {uncertain, plural, one {# uncertain episode} other {# uncertain episodes}}.",
+  "activity.cli.interval": "Minimum seconds between activity attempts (60–86400; default 60).",
+  "activity.cli.max_polls": "Stop after this many attempts; otherwise continue until Ctrl+C or a storage or cancellation error.",
+  "activity.cli.max_rows": "Maximum native session/request rows in one activity observation.",
+  "activity.cli.no_window": "Current activity has no historical window; omit --from and --until.",
+  "activity.cli.output_failed": "The activity-monitor output could not be written.",
+  "activity.cli.partial": "Native activity coverage is incomplete: {active, plural, one {# observed active episode} other {# observed active episodes}}; {uncertain, plural, one {# retained uncertain episode} other {# retained uncertain episodes}}. Missing activity remains unknown.",
+  "activity.cli.running": "Start a long-running episode after this many seconds of native elapsed time.",
+  "activity.cli.unknown": "Activity is unknown for this attempt; existing diagnostic episodes remain unresolved.",
+  "activity.invalid_schedule": "Choose a polling interval between 60 seconds and one day, and a positive poll limit."
+}
