@@ -78,7 +78,8 @@ async fn epochs(
                 .is_some_and(|(current, original)| current == original);
         for row in rows {
             if let Some(node) = if probe.cluster { node_id(&row.string("node")) } else { probe.node.clone() } {
-                result.members.insert(node, row.text("reset"));
+                let reset = row.text("reset").and_then(|at| culprit_core::UtcInstant::parse(&at).ok());
+                result.members.insert(node, reset);
             } else {
                 result.complete = false;
             }
@@ -314,11 +315,11 @@ pub(crate) async fn read(
         None
     };
     let hours = start
-        .as_deref()
-        .and_then(culprit_core::format::epoch_seconds)
+        .as_ref()
+        .and_then(|start| culprit_core::format::epoch_seconds(start.as_str()))
         .zip(culprit_core::format::epoch_seconds(&probe.now))
-        .map(|(a, b)| ((b - a) / 3600.0).max(0.0))
-        .unwrap_or(0.0);
+        .filter(|(start, end)| end >= start)
+        .map(|(start, end)| (end - start) / 3600.0);
     let head = rows.first();
     coverage.delivered(culprit_core::Capability::PgStatStatements);
     Some(Workload {
@@ -336,7 +337,7 @@ pub(crate) async fn read(
         kind: Some(WorkloadKind::StatementStats),
         windowed: false,
         log: None,
-        window_start: start,
+        window_start: start.map(String::from),
         window_end: Some(probe.now.clone()),
         window_hours: hours,
         total_time_ms: head.and_then(|r| r.number("all_ms")).unwrap_or(0.0),

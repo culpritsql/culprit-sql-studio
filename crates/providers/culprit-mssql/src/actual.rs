@@ -168,8 +168,8 @@ fn metadata_unavailable() -> Error {
 }
 
 struct Counters {
-    rows: f64,
-    est: f64,
+    rows: Option<f64>,
+    est: Option<f64>,
     elapsed: Option<f64>,
     cpu: Option<f64>,
     reads: Option<f64>,
@@ -180,8 +180,8 @@ struct Counters {
 
 fn counters(r: &Rec) -> Result<Counters> {
     Ok(Counters {
-        rows: r.f64_or_zero("row_count"),
-        est: r.f64_or_zero("estimate_row_count"),
+        rows: optional_nonnegative_number(r, "row_count")?,
+        est: optional_nonnegative_number(r, "estimate_row_count")?,
         elapsed: r.f64("elapsed_ms"),
         cpu: r.f64("cpu_ms"),
         reads: r.f64("logical_reads"),
@@ -192,17 +192,19 @@ fn counters(r: &Rec) -> Result<Counters> {
 }
 
 fn producing(c: &Counters) -> bool {
-    c.rows > 0.0 || c.elapsed.is_some_and(|t| t > 0.0) || c.cpu.is_some_and(|t| t > 0.0)
+    c.rows.is_some_and(|rows| rows > 0.0) || c.elapsed.is_some_and(|t| t > 0.0) || c.cpu.is_some_and(|t| t > 0.0)
 }
 
 /// An operator ran to completion when every thread closed it, or it finished its scan without being re-executed, or
 /// its inputs are done and it produced (about) what was estimated.
-fn finished(c: &Counters, est: f64, inputs_done: bool) -> bool {
+fn finished(c: &Counters, est: Option<f64>, inputs_done: bool) -> bool {
     // A re-executed operator (the inner side of a loop) is only done when its driver is; its counters can't say.
     c.closed
         || (c.replays.is_some_and(|replays| replays <= 1.0)
-            && ((c.end_of_scans.is_some_and(|scans| scans >= 1.0) && c.rows >= est * 0.99)
-                || (inputs_done && est >= 1.0 && c.rows >= est * 0.9)))
+            && c.rows.zip(est).is_some_and(|(rows, estimate)| {
+                (c.end_of_scans.is_some_and(|scans| scans >= 1.0) && rows >= estimate * 0.99)
+                    || (inputs_done && estimate >= 1.0 && rows >= estimate * 0.9)
+            }))
 }
 
 fn node_progress(profiles: &[Rec], plan: Option<&Plan>) -> Result<Vec<NodeProgress>> {
@@ -212,7 +214,7 @@ fn node_progress(profiles: &[Rec], plan: Option<&Plan>) -> Result<Vec<NodeProgre
             raw.insert(id as u32, counters(r)?);
         }
     }
-    let progress = |id: u32, c: &Counters, est: f64, state: NodeState| NodeProgress {
+    let progress = |id: u32, c: &Counters, est: Option<f64>, state: NodeState| NodeProgress {
         node_id: id,
         state,
         rows: c.rows,
@@ -240,7 +242,7 @@ fn node_progress(profiles: &[Rec], plan: Option<&Plan>) -> Result<Vec<NodeProgre
     fn visit(
         node: &culprit_core::PlanNode,
         raw: &std::collections::HashMap<u32, Counters>,
-        out: &mut Vec<(u32, NodeState, f64)>,
+        out: &mut Vec<(u32, NodeState, Option<f64>)>,
     ) -> NodeState {
         let inputs: Vec<NodeState> = node.children.iter().map(|c| visit(c, raw, out)).collect();
         let Some(c) = raw.get(&node.id) else {
@@ -254,7 +256,14 @@ fn node_progress(profiles: &[Rec], plan: Option<&Plan>) -> Result<Vec<NodeProgre
             };
             return state;
         };
-        let est = node.est_rows_total().max(c.est);
+        // The plan uses zero when it has no estimate. It can supply a positive estimate, while a
+        // measured zero from the profile remains distinguishable from a missing profile value.
+        let plan_estimate = node.est_rows_total();
+        let est = if plan_estimate.is_finite() && plan_estimate > 0.0 {
+            Some(c.est.map_or(plan_estimate, |estimate| estimate.max(plan_estimate)))
+        } else {
+            c.est
+        };
         let inputs_done = inputs.iter().all(|s| *s == NodeState::Done);
         let state = if finished(c, est, inputs_done) {
             NodeState::Done
@@ -383,8 +392,8 @@ mod tests {
 
     fn counters(rows: f64, est: f64, end_of_scans: f64, replays: f64, elapsed: f64) -> Counters {
         Counters {
-            rows,
-            est,
+            rows: Some(rows),
+            est: Some(est),
             elapsed: Some(elapsed),
             cpu: None,
             reads: None,
@@ -413,24 +422,50 @@ mod tests {
     }
 
     #[test]
+    fn null_row_count_cannot_complete_a_profile_with_a_known_estimate() {
+        use crate::value::Val;
+        let progress = |row_count| {
+            let row = Rec::of(&[
+                ("node_id", Val::Int(1)),
+                ("row_count", row_count),
+                ("estimate_row_count", Val::Int(0)),
+                ("end_of_scans", Val::Int(1)),
+                ("replays", Val::Int(0)),
+            ]);
+            node_progress(&[row], None).unwrap().remove(0)
+        };
+        let absent = progress(Val::Null);
+        assert_eq!((absent.rows, absent.est_rows), (None, Some(0.0)));
+        assert_eq!(absent.fraction(), None);
+        let zero = progress(Val::Int(0));
+        assert_eq!(zero.rows, Some(0.0));
+        assert_eq!(zero.state, NodeState::Done);
+    }
+
+    #[test]
     fn scan_end_inference_requires_an_observed_positive_count() {
         use crate::value::Val;
         for (sample, expected, done) in
             [(Val::Null, None, false), (Val::Int(0), Some(0.0), false), (Val::Int(1), Some(1.0), true)]
         {
-            let row = Rec::of(&[("row_count", Val::Int(10)), ("end_of_scans", sample), ("replays", Val::Int(0))]);
+            let row = Rec::of(&[
+                ("row_count", Val::Int(10)),
+                ("estimate_row_count", Val::Null),
+                ("end_of_scans", sample),
+                ("replays", Val::Int(0)),
+            ]);
             let counters = super::counters(&row).unwrap();
             assert_eq!(counters.end_of_scans, expected);
-            assert_eq!(finished(&counters, 10.0, false), done);
+            assert_eq!(finished(&counters, Some(10.0), false), done);
         }
     }
 
     #[test]
     fn state_comes_from_counters_when_timestamps_are_zero() {
         // A finished scan, a spool replayed for every outer row, a loop still going.
-        assert!(finished(&counters(1_500_000.0, 1_500_000.0, 0.0, 0.0, 69.0), 1_500_000.0, true));
-        assert!(!finished(&counters(95_000_000.0, 104_000_000.0, 478.0, 478.0, 0.0), 104_000_000.0, true));
-        assert!(!finished(&counters(9_000.0, 200_000.0, 0.0, 1.0, 22_000.0), 200_000.0, false));
+        assert!(finished(&counters(1_500_000.0, 1_500_000.0, 0.0, 0.0, 69.0), Some(1_500_000.0), true));
+        assert!(!finished(&counters(95_000_000.0, 104_000_000.0, 478.0, 478.0, 0.0), Some(104_000_000.0), true));
+        assert!(!finished(&counters(9_000.0, 200_000.0, 0.0, 1.0, 22_000.0), Some(200_000.0), false));
         assert!(producing(&counters(0.0, 1.0, 0.0, 0.0, 5.0)));
         assert!(!producing(&Counters { elapsed: None, ..counters(0.0, 1.0, 0.0, 0.0, 0.0) }));
     }

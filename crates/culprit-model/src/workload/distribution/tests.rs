@@ -1,7 +1,7 @@
 use super::*;
 
 fn ps(value: u64) -> RuntimeDuration {
-    RuntimeDuration::Picoseconds { value: value.to_string() }
+    RuntimeDuration::Picoseconds { value: Counter::new(value) }
 }
 
 #[test]
@@ -9,7 +9,7 @@ fn signed_zero_is_equal_duration_and_cannot_form_a_positive_width_bucket() {
     for (lower, upper) in [(-0.0, 0.0), (0.0, -0.0)] {
         let lower = RuntimeDuration::Milliseconds { value: lower };
         let upper = RuntimeDuration::Milliseconds { value: upper };
-        let bucket = RuntimeHistogramBucket { lower: lower.clone(), upper: upper.clone(), samples: "100".into() };
+        let bucket = RuntimeHistogramBucket { lower: lower.clone(), upper: upper.clone(), samples: Counter::new(100) };
         assert!(!bucket.is_valid());
         assert!(!RuntimeQuantile::HistogramUpperBound { lower: Some(lower), upper }.is_valid());
         let observed = RuntimeDistribution::native_histogram("native.histogram", vec![bucket]);
@@ -23,7 +23,7 @@ fn signed_zero_sample_quantiles_keep_raw_values_without_becoming_out_of_order() 
     let observed = RuntimeDistribution {
         source: "retained.samples".into(),
         origin: RuntimeDistributionOrigin::CapturedRuns,
-        population: DistributionPopulation::CapturedSamples { sample_count: "100".into() },
+        population: DistributionPopulation::CapturedSamples { sample_count: Counter::new(100) },
         p50: Some(RuntimeQuantile::sample(0.0)),
         p95: Some(RuntimeQuantile::sample(-0.0)),
         p99: Some(RuntimeQuantile::sample(0.0)),
@@ -41,7 +41,7 @@ fn signed_zero_sample_quantiles_keep_raw_values_without_becoming_out_of_order() 
     }
 }
 fn bucket(lower: u64, upper: u64, samples: u64) -> RuntimeHistogramBucket {
-    RuntimeHistogramBucket { lower: ps(lower), upper: ps(upper), samples: samples.to_string() }
+    RuntimeHistogramBucket { lower: ps(lower), upper: ps(upper), samples: Counter::new(samples) }
 }
 fn histogram() -> RuntimeDistribution {
     RuntimeDistribution::native_histogram(
@@ -82,7 +82,7 @@ fn captured_sample_percentiles_never_claim_all_database_executions() {
     let observed = RuntimeDistribution {
         source: "retained.log".into(),
         origin: RuntimeDistributionOrigin::CapturedRuns,
-        population: DistributionPopulation::CapturedSamples { sample_count: "80".into() },
+        population: DistributionPopulation::CapturedSamples { sample_count: Counter::new(80) },
         p50: Some(RuntimeQuantile::sample(150.0)),
         p95: None,
         p99: Some(RuntimeQuantile::sample(4_000.0)),
@@ -92,7 +92,7 @@ fn captured_sample_percentiles_never_claim_all_database_executions() {
     assert!(observed.is_usable());
     assert!(matches!(observed.population, DistributionPopulation::CapturedSamples { .. }));
     let mut wrong = observed;
-    wrong.population = DistributionPopulation::NativeCounters { sample_count: Some("80".into()) };
+    wrong.population = DistributionPopulation::NativeCounters { sample_count: Some(Counter::new(80)) };
     assert!(!wrong.is_valid());
 }
 
@@ -115,19 +115,17 @@ fn summary_bounds_need_no_histogram_or_guessed_sample_count_or_lower_bound() {
 
 #[test]
 fn malformed_and_contradictory_native_populations_cannot_be_used() {
-    for shape in ["order", "overlap", "count", "overflow", "unit", "reverse", "count-width", "negative"] {
+    for shape in ["order", "overlap", "count", "overflow", "unit", "reverse"] {
         let mut observed = histogram();
         match shape {
             "order" => observed.p50 = observed.p99.clone(),
             "overlap" => observed.histogram[1].lower = ps(1),
             "count" => {
-                observed.population = DistributionPopulation::NativeCounters { sample_count: Some("999".into()) }
+                observed.population = DistributionPopulation::NativeCounters { sample_count: Some(Counter::new(999)) }
             }
-            "overflow" => observed.histogram[0].samples = u64::MAX.to_string(),
+            "overflow" => observed.histogram[0].samples = Counter::new(u64::MAX),
             "unit" => observed.histogram[0].upper = RuntimeDuration::Milliseconds { value: 2.0 },
             "reverse" => observed.histogram[1].upper = ps(1),
-            "count-width" => observed.histogram[0].samples = "18446744073709551616".into(),
-            "negative" => observed.histogram[0].samples = "-1".into(),
             _ => unreachable!(),
         }
         assert!(!observed.is_usable(), "{shape}");
@@ -136,7 +134,8 @@ fn malformed_and_contradictory_native_populations_cannot_be_used() {
         assert!(!RuntimeQuantile::sample(invalid).is_valid());
     }
     for invalid in ["01", "+1", " 1", "1.0", "-1", "18446744073709551616"] {
-        assert_eq!(RuntimeDuration::Picoseconds { value: invalid.into() }.milliseconds(), None);
+        let wire = serde_json::json!({"unit":"picoseconds", "value": invalid});
+        assert!(serde_json::from_value::<RuntimeDuration>(wire).is_err());
     }
 }
 
@@ -150,7 +149,7 @@ fn missing_or_invalid_observations_do_not_erase_a_good_independent_population() 
     );
     assert!(unavailable.is_valid());
     assert!(!unavailable.is_usable());
-    let spread = crate::Spread { distributions: vec![unavailable, good.clone()], ..Default::default() };
+    let spread = super::super::Spread { distributions: vec![unavailable, good.clone()], ..Default::default() };
     let usable: Vec<_> = spread.bounded_distributions().unwrap().iter().filter(|value| value.is_usable()).collect();
     assert_eq!(usable, vec![&good]);
 }
@@ -161,7 +160,7 @@ fn native_bucket_and_observation_limits_are_enforced_before_analysis() {
     observed.histogram = vec![bucket(0, 1, 1); MAX_RUNTIME_HISTOGRAM_BUCKETS + 1];
     assert!(!observed.is_valid());
     let spread =
-        crate::Spread { distributions: vec![histogram(); MAX_RUNTIME_DISTRIBUTIONS + 1], ..Default::default() };
+        super::super::Spread { distributions: vec![histogram(); MAX_RUNTIME_DISTRIBUTIONS + 1], ..Default::default() };
     assert!(spread.bounded_distributions().is_none());
     let mut source = histogram();
     source.source = "x".repeat(257);
@@ -182,13 +181,13 @@ fn exact_sample_quantiles_must_fit_their_own_histogram_rank_when_both_are_presen
     let mut observed = RuntimeDistribution {
         source: "retained.samples".into(),
         origin: RuntimeDistributionOrigin::CapturedRuns,
-        population: DistributionPopulation::CapturedSamples { sample_count: "1000".into() },
+        population: DistributionPopulation::CapturedSamples { sample_count: Counter::new(1000) },
         p50: Some(RuntimeQuantile::sample(1.0)),
         p95: Some(RuntimeQuantile::sample(1.0)),
         p99: Some(RuntimeQuantile::sample(900.0)),
         histogram: vec![
-            RuntimeHistogramBucket { lower: ms(0.0), upper: ms(2.0), samples: "980".into() },
-            RuntimeHistogramBucket { lower: ms(500.0), upper: ms(1000.0), samples: "20".into() },
+            RuntimeHistogramBucket { lower: ms(0.0), upper: ms(2.0), samples: Counter::new(980) },
+            RuntimeHistogramBucket { lower: ms(500.0), upper: ms(1000.0), samples: Counter::new(20) },
         ],
         issue: None,
     };

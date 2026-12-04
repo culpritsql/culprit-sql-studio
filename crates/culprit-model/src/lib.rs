@@ -1,5 +1,6 @@
 //! Portable models and shared primitives for Culprit. The ownership derive is compiled on the host.
 
+pub mod actual;
 pub mod capability;
 pub mod cloud_provider;
 pub mod connection_security;
@@ -20,6 +21,7 @@ pub mod index_state;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;
+pub mod period;
 pub mod plan;
 pub mod plan_leaves;
 pub mod plan_names;
@@ -41,6 +43,7 @@ pub mod time;
 pub mod ts_exports;
 pub mod waits;
 pub mod wire_leaves;
+pub mod workload;
 
 pub use capability::*;
 pub use cloud_provider::CloudProvider;

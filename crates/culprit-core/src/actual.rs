@@ -15,47 +15,10 @@ use crate::plan::{PlanKind, PlanNode};
 
 pub mod page_server_io;
 
+pub use culprit_model::actual::{ActualSummary, NodeProgress, NodeRuntime, NodeState, TriggerTiming, WorkerSkew};
 #[cfg(feature = "telemetry")]
 use culprit_model::plan::actual::own_times;
-pub use culprit_model::plan::actual::{ActualSummary, NodeRuntime, TriggerTiming, WorkerSkew, self_times, worker_skew};
-
-/// Whether an operator of a running statement has started, is producing rows, or has finished.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, crate::EngineOwners)]
-#[serde(rename_all = "lowercase")]
-#[ts(export)]
-pub enum NodeState {
-    Pending,
-    Running,
-    Done,
-}
-
-/// One operator of a running statement, so far.
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct NodeProgress {
-    pub node_id: u32,
-    pub state: NodeState,
-    /// Rows produced so far, across executions and threads.
-    pub rows: f64,
-    /// Rows the optimizer expected in total; `rows / est_rows` is how far along the operator is, when the estimate holds.
-    pub est_rows: f64,
-    pub elapsed_ms: Option<f64>,
-    pub cpu_ms: Option<f64>,
-    pub logical_reads: Option<f64>,
-}
-
-impl NodeProgress {
-    /// 0..1 when the estimate holds; `None` before the operator starts producing rows against a zero estimate.
-    pub fn fraction(&self) -> Option<f64> {
-        match self.state {
-            NodeState::Done => Some(1.0),
-            NodeState::Pending => Some(0.0),
-            NodeState::Running if self.est_rows >= 1.0 => Some((self.rows / self.est_rows).min(0.99)),
-            NodeState::Running => None,
-        }
-    }
-}
+pub use culprit_model::plan::actual::{self_times, worker_skew};
 
 /// A statement that is running right now, as far along as the engine can say.
 #[cfg(feature = "telemetry")]
@@ -330,8 +293,8 @@ mod tests {
             NodeProgress {
                 node_id: 0,
                 state: NodeState::Running,
-                rows: 0.0,
-                est_rows: 1.0,
+                rows: Some(0.0),
+                est_rows: Some(1.0),
                 elapsed_ms: Some(400.0),
                 cpu_ms: None,
                 logical_reads: None,
@@ -339,8 +302,8 @@ mod tests {
             NodeProgress {
                 node_id: 1,
                 state: NodeState::Running,
-                rows: 500.0,
-                est_rows: 1000.0,
+                rows: Some(500.0),
+                est_rows: Some(1000.0),
                 elapsed_ms: Some(390.0),
                 cpu_ms: None,
                 logical_reads: None,
