@@ -1,0 +1,343 @@
+//! Event Scheduler definitions and native last starts. A definition or a start is not a run outcome.
+
+use std::collections::BTreeSet;
+
+use culprit_model::{
+    EngineOwners, Metric, Result, SourceState, UtcInstant, catalog_key,
+    ids::valid_evidence_key,
+    message, parse_utc_instant,
+    sections::{JobEntryRow, SectionEntry},
+    t,
+};
+use culprit_protocol::{CapturedRead, CollectionBudget, EngineTypes, ObservationFrame, SourcePartition};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{
+    invalid, label,
+    reads::{AvailabilityRule, DeclaredRead, MysqlDataset, Population, Read, ReadScope, ReadWitness, Scope, Sharing},
+};
+
+mod sql;
+pub use sql::{COLUMNS, configuration_query, events_query, layout_query};
+
+pub const SOURCE: &str = "mysql-scheduled-events";
+pub const MAX_EVENTS: u32 = 128;
+const MAX_ENTRIES: usize = 256;
+
+fn budget() -> CollectionBudget {
+    CollectionBudget {
+        max_queries: 7 + 3 * 5 + 1 + 2,
+        max_snapshot_rows: MAX_EVENTS,
+        page_rows: 32,
+        page_bytes: 64 * 1024,
+        total_bytes: 512 * 1024,
+        statement_timeout_ms: 2_000,
+        total_timeout_ms: 10_000,
+        ..CollectionBudget::upper_limits()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum SchedulerSetting {
+    On,
+    Off,
+    Disabled,
+    Unknown,
+}
+impl SchedulerSetting {
+    pub fn from_native(value: &str) -> Self {
+        match value {
+            "ON" => Self::On,
+            "OFF" => Self::Off,
+            "DISABLED" => Self::Disabled,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum Status {
+    Enabled,
+    Disabled,
+    ReplicaSideDisabled,
+    SlavesideDisabled,
+    Unknown,
+}
+impl Status {
+    pub fn from_native(value: &str) -> Self {
+        match value {
+            "ENABLED" => Self::Enabled,
+            "DISABLED" => Self::Disabled,
+            "REPLICA_SIDE_DISABLED" => Self::ReplicaSideDisabled,
+            "SLAVESIDE_DISABLED" => Self::SlavesideDisabled,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum EventType {
+    OneTime,
+    Recurring,
+    Unknown,
+}
+impl EventType {
+    pub fn from_native(value: &str) -> Self {
+        match value {
+            "ONE TIME" => Self::OneTime,
+            "RECURRING" => Self::Recurring,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(rename_all = "kebab-case")]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId)]
+pub enum Layout {
+    Available,
+    Unsupported,
+    PermissionDenied,
+    ReadFailed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct JobsScope {
+    pub native: ReadScope,
+    /// The global configuration, even when scheduler liveness could not be established.
+    pub scheduler_setting: Option<SchedulerSetting>,
+    pub scheduler_observed_at: UtcInstant,
+    pub database_event_visibility: bool,
+    pub layout: Layout,
+    pub session_time_zone: Option<String>,
+    pub database_writable: bool,
+}
+
+impl ReadWitness for JobsScope {
+    fn native_scope(&self) -> &ReadScope {
+        &self.native
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct EventRow {
+    pub observed_at: UtcInstant,
+    pub schema: String,
+    pub name: String,
+    pub status: Option<Status>,
+    pub event_type: Option<EventType>,
+    pub time_zone: Option<String>,
+    pub interval_value: Option<String>,
+    pub interval_field: Option<String>,
+    pub execute_at_without_offset: Option<String>,
+    pub starts_without_offset: Option<String>,
+    pub ends_without_offset: Option<String>,
+    pub last_started_without_offset: Option<String>,
+    pub created_without_offset: Option<String>,
+    pub altered_without_offset: Option<String>,
+}
+
+fn bounded(value: &str, max_bytes: usize) -> bool {
+    value.len() <= max_bytes && label(value)
+}
+
+fn native_local_time(value: &str) -> bool {
+    let Some((date, time)) = value.split_once('T') else {
+        return false;
+    };
+    let (seconds, fraction) = time.split_once('.').map_or((time, None), |(secs, fraction)| (secs, Some(fraction)));
+    if value.len() > 64
+        || date.len() != 10
+        || seconds.len() != 8
+        || fraction.is_some_and(|digits| digits.is_empty() || !digits.bytes().all(|digit| digit.is_ascii_digit()))
+    {
+        return false;
+    }
+    // A fixed offset validates components only. The stored spelling retains the native clock and its zone.
+    let fraction = fraction.map(|digits| &digits[..digits.len().min(9)]);
+    let check = fraction.map_or_else(|| format!("{date}T{seconds}Z"), |digits| format!("{date}T{seconds}.{digits}Z"));
+    parse_utc_instant(&check).is_ok()
+}
+
+impl EventRow {
+    pub fn valid_for(&self, database: &str) -> bool {
+        self.schema == database
+            && bounded(&self.schema, 256)
+            && bounded(&self.name, 256)
+            && self.time_zone.as_ref().is_none_or(|zone| zone.len() <= 128 && valid_evidence_key(zone))
+            && self.interval_value.as_deref().is_none_or(|value| bounded(value, 256))
+            && self.interval_field.as_deref().is_none_or(|field| bounded(field, 64))
+            && [
+                &self.execute_at_without_offset,
+                &self.starts_without_offset,
+                &self.ends_without_offset,
+                &self.last_started_without_offset,
+                &self.created_without_offset,
+                &self.altered_without_offset,
+            ]
+            .into_iter()
+            .all(|clock| clock.as_deref().is_none_or(native_local_time))
+    }
+
+    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
+        self.schema = mask_name(&self.schema);
+        self.name = mask_name(&self.name);
+        self
+    }
+}
+
+pub struct ScheduledEvents;
+impl EngineTypes for ScheduledEvents {
+    type Row = EventRow;
+    type Scope = JobsScope;
+    type Target = ReadScope;
+    type Dataset = MysqlDataset;
+}
+impl DeclaredRead for ScheduledEvents {
+    const READ: Read = Read {
+        source: SOURCE,
+        dataset: MysqlDataset::Jobs,
+        availability: AvailabilityRule::Jobs,
+        scope: Scope::DatabaseOnMember,
+        population: Population::Point,
+        sharing: Sharing::Catalog,
+        row_limit: MAX_EVENTS,
+        budget,
+    };
+    fn valid_row(scope: &JobsScope, row: &EventRow) -> bool {
+        scope.native.database_name().is_some_and(|database| row.valid_for(database))
+    }
+}
+
+/// A reader can turn native layout rows into a capability without guessing from a version string.
+pub fn supported_layout<'a>(columns: impl IntoIterator<Item = (&'a str, &'a str)>) -> bool {
+    let mut matching = BTreeSet::new();
+    for (name, data_type) in columns {
+        let Some((declared, clock)) = COLUMNS.iter().find(|(declared, _)| name.eq_ignore_ascii_case(declared)) else {
+            return false;
+        };
+        if !matching.insert(*declared)
+            || *clock && !matches!(data_type.to_ascii_lowercase().as_str(), "datetime" | "timestamp")
+        {
+            return false;
+        }
+    }
+    matching.len() == COLUMNS.len()
+}
+
+pub fn validate_frame(read: &CapturedRead<ScheduledEvents>, caller: &CollectionBudget) -> Result<()> {
+    ScheduledEvents::validate(read, caller)?;
+    let description = &read.description;
+    let scope = &description.scope;
+    let ObservationFrame::Snapshot { observed_from, observed_until, sources, records } = &description.observation
+    else {
+        return Err(invalid());
+    };
+    let clock = parse_utc_instant(scope.scheduler_observed_at.as_str())?;
+    if description.continuity != culprit_model::SourceContinuity::Unverified {
+        return Err(invalid());
+    }
+    if *records > MAX_EVENTS
+        || !matches!(description.partition, SourcePartition::InstanceLocal { member: Some(_), .. })
+        || clock < parse_utc_instant(observed_from.as_str())?
+        || clock > parse_utc_instant(observed_until.as_str())?
+        || scope.session_time_zone.as_ref().is_some_and(|zone| zone.len() > 128 || !valid_evidence_key(zone))
+    {
+        return Err(invalid());
+    }
+    let [coverage] = sources.as_slice() else {
+        return Err(invalid());
+    };
+    if coverage.source != SOURCE
+        || coverage.complete_scope && (!scope.database_event_visibility || scope.layout != Layout::Available)
+        || scope.layout != Layout::Available && (coverage.records != 0 || coverage.state != SourceState::Unavailable)
+    {
+        return Err(invalid());
+    }
+    let mut event_names = BTreeSet::new();
+    for sample in &read.rows {
+        if sample.row.observed_at != sample.observed_at || !event_names.insert((&sample.row.schema, &sample.row.name)) {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+pub fn project(
+    read: &CapturedRead<ScheduledEvents>,
+    roster: &culprit_model::Roster,
+    caller: &CollectionBudget,
+    max_entries: usize,
+) -> Result<Vec<JobEntryRow>> {
+    validate_frame(read, caller)?;
+    read.admit_in(roster)?;
+    let mut samples = read.rows.iter().collect::<Vec<_>>();
+    samples.sort_by(|a, b| a.key.cmp(&b.key));
+    let source = ScheduledEvents::READ.source_id()?;
+    Ok(samples
+        .into_iter()
+        .take(max_entries.min(MAX_ENTRIES))
+        .map(|sample| {
+            let event = &sample.row;
+            let unknown = t!("view.mysql_events.unknown");
+            let event_type = match event.event_type {
+                Some(EventType::OneTime) => t!("view.mysql_events.type.one_time"),
+                Some(EventType::Recurring) => t!("view.mysql_events.type.recurring"),
+                _ => unknown.clone(),
+            };
+            let mut metrics = vec![
+                Metric::said_text(catalog_key!("view.mysql_events.field.type"), event_type),
+                Metric::said_text(catalog_key!("view.mysql_events.field.name"), &event.name),
+                Metric::said_text(catalog_key!("view.mysql_events.field.schema"), &event.schema),
+                Metric::said_text(catalog_key!("view.mysql_events.field.observed_at"), event.observed_at.as_str()),
+            ];
+            for (key, value) in [
+                (catalog_key!("view.mysql_events.field.time_zone"), event.time_zone.as_deref()),
+                (catalog_key!("view.mysql_events.field.interval_value"), event.interval_value.as_deref()),
+                (catalog_key!("view.mysql_events.field.interval_field"), event.interval_field.as_deref()),
+                (catalog_key!("view.mysql_events.field.execute_at"), event.execute_at_without_offset.as_deref()),
+                (catalog_key!("view.mysql_events.field.starts"), event.starts_without_offset.as_deref()),
+                (catalog_key!("view.mysql_events.field.ends"), event.ends_without_offset.as_deref()),
+                (catalog_key!("view.mysql_events.field.last_started"), event.last_started_without_offset.as_deref()),
+                (catalog_key!("view.mysql_events.field.created"), event.created_without_offset.as_deref()),
+                (catalog_key!("view.mysql_events.field.altered"), event.altered_without_offset.as_deref()),
+            ] {
+                metrics.push(Metric::said_text(key, value.unwrap_or(&unknown)));
+            }
+            let explanation = match event.status {
+                Some(Status::Enabled) => message!("view.mysql_events.event.enabled"),
+                Some(Status::Disabled) => message!("view.mysql_events.event.disabled"),
+                Some(Status::ReplicaSideDisabled | Status::SlavesideDisabled) => {
+                    message!("view.mysql_events.event.replica_disabled")
+                }
+                _ => message!("view.mysql_events.event.unknown"),
+            };
+            JobEntryRow {
+                source: source.clone(),
+                observation_key: sample.key.clone(),
+                job_id: None,
+                state: None,
+                occurred_at: None,
+                metrics,
+                entry: SectionEntry {
+                    title: message!("view.mysql_events.event.title").into(),
+                    explanation: explanation.into(),
+                    values: vec![],
+                    investigation: vec![message!("view.mysql_events.investigate").into()],
+                    verification: vec![message!("view.mysql_events.verify").into()],
+                },
+            }
+        })
+        .collect())
+}

@@ -1,0 +1,21 @@
+//! Declared SQLite reads and pure interpretation of their typed results.
+//! The provider supplies the native session, authenticates the source, and settles the read.
+
+use culprit_protocol::CollectionStop;
+pub use culprit_sqlite_portable::ID;
+
+pub mod catalog;
+pub mod checks;
+pub mod file;
+pub mod reads;
+
+fn invalid() -> culprit_model::Error {
+    CollectionStop::InvalidPage.error()
+}
+
+fn label(value: &str) -> bool {
+    culprit_model::ids::valid_evidence_key(value) && !value.trim().is_empty()
+}
+
+#[cfg(test)]
+mod tests;

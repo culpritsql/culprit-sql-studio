@@ -1,0 +1,373 @@
+//! Statement populations remain independent across a reset, a native histogram read and a slow-log sample.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use culprit_model::{
+    Counter, EngineOwners, Result, UtcInstant,
+    workload::{
+        DistributionPopulation, MAX_RUNTIME_HISTOGRAM_BUCKETS, RuntimeDistribution, RuntimeDistributionIssue,
+        RuntimeDistributionOrigin, RuntimeDuration, RuntimeHistogramBucket, RuntimeQuantile,
+    },
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{invalid, label};
+
+pub const SUMMARY: &str = "performance_schema.events_statements_summary_by_digest";
+pub const HISTOGRAM: &str = "performance_schema.events_statements_histogram_by_digest";
+pub const SLOW_LOG: &str = "slow query log";
+pub const MAX_DIGESTS: usize = 128;
+pub const MAX_TOTAL_BINS: usize = 4_096;
+pub const MAX_SLOW_LOG_ROWS: usize = 10_000;
+const TEMPORARY_COLUMNS: [&str; 2] = ["SUM_CREATED_TMP_TABLES", "SUM_CREATED_TMP_DISK_TABLES"];
+const OUTCOME_COLUMNS: [&str; 2] = ["SUM_ERRORS", "SUM_WARNINGS"];
+
+/// Fixed projection columns only. The driver binds the database. A missing optional column stays NULL.
+pub fn digest_query(available: &BTreeSet<String>) -> String {
+    let optional =
+        |column: &str| if available.contains(column) { column.to_owned() } else { format!("NULL AS {column}") };
+    let [p95, p99] = summary_projection(available);
+    format!(
+        "/* culprit */ SELECT DIGEST AS digest, SCHEMA_NAME AS schema_name, DIGEST_TEXT AS digest_text, COUNT_STAR AS calls, SUM_TIMER_WAIT AS total_ps,
+                MAX_TIMER_WAIT AS max_ps, MIN_TIMER_WAIT AS min_ps, SUM_ROWS_SENT AS rows_sent, SUM_ROWS_EXAMINED AS rows_examined,
+                {temporary}, SUM_NO_INDEX_USED AS no_index, {lock}, {outcomes},
+                {cpu}, {sample}, {p95}, {p99}, {affected},
+                DATE_FORMAT(FIRST_SEEN, '%Y-%m-%dT%H:%i:%sZ') AS first_seen,
+                DATE_FORMAT(LAST_SEEN, '%Y-%m-%dT%H:%i:%sZ') AS last_seen,
+                DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at
+           FROM performance_schema.events_statements_summary_by_digest
+          WHERE SCHEMA_NAME = ? AND DIGEST IS NOT NULL AND DIGEST_TEXT NOT LIKE 'EXPLAIN %'
+            AND DIGEST_TEXT NOT LIKE 'ANALYZE FORMAT%' AND DIGEST_TEXT NOT LIKE 'SHOW ANALYZE%'
+            AND DIGEST_TEXT NOT LIKE 'SHOW EXPLAIN%' AND DIGEST_TEXT NOT LIKE 'SELECT @@%'",
+        cpu = optional("SUM_CPU_TIME"),
+        sample = optional("QUERY_SAMPLE_TEXT"),
+        p95 = p95,
+        p99 = p99,
+        affected = optional("SUM_ROWS_AFFECTED"),
+        lock = optional("SUM_LOCK_TIME"),
+        temporary = TEMPORARY_COLUMNS.map(optional).join(", "),
+        outcomes = OUTCOME_COLUMNS.map(optional).join(", "),
+    )
+}
+fn ms_of(column: &str) -> String {
+    format!(
+        "(HOUR({column}) * 3600 + MINUTE({column}) * 60 + SECOND({column}) + MICROSECOND({column}) / 1000000) * 1000"
+    )
+}
+
+/// Bind database, lower clock and, if present, upper clock in that order. The SQL never contains captured text.
+pub fn slow_log_query(upper_bound: bool, max_rows: u32) -> String {
+    let limit = (max_rows as usize).min(MAX_SLOW_LOG_ROWS);
+    format!(
+        "/* culprit */ SELECT DATE_FORMAT(start_time, '%Y-%m-%dT%H:%i:%sZ') AS at, UNIX_TIMESTAMP(start_time) AS epoch,
+                {query} AS ms, {lock} AS lock_ms, rows_sent, rows_examined, CONVERT(sql_text USING utf8mb4) AS sql_text
+           FROM mysql.slow_log
+          WHERE db = ? AND start_time >= ? {until}
+          ORDER BY start_time DESC LIMIT {limit}",
+        query = ms_of("query_time"),
+        lock = ms_of("lock_time"),
+        until = if upper_bound { "AND start_time < ?" } else { "" },
+    )
+}
+
+pub fn summary_projection(columns: &BTreeSet<String>) -> [String; 2] {
+    ["QUANTILE_95", "QUANTILE_99"]
+        .map(|column| if columns.contains(column) { column.into() } else { format!("NULL AS {column}") })
+}
+
+pub const DIGEST_COLUMNS_QUERY: &str = "/* culprit */ SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA='performance_schema' AND TABLE_NAME='events_statements_summary_by_digest'";
+
+/// Qualified retained counters use a separate query from the interactive digest/sample reader.
+pub fn statement_counters_query(available: &BTreeSet<String>, cpu_enabled: bool, max_rows: u32) -> Result<String> {
+    let required = ["SCHEMA_NAME", "DIGEST", "DIGEST_TEXT", "COUNT_STAR", "SUM_TIMER_WAIT"];
+    if max_rows == 0 || !required.iter().all(|column| available.contains(*column)) {
+        return Err(invalid());
+    }
+    let mut columns = vec![
+        "DIGEST AS digest",
+        "SCHEMA_NAME AS schema_name",
+        "DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at",
+    ];
+    if available.contains("FIRST_SEEN") {
+        columns.push("CAST(UNIX_TIMESTAMP(FIRST_SEEN) * 1000000 AS UNSIGNED) AS first_seen_us");
+    }
+    columns.extend(
+        [
+            "COUNT_STAR",
+            "SUM_TIMER_WAIT",
+            "SUM_CPU_TIME",
+            "SUM_ROWS_SENT",
+            "SUM_LOCK_TIME",
+            "SUM_ROWS_EXAMINED",
+            "SUM_ROWS_AFFECTED",
+            "SUM_SELECT_FULL_JOIN",
+            "SUM_SELECT_SCAN",
+            "SUM_SORT_ROWS",
+            "SUM_NO_INDEX_USED",
+            "SUM_NO_GOOD_INDEX_USED",
+        ]
+        .into_iter()
+        .chain(OUTCOME_COLUMNS)
+        .chain(TEMPORARY_COLUMNS)
+        .filter(|column| available.contains(*column) && (*column != "SUM_CPU_TIME" || cpu_enabled)),
+    );
+    Ok(format!(
+        "/* culprit */ SELECT {} FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL LIMIT {max_rows}",
+        columns.join(",")
+    ))
+}
+
+/// The host binds a database and these exact digests in their input order; a sentinel row detects truncation.
+pub fn histogram_query(digests: &[String], max_bins: usize) -> Result<String> {
+    if digests.is_empty()
+        || digests.len() > MAX_DIGESTS
+        || !(1..=MAX_TOTAL_BINS).contains(&max_bins)
+        || digests.iter().any(|digest| !native_digest(digest))
+        || digests.iter().collect::<BTreeSet<_>>().len() != digests.len()
+    {
+        return Err(invalid());
+    }
+    let marks = vec!["?"; digests.len()].join(",");
+    Ok(format!(
+        "/* culprit */ SELECT DIGEST AS digest, SCHEMA_NAME AS schema_name,
+            DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at,
+            BUCKET_TIMER_LOW AS low_ps, BUCKET_TIMER_HIGH AS high_ps, COUNT_BUCKET AS runs
+         FROM {HISTOGRAM} WHERE SCHEMA_NAME=? AND DIGEST IN ({marks}) AND COUNT_BUCKET>0
+         ORDER BY DIGEST, BUCKET_NUMBER LIMIT {}",
+        max_bins + 1
+    ))
+}
+
+pub fn summary_query(columns: &BTreeSet<String>, max_digests: usize) -> Result<String> {
+    if !(1..=MAX_DIGESTS).contains(&max_digests) {
+        return Err(invalid());
+    }
+    let quantiles = summary_projection(columns).join(",");
+    Ok(format!(
+        "/* culprit */ SELECT DIGEST AS digest, SCHEMA_NAME AS schema_name,
+            DATE_FORMAT(UTC_TIMESTAMP(6),'%Y-%m-%dT%H:%i:%s.%fZ') AS observed_at,{quantiles}
+         FROM {SUMMARY} WHERE SCHEMA_NAME=? AND DIGEST IS NOT NULL LIMIT {}",
+        max_digests + 1
+    ))
+}
+
+pub fn native_digest(value: &str) -> bool {
+    matches!(value.len(), 32 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct DigestRow {
+    pub schema: String,
+    pub digest: String,
+    pub observed_at: UtcInstant,
+    pub first_seen: Option<UtcInstant>,
+    /// Native entry birth in exact microseconds where the retained counter source provided it.
+    pub first_seen_us: Option<Counter>,
+    pub last_seen: Option<UtcInstant>,
+    pub calls: Counter,
+    pub total_ps: Counter,
+    pub rows_sent: Option<Counter>,
+    pub rows_examined: Option<Counter>,
+    pub lock_time_ps: Option<Counter>,
+    pub cpu_time_ps: Option<Counter>,
+    pub min_ps: Option<Counter>,
+    pub max_ps: Option<Counter>,
+    pub errors: Option<Counter>,
+    pub warnings: Option<Counter>,
+    pub rows_affected: Option<Counter>,
+    pub temp_tables: Option<Counter>,
+    pub disk_temp_tables: Option<Counter>,
+    pub full_joins: Option<Counter>,
+    pub table_scans: Option<Counter>,
+    pub sorted_rows: Option<Counter>,
+    pub no_index_used: Option<Counter>,
+    pub no_good_index_used: Option<Counter>,
+    /// Optional original bytes. An explanation or a normalized digest is not a recorded SQL sample.
+    pub sample_sql: Option<String>,
+    pub digest_text: Option<String>,
+}
+
+impl DigestRow {
+    pub fn valid_for(&self, database: &str) -> bool {
+        self.schema == database
+            && label(&self.schema)
+            && native_digest(&self.digest)
+            && self.min_ps.zip(self.max_ps).is_none_or(|(min, max)| min <= max)
+    }
+    pub fn mean_ms(&self) -> Option<f64> {
+        (self.calls.get() > 0).then(|| self.total_ps.get() as f64 / self.calls.get() as f64 / 1e9)
+    }
+    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
+        self.schema = mask_name(&self.schema);
+        self.digest = mask_name(&self.digest);
+        self.sample_sql = None;
+        self.digest_text = None;
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct SlowLogRow {
+    pub database: String,
+    pub observed_at: UtcInstant,
+    pub elapsed_ms: f64,
+    pub lock_ms: Option<f64>,
+    pub rows_sent: Option<Counter>,
+    pub rows_examined: Option<Counter>,
+    pub statement: Option<String>,
+}
+impl SlowLogRow {
+    pub fn valid_for(&self, database: &str) -> bool {
+        self.database == database
+            && label(&self.database)
+            && self.elapsed_ms.is_finite()
+            && self.elapsed_ms >= 0.0
+            && self.lock_ms.is_none_or(|ms| ms.is_finite() && ms >= 0.0)
+    }
+    pub fn into_shared(mut self, mask_name: impl Fn(&str) -> String) -> Self {
+        self.database = mask_name(&self.database);
+        self.statement = None;
+        self
+    }
+}
+
+/// A summary quantile can be unavailable independently of the histogram or the statement's counter read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct SummaryRow {
+    pub schema: String,
+    pub digest: String,
+    pub observed_at: UtcInstant,
+    pub p95_ps: Option<Counter>,
+    pub p99_ps: Option<Counter>,
+    pub invalid_native_values: bool,
+}
+impl SummaryRow {
+    pub fn valid_for(&self, database: &str) -> bool {
+        self.schema == database && native_digest(&self.digest)
+    }
+
+    pub fn distribution(&self) -> Option<RuntimeDistribution> {
+        if self.p95_ps.is_none() && self.p99_ps.is_none() && !self.invalid_native_values {
+            return None;
+        }
+        let bound =
+            |value| RuntimeQuantile::HistogramUpperBound { lower: None, upper: RuntimeDuration::Picoseconds { value } };
+        let observed = RuntimeDistribution {
+            source: SUMMARY.into(),
+            origin: RuntimeDistributionOrigin::StatementSummary,
+            population: DistributionPopulation::NativeCounters { sample_count: None },
+            p50: None,
+            p95: self.p95_ps.map(bound),
+            p99: self.p99_ps.map(bound),
+            histogram: Vec::new(),
+            issue: self.invalid_native_values.then_some(RuntimeDistributionIssue::InvalidNativeValues),
+        };
+        Some(valid_distribution(observed))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS, EngineOwners)]
+#[serde(deny_unknown_fields)]
+#[engine_owners(api = culprit_model, id = culprit_model::EngineId, fixed = crate::ID)]
+pub struct HistogramRow {
+    pub schema: String,
+    pub digest: String,
+    pub observed_at: UtcInstant,
+    pub low_ps: Counter,
+    pub high_ps: Counter,
+    pub runs: Counter,
+}
+impl HistogramRow {
+    pub fn valid_for(&self, database: &str) -> bool {
+        self.schema == database && native_digest(&self.digest) && self.low_ps < self.high_ps && self.runs.get() != 0
+    }
+}
+
+pub struct HistogramObservation {
+    pub digest: String,
+    pub observed_at: UtcInstant,
+    pub distribution: RuntimeDistribution,
+}
+
+/// Validate every row before retaining a point. No returned rows means no point (and no invented clock).
+pub fn histogram_observations(
+    rows: &[HistogramRow],
+    database: &str,
+    requested: &[String],
+    max_bins: usize,
+) -> Result<Vec<HistogramObservation>> {
+    histogram_query(requested, max_bins)?;
+    if rows.len() > max_bins {
+        return Err(culprit_protocol::CollectionStop::RowLimit.error());
+    }
+    let requested = requested.iter().map(String::as_str).collect::<BTreeSet<_>>();
+    let mut populations: BTreeMap<&str, (&UtcInstant, Vec<RuntimeHistogramBucket>)> = BTreeMap::new();
+    for row in rows {
+        if row.schema != database || !requested.contains(row.digest.as_str()) {
+            return Err(invalid());
+        }
+        let (clock, buckets) = populations.entry(&row.digest).or_insert_with(|| (&row.observed_at, Vec::new()));
+        if *clock != &row.observed_at {
+            return Err(invalid());
+        }
+        if buckets.len() > MAX_RUNTIME_HISTOGRAM_BUCKETS {
+            continue;
+        }
+        buckets.push(RuntimeHistogramBucket {
+            lower: RuntimeDuration::Picoseconds { value: row.low_ps },
+            upper: RuntimeDuration::Picoseconds { value: row.high_ps },
+            samples: row.runs,
+        });
+    }
+    Ok(populations
+        .into_iter()
+        .map(|(digest, (clock, bins))| HistogramObservation {
+            digest: digest.into(),
+            observed_at: clock.clone(),
+            distribution: valid_distribution(RuntimeDistribution::native_histogram(HISTOGRAM, bins)),
+        })
+        .collect())
+}
+
+fn valid_distribution(distribution: RuntimeDistribution) -> RuntimeDistribution {
+    if distribution.is_valid() {
+        distribution
+    } else {
+        RuntimeDistribution::unavailable(
+            &distribution.source,
+            distribution.origin,
+            distribution.issue.unwrap_or(RuntimeDistributionIssue::InvalidNativeValues),
+        )
+    }
+}
+
+/// MariaDB has no MySQL bucket producer. Its admitted slow log contributes only the captured sample.
+pub fn captured_slow_log(rows: &[SlowLogRow], database: &str) -> Result<Option<RuntimeDistribution>> {
+    if rows.len() > MAX_SLOW_LOG_ROWS || rows.iter().any(|row| !row.valid_for(database)) {
+        return Err(invalid());
+    }
+    let mut samples = rows.iter().map(|row| row.elapsed_ms).collect::<Vec<_>>();
+    if samples.is_empty() {
+        return Ok(None);
+    }
+    samples.sort_by(f64::total_cmp);
+    let at = |percent: usize| Some(RuntimeQuantile::sample(samples[(samples.len() * percent).div_ceil(100) - 1]));
+    Ok(Some(RuntimeDistribution {
+        source: SLOW_LOG.into(),
+        origin: RuntimeDistributionOrigin::CapturedRuns,
+        population: DistributionPopulation::CapturedSamples { sample_count: Counter::new(samples.len() as u64) },
+        p50: at(50),
+        p95: at(95),
+        p99: at(99),
+        histogram: Vec::new(),
+        issue: None,
+    }))
+}
