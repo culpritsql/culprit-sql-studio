@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use culprit_core::{Plan, PlanKind, Result};
 use serde_json::{Value, json};
 
@@ -52,7 +54,7 @@ fn mariadb_text_keeps_both_join_members_at_the_original_depth_limit() {
         )
     }
 
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[ids::MYSQL]).unwrap();
     let scoped = crate::admission::PlanRoster::new(&roster, crate::admission::BUILTIN_PLAN_FORMATS);
     let at_limit = document(124);
     let wrapped = serde_json::json!({"EXPLAIN": at_limit}).to_string();
@@ -144,7 +146,7 @@ fn terminal_scalar_reaches_all_381_normalized_containers() {
     assert!(crate::value_depth::require_normalized_mariadb_depth(&Value::Array(vec![normalized])).is_err());
     assert!(crate::mysql::json_members::parse(&build(127)).is_err());
 
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[ids::MYSQL]).unwrap();
     let scoped = crate::admission::PlanRoster::new(&roster, crate::admission::BUILTIN_PLAN_FORMATS);
     let shallow = build(1);
     assert_eq!(
@@ -166,7 +168,7 @@ fn the_mysql_text_budget_counts_original_bytes() {
     let normalized: Value = serde_json::from_str(&raw).unwrap();
     assert!(serde_json::to_string(&normalized).unwrap().len() > crate::MAX_PLAN_BYTES);
     drop(normalized);
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Mysql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[ids::MYSQL]).unwrap();
     let scoped = crate::admission::PlanRoster::new(&roster, crate::admission::BUILTIN_PLAN_FORMATS);
     assert_eq!(objects(&crate::mysql::read_mysql_fixture(&raw, PlanKind::Estimated, None, None).unwrap()), ["orders"]);
     assert_eq!(objects(&scoped.parse(&raw, None, |_, _| {}).unwrap()), ["orders"]);

@@ -1,5 +1,5 @@
 //! Pure operations over the existing models. JSON is the transport, never a second parser or DTO.
-use culprit_core::{Engine, Error, NativeLogLimits, Plan, Result};
+use culprit_core::{EngineId, Error, NativeLogLimits, Plan, Result};
 use culprit_plans::{
     CompareContext, PortablePlan,
     admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanReadStep, PlanRoster},
@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 /// The optional supplied engine selects the existing strict native parser; it is not source authority.
 #[wasm_bindgen(js_name = parsePlanJson)]
 pub fn parse_plan(input: &str, engine_json: &str) -> std::result::Result<String, String> {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let plans = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
     encode(parse_with_roster(input, engine_json, &plans, |_, _| {}).map_err(PlanReadError::into_error))
 }
@@ -21,7 +21,7 @@ fn parse_with_roster(
     plans: &PlanRoster<'_>,
     observe: impl FnMut(PlanReadStep, culprit_core::PlanPolicy),
 ) -> std::result::Result<Plan, PlanReadError> {
-    let hint = decode::<Option<Engine>>(engine_json)?;
+    let hint = decode::<Option<EngineId>>(engine_json)?;
     plans.parse(input, hint, observe)
 }
 
@@ -33,7 +33,7 @@ pub fn diff_plans(
     name_b: &str,
     context_json: &str,
 ) -> std::result::Result<String, String> {
-    encode(diff_with_roster(a_json, name_a, b_json, name_b, context_json, &culprit_core::builtin_roster()))
+    encode(diff_with_roster(a_json, name_a, b_json, name_b, context_json, &culprit_portable_roster::builtin_roster()))
 }
 
 fn diff_with_roster(
@@ -97,7 +97,7 @@ pub fn export_plan(
         format_json,
         options_json,
         exported_at,
-        &culprit_core::builtin_roster(),
+        &culprit_portable_roster::builtin_roster(),
     ))
 }
 

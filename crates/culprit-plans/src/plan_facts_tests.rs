@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use culprit_core::{
     NodeKind, Plan, PlanExecutionMode, PlanFacts, PlanNode, PlanNodeFacts,
     plan::{MEASURED_KEPT, PARALLEL_THREADS},
@@ -74,7 +76,7 @@ fn invalid_imported_numbers_become_unknown_and_do_not_revive_legacy_properties()
 #[test]
 fn worker_advice_uses_typed_counts_and_explicit_unknowns_withdraw_stale_warnings() {
     let mut p = plan();
-    p.engine = culprit_core::Engine::Postgres;
+    p.engine = ids::POSTGRES;
     p.root.op = "Gather".into();
     p.root.props.insert("Workers Planned".into(), "4".into());
     p.root.props.insert("Workers Launched".into(), "4".into());
@@ -94,18 +96,14 @@ fn parallel_skew_uses_real_workers_and_display_counts_allocate_none() {
     n.act_rows = Some(100000.0);
     n.props.insert("ThreadCount".into(), "4294967295".into());
     n.props.insert("ThreadRowsMax".into(), "90000".into());
-    assert_eq!(
-        parallel_distribution_for_fixture(&n, culprit_core::Engine::Mssql),
-        None,
-        "display counts are no workers"
-    );
+    assert_eq!(parallel_distribution_for_fixture(&n, ids::MSSQL), None, "display counts are no workers");
     n.runtime = Some(culprit_core::NodeRuntime { thread_rows: vec![90000.0, 3000.0, 2000.0], ..Default::default() });
-    assert_eq!(parallel_distribution_for_fixture(&n, culprit_core::Engine::Mssql), Some((3, 95000.0, 90000.0)));
-    for engine in [culprit_core::Engine::Mysql, culprit_core::Engine::Sqlite] {
+    assert_eq!(parallel_distribution_for_fixture(&n, ids::MSSQL), Some((3, 95000.0, 90000.0)));
+    for engine in [ids::MYSQL, ids::SQLITE] {
         assert_eq!(parallel_distribution_for_fixture(&n, engine), None);
     }
     n.runtime.as_mut().unwrap().thread_rows[1] = -1.0;
-    assert_eq!(parallel_distribution_for_fixture(&n, culprit_core::Engine::Mssql), None);
+    assert_eq!(parallel_distribution_for_fixture(&n, ids::MSSQL), None);
 }
 
 #[test]
@@ -207,7 +205,7 @@ fn typed_fact_redaction_masks_values_and_preserves_measurements_and_original_evi
     assert_eq!(redacted.facts().elapsed_ms, Some(0.004));
     assert!(p.facts().compiled_parameters.as_ref().unwrap().contains("PLANTED_PARAMETER"));
     let mut postgres = plan();
-    postgres.engine = culprit_core::Engine::Postgres;
+    postgres.engine = ids::POSTGRES;
     postgres.root.facts_mut().join_filter = Some("value = 'PLANTED_JOIN'".into());
     let redacted = crate::redact_plan_in(crate::fixture_plan(&postgres));
     assert!(!redacted.root.facts().join_filter.as_deref().unwrap().contains("PLANTED_JOIN"));
@@ -216,7 +214,7 @@ fn typed_fact_redaction_masks_values_and_preserves_measurements_and_original_evi
 #[test]
 fn redacting_plan_expressions_preserves_subplan_references_but_masks_lookalike_values() {
     let mut p = plan();
-    p.engine = culprit_core::Engine::Postgres;
+    p.engine = ids::POSTGRES;
     p.root.predicate = Some("value = 123 AND (SubPlan 12) AND label = 'SubPlan 456'".into());
     p.root.facts = PlanNodeFacts { conditions: vec![p.root.predicate.clone().unwrap()], ..Default::default() };
     let redacted = crate::redact_plan_in(crate::fixture_plan(&p));
@@ -239,20 +237,16 @@ fn row_width_uses_typed_evidence_without_reviving_stale_display_numbers() {
 fn refreshing_parallel_settings_withdraws_stale_context_and_keeps_valid_zero() {
     use crate::insights::{COST_THRESHOLD, DATABASE_MAXDOP, SERVER_MAXDOP, mark_parallel_settings};
     let mut p = plan();
-    let owner = p.engine;
+    let owner = p.engine.clone();
     p.props.insert(SERVER_MAXDOP.into(), "1".into());
-    mark_parallel_settings(&mut p, owner, &[(DATABASE_MAXDOP, "0".into()), (COST_THRESHOLD, "50".into())]);
-    let foreign = if owner == culprit_core::Engine::Postgres {
-        culprit_core::Engine::Mssql
-    } else {
-        culprit_core::Engine::Postgres
-    };
+    mark_parallel_settings(&mut p, &owner, &[(DATABASE_MAXDOP, "0".into()), (COST_THRESHOLD, "50".into())]);
+    let foreign = if owner == ids::POSTGRES { ids::MSSQL } else { ids::POSTGRES };
     let before = serde_json::to_value(&p).unwrap();
-    mark_parallel_settings(&mut p, foreign, &[(SERVER_MAXDOP, "1".into())]);
+    mark_parallel_settings(&mut p, &foreign, &[(SERVER_MAXDOP, "1".into())]);
     assert_eq!(serde_json::to_value(&p).unwrap(), before);
     assert_eq!((p.facts().server_maxdop, p.facts().database_maxdop), (None, Some(0)));
     assert!(!p.props.contains_key(SERVER_MAXDOP));
-    mark_parallel_settings(&mut p, owner, &[(SERVER_MAXDOP, "-1".into()), (COST_THRESHOLD, "NaN".into())]);
+    mark_parallel_settings(&mut p, &owner, &[(SERVER_MAXDOP, "-1".into()), (COST_THRESHOLD, "NaN".into())]);
     assert_eq!(
         (p.facts().cost_threshold_for_parallelism, p.facts().server_maxdop, p.facts().database_maxdop),
         (None, None, None)
@@ -264,7 +258,7 @@ fn refreshing_parallel_settings_withdraws_stale_context_and_keeps_valid_zero() {
 fn trigger_measurements_reject_invalid_time_and_invalid_call_counts() {
     use culprit_core::actual::TriggerTiming;
     let mut p = plan();
-    p.engine = culprit_core::Engine::Postgres;
+    p.engine = ids::POSTGRES;
     p.facts = PlanFacts {
         trigger_timings: vec![
             TriggerTiming { name: "audit".into(), relation: None, time_ms: 0.004, calls: Some(1.0) },
@@ -419,8 +413,8 @@ fn base_plan() -> Plan {
 
 fn parallel_distribution_for_fixture(
     node: &culprit_core::PlanNode,
-    id: culprit_core::Engine,
+    id: culprit_core::EngineId,
 ) -> Option<(usize, f64, f64)> {
-    let owner = culprit_core::builtin_roster().require(&id).unwrap();
+    let owner = culprit_portable_roster::builtin_roster().require(&id).unwrap();
     culprit_core::plan_facts::parallel_distribution_for(node, owner.spec().parallel_thread_rows_include_leader())
 }

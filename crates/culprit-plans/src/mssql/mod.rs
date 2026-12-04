@@ -1,10 +1,12 @@
 //! Pure SQL Server Showplan parsing and original-input consistency checks.
 //! Native acquisition, permissions, budgets and receipt authentication remain with callers.
 
+use culprit_core::engines::ids;
+
 use crate::insights::EXCHANGE_SPILL;
 use culprit_core::{
-    Engine, Error, NodeKind, NodeRuntime, PARALLEL_THREADS, Plan, PlanIndexHint, PlanKind, PlanNode, PlanWarning,
-    Properties, Result,
+    Error, NodeKind, NodeRuntime, PARALLEL_THREADS, Plan, PlanIndexHint, PlanKind, PlanNode, PlanWarning, Properties,
+    Result,
 };
 use roxmltree::{Document, Node};
 use statement_input::StatementInput;
@@ -382,7 +384,7 @@ fn read_statement(
     let mut plan = Plan {
         facts,
         view: None,
-        engine: Engine::Mssql,
+        engine: ids::MSSQL,
         kind: if is_actual { PlanKind::Actual } else { PlanKind::Estimated },
         statement: statement.attribute("StatementText").map(|s| s.trim().to_string()),
         total_cost,

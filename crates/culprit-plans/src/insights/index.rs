@@ -1,6 +1,8 @@
 //! Plan insights about indexes: lookups back to the table, scans that filter, the optimizer's index requests and
 //! the indexes an engine builds for itself.
 
+use culprit_core::engines::ids;
+
 use super::*;
 
 mod spool;
@@ -154,7 +156,7 @@ pub(super) fn key_lookups(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn missing_index_hint(cx: &Cx) -> Vec<Draft> {
-    let Some(policy) = cx.input.admitted_view().admitted_policy(Engine::Mssql) else { return Vec::new() };
+    let Some(policy) = cx.input.admitted_view().admitted_policy(ids::MSSQL) else { return Vec::new() };
     // A key lookup on the same table with the same keys already proposes this index, with the columns it needs.
     let lookups: Vec<(String, Vec<String>)> = cx
         .nodes
@@ -248,7 +250,7 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         // MySQL's ignored index says why there's no seek: their rules say so.
         if hinted.contains(&table_leaf(&table).to_ascii_lowercase())
             || blocker(cx, n, &filter).is_some()
-            || (cx.engine() == Engine::Mysql && n.kind == NodeKind::Scan && !possible_keys_for_filter(cx, n).is_empty())
+            || (cx.engine() == ids::MYSQL && n.kind == NodeKind::Scan && !possible_keys_for_filter(cx, n).is_empty())
         {
             continue;
         }
@@ -466,7 +468,7 @@ pub(super) fn many_to_many(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
-    let Some(policy) = cx.input.admitted_view().admitted_policy(Engine::Mysql) else { return Vec::new() };
+    let Some(policy) = cx.input.admitted_view().admitted_policy(ids::MYSQL) else { return Vec::new() };
     let mut out = Vec::new();
     for n in cx
         .nodes

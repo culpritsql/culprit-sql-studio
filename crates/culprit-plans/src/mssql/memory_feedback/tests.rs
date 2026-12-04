@@ -1,5 +1,7 @@
+use culprit_core::engines::ids;
+
 use super::*;
-use culprit_core::{Engine, Plan, PlanKind, telemetry::*};
+use culprit_core::{Plan, PlanKind, telemetry::*};
 
 const HASH: &str = "0x0123456789ABCDEF";
 const OTHER_HASH: &str = "0xFEDCBA9876543210";
@@ -208,7 +210,7 @@ fn redacted_retained_xml_keeps_the_native_verdict_without_parameter_values_or_cu
     ));
     let redacted = culprit_core::redact::redact_native_in(
         &xml,
-        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().plan_policy(),
+        culprit_portable_roster::builtin_roster().require(&ids::MSSQL).unwrap().plan_policy(),
     );
     let parsed = native(&redacted, HASH).unwrap();
     assert!(feedback_disabled(&parsed).is_some());

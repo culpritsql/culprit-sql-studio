@@ -3,8 +3,9 @@
 //! Framing, embedded metadata catalogs (`Package`, `Event`, `Action`, `Map`, `Type`), and QPC-to-UTC session clock
 //! decoding live here with zero OS, database-driver, or helper-process dependencies. Decoded events feed the shared
 //! event normalizer in `super::events`.
-use super::events::{Parsed, ParsedEventXml, RawEvent, event_owner, normalize_raw_event};
-use culprit_core::{ImportedEventLocation, NativeLogIssue, NativeLogLimits, NativeLogProblem, ResolvedEngine};
+use super::events::{Parsed, ParsedEventXml, RawEvent, normalize_raw_event};
+use culprit_core::{ImportedEventLocation, NativeLogIssue, NativeLogLimits, NativeLogProblem, Profile};
+use culprit_mssql_portable::PROFILE;
 use std::collections::BTreeMap;
 
 const FILE_MAGIC: u32 = 0xEFAB_375A;
@@ -97,7 +98,7 @@ pub fn parse_xel(input: &[u8], limits: NativeLogLimits) -> Parsed<ParsedEventXml
         return Err(NativeLogProblem::MalformedRecord);
     }
 
-    let owner = event_owner();
+    let profile = &PROFILE;
     let mut catalog = Catalog::default();
     let mut batch = ParsedEventXml {
         records: vec![],
@@ -168,7 +169,7 @@ pub fn parse_xel(input: &[u8], limits: NativeLogLimits) -> Parsed<ParsedEventXml
                     clock,
                     &catalog,
                     limits,
-                    owner,
+                    profile,
                     &mut batch,
                 );
                 if batch.stopped.is_some() {
@@ -367,7 +368,7 @@ fn parse_event_block(
     clock: SessionClock,
     catalog: &Catalog,
     limits: NativeLogLimits,
-    owner: ResolvedEngine,
+    profile: &Profile,
     batch: &mut ParsedEventXml,
 ) {
     let mut pos = 0usize;
@@ -442,7 +443,7 @@ fn parse_event_block(
             catalog,
             position,
             limits.field_bytes,
-            owner,
+            profile,
         ) {
             Ok((row, graphs)) => {
                 batch.records.push(row);
@@ -468,7 +469,7 @@ fn decode_single_event(
     catalog: &Catalog,
     position: u32,
     field_bytes: usize,
-    owner: ResolvedEngine,
+    profile: &Profile,
 ) -> Parsed<(culprit_core::telemetry::MssqlExtendedEventObservation, Vec<culprit_core::Deadlock>)> {
     let event_def = catalog.events.get(&event_id).ok_or(NativeLogProblem::NativeShape)?;
     let mut data_fields = BTreeMap::new();
@@ -522,7 +523,7 @@ fn decode_single_event(
         },
         position,
         field_bytes,
-        owner,
+        profile,
     )
 }
 

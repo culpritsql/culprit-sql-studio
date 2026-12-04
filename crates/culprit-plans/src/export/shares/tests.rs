@@ -1,8 +1,10 @@
 //! Exact inherited English and native-branch controls. These are pure presentation fixtures, not native admission.
-use super::*;
-use culprit_core::{Engine, NodeKind, PlanKind, engines::ReadUnit};
+use culprit_core::engines::ids;
 
-fn plan(engine: Engine, cost: f64) -> Plan {
+use super::*;
+use culprit_core::{EngineId, NodeKind, PlanKind, engines::ReadUnit};
+
+fn plan(engine: EngineId, cost: f64) -> Plan {
     let mut plan = crate::postgres::parse(
         r#"[{"Plan":{"Node Type":"Index Scan","Relation Name":"items","Plan Rows":1,"Total Cost":1}}]"#,
         PlanKind::Estimated,
@@ -40,7 +42,7 @@ fn slow_query(runs_count: f64, total: f64, mean: f64, maximum: Option<f64>) -> P
 #[test]
 fn uncosted_native_steps_keep_singular_plural_and_detail_wording() {
     culprit_core::i18n::scope("en", || {
-        let mut plan = plan(Engine::Mysql, 2000.0);
+        let mut plan = plan(ids::MYSQL, 2000.0);
         let mut sort = plan.root.clone();
         sort.id = 1;
         sort.kind = NodeKind::Sort;
@@ -69,7 +71,7 @@ fn uncosted_native_steps_keep_singular_plural_and_detail_wording() {
 #[test]
 fn native_guess_rows_and_repeated_inner_runs_keep_distinct_explanations() {
     culprit_core::i18n::scope("en", || {
-        let mut plan = plan(Engine::Mssql, 1.0);
+        let mut plan = plan(ids::MSSQL, 1.0);
         plan.root.facts_mut().selectivity_guess = Some("captured default estimate".into());
         assert_eq!(
             no_share_reason_for(crate::fixture_plan_input(&plan), &plan.root, None).unwrap(),
@@ -102,7 +104,7 @@ fn native_guess_rows_and_repeated_inner_runs_keep_distinct_explanations() {
 #[test]
 fn whole_read_grammar_uses_native_count_without_turning_rounded_decimals_or_compact_counts_into_one_row() {
     culprit_core::i18n::scope("en", || {
-        let mut plan = plan(Engine::Postgres, 1.0);
+        let mut plan = plan(ids::POSTGRES, 1.0);
         plan.root.op = "Seq Scan".into();
         plan.root.kind = NodeKind::Scan;
         plan.root.object = Some("public.items".into());
@@ -138,7 +140,7 @@ fn whole_read_grammar_uses_native_count_without_turning_rounded_decimals_or_comp
 #[test]
 fn row_misestimates_keep_returned_and_changed_rows_distinct_including_fractional_estimates() {
     culprit_core::i18n::scope("en", || {
-        let mut plan = plan(Engine::Mssql, 0.01);
+        let mut plan = plan(ids::MSSQL, 0.01);
         let mut query = runs();
         query.rows_handled_per_execution = Some(50000.0);
         assert_eq!(
@@ -157,7 +159,7 @@ fn row_misestimates_keep_returned_and_changed_rows_distinct_including_fractional
 #[test]
 fn slow_completed_runs_keep_one_two_outlier_and_average_sentences_and_native_maximum_clamp() {
     culprit_core::i18n::scope("en", || {
-        let plan = plan(Engine::Mssql, 0.01);
+        let plan = plan(ids::MSSQL, 0.01);
         for (query, timing) in [
             (slow_query(1.0, 1500.0, 1500.0, None), "its one run took 1.5 s"),
             (slow_query(2.0, 3000.0, 1500.0, Some(2500.0)), "its runs took 2.5 s and 500 ms"),
@@ -182,12 +184,12 @@ fn slow_completed_runs_keep_one_two_outlier_and_average_sentences_and_native_max
 #[test]
 fn unknown_calibration_no_own_cost_and_missing_counts_never_create_a_cost_share() {
     culprit_core::i18n::scope("en", || {
-        let unknown = plan(Engine::Yugabyte, 1.0);
+        let unknown = plan(ids::YUGABYTE, 1.0);
         assert_eq!(
             shares_note_for(crate::fixture_plan_input(&unknown), None).unwrap(),
             "The optimizer's cost scale has no calibrated work threshold here, so this estimate establishes neither a cheap run nor a share of statement time. Compare measured operator work and elapsed time."
         );
-        let mut measured = plan(Engine::Mssql, 1.0);
+        let mut measured = plan(ids::MSSQL, 1.0);
         let mut step = measured.root.clone();
         step.self_cost = 0.0;
         step.id = 1;
@@ -197,7 +199,7 @@ fn unknown_calibration_no_own_cost_and_missing_counts_never_create_a_cost_share(
             no_share_reason_for(crate::fixture_plan_input(&measured), &measured.root.children[0], None).unwrap(),
             "`Compute Scalar` has no cost of its own in the plan, so no share is given."
         );
-        let cheap = plan(Engine::Mssql, 0.01);
+        let cheap = plan(ids::MSSQL, 0.01);
         assert_eq!(
             shares_note_for(crate::fixture_plan_input(&cheap), None).unwrap(),
             "The plan as a whole is cheap, so no share of its cost is put on one step."

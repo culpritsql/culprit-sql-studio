@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use culprit_core::{Error, ErrorCode, Plan, PlanKind};
 
 const MARKER: &str = "marker-plan";
@@ -188,7 +190,7 @@ fn sqlite_shell_reports_the_original_line_number_without_the_rejected_line() {
     assert_safe_error(
         crate::sqlite::parse_text_in(
             text,
-            culprit_core::builtin_roster().require(&culprit_core::Engine::Sqlite).unwrap().plan_policy(),
+            culprit_portable_roster::builtin_roster().require(&ids::SQLITE).unwrap().plan_policy(),
         )
         .unwrap_err(),
         ErrorCode::InvalidInput,

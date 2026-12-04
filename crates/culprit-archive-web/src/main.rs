@@ -62,7 +62,7 @@ async fn run() -> Result<()> {
     options.validate()?;
     let config = EvidenceConfig::from_file(&cli.config)?;
     let connection = ArchiveWebApp::connection_info_from_config(&options.connection_name, &config)?;
-    let roster = Arc::new(culprit_core::builtin_roster());
+    let roster = Arc::new(culprit_portable_roster::builtin_roster());
     let runtime = configure_runtime(EvidenceRuntime::new(roster.clone()));
     let service = Arc::new(runtime.evidence(&config)?);
     let listener = TcpListener::bind(options.bind).await.map_err(|err| Error::internal(err.to_string()))?;

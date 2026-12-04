@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 use culprit_core::plan_facts::PlanTemporaryTableUse;
 
@@ -21,7 +23,7 @@ fn explanations(plan: &Plan) -> Vec<PlanInsight> {
 
 #[test]
 fn native_grouping_without_filesort_explains_grouping_without_inventing_a_sort_or_spill() {
-    let p = plan(Engine::Mysql, temporary(PlanTemporaryTableUse::Grouping, Some(false)));
+    let p = plan(ids::MYSQL, temporary(PlanTemporaryTableUse::Grouping, Some(false)));
     assert!(p.statement.is_none());
     let found = explanations(&p);
     assert_eq!(found.len(), 1);
@@ -35,7 +37,7 @@ fn native_grouping_without_filesort_explains_grouping_without_inventing_a_sort_o
 
 #[test]
 fn duplicate_removal_is_not_relabelled_from_an_unrelated_group_by_in_sql() {
-    let mut p = plan(Engine::Mysql, temporary(PlanTemporaryTableUse::DuplicateRemoval, Some(false)));
+    let mut p = plan(ids::MYSQL, temporary(PlanTemporaryTableUse::DuplicateRemoval, Some(false)));
     p.statement = Some("SELECT payload FROM materialized_result /* GROUP BY private_column */".into());
     let found = explanations(&p);
     assert_eq!(found.len(), 1);
@@ -52,7 +54,7 @@ fn missing_sql_unknown_temporary_use_and_display_strings_cannot_establish_groupi
             root.op = "Temporary table".into();
             root.detail = Some("using temporary table; using filesort".into());
             root.props.insert("using_filesort".into(), "true".into());
-            let mut p = plan(Engine::Mysql, root);
+            let mut p = plan(ids::MYSQL, root);
             p.statement = statement.map(str::to_owned);
             assert!(explanations(&p).is_empty());
         }
@@ -61,7 +63,7 @@ fn missing_sql_unknown_temporary_use_and_display_strings_cannot_establish_groupi
     unqualified.facts_mut().temporary_table = None;
     unqualified.op = "Group".into();
     unqualified.detail = Some("using temporary table".into());
-    assert!(explanations(&plan(Engine::Mysql, unqualified)).is_empty());
+    assert!(explanations(&plan(ids::MYSQL, unqualified)).is_empty());
 }
 
 #[test]
@@ -70,7 +72,7 @@ fn an_unknown_temporary_result_followed_by_native_filesort_keeps_its_purpose_unk
     let mut sorting = node(1, "Native sorting", NodeKind::Sort);
     sorting.facts_mut().filesort = Some(true);
     sorting.children.push(temporary);
-    let p = plan(Engine::Mysql, sorting);
+    let p = plan(ids::MYSQL, sorting);
     let found = explanations(&p);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].nodes, vec![2, 1]);
@@ -83,11 +85,11 @@ fn an_unknown_temporary_result_followed_by_native_filesort_keeps_its_purpose_unk
 #[test]
 fn known_materialization_is_distinct_and_materialization_alone_has_no_warning() {
     let plain = temporary(PlanTemporaryTableUse::Materialization, None);
-    assert!(explanations(&plan(Engine::Mysql, plain.clone())).is_empty());
+    assert!(explanations(&plan(ids::MYSQL, plain.clone())).is_empty());
     let mut sorting = node(1, "Native sorting", NodeKind::Sort);
     sorting.facts_mut().filesort = Some(true);
     sorting.children.push(plain);
-    let found = explanations(&plan(Engine::Mysql, sorting));
+    let found = explanations(&plan(ids::MYSQL, sorting));
     assert_eq!(found.len(), 1);
     assert!(found[0].detail.contains("materializes an intermediate result"));
     assert!(!found[0].detail.contains("purpose is unresolved"));
@@ -98,7 +100,7 @@ fn known_materialization_is_distinct_and_materialization_alone_has_no_warning() 
 fn ordering_of_aggregate_results_does_not_prove_index_order_or_an_order_by_expression() {
     let mut root = temporary(PlanTemporaryTableUse::Ordering, Some(true));
     root.children[0].kind = NodeKind::Aggregate;
-    let mut p = plan(Engine::Mysql, root.clone());
+    let mut p = plan(ids::MYSQL, root.clone());
     p.statement = Some("SELECT * FROM unrelated /* ORDER BY COUNT(*) DESC */".into());
     let aggregate = explanations(&p);
     assert_eq!(aggregate.len(), 1);
@@ -106,7 +108,7 @@ fn ordering_of_aggregate_results_does_not_prove_index_order_or_an_order_by_expre
     assert!(aggregate[0].detail.contains("does not establish that grouping read an index"));
     assert!(!aggregate[0].fix.contains("always needs"));
     root.children[0].kind = NodeKind::Scan;
-    let ordinary = explanations(&plan(Engine::Mysql, root));
+    let ordinary = explanations(&plan(ids::MYSQL, root));
     assert!(ordinary[0].title.starts_with("Sorts 100K rows"));
     assert!(!ordinary[0].detail.contains("aggregate results"));
 }
@@ -118,7 +120,7 @@ fn one_explanation_covers_the_same_direct_temporary_grouping_and_ordering_chain(
     ordering.facts_mut().temporary_table = Some(PlanTemporaryTableUse::Ordering);
     ordering.facts_mut().filesort = Some(true);
     ordering.children = vec![group];
-    let found = explanations(&plan(Engine::Mysql, ordering));
+    let found = explanations(&plan(ids::MYSQL, ordering));
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].nodes, vec![2, 1]);
     assert!(found[0].title.contains("then sorts the result"));
@@ -132,7 +134,7 @@ fn unrelated_nested_grouping_cannot_classify_the_outer_temporary_ordering() {
     // Give the nested branch distinct native node IDs. There is no direct aggregate input at the ordering step.
     ordering.children[0].children[0].id = 4;
     ordering.children[0].children[0].children[0].id = 5;
-    let found = explanations(&plan(Engine::Mysql, ordering));
+    let found = explanations(&plan(ids::MYSQL, ordering));
     let outer = found.iter().find(|insight| insight.nodes.contains(&2)).unwrap();
     assert!(outer.title.starts_with("Sorts 100K rows"));
     assert!(!outer.title.contains("aggregate results"));
@@ -143,18 +145,18 @@ fn native_zero_work_and_small_results_do_not_create_a_generic_temporary_table_wa
     let mut root = temporary(PlanTemporaryTableUse::Grouping, Some(true));
     root.est_rows = 10.0;
     root.children[0].est_rows = 10.0;
-    assert!(explanations(&plan(Engine::Mysql, root)).is_empty());
+    assert!(explanations(&plan(ids::MYSQL, root)).is_empty());
     let mut root = temporary(PlanTemporaryTableUse::Grouping, Some(true));
     root.act_rows = Some(0.0);
     root.act_executions = Some(0.0);
     root.children[0].act_rows = Some(0.0);
     root.children[0].act_executions = Some(0.0);
-    assert!(explanations(&actual(Engine::Mysql, root, 0.0)).is_empty());
+    assert!(explanations(&actual(ids::MYSQL, root, 0.0)).is_empty());
 }
 
 #[test]
 fn native_flags_survive_roundtrip_and_are_independent_of_display_properties() {
-    let mut p = plan(Engine::Mysql, temporary(PlanTemporaryTableUse::Grouping, Some(false)));
+    let mut p = plan(ids::MYSQL, temporary(PlanTemporaryTableUse::Grouping, Some(false)));
     let expected = serde_json::to_value(explanations(&p)).unwrap();
     p.root.props.insert("using_filesort".into(), "true".into());
     p.root.detail = Some("using filesort, using temporary table".into());

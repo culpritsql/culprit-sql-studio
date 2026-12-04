@@ -1,5 +1,8 @@
 //! Saved-wire presence of MySQL facts that numeric normalization can discard.
 
+#[cfg(test)]
+use culprit_core::engines::ids;
+
 use crate::portable_shape::{FactScope, RawFact};
 
 pub(crate) const RAW_CLAIMS: &[RawFact] = &[
@@ -14,15 +17,15 @@ mod tests {
         PortablePlan,
         admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster},
     };
-    use culprit_core::{Engine, EngineRefusal, Plan, Roster};
+    use culprit_core::{EngineRefusal, Plan};
 
     #[test]
     fn raw_mysql_percentage_claim_matches_the_typed_owner_before_normalization() {
         let baseline =
             crate::parse_fixture_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let mut wire = serde_json::to_value(baseline).unwrap();
-        let full = culprit_core::builtin_roster();
-        let foreign = Roster::new([Engine::Postgres]).unwrap();
+        let full = culprit_portable_roster::builtin_roster();
+        let foreign = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
         let reader = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS);
         let claim = RAW_CLAIMS[0];
         let ordinary = wire.to_string();
@@ -63,7 +66,7 @@ mod tests {
                 Case::number(FactScope::Operator, "estimated_filtered_percent"),
                 Case::number(FactScope::Operator, "sort_merge_passes"),
             ],
-            &[Engine::Mysql],
+            &[ids::MYSQL],
         );
     }
 }

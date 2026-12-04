@@ -1,4 +1,7 @@
 //! Version 1 of the query_log flat plan. Node IDs link the recorded topology independently of array order.
+#[cfg(test)]
+use culprit_core::engines::ids;
+
 use super::*;
 use std::collections::BTreeMap;
 
@@ -135,7 +138,7 @@ mod tests {
     fn imports_the_recorded_shape_and_each_steps_own_measurements() {
         let source = recorded().to_string();
         let plan = crate::parse_fixture_plan(&source).unwrap();
-        assert_eq!(plan.engine, Engine::Clickhouse);
+        assert_eq!(plan.engine, ids::CLICKHOUSE);
         assert_eq!(plan.kind, PlanKind::Actual);
         assert_eq!(
             (plan.root.op.as_str(), plan.root.act_rows, plan.root.act_time_ms),
@@ -152,7 +155,7 @@ mod tests {
         for node in data["Nodes"].as_array_mut().unwrap() {
             node.as_object_mut().unwrap().remove("Statistics");
         }
-        let plan = crate::parse_retained_fixture(&data.to_string(), Engine::Clickhouse).unwrap();
+        let plan = crate::parse_retained_fixture(&data.to_string(), ids::CLICKHOUSE).unwrap();
         assert_eq!(plan.kind, PlanKind::Compiled);
         assert_eq!(plan.root.children.len(), 1);
         assert_eq!(plan.root.act_rows, None);

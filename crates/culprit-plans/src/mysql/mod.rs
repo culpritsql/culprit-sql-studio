@@ -1,10 +1,12 @@
 //! `EXPLAIN FORMAT=JSON` (version 1) into Culprit's plan model. MariaDB's JSON, which differs in shape, goes to
 //! [`crate::mysql::plan_maria`].
 
+use culprit_core::engines::ids;
+
 use std::collections::HashMap;
 
 use culprit_core::plan_facts::PlanTemporaryTableUse;
-use culprit_core::{Engine, Error, NodeKind, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t};
+use culprit_core::{Error, NodeKind, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t};
 use serde_json::{Map, Value};
 
 pub mod deadlocks;
@@ -27,7 +29,7 @@ const OPERATIONS: [&str; 7] = [
 
 #[cfg(test)]
 pub(crate) fn fixture_policy() -> culprit_core::PlanPolicy {
-    culprit_core::builtin_roster().require(&Engine::Mysql).unwrap().plan_policy()
+    culprit_portable_roster::builtin_roster().require(&ids::MYSQL).unwrap().plan_policy()
 }
 
 #[cfg(test)]
@@ -49,7 +51,7 @@ pub fn parse_in(
     schema: Option<&str>,
     policy: culprit_core::PlanPolicy,
 ) -> Result<Plan> {
-    if policy.id() != Engine::Mysql {
+    if policy.id() != ids::MYSQL {
         return Err(crate::source_engine_mismatch());
     }
     if json.len() > crate::MAX_PLAN_BYTES {
@@ -111,7 +113,7 @@ pub(crate) fn from_normalized_json(
     let mut plan = Plan {
         facts: Default::default(),
         view: None,
-        engine: Engine::Mysql,
+        engine: ids::MYSQL,
         kind,
         statement: statement.map(str::to_string),
         total_cost: root.subtree_cost,
@@ -781,7 +783,7 @@ mod tests {
     fn parses_a_sorted_full_scan() {
         let sql = "SELECT o.id, o.total FROM orders o WHERE o.promo_code = 'SPRING' ORDER BY o.total DESC";
         let plan = read_mysql_fixture(SCAN, PlanKind::Estimated, Some(sql), Some("shop")).unwrap();
-        assert_eq!(plan.engine, Engine::Mysql);
+        assert_eq!(plan.engine, ids::MYSQL);
         assert!((plan.total_cost - 50352.75).abs() < 0.01);
         let sort = &plan.root.children[0];
         assert_eq!(sort.op, "Sort");

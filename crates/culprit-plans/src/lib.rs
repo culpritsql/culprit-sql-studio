@@ -3,9 +3,11 @@
 //! (EXPLAIN ANALYZE, FORMAT=TREE), SQLite's EXPLAIN QUERY PLAN as the sqlite3 shell prints it, plus Culprit's own plan
 //! JSON. psql and mysql client decorations are stripped first.
 
+use culprit_core::engines::ids;
+
 use admission::{PlanReadError, PlanReadStep, PlanRoster};
 use culprit_core::PlanKind;
-use culprit_core::{Engine, Error, Plan, PlanNode, PlanPolicy, Result, engines::PlanView, message, t};
+use culprit_core::{EngineId, Error, Plan, PlanNode, PlanPolicy, Result, engines::PlanView, message, t};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -20,7 +22,10 @@ mod plan_facts_tests;
 #[cfg(test)]
 fn fixture_plan_roster() -> admission::PlanRoster<'static> {
     static ROSTER: std::sync::OnceLock<culprit_core::Roster> = std::sync::OnceLock::new();
-    admission::PlanRoster::new(ROSTER.get_or_init(culprit_core::builtin_roster), admission::BUILTIN_PLAN_FORMATS)
+    admission::PlanRoster::new(
+        ROSTER.get_or_init(culprit_portable_roster::builtin_roster),
+        admission::BUILTIN_PLAN_FORMATS,
+    )
 }
 
 #[cfg(test)]
@@ -29,8 +34,8 @@ fn parse_fixture_plan(text: &str) -> culprit_core::Result<Plan> {
 }
 
 #[cfg(test)]
-fn parse_retained_fixture(text: &str, engine: Engine) -> culprit_core::Result<Plan> {
-    let roster = culprit_core::builtin_roster();
+fn parse_retained_fixture(text: &str, engine: EngineId) -> culprit_core::Result<Plan> {
+    let roster = culprit_portable_roster::builtin_roster();
     let owner = roster.require(&engine)?;
     admission::PlanRoster::new(&roster, admission::BUILTIN_PLAN_FORMATS)
         .parse_retained(text, owner, |_, _| {})
@@ -39,7 +44,7 @@ fn parse_retained_fixture(text: &str, engine: Engine) -> culprit_core::Result<Pl
 
 #[cfg(test)]
 fn fixture_plan(plan: &Plan) -> PlanView<'_> {
-    PlanView::resolve(plan, &culprit_core::builtin_roster()).unwrap()
+    PlanView::resolve(plan, &culprit_portable_roster::builtin_roster()).unwrap()
 }
 
 #[cfg(test)]
@@ -49,7 +54,7 @@ fn fixture_plan_input(plan: &Plan) -> insights::PlanInput<'_> {
 
 #[cfg(test)]
 fn fixture_diff_named(a: &Plan, a_name: &str, b: &Plan, b_name: &str) -> PlanDiff {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     plan_diff_for_views(
         PlanView::resolve(a, &roster).unwrap(),
         a_name,
@@ -223,34 +228,30 @@ pub fn detect(text: &str) -> Option<PlanFormat> {
 }
 
 /// A verified native source selects its engine's parser when multiple engines share a serialization format.
-pub fn detect_native(text: &str, engine: Engine) -> Option<PlanFormat> {
-    detect(text).map(|format| native_format(format, engine))
+pub fn detect_native(text: &str, engine: EngineId) -> Option<PlanFormat> {
+    detect(text).map(|format| native_format(format, &engine))
 }
 
-fn native_format(format: PlanFormat, engine: Engine) -> PlanFormat {
-    match (format, engine) {
-        (PlanFormat::PostgresJson, Engine::Yugabyte) => PlanFormat::YugabyteJson,
-        _ => format,
-    }
+fn native_format(format: PlanFormat, engine: &EngineId) -> PlanFormat {
+    if format == PlanFormat::PostgresJson && engine == &ids::YUGABYTE { PlanFormat::YugabyteJson } else { format }
 }
 
 /// A format hint can route a shared serialization. Retained evidence instead has an authenticated owner.
-#[derive(Clone, Copy)]
 enum PlanSource {
     Detect,
-    Hint(Engine),
+    Hint(EngineId),
     Retained(culprit_core::ResolvedEngine),
 }
 
 impl PlanSource {
-    fn hint(engine: Option<Engine>) -> Self {
+    fn hint(engine: Option<EngineId>) -> Self {
         engine.map_or(Self::Detect, Self::Hint)
     }
 
-    fn id(self) -> Option<Engine> {
+    fn id(&self) -> Option<EngineId> {
         match self {
             Self::Detect => None,
-            Self::Hint(id) => Some(id),
+            Self::Hint(id) => Some(id.clone()),
             Self::Retained(owner) => Some(owner.id()),
         }
     }
@@ -284,7 +285,7 @@ fn read_plan_with(
     let positioned = original_input && preserves_document;
     let detected = detect_clean(document, positioned)?.ok_or_else(|| unrecognized(text))?;
     let owner_hint = source.id();
-    let format = owner_hint.map_or(detected.format, |engine| native_format(detected.format, engine));
+    let format = owner_hint.as_ref().map_or(detected.format, |engine| native_format(detected.format, engine));
     let unreadable = |e: Error| {
         let error =
             Error::invalid(message!("engine.plans.unreadable", format = format.label(), why = e.message_source()));
@@ -314,7 +315,7 @@ fn read_plan_with(
         PlanFormat::Culprit => Some(decode_admitted_portable(
             document,
             PortableInput::Text { positioned },
-            owner_hint,
+            owner_hint.as_ref(),
             roster,
             &mut observe,
             unreadable,
@@ -325,11 +326,11 @@ fn read_plan_with(
         *policy
     } else {
         let owner = codec_owner(format).expect("native formats have a codec owner");
-        if matches!(source, PlanSource::Retained(source) if source.id() != owner) {
+        if matches!(&source, PlanSource::Retained(source) if source.id() != owner) {
             return Err(source_engine_mismatch().into());
         }
-        if let PlanSource::Hint(hint) = source {
-            roster.resolve(&hint)?;
+        if let PlanSource::Hint(hint) = &source {
+            roster.resolve(hint)?;
         }
         let policy = roster.resolve(&owner)?;
         roster.require_parser(policy, format)?;
@@ -401,14 +402,14 @@ fn source_engine_mismatch() -> Error {
     Error::invalid(t!("engine.plans.source_engine_mismatch"))
 }
 
-fn codec_owner(format: PlanFormat) -> Option<Engine> {
+fn codec_owner(format: PlanFormat) -> Option<EngineId> {
     Some(match format {
-        PlanFormat::ClickHouseJson => Engine::Clickhouse,
-        PlanFormat::ShowplanXml => Engine::Mssql,
+        PlanFormat::ClickHouseJson => ids::CLICKHOUSE,
+        PlanFormat::ShowplanXml => ids::MSSQL,
         PlanFormat::PostgresJson | PlanFormat::PostgresText => postgres::ENGINE,
-        PlanFormat::YugabyteJson => Engine::Yugabyte,
-        PlanFormat::MysqlJson | PlanFormat::MysqlTree => Engine::Mysql,
-        PlanFormat::SqliteText => Engine::Sqlite,
+        PlanFormat::YugabyteJson => ids::YUGABYTE,
+        PlanFormat::MysqlJson | PlanFormat::MysqlTree => ids::MYSQL,
+        PlanFormat::SqliteText => ids::SQLITE,
         PlanFormat::Culprit => return None,
     })
 }
@@ -752,7 +753,7 @@ impl PortableInput {
 fn decode_admitted_portable(
     text: &str,
     input: PortableInput,
-    expected: Option<Engine>,
+    expected: Option<&EngineId>,
     roster: &PlanRoster<'_>,
     mut observe: impl FnMut(PlanReadStep, PlanPolicy),
     unreadable: impl Fn(Error) -> Error,
@@ -763,13 +764,13 @@ fn decode_admitted_portable(
 
 fn decode_preflighted_portable(
     envelope: PortablePlan<'_>,
-    expected: Option<Engine>,
+    expected: Option<&EngineId>,
     roster: &PlanRoster<'_>,
     mut observe: impl FnMut(PlanReadStep, PlanPolicy),
     unreadable: impl Fn(Error) -> Error,
 ) -> std::result::Result<(Plan, PlanPolicy), PlanReadError> {
     let tag = envelope.tag();
-    if expected.is_some_and(|id| tag != culprit_core::wire_name(&id)) {
+    if expected.is_some_and(|id| tag != id.as_str()) {
         return Err(source_engine_mismatch().into());
     }
     let policy = roster.resolve_tag(tag)?;

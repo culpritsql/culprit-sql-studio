@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 use culprit_core::plan_facts::{
     PlanAccessRows, PlanScanCompletion, PlanScanThread, RelationalInput, RelationalInputKind, RelationalInputProvenance,
@@ -24,7 +26,7 @@ fn overestimated_input() -> Plan {
     let mut sort = measured(0, "Sort", NodeKind::Sort, 100_000.0, 1.0, 1.0);
     sort.facts_mut().serial_execution_count = Some("1".into());
     sort.children.push(input);
-    let mut plan = actual(Engine::Mssql, sort, 100.0);
+    let mut plan = actual(ids::MSSQL, sort, 100.0);
     plan.facts_mut().memory_granted_kb = Some(32_768.0);
     plan.facts_mut().memory_max_used_kb = Some(128.0);
     plan
@@ -136,7 +138,7 @@ fn invalid_grant_or_usage_measurements_cannot_establish_memory_overallocation() 
 #[test]
 fn invalid_planned_memory_or_wait_time_cannot_become_a_memory_warning() {
     for invalid in [-1.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
-        let mut planned = plan(Engine::Mssql, node(0, "Sort", NodeKind::Sort));
+        let mut planned = plan(ids::MSSQL, node(0, "Sort", NodeKind::Sort));
         planned.facts_mut().memory_desired_kb = Some(invalid);
         assert!(!insights_in(crate::fixture_plan_input(&planned)).iter().any(|insight| insight.rule == "memory-grant"));
         let mut measured = overestimated_input();
@@ -151,7 +153,7 @@ fn invalid_planned_memory_or_wait_time_cannot_become_a_memory_warning() {
 #[test]
 fn native_admission_delay_does_not_identify_a_competing_request_or_an_oversized_reservation() {
     for granted in [4096.0, 8192.0, 12288.0] {
-        let mut plan = actual(Engine::Mssql, measured(0, "Sort", NodeKind::Sort, 100.0, 100.0, 1.0), 5000.0);
+        let mut plan = actual(ids::MSSQL, measured(0, "Sort", NodeKind::Sort, 100.0, 100.0, 1.0), 5000.0);
         plan.facts_mut().memory_requested_kb = Some(8192.0);
         plan.facts_mut().memory_granted_kb = Some(granted);
         plan.facts_mut().memory_max_used_kb = Some(granted);
@@ -200,7 +202,7 @@ fn generic_reservation_difference_preserves_native_warning_without_inventing_its
 #[test]
 fn absent_zero_or_short_native_wait_does_not_create_an_admission_delay_diagnosis() {
     for wait in [None, Some(0.0), Some(99.0)] {
-        let mut plan = actual(Engine::Mssql, measured(0, "Sort", NodeKind::Sort, 100.0, 100.0, 1.0), 5000.0);
+        let mut plan = actual(ids::MSSQL, measured(0, "Sort", NodeKind::Sort, 100.0, 100.0, 1.0), 5000.0);
         plan.facts_mut().memory_granted_kb = Some(32768.0);
         plan.facts_mut().memory_max_used_kb = Some(32768.0);
         plan.facts_mut().memory_grant_wait_ms = wait;
@@ -222,7 +224,7 @@ fn efficient_recorded_use_does_not_create_a_reservation_imbalance_from_estimate_
 fn estimated_desire_does_not_become_an_actual_reservation_or_a_pressure_verdict() {
     let mut sort = node(0, "Sort", NodeKind::Sort);
     sort.est_rows = 2_000_000.0;
-    let mut planned = plan(Engine::Mssql, sort);
+    let mut planned = plan(ids::MSSQL, sort);
     planned.facts_mut().memory_desired_kb = Some(2000000.0);
     assert!(
         crate::fixture_plan_input(&planned).does_real_work(),
@@ -243,13 +245,13 @@ fn estimated_desire_does_not_become_an_actual_reservation_or_a_pressure_verdict(
 
 #[test]
 fn sql_server_memory_values_cannot_create_grant_diagnoses_on_other_engines() {
-    for engine in culprit_core::builtin_roster()
+    for engine in culprit_portable_roster::builtin_roster()
         .engines()
-        .map(culprit_core::ResolvedEngine::id)
-        .filter(|engine| *engine != Engine::Mssql)
+        .map(|engine| engine.id())
+        .filter(|engine| *engine != ids::MSSQL)
     {
         let mut plan = overestimated_input();
-        plan.engine = engine;
+        plan.engine = engine.clone();
         plan.facts_mut().memory_grant_wait_ms = Some(3000.0);
         assert!(
             !insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "memory-grant"),

@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 
 fn serial(node: &mut PlanNode) {
@@ -19,7 +21,7 @@ fn hash_plan() -> Plan {
     let mut root = measured(0, "Stream Aggregate", NodeKind::Aggregate, 1.0, 1.0, 1.0);
     serial(&mut root);
     root.children.push(hash);
-    actual(Engine::Mssql, root, 400.0)
+    actual(ids::MSSQL, root, 400.0)
 }
 
 #[test]

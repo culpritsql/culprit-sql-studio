@@ -1,5 +1,7 @@
+use culprit_core::engines::ids;
+
 use super::*;
-use culprit_core::{Engine, PlanKind};
+use culprit_core::PlanKind;
 
 const RUNTIME: &str = r#"<RunTimeInformation><RunTimeCountersPerThread Thread="0" ActualRows="1" ActualExecutions="1"/></RunTimeInformation>"#;
 
@@ -92,7 +94,7 @@ fn redacted_native_xml_cannot_turn_two_placeholders_into_equal_original_represen
     );
     let redacted = culprit_core::redact::redact_native_in(
         &original,
-        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().plan_policy(),
+        culprit_portable_roster::builtin_roster().require(&ids::MSSQL).unwrap().plan_policy(),
     );
     let context = read_context(&redacted);
     assert_eq!(context.parameters[0].compiled, State::Redacted);
@@ -266,7 +268,7 @@ fn restore_preserves_original_recorded_facts_when_reparsed_values_are_redacted_o
     assert_eq!(native.parameters[0].runtime, State::Recorded);
     let redacted = culprit_core::redact::redact_native_in(
         &native_xml,
-        culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().plan_policy(),
+        culprit_portable_roster::builtin_roster().require(&ids::MSSQL).unwrap().plan_policy(),
     );
     let empty = xml(
         r#"<ParameterList><ColumnReference Column="@p" ParameterDataType="int" ParameterCompiledValue="" ParameterRuntimeValue=""/></ParameterList>"#,

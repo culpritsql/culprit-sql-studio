@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 use culprit_core::plan_facts::{
     PlanParameter, PlanParameterComparison as Comparison, PlanParameterContext, PlanParameterIssue,
@@ -18,7 +20,7 @@ fn parameter(name: &str) -> PlanParameter {
 }
 
 fn recorded_plan() -> Plan {
-    let mut plan = actual(Engine::Mssql, measured(0, "Table Scan", NodeKind::Scan, 1.0, 1.0, 1.0), 400.0);
+    let mut plan = actual(ids::MSSQL, measured(0, "Table Scan", NodeKind::Scan, 1.0, 1.0, 1.0), 400.0);
     plan.facts_mut().parameter_context = Some(PlanParameterContext {
         retrieved_from_cache: None,
         parameters: vec![parameter("@customer")],
@@ -153,7 +155,7 @@ fn duplicate_names_cannot_gain_comparison_authority_from_an_in_memory_or_saved_p
     let context = plan.facts_mut().parameter_context.as_mut().unwrap();
     context.parameters.push(parameter("@customer"));
     context.issues.push(PlanParameterIssue::DuplicateName);
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
         culprit_core::engines::PlanView::resolve(&plan, &roster).err(),
         Some(culprit_core::EngineRefusal::InvalidSource),
@@ -192,7 +194,7 @@ fn redaction_that_withholds_an_invalid_parameter_name_also_withholds_its_compari
     let mut plan = recorded_plan();
     plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].name =
         Some("@invalid N'private-name-canary'".into());
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     assert_eq!(
         culprit_core::engines::PlanView::resolve(&plan, &roster).err(),
         Some(culprit_core::EngineRefusal::InvalidSource),

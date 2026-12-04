@@ -1,7 +1,9 @@
 //! Check current capture contracts before passing statement selection inputs to the Showplan parser.
 
+use culprit_core::engines::ids;
+
 use culprit_core::{
-    Engine, Plan, Result,
+    Plan, Result,
     plan_facts::PlanParameterContext,
     telemetry::{
         CachedStatementContext, MssqlModuleParameters, MssqlRelationalInputBinding, MssqlRelationalInputProof,
@@ -40,11 +42,11 @@ impl PlanInputOrigin<'_> {
     fn is_valid(&self) -> bool {
         match self {
             Self::OriginalNative { read } => read.is_none_or(|read| {
-                read.is_valid() && read.target.database().is_some() && read.target.engine() == Engine::Mssql
+                read.is_valid() && read.target.database().is_some() && read.target.engine() == ids::MSSQL
             }),
             #[cfg(feature = "telemetry")]
             Self::OriginalCapture { source } => {
-                source.target.engine() == Engine::Mssql
+                source.target.engine() == ids::MSSQL
                     && source.target.database().is_some()
                     && source.partition.is_valid_for(&source.target)
             }

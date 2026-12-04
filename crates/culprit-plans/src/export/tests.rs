@@ -1,13 +1,14 @@
+use culprit_core::engines::ids;
+
 use super::*;
-use culprit_core::Engine;
 const EXPORTED_AT: &str = "2026-11-22 12:30 UTC";
 
 #[test]
 fn plan_policy_saved_flavor_label_matrix() {
     let mut plan = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
-    for owner in culprit_core::builtin_roster().engines() {
+    for owner in culprit_portable_roster::builtin_roster().engines() {
         let engine = owner.id();
-        plan.engine = engine;
+        plan.engine = engine.clone();
         for (flavor, recognizes) in [
             (None, false),
             (Some("mariadb"), true),
@@ -23,7 +24,7 @@ fn plan_policy_saved_flavor_label_matrix() {
             plan.facts_mut().flavor = flavor.map(str::to_owned);
             for version in [None, Some("10.6.1-MariaDB")] {
                 plan.facts_mut().server_version = version.map(str::to_owned);
-                let expected = if engine == Engine::Mysql && recognizes { "MariaDB" } else { owner.label() };
+                let expected = if engine == ids::MYSQL && recognizes { "MariaDB" } else { owner.label() };
                 assert_eq!(
                     plan_engine_label_in(crate::fixture_plan(&plan)),
                     expected,
@@ -36,7 +37,7 @@ fn plan_policy_saved_flavor_label_matrix() {
 
 #[test]
 fn scoped_plan_and_diff_exports_preserve_names_and_native_text() {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let before = crate::parse_fixture_plan(
         r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100,"Filter":"(status = 'open'::text)"}}"#,
     )
@@ -82,7 +83,7 @@ fn scoped_plan_and_diff_exports_preserve_names_and_native_text() {
 
 #[test]
 fn scoped_share_and_redacted_exports_mask_a_mixed_plan() {
-    use culprit_core::{Roster, engines::EngineRefusal, signals::DocdbMetrics};
+    use culprit_core::{engines::EngineRefusal, signals::DocdbMetrics};
 
     let mut before = crate::parse_fixture_plan(
         r#"[{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100,"Filter":"(status = 'open'::text)"}}]"#,
@@ -90,17 +91,17 @@ fn scoped_share_and_redacted_exports_mask_a_mixed_plan() {
     .unwrap();
     before.root.facts_mut().docdb = Some(DocdbMetrics { read_requests: Some(0.0), ..DocdbMetrics::default() });
     let after = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
-    let postgres = Roster::new([Engine::Postgres]).unwrap();
+    let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
     assert!(matches!(
         PlanView::resolve(&before, &postgres).err(),
         Some(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == "yugabyte"
     ));
-    let full = culprit_core::builtin_roster();
+    let full = culprit_portable_roster::builtin_roster();
     let before_view = PlanView::resolve(&before, &full).unwrap();
     let after_view = PlanView::resolve(&after, &full).unwrap();
     let redacted = crate::redact_plan_in(before_view);
     assert!(redacted.root.facts.docdb.is_some());
-    assert_eq!(redacted.engine, Engine::Postgres);
+    assert_eq!(redacted.engine, ids::POSTGRES);
     assert!(!serde_json::to_string(&redacted).unwrap().contains("'open'"));
     let options = ExportOptions::default();
     for format in [ExportFormat::Markdown, ExportFormat::Html] {
@@ -206,7 +207,7 @@ fn redacted_plan_shares_do_not_copy_the_original_title_into_the_file() {
         r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders","Total Cost":12.5,"Plan Rows":100}}"#,
     )
     .unwrap();
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let view = PlanView::resolve(&plan, &roster).unwrap();
     let title = "Observed `SELECT 'customer-marker'`";
     let safe = ExportOptions::default();
@@ -224,7 +225,7 @@ fn redacted_plan_shares_do_not_copy_the_original_title_into_the_file() {
 #[test]
 fn redacted_comparison_labels_do_not_carry_sql_literals_into_file_names() {
     let plan = crate::parse_fixture_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
-    let roster = culprit_core::Roster::new([plan.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
     let view = PlanView::resolve(&plan, &roster).unwrap();
     let export = |format, options: &ExportOptions| {
         export_diff_in(
@@ -254,7 +255,7 @@ fn redacted_file_names_are_fixed_even_when_labels_survive_masking() {
         r#"{"query_block":{"table":{"table_name":"orders","access_type":"ALL","rows_examined_per_scan":1}}}"#,
     )
     .unwrap();
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let view = PlanView::resolve(&plan, &roster).unwrap();
     let raw = ExportOptions { redact: false, ..Default::default() };
     let safe = ExportOptions::default();
@@ -293,7 +294,7 @@ fn redacted_file_names_are_fixed_even_when_labels_survive_masking() {
 #[test]
 fn scoped_unredacted_comparison_exports_cannot_render_a_detached_diff() {
     let sqlite = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
-    let roster = culprit_core::Roster::new([culprit_core::Engine::Sqlite]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
     let view = PlanView::resolve(&sqlite, &roster).unwrap();
     let showplan = r#"<ShowPlanXML><BatchSequence><Batch><Statements><StmtSimple><QueryPlan><RelOp NodeId="0" PhysicalOp="Table Scan" EstimateRows="10" EstimatedTotalSubtreeCost="1" /></QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>"#;
     let before = crate::parse_fixture_plan(showplan).unwrap();

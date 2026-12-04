@@ -11,7 +11,7 @@ use crate::insights::PlanInput;
 use super::*;
 
 struct SnapshotCatalog<'a> {
-    owner: Engine,
+    owner: EngineId,
     columns: Vec<CatalogColumn<'a>>,
     tables: Vec<CatalogTable>,
     partitions: HashMap<String, Option<String>>,
@@ -23,7 +23,7 @@ struct SnapshotCatalog<'a> {
 impl<'a> SnapshotCatalog<'a> {
     fn new(snapshot: &Snapshot, catalog_columns: &'a [ColumnInfo], numbers: PlanCatalogNumbers) -> Self {
         Self {
-            owner: snapshot.server.engine,
+            owner: snapshot.server.engine.clone(),
             columns: columns(catalog_columns),
             tables: scanned_table_indexes(snapshot),
             partitions: partition_parents(&snapshot.tables),
@@ -33,8 +33,8 @@ impl<'a> SnapshotCatalog<'a> {
         }
     }
 
-    fn apply(&self, plan: &mut Plan, stopped: bool, owner: Engine, is_system_object: impl Fn(&str) -> bool + Copy) {
-        if self.owner != owner {
+    fn apply(&self, plan: &mut Plan, stopped: bool, owner: &EngineId, is_system_object: impl Fn(&str) -> bool + Copy) {
+        if &self.owner != owner {
             return;
         }
         apply_catalog_for(
@@ -45,7 +45,7 @@ impl<'a> SnapshotCatalog<'a> {
                 partition_parents: &self.partitions,
                 table_kinds: &self.kinds,
                 logical_rows: self.rows.as_ref(),
-                parallel_settings: self.parallel.as_deref().map(|settings| (self.owner, settings)),
+                parallel_settings: self.parallel.as_deref().map(|settings| (&self.owner, settings)),
                 stopped,
             },
             owner,
@@ -55,7 +55,7 @@ impl<'a> SnapshotCatalog<'a> {
 
     fn apply_attached(&self, plan: &mut Plan, stopped: bool, input: PlanInput<'_>) {
         if self.owner == input.engine() {
-            self.apply(plan, stopped, input.engine(), |object| input.is_system_object(object));
+            self.apply(plan, stopped, &input.engine(), |object| input.is_system_object(object));
         } else {
             // The row identifies the table catalog, but the standalone result owns only its plan's engine.
             // Retain the index column list without importing the catalog engine's native key semantics.
@@ -71,7 +71,7 @@ pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> culpr
     let input = PlanInput::Resolved(view);
     let mut plan = view.wire().clone();
     if let Some(statement) = plan.statement.clone() {
-        mark_query_for(&mut plan, &statement, view.id());
+        mark_query_for(&mut plan, &statement, &view.id());
     }
     if carries_plan(snapshot.wire(), view.wire()) {
         let wire = snapshot.wire();
@@ -79,7 +79,7 @@ pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> culpr
         catalog.apply_attached(&mut plan, false, input);
         if view.id() == snapshot.engine().id() {
             let indexes = indexes(&wire.indexes);
-            apply_possible_keys_for(&mut plan, &indexes, view.id());
+            apply_possible_keys_for(&mut plan, &indexes, &view.id());
             apply_index_methods(&mut plan.root, &indexes);
         }
     }
@@ -100,7 +100,7 @@ pub fn mark_report_plan_in(
     }
     let input = PlanInput::Resolved(view);
     let mut plan = view.wire().clone();
-    mark_plan_for(&mut plan, wire, snapshot.engine().plan_policy().catalog_numbers(), view.id(), |object| {
+    mark_plan_for(&mut plan, wire, snapshot.engine().plan_policy().catalog_numbers(), &view.id(), |object| {
         input.is_system_object(object)
     });
     Ok(plan)
@@ -119,14 +119,14 @@ fn mark_plan_for(
     plan: &mut Plan,
     snapshot: &Snapshot,
     numbers: PlanCatalogNumbers,
-    owner: Engine,
+    owner: &EngineId,
     is_system_object: impl Fn(&str) -> bool + Copy,
 ) {
     if let Some(statement) = plan.statement.clone() {
         mark_query_for(plan, &statement, owner);
     }
     SnapshotCatalog::new(snapshot, &snapshot.columns, numbers).apply(plan, false, owner, is_system_object);
-    if snapshot.server.engine == owner {
+    if &snapshot.server.engine == owner {
         let indexes = indexes(&snapshot.indexes);
         apply_possible_keys_for(plan, &indexes, owner);
         apply_index_methods(&mut plan.root, &indexes);
@@ -157,7 +157,7 @@ pub fn mark_snapshot_in(snapshot: ResolvedSnapshot<'_>) -> culprit_core::Resolve
             let stopped = query_stopped(end, query.last_seen.as_deref());
             let input = PlanInput::Resolved(view);
             let mut plan = view.wire().clone();
-            mark_query_for(&mut plan, &query.text, view.id());
+            mark_query_for(&mut plan, &query.text, &view.id());
             catalog.apply_attached(&mut plan, stopped, input);
             Some(plan)
         })
@@ -178,7 +178,7 @@ pub fn mark_snapshot_keys_in(snapshot: ResolvedSnapshot<'_>) -> culprit_core::Re
             let (_, view) = row?;
             let mut plan = view.wire().clone();
             if view.id() == snapshot.engine().id() {
-                apply_possible_keys_for(&mut plan, &indexes, view.id());
+                apply_possible_keys_for(&mut plan, &indexes, &view.id());
             }
             Some(plan)
         })

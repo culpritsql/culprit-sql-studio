@@ -1,6 +1,8 @@
 //! The existing native adapter supplies a borrowed comparison; JSON parameter flags supply no proof.
+use culprit_core::engines::ids;
+
 use crate::{PlanDiff, plan_compare};
-use culprit_core::{Engine, Plan, engines::PlanView};
+use culprit_core::{EngineId, Plan, engines::PlanView};
 
 pub(super) fn compare_in(
     a: PlanView<'_>,
@@ -29,9 +31,9 @@ pub(crate) fn compare_redacted_in(a: PlanView<'_>, name_a: &str, b: PlanView<'_>
 fn native_inputs<'a>(
     a: &'a Plan,
     b: &'a Plan,
-    [owner_a, owner_b]: [Engine; 2],
+    [owner_a, owner_b]: [EngineId; 2],
 ) -> Option<plan_compare::NativeRuntimeInputPair<'a>> {
-    if owner_a == Engine::Mssql && owner_b == owner_a {
+    if owner_a == ids::MSSQL && owner_b == owner_a {
         return Some(crate::mssql::runtime_input_pair(a, b));
     }
     None

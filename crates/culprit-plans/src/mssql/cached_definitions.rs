@@ -1,4 +1,6 @@
 //! Pure native-definition adapters share statement selection and kind qualification with interactive reads.
+use culprit_core::engines::ids;
+
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
 use culprit_core::{Plan, Result, telemetry::*};
@@ -110,7 +112,7 @@ fn require_source(source: &CollectionDescription, dataset: SnapshotDataset) -> R
         _ => false,
     };
     if !matching
-        || source.target.engine() != culprit_core::Engine::Mssql
+        || source.target.engine() != ids::MSSQL
         || source.target.database().is_none()
         || !source.partition.is_valid_for(&source.target)
     {

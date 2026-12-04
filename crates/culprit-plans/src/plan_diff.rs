@@ -1,6 +1,9 @@
 //! Compare two plans for the same statement: which steps changed, where the cost moved, which estimates shifted.
 //! Pure, so it works on two Query Store plans, a plan before and after an index, or the same query in two environments.
 
+#[cfg(test)]
+use culprit_core::engines::ids;
+
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -1058,7 +1061,7 @@ fn initial(op: &str) -> &'static str {
 
 #[cfg(test)]
 pub(crate) fn fixture_diff(a: &Plan, b: &Plan) -> PlanDiff {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let [a, b] = [a, b].map(|plan| PlanView::resolve(plan, &roster).unwrap());
     compare(
         a.wire(),
@@ -1073,8 +1076,8 @@ pub(crate) fn fixture_diff(a: &Plan, b: &Plan) -> PlanDiff {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::model::{Engine, Properties};
     use culprit_core::plan::PlanKind;
+    use culprit_core::{EngineId, Properties};
 
     fn node(
         op: &str,
@@ -1110,7 +1113,7 @@ mod tests {
         }
     }
 
-    fn plan(engine: Engine, root: PlanNode) -> Plan {
+    fn plan(engine: EngineId, root: PlanNode) -> Plan {
         let mut plan = Plan {
             facts: Default::default(),
             view: None,
@@ -1137,7 +1140,7 @@ mod tests {
 
     fn seek_plan() -> Plan {
         plan(
-            Engine::Mssql,
+            ids::MSSQL,
             node(
                 "Nested Loops",
                 NodeKind::Join,
@@ -1183,13 +1186,13 @@ mod tests {
         let mut out = Vec::new();
         let scan = || {
             plan(
-                Engine::Mssql,
+                ids::MSSQL,
                 node("Clustered Index Scan", NodeKind::Scan, Some("shop.orders"), Some("pk_orders"), 4.0, vec![]),
             )
         };
         let hash = || {
             plan(
-                Engine::Mssql,
+                ids::MSSQL,
                 node(
                     "Hash Match",
                     NodeKind::Join,
@@ -1211,7 +1214,7 @@ mod tests {
             )
         };
         let sorted = plan(
-            Engine::Mssql,
+            ids::MSSQL,
             node(
                 "Sort",
                 NodeKind::Sort,
@@ -1222,7 +1225,7 @@ mod tests {
             ),
         );
         let spooled = plan(
-            Engine::Mssql,
+            ids::MSSQL,
             node(
                 "Index Spool",
                 NodeKind::Other,
@@ -1258,8 +1261,8 @@ mod tests {
         let mut cheap = seek_plan();
         cheap.root.children[1].self_cost = 0.0;
         cheap.root.children[0].op = "Index Seek (minor)".into();
-        let pg = plan(Engine::Postgres, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 50.0, vec![]));
-        let sort = |engine: Engine, op: &str, scan: &str| {
+        let pg = plan(ids::POSTGRES, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 50.0, vec![]));
+        let sort = |engine: EngineId, op: &str, scan: &str| {
             plan(
                 engine,
                 node(
@@ -1275,11 +1278,7 @@ mod tests {
         for (name, a, b) in [
             ("added, timed", timed(seek_plan(), 10.0), timed(sorted.clone(), 400.0)),
             ("removed, timed", timed(sorted.clone(), 400.0), timed(seek_plan(), 10.0)),
-            (
-                "operators",
-                sort(Engine::Mssql, "Sort", "Table Scan"),
-                sort(Engine::Postgres, "Incremental Sort", "Seq Scan"),
-            ),
+            ("operators", sort(ids::MSSQL, "Sort", "Table Scan"), sort(ids::POSTGRES, "Incremental Sort", "Seq Scan")),
             ("same", seek_plan(), seek_plan()),
             ("seek to scan", seek_plan(), scan()),
             ("scan to seek", scan(), seek_plan()),
@@ -1303,7 +1302,8 @@ mod tests {
         }
         let named = crate::fixture_diff_named(&seek_plan(), "staging", &scan(), "query 7");
         out.push(format!("## named\n{}", said(&named)));
-        let verified = verify_hypothetical_index_in(scan(), seek_plan(), &culprit_core::builtin_roster()).unwrap();
+        let verified =
+            verify_hypothetical_index_in(scan(), seek_plan(), &culprit_portable_roster::builtin_roster()).unwrap();
         out.push(format!("## hypothetical\n{}", said(&verified.diff)));
         // A different shape whose every change is too small to tell.
         let (a, b) = (seek_plan(), seek_plan());
@@ -1486,7 +1486,7 @@ uses Bitmap Heap Scan on orders"#
     #[test]
     fn a_scan_instead_of_a_seek_leads_the_headlines() {
         let scan = plan(
-            Engine::Mssql,
+            ids::MSSQL,
             node("Clustered Index Scan", NodeKind::Scan, Some("shop.orders"), Some("pk_orders"), 4.0, vec![]),
         );
         let diff = crate::fixture_diff_named(&seek_plan(), "Plan 815", &scan, "Plan 685");
@@ -1503,7 +1503,7 @@ uses Bitmap Heap Scan on orders"#
     #[test]
     fn a_new_branch_is_one_change() {
         let sorted = plan(
-            Engine::Mssql,
+            ids::MSSQL,
             node(
                 "Sort",
                 NodeKind::Sort,
@@ -1527,7 +1527,7 @@ uses Bitmap Heap Scan on orders"#
 
     #[test]
     fn engines_are_not_compared_by_cost() {
-        let pg = plan(Engine::Postgres, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 50.0, vec![]));
+        let pg = plan(ids::POSTGRES, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 50.0, vec![]));
         let diff = fixture_diff(&seek_plan(), &pg);
         assert!(!diff.comparable && diff.cost_ratio.is_none());
         assert!(diff.headlines[0].starts_with("These plans come from different engines (SQL Server and PostgreSQL)"));
@@ -1536,7 +1536,7 @@ uses Bitmap Heap Scan on orders"#
     #[test]
     fn missing_retained_estimates_do_not_become_zero_row_or_cost_regressions() {
         let mut cached = plan(
-            Engine::Yugabyte,
+            ids::YUGABYTE,
             node("Index Scan", NodeKind::Seek, Some("public.orders"), Some("orders_pkey"), 0.0, vec![]),
         );
         cached.root.est_rows = 0.0;
@@ -1559,7 +1559,7 @@ uses Bitmap Heap Scan on orders"#
     #[test]
     fn shares_under_a_limit_use_the_operators_cost() {
         let mut limited = plan(
-            Engine::Postgres,
+            ids::POSTGRES,
             node(
                 "Limit",
                 NodeKind::Other,
@@ -1578,9 +1578,9 @@ uses Bitmap Heap Scan on orders"#
     #[test]
     fn verify_hypothetical_index_detects_virtual_index_adoption_and_cost_reduction() {
         let baseline =
-            plan(Engine::Postgres, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 500.0, vec![]));
+            plan(ids::POSTGRES, node("Seq Scan", NodeKind::Scan, Some("public.orders"), None, 500.0, vec![]));
         let mut hypothetical = plan(
-            Engine::Postgres,
+            ids::POSTGRES,
             node(
                 "Index Scan",
                 NodeKind::Seek,
@@ -1591,7 +1591,8 @@ uses Bitmap Heap Scan on orders"#
             ),
         );
         hypothetical.facts_mut().virtual_indexes = vec!["<13542>btree_orders_customer_id".into()];
-        let verified = verify_hypothetical_index_in(baseline, hypothetical, &culprit_core::builtin_roster()).unwrap();
+        let verified =
+            verify_hypothetical_index_in(baseline, hypothetical, &culprit_portable_roster::builtin_roster()).unwrap();
         assert!(verified.uses_virtual_index);
         assert_eq!(verified.virtual_indexes, vec!["<13542>btree_orders_customer_id"]);
         assert_eq!(verified.used_virtual_indexes, vec!["<13542>btree_orders_customer_id"]);
@@ -1601,23 +1602,25 @@ uses Bitmap Heap Scan on orders"#
         // If the planner keeps scanning an existing index whose name is a substring of the virtual index name,
         // `uses_virtual_index` must remain false.
         let base_idx = plan(
-            Engine::Postgres,
+            ids::POSTGRES,
             node("Index Scan", NodeKind::Seek, Some("public.orders"), Some("orders"), 120.0, vec![]),
         );
         let mut hyp_unchanged = base_idx.clone();
         hyp_unchanged.facts_mut().virtual_indexes = vec!["<13542>btree_orders_customer_id".into()];
         let ignored =
-            verify_hypothetical_index_in(base_idx.clone(), hyp_unchanged, &culprit_core::builtin_roster()).unwrap();
+            verify_hypothetical_index_in(base_idx.clone(), hyp_unchanged, &culprit_portable_roster::builtin_roster())
+                .unwrap();
         assert!(!ignored.uses_virtual_index);
         assert!(ignored.used_virtual_indexes.is_empty());
 
         // Schema-qualified or quoted virtual index names match unqualified plan node index names.
         let mut hyp_qualified = plan(
-            Engine::Postgres,
+            ids::POSTGRES,
             node("Index Scan", NodeKind::Seek, Some("public.orders"), Some("ix_orders_status"), 9.0, vec![]),
         );
         hyp_qualified.facts_mut().virtual_indexes = vec!["public.\"ix_orders_status\"".into()];
-        let matched = verify_hypothetical_index_in(base_idx, hyp_qualified, &culprit_core::builtin_roster()).unwrap();
+        let matched =
+            verify_hypothetical_index_in(base_idx, hyp_qualified, &culprit_portable_roster::builtin_roster()).unwrap();
         assert!(matched.uses_virtual_index);
         assert_eq!(matched.used_virtual_indexes, vec!["public.\"ix_orders_status\""]);
     }
@@ -1626,7 +1629,7 @@ uses Bitmap Heap Scan on orders"#
 #[cfg(test)]
 mod reply_admission_tests {
     use super::*;
-    use culprit_core::{Engine, engines::builtin_roster};
+    use culprit_portable_roster::builtin_roster;
 
     #[test]
     fn hypothetical_verification_is_an_output_projection_bound_to_its_originals() {
@@ -1639,7 +1642,8 @@ mod reply_admission_tests {
         let _ = <HypotheticalIndexVerification as AmbiguousIfDeserializable<_>>::check;
 
         let plan = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
-        let reply = verify_hypothetical_index_in(plan.clone(), plan, &culprit_core::builtin_roster()).unwrap();
+        let reply =
+            verify_hypothetical_index_in(plan.clone(), plan, &culprit_portable_roster::builtin_roster()).unwrap();
         let wire = serde_json::to_value(&reply).unwrap();
         assert_eq!(wire["baseline"], serde_json::to_value(reply.baseline()).unwrap());
         assert_eq!(wire["hypothetical"], serde_json::to_value(reply.hypothetical()).unwrap());
@@ -1651,7 +1655,7 @@ mod reply_admission_tests {
         );
         assert_eq!(wire["diff"], serde_json::to_value(actual).unwrap());
         assert_eq!(wire["diff"], serde_json::to_value(reply.diff()).unwrap());
-        let roster = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
         assert_eq!(roster.admit_value(&reply), Ok(()));
     }
 
@@ -1683,9 +1687,9 @@ mod reply_admission_tests {
         assert!(!admitted.comparable);
         assert!(admitted.cost_ratio.is_none());
         for (subset, missing) in [
-            (Roster::new([Engine::Postgres]).unwrap(), "mssql"),
-            (Roster::new([Engine::Mssql]).unwrap(), "postgres"),
-            (Roster::new([]).unwrap(), "postgres"),
+            (culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap(), "mssql"),
+            (culprit_portable_roster::builtin_subset(&[ids::MSSQL]).unwrap(), "postgres"),
+            (culprit_portable_roster::builtin_subset(&[]).unwrap(), "postgres"),
         ] {
             let error = compare(&postgres, &subset).unwrap_err();
             let refusal: culprit_core::Error = EngineRefusal::UnknownEngine { tag: missing.into() }.into();
@@ -1694,7 +1698,7 @@ mod reply_admission_tests {
         let mut with_docdb = postgres.clone();
         with_docdb.facts_mut().docdb =
             Some(culprit_core::signals::DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
-        let both_roots = Roster::new([Engine::Mssql, Engine::Postgres]).unwrap();
+        let both_roots = culprit_portable_roster::builtin_subset(&[ids::MSSQL, ids::POSTGRES]).unwrap();
         let a = PlanView::resolve(&with_docdb, &roster).unwrap();
         let b = PlanView::resolve(&mssql, &roster).unwrap();
         let refusal: culprit_core::Error = EngineRefusal::UnknownEngine { tag: "yugabyte".into() }.into();

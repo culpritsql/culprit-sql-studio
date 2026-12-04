@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 use culprit_core::plan_facts::{RelationalInput, RelationalInputKind as Kind, RelationalInputProvenance as Provenance};
 
@@ -7,7 +9,7 @@ fn input_plan(input: Option<RelationalInput>, estimate: f64, output: f64) -> Pla
     let mut scan = measured(1, "Table Scan", NodeKind::Scan, estimate, output, 1.0);
     scan.object = Some("@input".into());
     scan.facts_mut().relational_input = input;
-    actual(Engine::Mssql, scan, 400.0)
+    actual(ids::MSSQL, scan, 400.0)
 }
 
 fn estimate_concern(plan: &Plan) -> PlanInsight {
@@ -79,7 +81,7 @@ fn filtered_input_and_repeated_operator_executions_do_not_become_an_input_size_c
     let input = input_plan(Some(input), 100.0, 10_000.0).root;
     let mut result = measured(0, "Stream Aggregate", NodeKind::Aggregate, 1.0, 1.0, 1.0);
     result.children = vec![input];
-    let concern = estimate_concern(&actual(Engine::Mssql, result, 400.0));
+    let concern = estimate_concern(&actual(ids::MSSQL, result, 400.0));
     assert_eq!(concern.nodes, vec![1]);
     assert!(concern.detail.contains("not its unfiltered input size"));
     assert!(concern.detail.contains("statement's final result"));
@@ -91,7 +93,7 @@ fn a_spill_above_an_input_mismatch_does_not_prove_the_mismatch_caused_it() {
     let mut parent = measured(0, "Hash Match", NodeKind::Join, 10_000.0, 10_000.0, 1.0);
     parent.warnings.push(PlanWarning::Spill);
     parent.children = vec![input_plan(Some(input), 100.0, 10_000.0).root];
-    let concern = estimate_concern(&actual(Engine::Mssql, parent, 400.0));
+    let concern = estimate_concern(&actual(ids::MSSQL, parent, 400.0));
     assert!(!concern.detail.contains("as a result"));
     assert!(concern.detail.contains("does not establish why"));
 }
@@ -114,12 +116,12 @@ fn a_native_function_is_not_a_dropped_table_when_the_call_stops_running() {
     let input = RelationalInput { kind: Kind::TableValuedFunction, provenance: Provenance::NativePlan };
     let mut plan = input_plan(Some(input), 100.0, 10_000.0);
     plan.root.object = Some("dbo.input_rows".into());
-    mark_table_indexes(plan.engine, &mut plan.root, &tables, true);
+    mark_table_indexes(plan.engine.clone(), &mut plan.root, &tables, true);
     assert!(plan.root.facts().table_missing.is_none());
     let concern = estimate_concern(&plan);
     assert!(concern.fix.contains("native function kind"));
     plan.root.facts_mut().relational_input = None;
-    mark_table_indexes(plan.engine, &mut plan.root, &tables, true);
+    mark_table_indexes(plan.engine.clone(), &mut plan.root, &tables, true);
     assert_eq!(plan.root.facts().table_missing.as_deref(), Some("dbo.input_rows"));
 }
 
@@ -200,7 +202,7 @@ fn repeated_serial_access_totals_and_aggregated_final_output_keep_their_original
     input.act_executions = Some(100.0);
     let mut aggregate = measured(0, "Stream Aggregate", NodeKind::Aggregate, 1.0, 1.0, 1.0);
     aggregate.children = vec![input];
-    let concern = estimate_concern(&actual(Engine::Mssql, aggregate, 400.0));
+    let concern = estimate_concern(&actual(ids::MSSQL, aggregate, 400.0));
     assert_eq!(concern.nodes, vec![1]);
     let million = format::count(1_000_000.0);
     assert!(concern.detail.contains(&t!(
@@ -257,7 +259,7 @@ fn relational_input_filter_and_spool_evidence_never_produce_direct_table_ddl() {
         spool.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
         spool.seek_predicate = Some("[value]=(42)".into());
         spool.children = vec![plan.root];
-        let concern = insights_in(crate::fixture_plan_input(&actual(Engine::Mssql, spool, 400.0)))
+        let concern = insights_in(crate::fixture_plan_input(&actual(ids::MSSQL, spool, 400.0)))
             .into_iter()
             .find(|insight| insight.rule == "eager-spool")
             .unwrap();
@@ -303,7 +305,7 @@ fn inner_loop_access_is_compared_across_its_actual_executions_not_its_outer_row_
     let mut outer = measured(2, "Table Scan", NodeKind::Scan, 100.0, 100.0, 1.0);
     outer.object = Some("dbo.drivers".into());
     join.children = vec![outer, input];
-    let mut plan = actual(Engine::Mssql, join, 400.0);
+    let mut plan = actual(ids::MSSQL, join, 400.0);
     let concern = access_concern(&plan);
     assert_eq!(concern.nodes, vec![1]);
     assert!(concern.detail.contains(&t!(
@@ -399,7 +401,7 @@ fn healthy_access_and_fewer_accesses_under_top_do_not_become_underestimation_fin
     }
     let mut top = measured(0, "Top", NodeKind::Other, 1.0, 1.0, 1.0);
     top.children = vec![access_plan(100.0, 1.0, 10_000.0, 1.0).root];
-    let plan = actual(Engine::Mssql, top, 400.0);
+    let plan = actual(ids::MSSQL, top, 400.0);
     assert!(
         !insights_in(crate::fixture_plan_input(&plan)).iter().any(|insight| insight.rule == "relational-input-access")
     );
@@ -418,7 +420,7 @@ fn only_the_output_insight_that_already_covers_this_native_access_suppresses_it(
     independent.object = Some("dbo.orders".into());
     let mut root = measured(0, "Concatenation", NodeKind::Other, 1.0, 1.0, 1.0);
     root.children = vec![access_plan(100.0, 100.0, 100.0, 10_000.0).root, independent];
-    let plan = actual(Engine::Mssql, root, 400.0);
+    let plan = actual(ids::MSSQL, root, 400.0);
     assert_eq!(estimate_concern(&plan).nodes, vec![2]);
     assert_eq!(access_concern(&plan).nodes, vec![1]);
 }
@@ -436,7 +438,7 @@ fn an_output_concern_omitted_by_its_bound_does_not_hide_an_unexplained_access_mi
             input
         })
         .collect();
-    let plan = actual(Engine::Mssql, root, 400.0);
+    let plan = actual(ids::MSSQL, root, 400.0);
     let concerns = insights_in(crate::fixture_plan_input(&plan));
     let output: Vec<_> = concerns.iter().filter(|concern| concern.rule == "misestimate").collect();
     assert_eq!(output.len(), 2);

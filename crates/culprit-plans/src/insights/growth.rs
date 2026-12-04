@@ -1,4 +1,6 @@
 //! Structural scaling observations. They preserve pagination/partition semantics and never infer an index from shape.
+use culprit_core::engines::ids;
+
 use super::*;
 
 pub(super) fn deep_pagination(cx: &Cx) -> Vec<Draft> {
@@ -28,7 +30,7 @@ pub(super) fn deep_pagination(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn partition_filtering(cx: &Cx) -> Vec<Draft> {
-    if cx.engine() != Engine::Postgres || cx.plan.kind != PlanKind::Actual {
+    if cx.engine() != ids::POSTGRES || cx.plan.kind != PlanKind::Actual {
         return vec![];
     }
     let mut groups: std::collections::BTreeMap<String, Vec<&PlanNode>> = Default::default();

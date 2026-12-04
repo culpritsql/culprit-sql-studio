@@ -1,11 +1,13 @@
 //! Original integer runtime attributes are compared while both selected native documents are borrowed.
+use culprit_core::engines::ids;
+
 use super::*;
 use crate::mssql;
 use crate::mssql::query_plan_of;
 use crate::mssql::select_native_statement;
 use crate::mssql::{LocalName, StatementSelection};
 use crate::plan_compare::{NativeRuntimeInputPair, NativeRuntimeInputRelation as Relation};
-use culprit_core::{Engine, Plan, PlanKind, PlanNode};
+use culprit_core::{Plan, PlanKind, PlanNode};
 use roxmltree::Document;
 
 const MAX_COMPARISON_XML_BYTES: usize = 32 * 1024 * 1024;
@@ -27,7 +29,7 @@ pub fn original_plan_hash(plan: &Plan) -> Option<String> {
 }
 
 fn relation(a: &Plan, b: &Plan) -> Option<Relation> {
-    if a.engine != Engine::Mssql || b.engine != a.engine || a.kind != PlanKind::Actual || b.kind != a.kind {
+    if a.engine != ids::MSSQL || b.engine != a.engine || a.kind != PlanKind::Actual || b.kind != a.kind {
         return None;
     }
     let (raw_a, raw_b) = (a.raw.as_deref()?, b.raw.as_deref()?);

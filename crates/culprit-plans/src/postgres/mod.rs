@@ -1,5 +1,7 @@
+use culprit_core::engines::ids;
+
 use culprit_core::{
-    Engine, Error, NodeKind, NodeRuntime, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t,
+    EngineId, Error, NodeKind, NodeRuntime, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t,
 };
 use serde_json::{Map, Value};
 
@@ -38,7 +40,7 @@ pub fn parse(json: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan
 }
 
 /// The same, from JSON already parsed (an imported plan, or text EXPLAIN rebuilt as JSON). `raw` is left empty.
-pub(crate) const ENGINE: Engine = Engine::Postgres;
+pub(crate) const ENGINE: EngineId = ids::POSTGRES;
 
 pub(crate) fn require_json_depth(value: &Value) -> Result<()> {
     let top = value.as_array().and_then(|items| items.first()).unwrap_or(value);

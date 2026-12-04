@@ -1,6 +1,8 @@
 //! Plan insights about how a statement is written: predicates an index can't use, conversions, joins, loops and
 //! functions the plan runs row by row.
 
+use culprit_core::engines::ids;
+
 use super::*;
 
 pub(super) fn implicit_conversion(cx: &Cx) -> Vec<Draft> {
@@ -125,22 +127,23 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
         } else if cast {
             t!("insight.non_sargable.fix.cast", column = &col)
         } else {
-            match cx.engine() {
-                Engine::Yugabyte => {
+            match cx.engine().as_str() {
+                "yugabyte" => {
                     t!("insight.non_sargable.fix.yugabyte", column = &col, table = &leaf, function = &lower)
                 }
-                Engine::Postgres => {
+                "postgres" => {
                     t!("insight.non_sargable.fix.postgres", column = &col, table = &leaf, function = &lower)
                 }
-                Engine::Mysql if is_mariadb(cx.plan) => {
+                "mysql" if is_mariadb(cx.plan) => {
                     t!("insight.non_sargable.fix.mariadb", column = &col, function = &func)
                 }
-                Engine::Mysql => t!("insight.non_sargable.fix.mysql", column = &col, table = &leaf, function = &lower),
-                Engine::Mssql => t!("insight.non_sargable.fix.mssql", column = &col, function = &func),
-                Engine::Clickhouse => t!("core.engines.clickhouse.sort_key"),
-                Engine::Sqlite => {
+                "mysql" => t!("insight.non_sargable.fix.mysql", column = &col, table = &leaf, function = &lower),
+                "mssql" => t!("insight.non_sargable.fix.mssql", column = &col, function = &func),
+                "clickhouse" => t!("core.engines.clickhouse.sort_key"),
+                "sqlite" => {
                     t!("insight.non_sargable.fix.sqlite", column = &col, table = &leaf, function = &lower)
                 }
+                _ => continue,
             }
         };
         d.verify = t!("insight.non_sargable.verify", table = &leaf, column = &col);
@@ -171,18 +174,19 @@ pub(super) fn leading_wildcard(cx: &Cx) -> Vec<Draft> {
             rows = format::count(read),
             kept = format::percent(filter_keeps(cx, n).unwrap_or(1.0))
         );
-        d.fix = match cx.engine() {
-            Engine::Yugabyte => t!("insight.leading_wildcard.fix.yugabyte"),
-            Engine::Postgres => t!("insight.leading_wildcard.fix.postgres", named = named, column = &col),
-            Engine::Mssql => t!("insight.leading_wildcard.fix.mssql", named = named, column = &col),
-            Engine::Mysql => t!("insight.leading_wildcard.fix.mysql"),
-            Engine::Clickhouse => t!("core.engines.clickhouse.sort_key"),
-            Engine::Sqlite => t!("insight.leading_wildcard.fix.sqlite"),
+        d.fix = match cx.engine().as_str() {
+            "yugabyte" => t!("insight.leading_wildcard.fix.yugabyte"),
+            "postgres" => t!("insight.leading_wildcard.fix.postgres", named = named, column = &col),
+            "mssql" => t!("insight.leading_wildcard.fix.mssql", named = named, column = &col),
+            "mysql" => t!("insight.leading_wildcard.fix.mysql"),
+            "clickhouse" => t!("core.engines.clickhouse.sort_key"),
+            "sqlite" => t!("insight.leading_wildcard.fix.sqlite"),
+            _ => continue,
         };
         let facts = n.facts();
         let kind = facts.table_kind.as_deref();
         // An index needs the column the pattern is on: none to create where the filter doesn't name it.
-        let trigram = cx.engine() == Engine::Postgres && kind != Some("timescale-unresolved");
+        let trigram = cx.engine() == ids::POSTGRES && kind != Some("timescale-unresolved");
         d.fix_sql = column.filter(|_| trigram).map(|column| {
             let concurrently = if matches!(kind, Some("hypertable" | "timescale-chunk")) { "" } else { " CONCURRENTLY" };
             format!(
@@ -220,7 +224,7 @@ pub(super) fn cross_joins(cx: &Cx) -> Vec<u32> {
             }
         }
     }
-    if cx.engine() == Engine::Mysql {
+    if cx.engine() == ids::MYSQL {
         ids.extend(
             cx.nodes
                 .iter()
@@ -241,10 +245,9 @@ pub(super) fn not_in_work<'a>(cx: &Cx<'a>, n: &'a PlanNode) -> Option<Vec<&'a Pl
     let statement = cx.statement();
     // The same plan shapes come from NOT EXISTS under an OR; when the statement is known, it must say NOT IN.
     let says_not_in = statement.is_empty() || statement.contains("not in");
-    match cx.engine() {
+    match cx.engine().as_str() {
         // EXPLAIN QUERY PLAN shows no per-row work to weigh.
-        Engine::Sqlite | Engine::Clickhouse => None,
-        Engine::Mssql => {
+        "mssql" => {
             let spools: Vec<&PlanNode> = n
                 .children
                 .iter()
@@ -255,7 +258,7 @@ pub(super) fn not_in_work<'a>(cx: &Cx<'a>, n: &'a PlanNode) -> Option<Vec<&'a Pl
             (n.detail.as_deref().is_some_and(|d| d.contains("Anti Semi Join")) && !spools.is_empty() && says_not_in)
                 .then_some(spools)
         }
-        Engine::Postgres | Engine::Yugabyte => {
+        "postgres" | "yugabyte" => {
             let l = n.predicate.as_deref()?.to_ascii_lowercase();
             let per_row = l.contains("not (") && l.contains("subplan") && !l.contains("hashed subplan");
             let subplans: Vec<&PlanNode> = n
@@ -270,13 +273,14 @@ pub(super) fn not_in_work<'a>(cx: &Cx<'a>, n: &'a PlanNode) -> Option<Vec<&'a Pl
                 .collect();
             (per_row && says_not_in).then_some(subplans)
         }
-        Engine::Mysql => {
+        "mysql" => {
             let l = n.predicate.as_deref()?.to_ascii_lowercase();
             let negated = l.contains("<not>(<in_optimizer>") || l.contains("not(<in_optimizer>");
             // `<exists>` is the subquery run for each row; `<materialize>` is built once and looked up.
             let per_row = negated && l.contains("<exists>") && !l.contains("<materialize>");
             (per_row && says_not_in && n.facts().anti_join != Some(true)).then(|| n.children.iter().collect())
         }
+        _ => None,
     }
 }
 
@@ -290,19 +294,19 @@ pub(super) fn not_in(cx: &Cx) -> Vec<Draft> {
         let mut nodes = vec![n.id];
         nodes.extend(work.iter().map(|w| w.id));
         let mut d = Draft::new("not-in", InsightArea::Query, impact, nodes);
-        d.title = match cx.engine() {
-            Engine::Mssql => t!("insight.not_in.title.mssql"),
-            Engine::Postgres | Engine::Yugabyte => t!("insight.not_in.title.postgres"),
-            Engine::Clickhouse => continue,
-            Engine::Sqlite => t!("insight.not_in.title.sqlite"),
-            Engine::Mysql => t!("insight.not_in.title.mysql"),
+        d.title = match cx.engine().as_str() {
+            "mssql" => t!("insight.not_in.title.mssql"),
+            "postgres" | "yugabyte" => t!("insight.not_in.title.postgres"),
+            "sqlite" => t!("insight.not_in.title.sqlite"),
+            "mysql" => t!("insight.not_in.title.mysql"),
+            _ => continue,
         };
-        d.detail = match cx.engine() {
-            Engine::Mssql => t!("insight.not_in.detail.mssql", op = &n.op),
-            Engine::Postgres | Engine::Yugabyte => t!("insight.not_in.detail.postgres"),
-            Engine::Clickhouse => continue,
-            Engine::Sqlite => t!("insight.not_in.detail.sqlite"),
-            Engine::Mysql => t!("insight.not_in.detail.mysql"),
+        d.detail = match cx.engine().as_str() {
+            "mssql" => t!("insight.not_in.detail.mssql", op = &n.op),
+            "postgres" | "yugabyte" => t!("insight.not_in.detail.postgres"),
+            "sqlite" => t!("insight.not_in.detail.sqlite"),
+            "mysql" => t!("insight.not_in.detail.mysql"),
+            _ => continue,
         };
         d.fix = t!("insight.not_in.fix");
         d.verify = t!("insight.not_in.verify");
@@ -312,7 +316,7 @@ pub(super) fn not_in(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn scalar_udf(cx: &Cx) -> Vec<Draft> {
-    if cx.engine() != Engine::Mssql {
+    if cx.engine() != ids::MSSQL {
         return Vec::new();
     }
     let blocks_parallel =
@@ -467,7 +471,7 @@ pub(super) fn nested_loops(cx: &Cx) -> Vec<Draft> {
         let impact = (cx.subtree(inner) + cx.share(n)).min(1.0);
         let mut d = Draft::new("nested-loops", InsightArea::Query, impact, vec![n.id, inner.id]);
         d.cap = Severity::Medium;
-        let mysql = cx.engine() == Engine::Mysql;
+        let mysql = cx.engine() == ids::MYSQL;
         let inner_op = &inner.op;
         d.title = if repeated {
             t!(
@@ -633,7 +637,7 @@ impl OptimizationLimit {
 pub(super) fn optimizer_limits(cx: &Cx) -> Vec<Draft> {
     let mut out = Vec::new();
     let facts = cx.plan.facts();
-    if cx.engine() == Engine::Mssql
+    if cx.engine() == ids::MSSQL
         && let Some(limit) = facts.optimization_early_abort.as_deref().and_then(OptimizationLimit::from_native)
     {
         let mut d = Draft::new("optimizer-timeout", InsightArea::Query, 0.1, vec![cx.plan.root.id]);
@@ -695,10 +699,10 @@ fn optimizer_compilation_context(facts: &culprit_core::PlanFacts) -> Vec<String>
 }
 
 pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {
-    let (planning, running) = match cx.engine() {
-        Engine::Mssql => (cx.plan.facts().compile_ms, None),
-        Engine::Postgres | Engine::Yugabyte => (cx.plan.facts().planning_ms, cx.plan.facts().elapsed_ms),
-        Engine::Mysql | Engine::Sqlite | Engine::Clickhouse => (None, None),
+    let (planning, running) = match cx.engine().as_str() {
+        "mssql" => (cx.plan.facts().compile_ms, None),
+        "postgres" | "yugabyte" => (cx.plan.facts().planning_ms, cx.plan.facts().elapsed_ms),
+        _ => (None, None),
     };
     let Some(planning) = planning else { return Vec::new() };
     let slower_than_running = running.is_some_and(|r| planning > r && planning >= 20.0);
@@ -715,7 +719,7 @@ pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {
     d.cap = Severity::Medium;
     // PostgreSQL's first planning on a connection also loads the tables' metadata into the backend's caches, and
     // Culprit's EXPLAIN runs on a fresh connection: a few tens of milliseconds may never recur.
-    let cold = matches!(cx.engine(), Engine::Postgres | Engine::Yugabyte);
+    let cold = matches!(cx.engine().as_str(), "postgres" | "yugabyte");
     if cold && planning < 500.0 {
         d.cap = Severity::Low;
     }
@@ -732,8 +736,8 @@ pub(super) fn slow_compile(cx: &Cx) -> Vec<Draft> {
         detail.push(t!("insight.slow_compile.detail_cold"));
     }
     d.detail = detail.join(" ");
-    d.fix = match cx.engine() {
-        Engine::Postgres | Engine::Yugabyte => t!("insight.slow_compile.fix_prepared"),
+    d.fix = match cx.engine().as_str() {
+        "postgres" | "yugabyte" => t!("insight.slow_compile.fix_prepared"),
         _ => t!("insight.slow_compile.fix"),
     };
     d.verify = t!("insight.slow_compile.verify");
@@ -779,8 +783,8 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
         }
         // Without measured runs, the parent's rows bound them from above: "up to" that many.
         let mut at_most = false;
-        let (runs, outer, impact) = match cx.engine() {
-            Engine::Postgres | Engine::Yugabyte => {
+        let (runs, outer, impact) = match cx.engine().as_str() {
+            "postgres" | "yugabyte" => {
                 if !matches!(
                     n.facts().parent_relationship.as_ref(),
                     Some(culprit_core::PlanParentRelationship::SubPlan)
@@ -815,7 +819,7 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
                 // PostgreSQL charges every run of the SubPlan to the parent's own cost.
                 (runs, first_object(parent), (cx.share(parent) + cx.subtree(n)).min(1.0))
             }
-            Engine::Mysql => {
+            "mysql" => {
                 if n.facts().dependent != Some(true) || n.facts().cacheable == Some(true) {
                     continue;
                 }
@@ -845,7 +849,7 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
                 let impact = if all > 0.0 { all / (cx.total - one + all) } else { 0.0 };
                 (runs, outer, impact.clamp(0.0, 1.0))
             }
-            Engine::Mssql | Engine::Sqlite | Engine::Clickhouse => continue,
+            _ => continue,
         };
         if runs < MANY_RUNS {
             continue;
@@ -858,7 +862,7 @@ pub(super) fn correlated_subquery(cx: &Cx) -> Vec<Draft> {
         } else {
             t!("insight.correlated_subquery.title", n = runs, count = count, named = named, outer = &outer_name)
         };
-        let mysql = cx.engine() == Engine::Mysql;
+        let mysql = cx.engine() == ids::MYSQL;
         d.detail = match first_object(n).map(|t| table_leaf(&t)) {
             Some(table) if mysql => t!("insight.correlated_subquery.detail.mysql_reading", table = table),
             Some(table) => t!("insight.correlated_subquery.detail.postgres_reading", table = table),

@@ -15,6 +15,7 @@ default = []
 locales = ["culprit-core/locales", "culprit-plans/locales"]
 
 [dependencies]
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }
 # Direct local paths keep workspace-default locale features out of the portable build.
 culprit-core = { path = "../culprit-core", default-features = false }
 culprit-plans = { path = "../culprit-plans", default-features = false }

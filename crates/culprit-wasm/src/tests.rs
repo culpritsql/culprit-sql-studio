@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 use serde_json::{Value, json};
 
@@ -9,11 +11,13 @@ fn response(value: std::result::Result<String, String>) -> Value {
     serde_json::from_str(&value.unwrap()).unwrap()
 }
 fn plan() -> Plan {
-    PlanRoster::new(&culprit_core::builtin_roster(), BUILTIN_PLAN_FORMATS).parse(POSTGRES, None, |_, _| {}).unwrap()
+    PlanRoster::new(&culprit_portable_roster::builtin_roster(), BUILTIN_PLAN_FORMATS)
+        .parse(POSTGRES, None, |_, _| {})
+        .unwrap()
 }
 
 fn compare_fixture(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> culprit_plans::PlanDiff {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let [a, b] = PlanRoster::new(&roster, &[]).open_pair(a, b).unwrap();
     culprit_plans::compare_plans_in(a, name_a, b, name_b, Default::default(), &roster).unwrap()
 }
@@ -25,7 +29,7 @@ fn export_fixture(
     options: &culprit_plans::export::ExportOptions,
     clock: &str,
 ) -> culprit_plans::export::ExportFile {
-    let roster = culprit_core::builtin_roster();
+    let roster = culprit_portable_roster::builtin_roster();
     let view = PlanRoster::new(&roster, &[]).open(plan).unwrap();
     culprit_plans::export::export_plan_in(view, title, format, options, clock).unwrap()
 }
@@ -45,19 +49,19 @@ fn json_abi_preserves_the_existing_plan_and_rejects_a_conflicting_engine_hint() 
 
 #[test]
 fn postgres_plan_uses_one_admitted_policy_at_codec_insights_and_presentation() {
-    use culprit_core::{EngineRefusal, Roster};
+    use culprit_core::EngineRefusal;
     use culprit_plans::PlanFormat;
 
-    let postgres = Roster::new([Engine::Postgres]).unwrap();
-    let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+    let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
+    let sqlite = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
     let plans = PlanRoster::new(&postgres, BUILTIN_PLAN_FORMATS);
     let unavailable = PlanRoster::new(&postgres, &[]);
     let excluding = PlanRoster::new(&sqlite, BUILTIN_PLAN_FORMATS);
     for hint in ["null", "\"postgres\""] {
         let mut stages = Vec::new();
         let plan = parse_with_roster(POSTGRES, hint, &plans, |step, policy| {
-            assert_eq!(policy.id(), Engine::Postgres);
-            assert!(std::ptr::eq(policy.grammar(), postgres.resolve(&Engine::Postgres).unwrap().grammar()));
+            assert_eq!(policy.id(), ids::POSTGRES);
+            assert!(std::ptr::eq(policy.grammar(), postgres.resolve(&ids::POSTGRES).unwrap().grammar()));
             stages.push(step);
         })
         .unwrap();
@@ -69,7 +73,7 @@ fn postgres_plan_uses_one_admitted_policy_at_codec_insights_and_presentation() {
         ));
         assert!(matches!(
             parse_with_roster(POSTGRES, hint, &unavailable, |_, _| panic!("missing codec ran")),
-            Err(PlanReadError::Refused(EngineRefusal::ParserNotInstalled { id: Engine::Postgres }))
+            Err(PlanReadError::Refused(EngineRefusal::ParserNotInstalled { id })) if id == ids::POSTGRES
         ));
     }
     assert!(matches!(
@@ -337,7 +341,7 @@ fn browser_import_preserves_repeated_mariadb_table_members() {
             tables(child, out);
         }
     }
-    let roster = culprit_core::Roster::new([Engine::Mysql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[ids::MYSQL]).unwrap();
     let scoped = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
     let plan = scoped.parse(input, None, |_, _| {}).unwrap();
     for root in [serde_json::to_value(plan.root).unwrap(), response(parse_plan(input, "null"))["Ok"]["root"].clone()] {
@@ -367,8 +371,8 @@ fn diff_abi_does_not_lend_unowned_statistics_to_either_plan() {
 
 #[test]
 fn browser_import_keeps_the_56_operator_limit() {
-    let full = culprit_core::builtin_roster();
-    let excluding = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
+    let excluding = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
     let base = plan();
     let mut deep = base.clone();
     for _ in 0..culprit_core::MAX_PLAN_DEPTH {
@@ -402,9 +406,9 @@ fn browser_import_keeps_the_56_operator_limit() {
 
 #[test]
 fn browser_compare_and_export_accept_live_plan_depth() {
-    let excluding = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+    let excluding = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
     let kind = culprit_core::PlanKind::Estimated;
-    let mysql_policy = culprit_core::builtin_roster().require(&Engine::Mysql).unwrap().plan_policy();
+    let mysql_policy = culprit_portable_roster::builtin_roster().require(&ids::MYSQL).unwrap().plan_policy();
     let format = r#""markdown""#;
     let clock = "2026-11-22T12:30:00Z";
     for depth in culprit_core::MAX_PLAN_DEPTH..=culprit_core::MAX_PLAN_DEPTH + 1 {
@@ -426,7 +430,7 @@ fn browser_compare_and_export_accept_live_plan_depth() {
             assert!(response(diff_plans(&wire, "A", &wire, "B", "{}"))["Ok"].is_object());
             assert!(response(export_plan(&wire, "Plan", format, "{}", clock))["Ok"].is_object());
             let expected: Error =
-                culprit_core::EngineRefusal::UnknownEngine { tag: culprit_core::wire_name(&plan.engine).into() }.into();
+                culprit_core::EngineRefusal::UnknownEngine { tag: plan.engine.as_str().into() }.into();
             for error in [
                 diff_with_roster(&wire, "A", &wire, "B", "{}", &excluding).unwrap_err(),
                 export_with_roster(&wire, "Plan", format, "{}", clock, &excluding).unwrap_err(),
@@ -439,8 +443,8 @@ fn browser_compare_and_export_accept_live_plan_depth() {
 
 #[test]
 fn browser_rendering_admits_the_nested_owner_from_its_roster() {
-    let full = culprit_core::builtin_roster();
-    let root_only = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
+    let root_only = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
     let mut mixed = plan();
     mixed.facts_mut().docdb =
         Some(culprit_core::signals::DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
@@ -460,8 +464,8 @@ fn browser_rendering_admits_the_nested_owner_from_its_roster() {
 
 #[test]
 fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
-    let full = culprit_core::builtin_roster();
-    let excluded = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
+    let excluded = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
     let mut foreign = serde_json::to_value(plan()).unwrap();
     foreign["facts"]["current_type_schema"] = serde_json::json!({"observed_at": "bad-clock"});
     let foreign = foreign.to_string();
@@ -503,8 +507,8 @@ fn browser_validates_the_whole_request_before_opening_a_plan_owner() {
 
 #[test]
 fn browser_rejects_an_overdeep_portable_operand_before_either_owner() {
-    let full = culprit_core::builtin_roster();
-    let excluded = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
+    let excluded = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
     let shallow = serde_json::to_value(plan()).unwrap();
     let leaf = shallow["root"].to_string();
     let excessive = (0..culprit_core::MAX_OWNER_DEPTH)

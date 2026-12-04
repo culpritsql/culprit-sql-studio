@@ -1,16 +1,18 @@
+use culprit_core::engines::ids;
+
 use super::*;
-use culprit_core::{Roster, i18n};
+use culprit_core::i18n;
 
 fn with_inputs(plan: &Plan, check: impl Fn(PlanInput<'_>)) {
-    let roster = Roster::new([plan.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
     check(PlanInput::Resolved(PlanView::resolve(plan, &roster).unwrap()));
 }
 
 #[test]
 fn plan_policy_catalog_inference_matrix() {
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
         for (qualifiers, whole_read) in [
-            (&["sys.objects"][..], engine != Engine::Mssql),
+            (&["sys.objects"][..], engine != ids::MSSQL),
             (&["sys.objects", "app.orders"][..], true),
             (&["app.orders"][..], true),
             (&[][..], true),
@@ -25,7 +27,7 @@ fn plan_policy_catalog_inference_matrix() {
                     child
                 })
                 .collect();
-            let plan = plan(engine, root);
+            let plan = plan(engine.clone(), root);
             with_inputs(&plan, |input| {
                 assert_eq!(whole_read_matters_in(input, &plan.root), whole_read, "{engine} {qualifiers:?}");
             });
@@ -35,10 +37,10 @@ fn plan_policy_catalog_inference_matrix() {
 
 #[test]
 fn plan_policy_date_cast_matrix() {
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
         for (filter, wrapped) in [
-            ("CAST(placed_at AS date) = '2024-01-01'", engine != Engine::Mssql),
-            ("CONVERT(date, placed_at) = '2024-01-01'", engine != Engine::Mssql),
+            ("CAST(placed_at AS date) = '2024-01-01'", engine != ids::MSSQL),
+            ("CONVERT(date, placed_at) = '2024-01-01'", engine != ids::MSSQL),
             ("CAST(placed_at AS datetime) = '2024-01-01'", true),
             ("CONVERT(datetime, placed_at) = '2024-01-01'", true),
             ("placed_at = CONVERT(date, ?)", false),
@@ -49,7 +51,7 @@ fn plan_policy_date_cast_matrix() {
         ] {
             let mut scan = filtered_scan(0, "Table Scan", "app.orders", filter);
             scan.est_rows = 10_000.0;
-            let plan = actual(engine, scan, 900.0);
+            let plan = actual(engine.clone(), scan, 900.0);
             with_inputs(&plan, |input| {
                 let items = insights_in(input);
                 assert_eq!(items.iter().any(|item| item.rule == "non-sargable"), wrapped, "{engine} {filter}");
@@ -74,7 +76,7 @@ fn plan_policy_unknown_date_cast_withholds_cast_dependent_advice() {
     let inspect = |filter: &str| {
         let mut scan = filtered_scan(0, "Table Scan", "app.orders", filter);
         scan.est_rows = 10_000.0;
-        actual(Engine::Mssql, scan, 900.0)
+        actual(ids::MSSQL, scan, 900.0)
     };
     for filter in [
         "CAST(placed_at AS date) = '2024-01-01'",
@@ -101,10 +103,10 @@ fn plan_policy_unknown_date_cast_withholds_cast_dependent_advice() {
 
 #[test]
 fn plan_policy_parallel_worker_matrix() {
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
         let mut step = node(0, "Parallel Scan", NodeKind::Parallelism);
         step.act_rows = Some(100_000.0);
-        let mut plan = actual(engine, step, 1000.0);
+        let mut plan = actual(engine.clone(), step, 1000.0);
         with_inputs(&plan, |input| {
             assert!(!insights_in(input).iter().any(|item| item.rule == "parallel-skew"), "{engine}");
         });
@@ -113,9 +115,9 @@ fn plan_policy_parallel_worker_matrix() {
         with_inputs(&plan, |input| {
             let items = insights_in(input);
             let skew = items.iter().find(|item| item.rule == "parallel-skew");
-            let (unit, workers) = match engine {
-                Engine::Mssql => ("thread", 4),
-                Engine::Postgres => ("process", 5),
+            let (unit, workers) = match engine.as_str() {
+                "mssql" => ("thread", 4),
+                "postgres" => ("process", 5),
                 _ => {
                     assert!(skew.is_none(), "{engine}");
                     return;
@@ -144,8 +146,8 @@ fn plan_policy_declining_worker_rows_withholds_skew_advice() {
     step.act_rows = Some(100_000.0);
     step.runtime =
         Some(culprit_core::NodeRuntime { thread_rows: vec![98_000.0, 1000.0, 1000.0, 0.0], ..Default::default() });
-    let plan = actual(Engine::Mssql, step, 1000.0);
-    let roster = Roster::new([plan.engine]).unwrap();
+    let plan = actual(ids::MSSQL, step, 1000.0);
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
     let mut cx = Cx::from_input(PlanInput::Resolved(PlanView::resolve(&plan, &roster).unwrap()));
     assert_eq!(parallel_skew(&cx).len(), 1);
 
@@ -174,9 +176,9 @@ fn plan_policy_coverage_matrix() {
         (None, Some("unreported"), false),
         (None, Some("5.7.44-log"), true),
     ];
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
         for (case, (flavor, version, actual)) in cases.into_iter().enumerate() {
-            let mut plan = plan(engine, node(0, "Scan", NodeKind::Scan));
+            let mut plan = plan(engine.clone(), node(0, "Scan", NodeKind::Scan));
             plan.facts_mut().flavor = flavor.map(str::to_owned);
             plan.facts_mut().server_version = version.map(str::to_owned);
             if actual {
@@ -184,21 +186,20 @@ fn plan_policy_coverage_matrix() {
                 plan.root.children.push(node(1, "Read", NodeKind::Scan));
                 plan.root.children[0].act_rows = Some(0.0);
             }
-            let key = match (engine, actual) {
-                (Engine::Mssql, false) => Some(catalog_key!("insight.note.mssql_estimated")),
-                (Engine::Mssql, true) | (Engine::Clickhouse, _) => None,
-                (Engine::Sqlite, _) => Some(catalog_key!("insight.note.sqlite")),
-                (Engine::Postgres, false) => Some(catalog_key!("insight.note.postgres_estimated")),
-                (Engine::Postgres, true) => Some(catalog_key!("insight.note.postgres_actual")),
-                (Engine::Yugabyte, false) => Some(catalog_key!("insight.note.yugabyte_estimated")),
-                (Engine::Yugabyte, true) => Some(catalog_key!("insight.note.yugabyte_actual")),
-                (Engine::Mysql, false) if matches!(case, 2 | 4) => Some(catalog_key!("insight.note.mariadb_estimated")),
-                (Engine::Mysql, true) if matches!(case, 3 | 5) => Some(catalog_key!("insight.note.mariadb_actual")),
-                (Engine::Mysql, false) if matches!(case, 12 | 13) => {
-                    Some(catalog_key!("insight.note.mysql_cannot_analyze"))
-                }
-                (Engine::Mysql, false) => Some(catalog_key!("insight.note.mysql_estimated")),
-                (Engine::Mysql, true) => Some(catalog_key!("insight.note.mysql_actual")),
+            let key = match (engine.as_str(), actual) {
+                ("mssql", false) => Some(catalog_key!("insight.note.mssql_estimated")),
+                ("mssql", true) | ("clickhouse", _) => None,
+                ("sqlite", _) => Some(catalog_key!("insight.note.sqlite")),
+                ("postgres", false) => Some(catalog_key!("insight.note.postgres_estimated")),
+                ("postgres", true) => Some(catalog_key!("insight.note.postgres_actual")),
+                ("yugabyte", false) => Some(catalog_key!("insight.note.yugabyte_estimated")),
+                ("yugabyte", true) => Some(catalog_key!("insight.note.yugabyte_actual")),
+                ("mysql", false) if matches!(case, 2 | 4) => Some(catalog_key!("insight.note.mariadb_estimated")),
+                ("mysql", true) if matches!(case, 3 | 5) => Some(catalog_key!("insight.note.mariadb_actual")),
+                ("mysql", false) if matches!(case, 12 | 13) => Some(catalog_key!("insight.note.mysql_cannot_analyze")),
+                ("mysql", false) => Some(catalog_key!("insight.note.mysql_estimated")),
+                ("mysql", true) => Some(catalog_key!("insight.note.mysql_actual")),
+                _ => unreachable!("built-in engine"),
             };
             with_inputs(&plan, |input| {
                 for locale in ["en", "fr"] {
@@ -217,17 +218,17 @@ fn plan_policy_coverage_matrix() {
 
 #[test]
 fn plan_policy_coverage_precedence_matrix() {
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
-        let mut plan = plan(engine, node(0, "Sort", NodeKind::Sort));
-        if engine == Engine::Mssql {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
+        let mut plan = plan(engine.clone(), node(0, "Sort", NodeKind::Sort));
+        if engine == ids::MSSQL {
             let policy = crate::fixture_plan(&plan).policy();
             mark_query_in(&mut plan, "UPDATE STATISTICS app.orders", policy).unwrap();
             assert!(updates_statistics(&plan));
         }
         plan.statement = Some("CREATE INDEX example ON orders (id)".into());
-        let after_generic = if engine == Engine::Mssql { statistics_note() } else { t!("insight.note.changes_schema") };
+        let after_generic = if engine == ids::MSSQL { statistics_note() } else { t!("insight.note.changes_schema") };
         let generic =
-            if engine == Engine::Sqlite { t!("insight.note.generic_sqlite") } else { t!("insight.note.generic") };
+            if engine == ids::SQLITE { t!("insight.note.generic_sqlite") } else { t!("insight.note.generic") };
         plan.kind = PlanKind::Generic;
         with_inputs(&plan, |input| assert_eq!(coverage_note_in(input).as_ref(), Some(&generic), "{engine}"));
         plan.kind = PlanKind::Estimated;
@@ -244,7 +245,7 @@ fn plan_policy_coverage_precedence_matrix() {
 }
 
 fn assert_fixed_owner_refusal(plan: &Plan, expected: culprit_core::EngineRefusal) {
-    let roster = Roster::new([plan.engine]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(&plan.engine)).unwrap();
     let reader = crate::PlanRoster::new(&roster, &[crate::PlanFormat::Culprit]);
     let error = reader
         .parse(&serde_json::to_string(plan).unwrap(), None, |step, _| {
@@ -258,14 +259,9 @@ fn assert_fixed_owner_refusal(plan: &Plan, expected: culprit_core::EngineRefusal
     assert_eq!(serde_json::to_value(error.into_error()).unwrap(), serde_json::to_value(expected).unwrap());
 }
 
-fn parse_with_fixed_owner(plan: &Plan, fixed_owner: Engine) -> Vec<culprit_core::PlanInsight> {
-    let roster = Roster::new(
-        culprit_core::builtin_roster()
-            .engines()
-            .map(culprit_core::ResolvedEngine::id)
-            .filter(|id| *id == plan.engine || *id == fixed_owner),
-    )
-    .unwrap();
+fn parse_with_fixed_owner(plan: &Plan, fixed_owner: EngineId) -> Vec<culprit_core::PlanInsight> {
+    let ids = if plan.engine == fixed_owner { vec![fixed_owner] } else { vec![plan.engine.clone(), fixed_owner] };
+    let roster = culprit_portable_roster::builtin_subset(&ids).unwrap();
     let reader = crate::PlanRoster::new(&roster, &[crate::PlanFormat::Culprit]);
     let result = reader.parse(&serde_json::to_string(plan).unwrap(), None, |_, _| {}).unwrap();
     result.insights.unwrap().items
@@ -285,7 +281,7 @@ fn fixed_owner_sql(items: &[culprit_core::PlanInsight], rule: &str) -> String {
 fn plan_policy_f64_missing_index_hint() {
     let mut scan = node(0, "Scan", NodeKind::Scan);
     scan.object = Some("app.orders".into());
-    let mut plan = plan(Engine::Sqlite, scan);
+    let mut plan = plan(ids::SQLITE, scan);
     plan.index_hints.push(culprit_core::plan::PlanIndexHint {
         table: "app.orders".into(),
         equality: vec!["customer_id".into()],
@@ -294,7 +290,7 @@ fn plan_policy_f64_missing_index_hint() {
         impact_pct: 75.0,
     });
     assert_fixed_owner_refusal(&plan, culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() });
-    let items = parse_with_fixed_owner(&plan, Engine::Mssql);
+    let items = parse_with_fixed_owner(&plan, ids::MSSQL);
     assert_eq!(
         fixed_owner_sql(&items, "missing-index-hint"),
         concat!(
@@ -312,24 +308,24 @@ fn plan_policy_f64_eager_spool() {
     let mut scan = node(1, "Scan", NodeKind::Scan);
     scan.object = Some("app.orders".into());
     spool.children.push(scan);
-    let mut plan = plan(Engine::Sqlite, spool);
-    let sqlite = Roster::new([Engine::Sqlite]).unwrap();
-    assert!(sqlite.resolve(&Engine::Mssql).is_err());
+    let mut plan = plan(ids::SQLITE, spool);
+    let sqlite = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
+    assert!(sqlite.resolve(&ids::MSSQL).is_err());
     let reader = crate::PlanRoster::new(&sqlite, &[crate::PlanFormat::Culprit]);
     let admitted = reader.parse(&serde_json::to_string(&plan).unwrap(), None, |_, _| {}).unwrap();
     assert_eq!(admitted.root.kind, NodeKind::Spool);
     assert!(!admitted.insights.unwrap().items.iter().any(|item| item.rule == "eager-spool"));
     assert!(!insights_in(crate::fixture_plan_input(&plan)).iter().any(|item| item.rule == "eager-spool"));
 
-    plan.engine = Engine::Mssql;
+    plan.engine = ids::MSSQL;
     assert!(
         !insights_in(crate::fixture_plan_input(&plan)).iter().any(|item| item.rule == "eager-spool"),
         "a label cannot supply the native fact"
     );
-    plan.engine = Engine::Sqlite;
+    plan.engine = ids::SQLITE;
     plan.root.facts_mut().index_spool = Some(culprit_core::plan_facts::PlanIndexSpool::Eager);
     assert_fixed_owner_refusal(&plan, culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() });
-    let items = parse_with_fixed_owner(&plan, Engine::Mssql);
+    let items = parse_with_fixed_owner(&plan, ids::MSSQL);
     assert!(!items.iter().any(|item| item.rule == "eager-spool"), "a different plan owner cannot interpret the fact");
 }
 
@@ -354,7 +350,7 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
     </ShowPlanXML>"#;
 
     i18n::scope("en", || {
-        let roster = Roster::new([Engine::Mssql]).unwrap();
+        let roster = culprit_portable_roster::builtin_subset(&[ids::MSSQL]).unwrap();
         let reader = crate::PlanRoster::new(&roster, crate::admission::BUILTIN_PLAN_FORMATS);
         let plan = reader.parse(SHOWPLAN, None, |_, _| {}).unwrap();
         assert_eq!(plan.root.kind, NodeKind::Spool);
@@ -406,16 +402,16 @@ fn native_eager_index_spool_preserves_its_advice_bytes() {
 fn plan_policy_f64_join_buffer() {
     let mut scan = filtered_scan(0, "Table scan", "app.orders", "orders.customer_id = customers.id");
     scan.facts_mut().join_buffer = Some("hash join".into());
-    let mut plan = plan(Engine::Sqlite, scan);
+    let mut plan = plan(ids::SQLITE, scan);
     assert_fixed_owner_refusal(&plan, culprit_core::EngineRefusal::UnknownEngine { tag: "mysql".into() });
-    let items = parse_with_fixed_owner(&plan, Engine::Mysql);
+    let items = parse_with_fixed_owner(&plan, ids::MYSQL);
     assert_eq!(
         fixed_owner_sql(&items, "join-buffer"),
         "CREATE INDEX `ix_orders_customer_id`\n    ON `app`.`orders` (`customer_id`)\n    ALGORITHM=INPLACE LOCK=NONE;"
     );
     plan.root.facts_mut().possible_index_names = vec!["by_customer".into()];
     assert_fixed_owner_refusal(&plan, culprit_core::EngineRefusal::UnknownEngine { tag: "mysql".into() });
-    let items = parse_with_fixed_owner(&plan, Engine::Mysql);
+    let items = parse_with_fixed_owner(&plan, ids::MYSQL);
     assert_eq!(fixed_owner_sql(&items, "join-buffer"), "ANALYZE TABLE `app`.`orders`;");
 }
 
@@ -428,10 +424,10 @@ fn plan_policy_f64_heap_fetches() {
     scan.object = Some("app.orders".into());
     scan.act_rows = Some(10_000.0);
     scan.facts_mut().heap_fetches = Some(5_000.0);
-    let mut plan = plan(Engine::Sqlite, scan);
+    let mut plan = plan(ids::SQLITE, scan);
     let forged = serde_json::to_string(&plan).unwrap();
-    let restricted = Roster::new([Engine::Sqlite]).unwrap();
-    let full = culprit_core::builtin_roster();
+    let restricted = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
     let formats = [crate::PlanFormat::Culprit];
     // The raw counter requires its producer before numeric normalization.
     for roster in [&restricted, &full] {
@@ -450,7 +446,7 @@ fn plan_policy_f64_heap_fetches() {
         );
     }
 
-    plan.engine = Engine::Postgres;
+    plan.engine = ids::POSTGRES;
     let reader = PlanRoster::new(&full, &formats);
     let admitted = reader.parse(&serde_json::to_string(&plan).unwrap(), None, |_, _| {}).unwrap();
     assert_eq!(fixed_owner_sql(&admitted.insights.unwrap().items, "heap-fetches"), "VACUUM (ANALYZE) app.orders;");

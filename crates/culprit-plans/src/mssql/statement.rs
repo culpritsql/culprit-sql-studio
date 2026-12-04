@@ -1,17 +1,11 @@
 //! A complete native batch prefix can supply only its own UTF-16 statement slice, never a hash representative.
 use super::statement_input::{BatchSlice, BatchSliceError};
-use culprit_core::{
-    Engine,
-    telemetry::{CachedStatementContext, DefinitionPayload, PayloadUnavailable},
-};
+use culprit_core::telemetry::{CachedStatementContext, DefinitionPayload, PayloadUnavailable};
+use culprit_mssql_portable::GRAMMAR;
 
 pub fn statement_from_prefix(context: &CachedStatementContext, prefix: Option<&str>) -> DefinitionPayload {
     match native_statement_from_prefix(context, prefix) {
-        Ok(statement) => {
-            let roster = culprit_core::builtin_roster();
-            let owner = roster.require(&Engine::Mssql).expect("SQL Server is a built-in engine");
-            DefinitionPayload::sql_with_grammar(&statement, owner.grammar())
-        }
+        Ok(statement) => DefinitionPayload::sql_with_grammar(&statement, &GRAMMAR),
         Err(reason) => DefinitionPayload::Unavailable { reason },
     }
 }

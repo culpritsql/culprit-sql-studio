@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 
 fn lookup_plan() -> Plan {
@@ -55,7 +57,7 @@ fn counterpart_scan(lookup: &Plan) -> Plan {
     scan.op = "Clustered Index Scan".into();
     scan.seek_predicate = None;
     scan.runtime = Some(culprit_core::actual::NodeRuntime { logical_reads: Some(2_000.0), ..Default::default() });
-    actual(lookup.engine, scan, 400.0)
+    actual(lookup.engine.clone(), scan, 400.0)
 }
 
 fn lookup_read_comparison(a: &Plan, b: &Plan) -> Option<LookupReadComparison> {
@@ -217,7 +219,7 @@ fn healthy_equal_unknown_or_unbound_parameter_context_keeps_the_ordinary_lookup_
 
 #[test]
 fn unknown_parameter_facts_cannot_gain_lookup_attribution_from_any_engine_identity() {
-    for engine in culprit_core::builtin_roster().engines().map(culprit_core::ResolvedEngine::id) {
+    for engine in culprit_portable_roster::builtin_roster().engines().map(|engine| engine.id()) {
         let mut plan = lookup_plan();
         plan.engine = engine;
         plan.facts_mut().parameter_context.as_mut().unwrap().parameters[0].integer_values_equal = None;
@@ -380,7 +382,7 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
     rows.estimated_per_execution = Some(50_000.0);
     rows.actual_total = Some(50_000.0);
     scan_node.facts_mut().access_rows = Some(rows);
-    let mut selective_scan = actual(Engine::Mssql, scan_node, 400.0);
+    let mut selective_scan = actual(ids::MSSQL, scan_node, 400.0);
     selective_scan.facts_mut().parameter_context = Some(PlanParameterContext {
         retrieved_from_cache: Some(true),
         parameters: vec![PlanParameter { integer_values_equal: Some(false), ..parameter("@customer") }],
@@ -392,7 +394,7 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
         Some(RetainedParameterMechanism::CachedSelectiveScan { scan_nodes: [4].into() })
     );
 
-    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let roster = culprit_portable_roster::builtin_subset(&[ids::MSSQL]).unwrap();
     let view = culprit_core::engines::PlanView::resolve(&selective_scan, &roster).unwrap();
     assert_eq!(
         crate::insights::retained_parameter_mechanism_in(view),
@@ -401,7 +403,7 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
     let mut with_unrelated_evidence = selective_scan.clone();
     with_unrelated_evidence.facts_mut().docdb =
         Some(culprit_core::signals::DocdbMetrics { read_requests: Some(12.0), ..Default::default() });
-    let full = culprit_core::builtin_roster();
+    let full = culprit_portable_roster::builtin_roster();
     let view = culprit_core::engines::PlanView::resolve(&with_unrelated_evidence, &full).unwrap();
     assert_eq!(
         crate::insights::retained_parameter_mechanism_in(view),
@@ -409,7 +411,7 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
         "an unrelated annotation cannot veto the parameter leaf"
     );
     let mut claim_only = selective_scan.clone();
-    claim_only.engine = Engine::Postgres;
+    claim_only.engine = ids::POSTGRES;
     claim_only.facts_mut().parameter_context = Some(culprit_core::plan_facts::PlanParameterContext {
         parameters: Vec::new(),
         uses: Vec::new(),
@@ -423,8 +425,8 @@ fn retained_parameter_mechanism_distinguishes_cached_lookup_underestimated_seek_
     );
 
     let mut foreign = selective_scan.clone();
-    foreign.engine = Engine::Postgres;
-    let postgres = culprit_core::Roster::new([Engine::Postgres]).unwrap();
+    foreign.engine = ids::POSTGRES;
+    let postgres = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
     assert_eq!(
         culprit_core::engines::PlanView::resolve(&foreign, &postgres).err(),
         Some(culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() })

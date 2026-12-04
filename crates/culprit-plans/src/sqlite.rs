@@ -3,9 +3,11 @@
 //! `AUTOMATIC COVERING INDEX ON t(x)`. Before 3.36 a table was `SCAN TABLE orders`. There are no rows, costs or
 //! timings: what a step does is all the plan says.
 
+use culprit_core::engines::ids;
+
 use std::collections::{HashMap, HashSet};
 
-use culprit_core::{Engine, Error, NodeKind, Plan, PlanKind, PlanNode, Result, format, t};
+use culprit_core::{Error, NodeKind, Plan, PlanKind, PlanNode, Result, format, t};
 
 /// Properties the plan insights read on a SQLite step.
 pub const AUTOMATIC_INDEX: &str = "Automatic Index";
@@ -26,7 +28,7 @@ pub fn is_text_plan(text: &str) -> bool {
 /// A pasted plan: the shell's tree or its rows. The statement isn't in the text, so a table keeps the alias the
 /// statement gave it.
 pub fn parse_text_in(text: &str, policy: culprit_core::PlanPolicy) -> Result<Plan> {
-    if policy.id() != Engine::Sqlite {
+    if policy.id() != ids::SQLITE {
         return Err(crate::source_engine_mismatch());
     }
     parse_text_at(text, true, policy)
@@ -128,7 +130,7 @@ pub fn plan_from_rows_for_grammar(
     Ok(Plan {
         facts: culprit_core::PlanFacts { estimated_cost_unavailable: true, ..Default::default() },
         view: None,
-        engine: Engine::Sqlite,
+        engine: ids::SQLITE,
         kind: PlanKind::Estimated,
         statement: Some(statement.to_string()),
         total_cost: 0.0,
@@ -390,7 +392,7 @@ mod tests {
     use super::*;
 
     fn fixture_policy() -> culprit_core::PlanPolicy {
-        culprit_core::builtin_roster().require(&Engine::Sqlite).unwrap().plan_policy()
+        culprit_portable_roster::builtin_roster().require(&ids::SQLITE).unwrap().plan_policy()
     }
 
     fn from_fixture_rows(statement: &str, rows: &[(i64, i64, String)]) -> Result<Plan> {

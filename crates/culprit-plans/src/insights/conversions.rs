@@ -1,9 +1,11 @@
 //! One retained conversion supplies its native verdict, expression and operator relationship together.
+use culprit_core::engines::ids;
+
 use super::predicates::{
     column_reference, convert_calls, current_conversions, native_conversion_owner, native_conversion_references,
 };
 use super::{PlanInput, conditions};
-use culprit_core::{Engine, NodeKind, Plan, PlanConversion, PlanConversionIssue, PlanNode, dialect::Dialect};
+use culprit_core::{EngineId, NodeKind, Plan, PlanConversion, PlanConversionIssue, PlanNode, dialect::Dialect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConversionEffect {
@@ -111,10 +113,10 @@ pub fn conversion_evidence_in(input: PlanInput<'_>) -> Option<ConversionEvidence
 
 fn conversion_evidence_for(
     plan: &Plan,
-    owner: Engine,
+    owner: EngineId,
     dialect: impl FnOnce() -> &'static dyn Dialect,
 ) -> Option<ConversionEvidence<'_>> {
-    if owner != Engine::Mssql {
+    if owner != ids::MSSQL {
         return None;
     }
     let dialect = dialect();

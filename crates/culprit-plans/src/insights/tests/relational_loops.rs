@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 use culprit_core::plan_facts::{
     PlanAccessRows, PlanScanCompletion, PlanScanThread, RelationalInput, RelationalInputKind, RelationalInputProvenance,
@@ -32,7 +34,7 @@ fn tvp_loop() -> Plan {
     join.facts_mut().serial_execution_count = Some("1".into());
     join.facts_mut().inner_join = Some(true);
     join.children = vec![outer, inner];
-    let mut plan = actual(Engine::Mssql, join, 500.0);
+    let mut plan = actual(ids::MSSQL, join, 500.0);
     plan.statement = Some("SELECT r.id FROM @Rows r JOIN dbo.Items i ON r.id = i.id".into());
     plan
 }
@@ -403,7 +405,7 @@ fn access_filtering_and_final_aggregation_keep_their_native_row_populations() {
     let mut aggregate = measured(3, "Stream Aggregate", NodeKind::Aggregate, 1.0, 1.0, 1.0);
     aggregate.facts_mut().serial_execution_count = Some("1".into());
     aggregate.children.push(plan.root);
-    plan = actual(Engine::Mssql, aggregate, 500.0);
+    plan = actual(ids::MSSQL, aggregate, 500.0);
     let observed = loop_insight(&plan).expect("aggregate output does not erase inner work");
     assert!(observed.detail.contains(&t!("insight.nested_loops.tvp.result", actual = "1")));
     assert!(observed.detail.contains(&t!("insight.relational_input.access_counts", estimated = "100", actual = "20K")));
@@ -510,7 +512,7 @@ fn row_goals_semi_joins_spools_and_intermediate_input_operators_withhold_the_str
                 let mut top = measured(3, "Top", NodeKind::Other, 1.0, 1.0, 1.0);
                 top.facts_mut().serial_execution_count = Some("1".into());
                 top.children.push(plan.root);
-                plan = actual(Engine::Mssql, top, 500.0);
+                plan = actual(ids::MSSQL, top, 500.0);
             }
             "spool" => {
                 let mut spool = measured(3, "Table Spool", NodeKind::Spool, 1.0, 10_000.0, 10_000.0);

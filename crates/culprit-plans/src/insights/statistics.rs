@@ -1,6 +1,8 @@
 //! Plan insights about the optimizer's estimates: missing or stale statistics, and steps whose rows were far from
 //! the estimate.
 
+use culprit_core::engines::ids;
+
 use super::*;
 
 pub(super) fn misestimate(cx: &Cx) -> Vec<Draft> {
@@ -102,12 +104,12 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
             d.detail = detail.join(" ");
             let mysql_histograms = !cx.plan.facts().server_version.as_deref()
                 .is_some_and(|v| !v.contains("MariaDB") && !culprit_core::version_at_least(v, [8, 0, 0]));
-            let (fix, sql) = match (input, cx.engine(), &table) {
+            let (fix, sql) = match (input, cx.engine().as_str(), &table) {
                 (None, _, _) if parameters::access_mismatch(cx, n).is_some() => (parameters::access_advice(), None),
                 // A copied command cannot refresh session-local inputs; unknown kinds cannot authorize it either.
                 (Some(kind), _, _) => (relational_input_advice(kind, &table_leaf(&subject)), None),
                 (None, _, _) if unclassified_cast => (t!("insight.misestimate.fix.below"), None),
-                (None, Engine::Mssql, Some(t)) => (
+                (None, "mssql", Some(t)) => (
                     if cols.len() >= 2 {
                         t!("insight.misestimate.fix.mssql_columns", table = table_leaf(t))
                     } else {
@@ -119,11 +121,11 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                         format!("UPDATE STATISTICS {} WITH FULLSCAN;", cx.input.qualified(t))
                     }),
                 ),
-                (None, Engine::Yugabyte, Some(t)) => (
+                (None, "yugabyte", Some(t)) => (
                     t!("insight.misestimate.fix.yugabyte", table = table_leaf(t)),
                     cx.input.dialect().refresh_statistics(&cx.input.qualified(t)),
                 ),
-                (None, Engine::Postgres, Some(t)) => (
+                (None, "postgres", Some(t)) => (
                     if cols.len() >= 2 {
                         t!("insight.misestimate.fix.postgres_columns", table = table_leaf(t))
                     } else if on_expression {
@@ -138,20 +140,20 @@ fn output_misestimates(cx: &Cx) -> Vec<Draft> {
                     },
                 ),
                 // MariaDB collects histograms with its engine-independent statistics; MySQL has them from 8.0.
-                (None, Engine::Mysql, Some(t)) if cx.mariadb() && !cols.is_empty() => (
+                (None, "mysql", Some(t)) if cx.mariadb() && !cols.is_empty() => (
                     t!("insight.misestimate.fix.mariadb_columns", table = table_leaf(t), columns = format::list(&cols)),
                     Some(format!("ANALYZE TABLE {} PERSISTENT FOR COLUMNS ({}) INDEXES ();", cx.input.qualified(t), cols.iter().map(|c| cx.input.dialect().quote(c)).collect::<Vec<_>>().join(", "))),
                 ),
-                (None, Engine::Mysql, Some(t)) if mysql_histograms && !cols.is_empty() => (
+                (None, "mysql", Some(t)) if mysql_histograms && !cols.is_empty() => (
                     t!("insight.misestimate.fix.mysql_columns", table = table_leaf(t), columns = format::list(&cols)),
                     Some(format!("ANALYZE TABLE {} UPDATE HISTOGRAM ON {};", cx.input.qualified(t), cols.iter().map(|c| cx.input.dialect().quote(c)).collect::<Vec<_>>().join(", "))),
                 ),
-                (None, Engine::Mysql, Some(t)) => (
+                (None, "mysql", Some(t)) => (
                     t!("insight.misestimate.fix.refresh", table = table_leaf(t)),
                     cx.input.dialect().refresh_statistics(&cx.input.qualified(t)),
                 ),
-                (None, Engine::Clickhouse, Some(_)) => (t!("core.engines.clickhouse.sort_key"), None),
-                (None, Engine::Sqlite, Some(t)) => (
+                (None, "clickhouse", Some(_)) => (t!("core.engines.clickhouse.sort_key"), None),
+                (None, "sqlite", Some(t)) => (
                     t!("insight.misestimate.fix.refresh", table = table_leaf(t)),
                     cx.input.dialect().refresh_statistics(&cx.input.qualified(t)),
                 ),
@@ -337,7 +339,7 @@ fn index_seeked_on(cx: &Cx, table: &str, column: &str) -> Option<String> {
 }
 
 pub(super) fn index_ignored(cx: &Cx) -> Vec<Draft> {
-    if cx.engine() != Engine::Mysql {
+    if cx.engine() != ids::MYSQL {
         return Vec::new();
     }
     let mut out = Vec::new();

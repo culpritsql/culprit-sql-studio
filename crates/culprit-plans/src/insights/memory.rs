@@ -1,5 +1,7 @@
 //! Plan insights about memory: sorts and hashes that spill, and grants far larger or smaller than the run used.
 
+use culprit_core::engines::ids;
+
 use super::*;
 
 const MIN_OVERSIZED_GRANT_KIB: f64 = 10.0 * 1024.0;
@@ -29,7 +31,7 @@ pub(super) fn memory_grant_feedback(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn memory_grant(cx: &Cx) -> Vec<Draft> {
-    if cx.engine() != Engine::Mssql {
+    if cx.engine() != ids::MSSQL {
         return Vec::new();
     }
     let facts = cx.plan.facts();

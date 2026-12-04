@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 use crate::mssql::test_support::deadlocks::KEY_LOOKUP_XDL;
 fn event(name: &str, at: Option<&str>, fields: &str) -> String {
@@ -46,7 +48,7 @@ fn deadlocks_reuse_the_native_graph_classifier_and_redaction_without_invented_ut
     assert!(batch.issues.is_empty(), "{:?}", batch.issues);
     let mut expected =
         super::super::deadlocks::parse_deadlock_xml(KEY_LOOKUP_XDL, "supplied-extended-events-xml").unwrap().remove(0);
-    expected.redact_in(culprit_core::builtin_roster().require(&Engine::Mssql).unwrap().spec());
+    expected.redact_in(culprit_portable_roster::builtin_roster().require(&ids::MSSQL).unwrap().spec());
     assert_eq!(batch.deadlocks[0].1, expected);
     assert!(expected.at.is_none());
     assert!(

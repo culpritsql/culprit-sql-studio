@@ -2,14 +2,17 @@
 //! parameter values, statistics, memory, parallelism, plan kind) rather than the operators it picked. Works on plans
 //! from every engine; each scenario only fires when both plans carry the evidence for it.
 
+#[cfg(test)]
+use culprit_core::engines::ids;
+
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{insights::PlanInput, plan_diff::PlanDiff};
+use culprit_core::StatisticsInfo;
 use culprit_core::format;
-use culprit_core::model::{Engine, StatisticsInfo};
 use culprit_core::plan::{NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use culprit_core::{PlanPolicy, engines::PlanView, t};
 mod scalar_reuse;
@@ -728,7 +731,7 @@ impl From<&PlanName<'_>> for culprit_core::i18n::Arg {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use culprit_core::model::{Engine, Properties};
+    use culprit_core::Properties;
 
     fn compare_fixture(a: &Plan, a_name: &str, b: &Plan, b_name: &str, context: &CompareContext) -> PlanDiff {
         let [a, b] = [a, b].map(crate::fixture_plan);
@@ -780,7 +783,7 @@ mod tests {
         let mut plan = Plan {
             facts,
             view: None,
-            engine: Engine::Mssql,
+            engine: ids::MSSQL,
             kind: PlanKind::Estimated,
             statement: Some("SELECT * FROM orders WHERE status = @p1".into()),
             total_cost: root.subtree_cost,

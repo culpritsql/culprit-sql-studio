@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 
 const CONVERSION: &str = "CONVERT_IMPLICIT(nvarchar(64),[a].[name],0)=[@p]";
@@ -20,7 +22,7 @@ fn converted_plan() -> Plan {
     seek.self_cost = 100.0;
     let mut join = measured(0, "Hash Match", NodeKind::Join, 20_000.0, 20_000.0, 1.0);
     join.children = vec![scan, seek];
-    actual(Engine::Mssql, join, 400.0)
+    actual(ids::MSSQL, join, 400.0)
 }
 
 fn concern(plan: &Plan) -> PlanInsight {

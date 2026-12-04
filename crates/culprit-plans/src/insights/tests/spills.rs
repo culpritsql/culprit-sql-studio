@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
 
@@ -5,7 +7,7 @@ fn spilling_plan(kind: NodeKind, op: &str) -> Plan {
     let mut operator = measured(1, op, kind, 10_000.0, 10_000.0, 1.0);
     operator.warnings.push(PlanWarning::Spill);
     operator.runtime = Some(culprit_core::actual::NodeRuntime { spill_pages: Some(640.0), ..Default::default() });
-    actual(Engine::Mssql, operator, 500.0)
+    actual(ids::MSSQL, operator, 500.0)
 }
 
 fn spill_insight(plan: &Plan) -> PlanInsight {
@@ -121,7 +123,7 @@ fn verification_compares_equivalent_work_and_does_not_demand_zero_spills() {
 
 #[test]
 fn postgres_hash_batches_keep_native_evidence_without_an_estimate_sized_grant_or_sort_cure() {
-    for engine in [Engine::Postgres, Engine::Yugabyte] {
+    for engine in [ids::POSTGRES, ids::YUGABYTE] {
         let mut plan = spilling_plan(NodeKind::Join, "Hash");
         plan.engine = engine;
         plan.root.runtime = None;
@@ -141,7 +143,7 @@ fn postgres_hash_batches_keep_native_evidence_without_an_estimate_sized_grant_or
 #[test]
 fn native_mysql_merge_passes_are_recorded_without_sizing_session_memory_or_requiring_zero_passes() {
     let mut plan = spilling_plan(NodeKind::Sort, "Sort");
-    plan.engine = Engine::Mysql;
+    plan.engine = ids::MYSQL;
     plan.facts_mut().flavor = Some("MariaDB".into());
     plan.root.runtime = None;
     plan.root.facts_mut().sort_merge_passes = Some(3);
@@ -157,7 +159,7 @@ fn native_mysql_merge_passes_are_recorded_without_sizing_session_memory_or_requi
 #[test]
 fn an_unquantified_mysql_spill_never_invents_one_merge_pass_or_a_sort_only_remedy() {
     let mut plan = spilling_plan(NodeKind::Other, "Materialize");
-    plan.engine = Engine::Mysql;
+    plan.engine = ids::MYSQL;
     plan.root.runtime = None;
     let insight = spill_insight(&plan);
     assert!(insight.title.contains("reported a spill"));
@@ -233,13 +235,13 @@ fn estimated_or_generic_plans_cannot_lend_actual_statement_grants_even_with_meas
 
 #[test]
 fn other_engines_do_not_borrow_sql_server_statement_grants_for_their_spills() {
-    for engine in culprit_core::builtin_roster()
+    for engine in culprit_portable_roster::builtin_roster()
         .engines()
-        .map(culprit_core::ResolvedEngine::id)
-        .filter(|engine| *engine != Engine::Mssql)
+        .map(|engine| engine.id())
+        .filter(|engine| *engine != ids::MSSQL)
     {
         let mut plan = spilling_plan(NodeKind::Sort, "Sort");
-        plan.engine = engine;
+        plan.engine = engine.clone();
         let expected = insights_in(crate::fixture_plan_input(&plan))
             .into_iter()
             .filter(|insight| insight.rule == "spill")
@@ -278,7 +280,7 @@ fn same_plan_grant_delivery_does_not_move_an_unrelated_estimate_mismatch_under_t
         } else {
             root.children = vec![sort, input];
         }
-        let mut plan = actual(Engine::Mssql, root, 500.0);
+        let mut plan = actual(ids::MSSQL, root, 500.0);
         plan.facts_mut().memory_requested_kb = Some(8192.0);
         plan.facts_mut().memory_granted_kb = Some(4096.0);
         let insight = spill_insight(&plan);
@@ -304,7 +306,7 @@ fn multiple_spilling_operators_keep_the_whole_statement_grant_separate_from_each
     hash.runtime.as_mut().unwrap().spill_pages = Some(320.0);
     let mut root = measured(0, "Nested Loops", NodeKind::Join, 10_000.0, 10_000.0, 1.0);
     root.children = vec![sort, hash];
-    let mut plan = actual(Engine::Mssql, root, 500.0);
+    let mut plan = actual(ids::MSSQL, root, 500.0);
     plan.facts_mut().memory_requested_kb = Some(8192.0);
     plan.facts_mut().memory_granted_kb = Some(4096.0);
     let spills = insights_in(crate::fixture_plan_input(&plan))

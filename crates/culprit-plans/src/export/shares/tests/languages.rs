@@ -1,4 +1,6 @@
 //! Target-language coverage uses the same facts and one renderer; no translated string selects a branch.
+use culprit_core::engines::ids;
+
 use super::*;
 
 #[test]
@@ -26,7 +28,7 @@ fn localized_complete_sentences_keep_timing_units_and_the_native_read_unit_fact(
         ),
     ] {
         culprit_core::i18n::scope(language, || {
-            let native_plan = plan(Engine::Mssql, 0.01);
+            let native_plan = plan(ids::MSSQL, 0.01);
             assert_eq!(cheap_plan_reason(crate::fixture_plan_input(&native_plan), None), cheap);
             assert_eq!(
                 cheap_plan_reason(
@@ -52,7 +54,7 @@ fn decimal_row_grammar_is_native_cldr_and_a_missing_table_is_never_rebound_to_a_
         ("de", 1.04, "1,0 Zeilen", "seiner Tabelle"),
     ] {
         culprit_core::i18n::scope(language, || {
-            let mut plan = plan(Engine::Postgres, 1.0);
+            let mut plan = plan(ids::POSTGRES, 1.0);
             plan.root.op = "Seq Scan".into();
             plan.root.kind = NodeKind::Scan;
             plan.root.object = None;

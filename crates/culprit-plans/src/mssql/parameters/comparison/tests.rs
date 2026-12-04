@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 
 fn native(runtime: &str, cached: bool) -> Plan {
@@ -35,7 +37,7 @@ fn edited_json_facts_or_missing_original_payload_cannot_lend_native_input_or_cou
             "reads" => b.root.runtime.as_mut().unwrap().logical_reads = Some(1.0),
             "cache" => b.facts_mut().parameter_context.as_mut().unwrap().retrieved_from_cache = Some(true),
             "statement" => b.statement = Some("SELECT value FROM foreign.rows WHERE id=@p".into()),
-            "engine" => b.engine = Engine::Postgres,
+            "engine" => b.engine = ids::POSTGRES,
             _ => unreachable!(),
         }
         assert_eq!(compare(&a, &b).relation(), Relation::Unavailable, "{change}");

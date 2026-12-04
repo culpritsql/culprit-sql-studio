@@ -1,6 +1,8 @@
 //! ClickHouse exposes an estimated EXPLAIN tree and a versioned graph recorded for a single execution.
+use culprit_core::engines::ids;
+
 mod recorded;
-use culprit_core::{Engine, Error, NodeKind, Plan, PlanKind, PlanNode, Result, message};
+use culprit_core::{Error, NodeKind, Plan, PlanKind, PlanNode, Result, message};
 use serde_json::Value;
 
 use culprit_core::telemetry::{CLICKHOUSE_MAX_PLAN_NODES as MAX_NODES, ClickHouseOperatorShape};
@@ -77,7 +79,7 @@ pub fn parse_recorded(raw: &str) -> Result<Option<Plan>> {
 
 fn plan(raw: &str, kind: PlanKind, root: PlanNode) -> Plan {
     Plan {
-        engine: Engine::Clickhouse,
+        engine: ids::CLICKHOUSE,
         kind,
         statement: None,
         total_cost: 0.0,
@@ -166,7 +168,7 @@ fn pruning_steps(node: &Value) -> culprit_core::Properties {
 
 /// Native node type and child order describe structure. Per-run IDs and statistics do not.
 pub fn recorded_operator_shape(plan: &Plan) -> Option<ClickHouseOperatorShape> {
-    if plan.engine != Engine::Clickhouse {
+    if plan.engine != ids::CLICKHOUSE {
         return None;
     }
     let mut shape = ClickHouseOperatorShape { fingerprint: String::new(), steps: 0, joins: 0, sorts: 0, aggregates: 0 };

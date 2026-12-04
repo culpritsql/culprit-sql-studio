@@ -1,5 +1,8 @@
 //! Saved-wire presence of Showplan facts before their typed readers can normalize them away.
 
+#[cfg(test)]
+use culprit_core::engines::ids;
+
 use crate::portable_shape::{FactScope, RawFact};
 
 fn table_variable_or_parameter(input: &serde_json::Value) -> bool {
@@ -32,7 +35,7 @@ mod tests {
         PortablePlan,
         admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster},
     };
-    use culprit_core::{Engine, EngineRefusal, Plan, Roster};
+    use culprit_core::{EngineRefusal, Plan};
     use serde_json::json;
 
     #[test]
@@ -41,8 +44,8 @@ mod tests {
             crate::parse_fixture_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let mut baseline = serde_json::to_value(baseline).unwrap();
         baseline["root"]["runtime"] = json!({"thread_rows":[]});
-        let oracle = Roster::new([Engine::Postgres]).unwrap();
-        let full = culprit_core::builtin_roster();
+        let oracle = culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap();
+        let full = culprit_portable_roster::builtin_roster();
         let reader = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS);
         let schema = culprit_core::telemetry::MssqlCurrentTypeSchema::unavailable(
             "2026-11-19T12:00:00Z".into(),
@@ -147,6 +150,6 @@ mod tests {
             Case::new(Operator, "serial_execution_count", json!("1"), json!("0")),
             Case::number(Operator, "estimated_rows_without_goal"),
         ]);
-        assert_normalization_claims(&RAW_CLAIMS[5..], cases, &[Engine::Mssql]);
+        assert_normalization_claims(&RAW_CLAIMS[5..], cases, &[ids::MSSQL]);
     }
 }

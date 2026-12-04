@@ -1,5 +1,8 @@
 //! Required shape of a portable plan before opening its engine or running native fact deserializers.
 
+#[cfg(test)]
+use culprit_core::engines::ids;
+
 use culprit_core::{NodeKind, Plan, PlanKind, PlanWarning, model::Properties, plan::PlanIndexHint};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -133,7 +136,7 @@ pub(crate) enum FactScope {
 pub(crate) mod raw_claim_tests {
     use super::*;
     use crate::admission::{BUILTIN_PLAN_FORMATS, PlanRoster};
-    use culprit_core::{Engine, EngineRefusal, Roster};
+    use culprit_core::{EngineId, EngineRefusal};
 
     pub(crate) struct NormalizationCase {
         scope: FactScope,
@@ -155,13 +158,13 @@ pub(crate) mod raw_claim_tests {
     pub(crate) fn assert_normalization_claims(
         declarations: &[RawFact],
         cases: Vec<NormalizationCase>,
-        owners: &[Engine],
+        owners: &[EngineId],
     ) {
         assert_eq!(declarations.len(), cases.len());
         let base = crate::parse_fixture_plan("QUERY PLAN\n`--SCAN orders").unwrap();
         let base = serde_json::to_value(base).unwrap();
-        let foreign = Roster::new([Engine::Sqlite]).unwrap();
-        let full = culprit_core::builtin_roster();
+        let foreign = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
+        let full = culprit_portable_roster::builtin_roster();
         let reader = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS);
         let ordinary = base.to_string();
         let ordinary = PortablePlan::from_wire(&ordinary).unwrap();
@@ -209,8 +212,8 @@ pub(crate) mod raw_claim_tests {
                     assert!(matches!(error, Err(PlanReadError::Refused(EngineRefusal::InvalidSource))), "{field}");
                 }
 
-                for &owner in owners {
-                    let roster = Roster::new([owner]).unwrap();
+                for owner in owners {
+                    let roster = culprit_portable_roster::builtin_subset(std::slice::from_ref(owner)).unwrap();
                     let reader = PlanRoster::new(&roster, BUILTIN_PLAN_FORMATS);
                     wire["engine"] = serde_json::to_value(owner).unwrap();
                     let mut decodes = 0;

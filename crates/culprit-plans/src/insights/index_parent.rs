@@ -1,11 +1,13 @@
 //! A native original view kind refuses table-index advice without joining a current catalog by name.
+use culprit_core::engines::ids;
+
 use super::*;
 use culprit_core::telemetry::MssqlIndexParentKind;
 
 /// Direct original ownership, or one objectless operator whose owned inputs are all the same known native view.
 /// False means unproved here; it never establishes an ordinary table from a missing/general native index kind.
-pub fn original_indexed_view_input(engine: Engine, primary: &PlanNode) -> bool {
-    if engine != Engine::Mssql {
+pub fn original_indexed_view_input(engine: EngineId, primary: &PlanNode) -> bool {
+    if engine != ids::MSSQL {
         return false;
     }
     if primary.object.is_some() {
@@ -22,7 +24,7 @@ pub fn original_indexed_view_input(engine: Engine, primary: &PlanNode) -> bool {
         })
 }
 pub(super) fn is_original_indexed_view(cx: &Cx<'_>, draft: &Draft) -> bool {
-    if cx.engine() != Engine::Mssql || draft.area != InsightArea::Index || !cx.node_ids_unique {
+    if cx.engine() != ids::MSSQL || draft.area != InsightArea::Index || !cx.node_ids_unique {
         return false;
     }
     if let Some(subject) = draft.index_subject_node.and_then(|id| cx.node(id)) {

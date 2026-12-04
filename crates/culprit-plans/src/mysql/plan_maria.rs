@@ -7,8 +7,10 @@
 //! adds measured `r_*` members to every operation: loops, rows per loop, the share kept by the condition, time and
 //! pages. A running statement's `SHOW ANALYZE` has the same members, counted so far.
 
+use culprit_core::engines::ids;
+
 use culprit_core::plan_facts::PlanTemporaryTableUse;
-use culprit_core::{Engine, NodeKind, NodeRuntime, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t};
+use culprit_core::{NodeKind, NodeRuntime, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t};
 use serde_json::{Map, Value};
 
 use crate::mysql::{Context, access_op, flag, new_node, number_field, scalar_text, strings, text, unquote};
@@ -127,7 +129,7 @@ fn parse_for(
             ..Default::default()
         },
         view: None,
-        engine: Engine::Mysql,
+        engine: ids::MYSQL,
         kind,
         statement: statement.map(str::to_string),
         total_cost: root.subtree_cost,

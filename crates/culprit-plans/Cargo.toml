@@ -19,7 +19,11 @@ test-support = ["telemetry"]
 [dependencies]
 # Standalone consumers can select English only without changing native workspace defaults.
 culprit-core = { path = "../culprit-core", default-features = false }
+culprit-mssql-portable = { path = "../engines/mssql/portable", default-features = false }
 roxmltree.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 ts-rs.workspace = true
+
+[dev-dependencies]
+culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false }

@@ -1,5 +1,8 @@
 //! Source-free HTTP handler for shared browser access to telemetry archives.
 //! Contains zero database drivers, zero collector schedulers and zero write-store features.
+#[cfg(test)]
+use culprit_core::engines::ids;
+
 mod request_policy;
 pub use request_policy::{PublicOrigin, RequestRefusal};
 
@@ -265,8 +268,8 @@ impl ArchiveWebApp {
                             if let Err(error) = envelope.request.validate() {
                                 return json_error(400, &error);
                             }
-                            if let Some(engine) = envelope.request.filter.engine
-                                && let Err(error) = self.roster.require(&engine)
+                            if let Some(engine) = envelope.request.filter.engine.as_ref()
+                                && let Err(error) = self.roster.require(engine)
                             {
                                 return json_error(400, &error);
                             }
@@ -814,7 +817,13 @@ mod tests {
     fn test_app(options: ArchiveWebOptions) -> ArchiveWebApp {
         options.validate().unwrap();
         let reader = Arc::new(StubReader::default());
-        ArchiveWebApp::new(test_connection(), reader.clone(), reader, options, Arc::new(culprit_core::builtin_roster()))
+        ArchiveWebApp::new(
+            test_connection(),
+            reader.clone(),
+            reader,
+            options,
+            Arc::new(culprit_portable_roster::builtin_roster()),
+        )
     }
 
     #[test]
@@ -919,10 +928,9 @@ mod tests {
 
     #[tokio::test]
     async fn plan_import_refuses_an_excluded_engine_before_its_native_codec() {
-        use culprit_core::{Engine, Roster};
         let reader = Arc::new(StubReader::default());
-        let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
-        let expected = culprit_core::i18n::scope("en", || roster.require(&Engine::Postgres).unwrap_err());
+        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
+        let expected = culprit_core::i18n::scope("en", || roster.require(&ids::POSTGRES).unwrap_err());
         let options = ArchiveWebOptions { require_auth_header: Some("X-User".into()), ..test_options() };
         let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, options, roster);
         let headers = BTreeMap::from([
@@ -948,7 +956,7 @@ mod tests {
     }
 
     fn fixture_parse_plan(text: &str) -> std::result::Result<Plan, culprit_plans::admission::PlanReadError> {
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         culprit_plans::admission::PlanRoster::new(&roster, culprit_plans::admission::BUILTIN_PLAN_FORMATS).parse(
             text,
             None,
@@ -961,7 +969,7 @@ mod tests {
         let app = test_app(test_options());
         let plan = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let other = fixture_parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();
-        let roster = culprit_core::builtin_roster();
+        let roster = culprit_portable_roster::builtin_roster();
         let [a, b] = culprit_plans::admission::PlanRoster::new(&roster, &[]).open_pair(&plan, &other).unwrap();
         let diff = culprit_plans::compare_plans_in(a, "a", b, "b", Default::default(), &roster).unwrap();
         let export = culprit_plans::export::export_plan_in(
@@ -1006,8 +1014,7 @@ mod tests {
 
     #[tokio::test]
     async fn plan_compare_and_export_refuse_an_excluded_reply_owner() {
-        use culprit_core::{Engine, Roster};
-        let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
         let reader = Arc::new(StubReader::default());
         let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
         let plan = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
@@ -1147,12 +1154,11 @@ mod tests {
 
     #[tokio::test]
     async fn archive_fleet_refuses_an_excluded_filter_after_validation_before_calling_the_reader() {
-        use culprit_core::{Engine, Roster};
         let reader = Arc::new(StubReader::default());
-        let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
         let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
         let mut request = WarehouseFleetRequest { as_of: "2026-04-01T12:00:00Z".into(), ..Default::default() };
-        request.filter.engine = Some(Engine::Postgres);
+        request.filter.engine = Some(ids::POSTGRES);
         let malformed = WarehouseFleetRequest { page_rows: 0, ..request.clone() };
         let invalid = malformed.validate().unwrap_err();
         let headers =
@@ -1177,14 +1183,12 @@ mod tests {
 
     #[tokio::test]
     async fn archive_fleet_filter_discloses_roster_only_after_authentication() {
-        use culprit_core::{Engine, Roster};
-
         let body = filtered_fleet_body();
         let mut auth_refusals = Vec::new();
-        for (engine, status, reads) in [(Engine::Postgres, 200, 1), (Engine::Sqlite, 400, 0)] {
+        for (engine, status, reads) in [(ids::POSTGRES, 200, 1), (ids::SQLITE, 400, 0)] {
             let reader = Arc::new(StubReader::default());
             let options = ArchiveWebOptions { require_auth_header: Some("X-User".into()), ..test_options() };
-            let roster = Arc::new(Roster::new([engine]).unwrap());
+            let roster = Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap());
             let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), options, roster);
             let mut headers =
                 BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
@@ -1213,7 +1217,7 @@ mod tests {
 
     #[tokio::test]
     async fn archive_fleet_reader_failures_do_not_become_client_refusals() {
-        use culprit_core::{Engine, Roster, telemetry::DeliveryProblem};
+        use culprit_core::telemetry::DeliveryProblem;
 
         let failures: [fn() -> Error; 6] = [
             || DeliveryProblem::InvalidContract.error(),
@@ -1225,7 +1229,7 @@ mod tests {
         ];
         for failure in failures {
             let reader = Arc::new(StubReader { fleet_error: Some(failure), ..Default::default() });
-            let roster = Arc::new(Roster::new([Engine::Postgres]).unwrap());
+            let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap());
             let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
             let reply = fleet_request(&app, &filtered_fleet_body()).await;
             assert_eq!(reply.status, 500);
@@ -1241,7 +1245,7 @@ mod tests {
             reader.clone(),
             reader,
             test_options(),
-            Arc::new(Roster::new([Engine::Postgres]).unwrap()),
+            Arc::new(culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap()),
         );
         assert_eq!(fleet_request(&app, &filtered_fleet_body()).await.status, 504);
     }
@@ -1300,7 +1304,7 @@ mod tests {
         let fixture =
             ReadOnlyFixture::capture_at(source, rows, 880_001, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
         let adapters = Arc::new(FixtureAdapters(fixture.with_fleet_lookahead()));
-        let roster = Arc::new(culprit_core::builtin_roster());
+        let roster = Arc::new(culprit_portable_roster::builtin_roster());
         let runtime = EvidenceRuntime::empty(roster.clone())
             .with_recovery_provider(adapters.clone())
             .unwrap()
@@ -1355,19 +1359,19 @@ mod tests {
 
     fn filtered_fleet_body() -> Vec<u8> {
         let mut request = WarehouseFleetRequest { as_of: "2026-04-01T12:00:00Z".into(), ..Default::default() };
-        request.filter.engine = Some(culprit_core::Engine::Postgres);
+        request.filter.engine = Some(ids::POSTGRES);
         serde_json::to_vec(&serde_json::json!({"connection": test_connection().reference, "request": request})).unwrap()
     }
 
     #[tokio::test]
     async fn archive_fleet_refuses_an_excluded_collector_target_in_a_nonempty_reply() {
-        use culprit_core::{Engine, Roster, WarehouseCollectorTarget, telemetry::CollectorConnectionOutcome};
+        use culprit_core::{WarehouseCollectorTarget, telemetry::CollectorConnectionOutcome};
 
         let reader = Arc::new(StubReader {
             collector_target: Some(WarehouseCollectorTarget {
                 connection_id: "collection".into(),
                 connection_name: "shop".into(),
-                engine: Engine::Postgres,
+                engine: ids::POSTGRES,
                 connection_outcome: CollectorConnectionOutcome::Success,
                 original_status: None,
                 original_stop: None,
@@ -1381,8 +1385,8 @@ mod tests {
         let headers =
             BTreeMap::from([("host".into(), LOOPBACK.into()), ("content-type".into(), "application/json".into())]);
         let request = fleet_request_body();
-        for (engine, status) in [(Engine::Postgres, 200), (Engine::Sqlite, 500)] {
-            let roster = Arc::new(Roster::new([engine]).unwrap());
+        for (engine, status) in [(ids::POSTGRES, 200), (ids::SQLITE, 500)] {
+            let roster = Arc::new(culprit_portable_roster::builtin_subset(std::slice::from_ref(&engine)).unwrap());
             let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader.clone(), test_options(), roster);
             let reply = app
                 .dispatch(
@@ -1406,7 +1410,7 @@ mod tests {
 
     #[tokio::test]
     async fn archive_plan_rendering_admits_nested_owners_from_the_receiving_roster() {
-        use culprit_core::{Engine, EngineRefusal, Roster, signals::DocdbMetrics};
+        use culprit_core::{EngineRefusal, signals::DocdbMetrics};
         use serde_json::json;
 
         let full = test_app(test_options());
@@ -1416,7 +1420,7 @@ mod tests {
             reader.clone(),
             reader,
             test_options(),
-            Arc::new(Roster::new([Engine::Postgres]).unwrap()),
+            Arc::new(culprit_portable_roster::builtin_subset(&[ids::POSTGRES]).unwrap()),
         );
         let before = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let mut mixed = before.clone();
@@ -1448,13 +1452,12 @@ mod tests {
 
     #[tokio::test]
     async fn archive_export_diff_rejects_bad_format_before_an_excluded_second_plan() {
-        use culprit_core::{Engine, Roster};
         let reader = Arc::new(StubReader::default());
-        let roster = Arc::new(Roster::new([Engine::Sqlite]).unwrap());
+        let roster = Arc::new(culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap());
         let app = ArchiveWebApp::new(test_connection(), reader.clone(), reader, test_options(), roster);
         let pg = fixture_parse_plan(r#"{"Plan":{"Node Type":"Seq Scan","Relation Name":"orders"}}"#).unwrap();
         let mut sqlite = pg.clone();
-        sqlite.engine = Engine::Sqlite;
+        sqlite.engine = ids::SQLITE;
         let mut request = serde_json::json!({
             "a":sqlite,"b":pg,"nameA":"before","nameB":"after","format":"bad-format","options":{}
         });

@@ -1,4 +1,6 @@
 //! Same native runtime inputs permit an observed operator-work comparison, never an exclusive parameter cause.
+use culprit_core::engines::ids;
+
 use super::*;
 use crate::insights::{LookupReadComparison, lookup_read_comparison};
 
@@ -9,7 +11,7 @@ pub(super) fn scenario(
     name_b: &str,
 ) -> Option<Scenario> {
     if pair.relation != NativeRuntimeInputRelation::Same
-        || pair.a.engine != Engine::Mssql
+        || pair.a.engine != ids::MSSQL
         || pair.b.engine != pair.a.engine
         || pair.a.kind != PlanKind::Actual
         || pair.b.kind != PlanKind::Actual

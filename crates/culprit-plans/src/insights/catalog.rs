@@ -1,10 +1,11 @@
 //! Plan enrichment boundary: stamps catalog facts (changed column types, table indexes, partition parents, index
 //! access methods, MySQL possible keys, and SQL Server parallelism settings) onto plans.
 
+use culprit_core::engines::ids;
 #[cfg(feature = "telemetry")]
 use std::collections::HashMap;
 
-use culprit_core::model::Engine;
+use culprit_core::EngineId;
 #[cfg(any(test, feature = "telemetry"))]
 use culprit_core::plan::NodeKind;
 use culprit_core::plan::{Plan, PlanNode};
@@ -49,20 +50,20 @@ pub const TABLE_GONE: &str = "Table not in the catalog";
 const POSSIBLE_KEY_COLUMNS: &str = "possible_keys_columns";
 
 pub(super) fn updates_statistics(plan: &Plan) -> bool {
-    plan.engine == Engine::Mssql
+    plan.engine == ids::MSSQL
         && (plan.facts().statistics_maintenance.is_some()
-            || plan.statement.as_deref().is_some_and(|s| maintains_statistics(plan.engine, s)))
+            || plan.statement.as_deref().is_some_and(|s| maintains_statistics(&plan.engine, s)))
 }
 
 /// The recorded operation is authoritative when SQL Server captures its internal SELECT/sort instead of the
 /// enclosing UPDATE STATISTICS. A user SELECT with a similar shape establishes no maintenance operation.
-pub fn statistics_maintenance_note(engine: Engine, statement: &str) -> Option<String> {
-    maintains_statistics(engine, statement).then(statistics_note)
+pub fn statistics_maintenance_note(engine: EngineId, statement: &str) -> Option<String> {
+    maintains_statistics(&engine, statement).then(statistics_note)
 }
 
 /// Whether `statement` is SQL Server's UPDATE STATISTICS: the one test behind [`statistics_maintenance_note`].
-fn maintains_statistics(engine: Engine, statement: &str) -> bool {
-    engine == Engine::Mssql && culprit_core::sql::mssql_statistics_target(statement).is_some()
+fn maintains_statistics(engine: &EngineId, statement: &str) -> bool {
+    engine == &ids::MSSQL && culprit_core::sql::mssql_statistics_target(statement).is_some()
 }
 
 /// Mark a statement under the admitted owner of the plan it describes.
@@ -70,11 +71,11 @@ fn maintains_statistics(engine: Engine, statement: &str) -> bool {
 #[doc(hidden)]
 pub fn mark_query_in(plan: &mut Plan, statement: &str, policy: culprit_core::PlanPolicy) -> culprit_core::Result<()> {
     let owner = culprit_core::engines::PlanView::open(plan, policy)?.id();
-    mark_query_for(plan, statement, owner);
+    mark_query_for(plan, statement, &owner);
     Ok(())
 }
 
-fn mark_query_for(plan: &mut Plan, statement: &str, owner: Engine) {
+fn mark_query_for(plan: &mut Plan, statement: &str, owner: &EngineId) {
     plan.facts_mut().statistics_maintenance = None;
     plan.props.remove(STATISTICS_MAINTENANCE);
     if maintains_statistics(owner, statement) {
@@ -85,8 +86,8 @@ fn mark_query_for(plan: &mut Plan, statement: &str, owner: Engine) {
 
 /// Stamps the server's parallelism settings ([`COST_THRESHOLD`], [`SERVER_MAXDOP`], [`DATABASE_MAXDOP`]) on a plan.
 #[cfg(any(test, feature = "telemetry"))]
-pub(crate) fn mark_parallel_settings(plan: &mut Plan, settings_owner: Engine, settings: &[(&'static str, String)]) {
-    if plan.engine != settings_owner {
+pub(crate) fn mark_parallel_settings(plan: &mut Plan, settings_owner: &EngineId, settings: &[(&'static str, String)]) {
+    if &plan.engine != settings_owner {
         return;
     }
     use culprit_core::plan_facts::{count, nonnegative};
@@ -162,7 +163,7 @@ struct CatalogContext<'a> {
     pub partition_parents: &'a HashMap<String, Option<String>>,
     pub table_kinds: &'a HashMap<String, Option<String>>,
     pub logical_rows: Option<&'a HashMap<String, Option<f64>>>,
-    pub parallel_settings: Option<(Engine, &'a [(&'static str, String)])>,
+    pub parallel_settings: Option<(&'a EngineId, &'a [(&'static str, String)])>,
     pub stopped: bool,
 }
 
@@ -170,7 +171,7 @@ struct CatalogContext<'a> {
 fn apply_catalog_for(
     plan: &mut Plan,
     context: CatalogContext<'_>,
-    owner: Engine,
+    owner: &EngineId,
     is_system_object: impl Fn(&str) -> bool + Copy,
 ) {
     apply_changed_columns_for(plan, context.columns, owner);
@@ -187,12 +188,12 @@ fn apply_catalog_for(
 
 /// Recompute catalog-backed conversion context. A qualified operand never inherits another schema's column type.
 pub fn apply_changed_columns(plan: &mut Plan, columns: &[CatalogColumn<'_>]) {
-    let owner = plan.engine;
-    apply_changed_columns_for(plan, columns, owner);
+    let owner = plan.engine.clone();
+    apply_changed_columns_for(plan, columns, &owner);
 }
 
-fn apply_changed_columns_for(plan: &mut Plan, columns: &[CatalogColumn<'_>], owner: Engine) {
-    if owner != Engine::Mssql {
+fn apply_changed_columns_for(plan: &mut Plan, columns: &[CatalogColumn<'_>], owner: &EngineId) {
+    if owner != &ids::MSSQL {
         return;
     }
     let mut texts: Vec<String> = plan.facts().conversions.iter().map(|c| c.expression.clone()).collect();
@@ -281,8 +282,8 @@ pub struct CatalogTable {
 /// of a statement that stopped running (`stopped`), an operator on a table the catalog lists in no schema is marked
 /// [`TABLE_GONE`]; not one the plan names without a schema (SQLite names a table by its alias) or a derived table.
 #[cfg(test)]
-pub fn mark_table_indexes(engine: Engine, n: &mut PlanNode, tables: &[CatalogTable], stopped: bool) {
-    mark_table_indexes_for(n, tables, stopped, true, |object| is_engine_system_object(engine, object));
+pub fn mark_table_indexes(engine: EngineId, n: &mut PlanNode, tables: &[CatalogTable], stopped: bool) {
+    mark_table_indexes_for(n, tables, stopped, true, |object| is_engine_system_object(&engine, object));
 }
 
 #[cfg(any(test, feature = "telemetry"))]
@@ -340,12 +341,12 @@ fn mark_table_indexes_for(
 /// index on the filtered column can be told from one on the join column ([`super::predicates::possible_keys_for_filter`]).
 /// A key the catalog doesn't show, or shows on two tables of that name, leaves the scan unmarked.
 pub fn apply_possible_keys(plan: &mut Plan, indexes: &[CatalogIndex<'_>]) {
-    let owner = plan.engine;
-    apply_possible_keys_for(plan, indexes, owner);
+    let owner = plan.engine.clone();
+    apply_possible_keys_for(plan, indexes, &owner);
 }
 
-fn apply_possible_keys_for(plan: &mut Plan, indexes: &[CatalogIndex<'_>], owner: Engine) {
-    if owner != Engine::Mysql {
+fn apply_possible_keys_for(plan: &mut Plan, indexes: &[CatalogIndex<'_>], owner: &EngineId) {
+    if owner != &ids::MYSQL {
         return;
     }
     fn walk(n: &mut PlanNode, indexes: &[CatalogIndex<'_>]) {

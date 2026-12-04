@@ -1,7 +1,9 @@
+use culprit_core::engines::ids;
+
 use super::*;
 
 fn native_limit(reason: Option<&str>) -> Plan {
-    let mut plan = plan(Engine::Mssql, node(0, "Table Scan", NodeKind::Scan));
+    let mut plan = plan(ids::MSSQL, node(0, "Table Scan", NodeKind::Scan));
     plan.facts_mut().optimization_early_abort = reason.map(str::to_owned);
     plan
 }
@@ -54,13 +56,13 @@ fn normal_early_stop_unknown_labels_and_display_properties_do_not_manufacture_a_
         plan.facts_mut().compile_memory_kb = Some(1_000_000.0);
         assert!(limit(&plan).is_none(), "{reason:?}");
     }
-    for engine in culprit_core::builtin_roster()
+    for engine in culprit_portable_roster::builtin_roster()
         .engines()
-        .map(culprit_core::ResolvedEngine::id)
-        .filter(|engine| *engine != Engine::Mssql)
+        .map(|engine| engine.id())
+        .filter(|engine| *engine != ids::MSSQL)
     {
         let mut plan = native_limit(Some("TimeOut"));
-        plan.engine = engine;
+        plan.engine = engine.clone();
         assert!(limit(&plan).is_none(), "{engine:?} cannot inherit SQL Server native reason semantics");
     }
 }

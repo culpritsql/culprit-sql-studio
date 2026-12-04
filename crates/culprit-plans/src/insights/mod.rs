@@ -6,11 +6,13 @@
 //! (or an estimated plan) doesn't record something a rule needs, the rule stays silent and [`coverage_note_in`] says so in one
 //! sentence instead of pretending there's nothing to find.
 
+use culprit_core::engines::ids;
+
 use std::collections::HashMap;
 
+use culprit_core::EngineId;
 use culprit_core::finding::Severity;
 use culprit_core::format;
-use culprit_core::model::Engine;
 use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_core::{
@@ -85,53 +87,49 @@ pub fn table_gone(plan: &Plan, insight: &PlanInsight) -> Option<String> {
 pub const MEMORY_GRANT_FEEDBACK_RULE: &str = "memory-grant-feedback";
 
 /// Every rule, for docs and `culprit checks`-style listings: (id, engines, one line).
-pub const RULES: &[(&str, &[Engine], RuleLine)] = &[
+pub static RULES: &[(&str, &[EngineId], RuleLine)] = &[
     ("deep-pagination", ALL, RuleLine(catalog_key!("insight.deep_pagination.rule"))),
-    ("partition-filtering", &[Engine::Postgres], RuleLine(catalog_key!("insight.partition_filtering.rule"))),
+    ("partition-filtering", &[ids::POSTGRES], RuleLine(catalog_key!("insight.partition_filtering.rule"))),
     ("cross-table-or", ALL, RuleLine(catalog_key!("insight.cross_table_or.rule"))),
-    ("key-lookups", &[Engine::Mssql], RuleLine(catalog_key!("insight.key_lookups.rule"))),
+    ("key-lookups", &[ids::MSSQL], RuleLine(catalog_key!("insight.key_lookups.rule"))),
     ("scan-filter", ALL, RuleLine(catalog_key!("insight.scan_filter.rule"))),
-    ("missing-index-hint", &[Engine::Mssql], RuleLine(catalog_key!("insight.missing_index_hint.rule"))),
-    ("implicit-conversion", &[Engine::Mssql], RuleLine(catalog_key!("insight.implicit_conversion.rule"))),
+    ("missing-index-hint", &[ids::MSSQL], RuleLine(catalog_key!("insight.missing_index_hint.rule"))),
+    ("implicit-conversion", &[ids::MSSQL], RuleLine(catalog_key!("insight.implicit_conversion.rule"))),
     ("non-sargable", ALL, RuleLine(catalog_key!("insight.non_sargable.rule"))),
     ("leading-wildcard", ALL, RuleLine(catalog_key!("insight.leading_wildcard.rule"))),
     ("not-in", ALL, RuleLine(catalog_key!("insight.not_in.rule"))),
-    ("scalar-udf", &[Engine::Mssql], RuleLine(catalog_key!("insight.scalar_udf.rule"))),
-    ("parallelism-blocked", &[Engine::Mssql], RuleLine(catalog_key!("insight.parallelism_blocked.rule"))),
-    ("parallel-skew", &[Engine::Mssql, Engine::Postgres], RuleLine(catalog_key!("insight.parallel_skew.rule"))),
+    ("scalar-udf", &[ids::MSSQL], RuleLine(catalog_key!("insight.scalar_udf.rule"))),
+    ("parallelism-blocked", &[ids::MSSQL], RuleLine(catalog_key!("insight.parallelism_blocked.rule"))),
+    ("parallel-skew", &[ids::MSSQL, ids::POSTGRES], RuleLine(catalog_key!("insight.parallel_skew.rule"))),
     ("eager-spool", &[EAGER_SPOOL_OWNER], RuleLine(catalog_key!("insight.eager_spool.rule"))),
-    ("automatic-index", &[Engine::Sqlite], RuleLine(catalog_key!("insight.automatic_index.rule"))),
+    ("automatic-index", &[ids::SQLITE], RuleLine(catalog_key!("insight.automatic_index.rule"))),
     ("spill", ALL, RuleLine(catalog_key!("insight.spill.rule"))),
-    ("memory-grant", &[Engine::Mssql], RuleLine(catalog_key!("insight.memory_grant.rule"))),
-    (MEMORY_GRANT_FEEDBACK_RULE, &[Engine::Mssql], RuleLine(catalog_key!("insight.memory_grant_feedback.rule"))),
+    ("memory-grant", &[ids::MSSQL], RuleLine(catalog_key!("insight.memory_grant.rule"))),
+    (MEMORY_GRANT_FEEDBACK_RULE, &[ids::MSSQL], RuleLine(catalog_key!("insight.memory_grant_feedback.rule"))),
     ("misestimate", ALL, RuleLine(catalog_key!("insight.misestimate.rule"))),
     ("relational-input-access", ALL, RuleLine(catalog_key!("insight.relational_input_access.rule"))),
     ("parameter-context", ALL, RuleLine(catalog_key!("insight.parameter_context.rule"))),
     ("nested-loops", ALL, RuleLine(catalog_key!("insight.nested_loops.rule"))),
     ("big-sort", ALL, RuleLine(catalog_key!("insight.big_sort.rule"))),
     ("no-join-predicate", ALL, RuleLine(catalog_key!("insight.no_join_predicate.rule"))),
-    ("missing-statistics", &[Engine::Mssql], RuleLine(catalog_key!("insight.missing_statistics.rule"))),
-    ("optimizer-timeout", &[Engine::Mssql], RuleLine(catalog_key!("insight.optimizer_timeout.rule"))),
-    ("legacy-ce", &[Engine::Mssql], RuleLine(catalog_key!("insight.legacy_ce.rule"))),
-    (
-        "slow-compile",
-        &[Engine::Mssql, Engine::Postgres, Engine::Yugabyte],
-        RuleLine(catalog_key!("insight.slow_compile.rule")),
-    ),
-    ("many-to-many", &[Engine::Mssql], RuleLine(catalog_key!("insight.many_to_many.rule"))),
-    ("remote-query", &[Engine::Mssql], RuleLine(catalog_key!("insight.remote_query.rule"))),
-    ("heap-fetches", &[Engine::Postgres], RuleLine(catalog_key!("insight.heap_fetches.rule"))),
-    ("lossy-bitmap", &[Engine::Postgres], RuleLine(catalog_key!("insight.lossy_bitmap.rule"))),
-    ("workers-short", &[Engine::Postgres], RuleLine(catalog_key!("insight.workers_short.rule"))),
-    ("jit", &[Engine::Postgres], RuleLine(catalog_key!("insight.jit.rule"))),
+    ("missing-statistics", &[ids::MSSQL], RuleLine(catalog_key!("insight.missing_statistics.rule"))),
+    ("optimizer-timeout", &[ids::MSSQL], RuleLine(catalog_key!("insight.optimizer_timeout.rule"))),
+    ("legacy-ce", &[ids::MSSQL], RuleLine(catalog_key!("insight.legacy_ce.rule"))),
+    ("slow-compile", &[ids::MSSQL, ids::POSTGRES, ids::YUGABYTE], RuleLine(catalog_key!("insight.slow_compile.rule"))),
+    ("many-to-many", &[ids::MSSQL], RuleLine(catalog_key!("insight.many_to_many.rule"))),
+    ("remote-query", &[ids::MSSQL], RuleLine(catalog_key!("insight.remote_query.rule"))),
+    ("heap-fetches", &[ids::POSTGRES], RuleLine(catalog_key!("insight.heap_fetches.rule"))),
+    ("lossy-bitmap", &[ids::POSTGRES], RuleLine(catalog_key!("insight.lossy_bitmap.rule"))),
+    ("workers-short", &[ids::POSTGRES], RuleLine(catalog_key!("insight.workers_short.rule"))),
+    ("jit", &[ids::POSTGRES], RuleLine(catalog_key!("insight.jit.rule"))),
     (
         "correlated-subquery",
-        &[Engine::Postgres, Engine::Yugabyte, Engine::Mysql],
+        &[ids::POSTGRES, ids::YUGABYTE, ids::MYSQL],
         RuleLine(catalog_key!("insight.correlated_subquery.rule")),
     ),
-    ("join-buffer", &[Engine::Mysql], RuleLine(catalog_key!("insight.join_buffer.rule"))),
-    ("temp-table-sort", &[Engine::Mysql], RuleLine(catalog_key!("insight.temp_table_sort.rule"))),
-    ("index-ignored", &[Engine::Mysql], RuleLine(catalog_key!("insight.index_ignored.rule"))),
+    ("join-buffer", &[ids::MYSQL], RuleLine(catalog_key!("insight.join_buffer.rule"))),
+    ("temp-table-sort", &[ids::MYSQL], RuleLine(catalog_key!("insight.temp_table_sort.rule"))),
+    ("index-ignored", &[ids::MYSQL], RuleLine(catalog_key!("insight.index_ignored.rule"))),
 ];
 
 /// A rule's one line in [`RULES`]: the key of its message, said in the reader's language wherever it is shown
@@ -149,7 +147,7 @@ fn render_plan_key(key: culprit_core::i18n::CatalogKey<'static>) -> String {
     culprit_core::i18n::t(key, &[])
 }
 
-const ALL: &[Engine] = &[Engine::Mssql, Engine::Postgres, Engine::Yugabyte, Engine::Mysql];
+static ALL: &[EngineId] = &[ids::MSSQL, ids::POSTGRES, ids::YUGABYTE, ids::MYSQL];
 
 /// Rows of the lookups/loops a rule needs before it's worth saying anything.
 const MANY_RUNS: f64 = 1_000.0;
@@ -192,7 +190,7 @@ impl<'a> PlanInput<'a> {
         self.view().wire()
     }
 
-    fn engine(self) -> Engine {
+    fn engine(self) -> EngineId {
         self.view().id()
     }
 
@@ -444,8 +442,8 @@ pub fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
 
 /// Engine-aware check for whether `object` belongs to the engine's catalog or [`culprit_core::Profile::system_databases`].
 #[cfg(test)]
-fn is_engine_system_object(engine: Engine, object: &str) -> bool {
-    let owner = culprit_core::builtin_roster().require(&engine).unwrap();
+fn is_engine_system_object(engine: &EngineId, object: &str) -> bool {
+    let owner = culprit_portable_roster::builtin_roster().require(engine).unwrap();
     in_system_databases(object, || owner.plan_policy().system_databases())
 }
 
@@ -527,7 +525,7 @@ impl<'a> Cx<'a> {
         self.input.states_shares() && !nodes.iter().any(|id| self.guessed.contains(id))
     }
 
-    fn engine(&self) -> Engine {
+    fn engine(&self) -> EngineId {
         self.input.engine()
     }
 
@@ -910,8 +908,8 @@ fn column_leaf(raw: &str) -> String {
 }
 
 #[cfg(test)]
-fn quote(engine: Engine, name: &str) -> String {
-    let owner = culprit_core::builtin_roster().require(&engine).unwrap();
+fn quote(engine: EngineId, name: &str) -> String {
+    let owner = culprit_portable_roster::builtin_roster().require(&engine).unwrap();
     owner.plan_policy().dialect().quote(name)
 }
 
@@ -959,7 +957,7 @@ pub struct EngineBuiltIndex {
 /// expression or a subquery it materialized (`MATERIALIZE recent`, `CO-ROUTINE x`, `(subquery-1)`) is on rows that
 /// exist only while the statement runs: no index can be created on them, so it isn't listed.
 pub fn engine_built_indexes(plan: &Plan) -> Vec<EngineBuiltIndex> {
-    if plan.engine != Engine::Sqlite {
+    if plan.engine != ids::SQLITE {
         return Vec::new();
     }
     let nodes = plan.nodes();

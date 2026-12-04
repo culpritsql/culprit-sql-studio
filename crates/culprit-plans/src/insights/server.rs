@@ -1,5 +1,7 @@
 //! Plan insights about the server around the plan: settings, compiles and resources a plan reports.
 
+use culprit_core::engines::ids;
+
 use super::*;
 
 pub(super) fn workers_short(cx: &Cx) -> Vec<Draft> {
@@ -56,7 +58,7 @@ pub(super) fn heap_fetches(cx: &Cx) -> Vec<Draft> {
 }
 
 pub(super) fn jit(cx: &Cx) -> Vec<Draft> {
-    if cx.engine() != Engine::Postgres {
+    if cx.engine() != ids::POSTGRES {
         return Vec::new();
     }
     let facts = cx.plan.facts();

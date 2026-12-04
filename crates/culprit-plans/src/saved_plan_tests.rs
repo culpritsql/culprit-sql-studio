@@ -1,5 +1,7 @@
+use culprit_core::engines::ids;
+
 use crate::{PlanFormat, parse_fixture_plan};
-use culprit_core::{MAX_PLAN_DEPTH, Plan, t};
+use culprit_core::{EngineId, MAX_PLAN_DEPTH, Plan, t};
 
 // With these Sort facts, the first subtree that exceeds serde_json's nesting limit is 63 levels deep.
 const FIRST_DEPTH_PAST_JSON_LIMIT: usize = 63;
@@ -89,10 +91,10 @@ fn saved_plan_field_errors_keep_their_source_positions() {
 #[test]
 fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
     use crate::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
-    use culprit_core::{Engine, EngineRefusal, Roster};
+    use culprit_core::EngineRefusal;
 
-    let full = culprit_core::builtin_roster();
-    let sqlite = Roster::new([Engine::Sqlite]).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
+    let sqlite = culprit_portable_roster::builtin_subset(&[ids::SQLITE]).unwrap();
     let make_native = |depth| {
         let leaf = r#"{"Node Type":"Result","Total Cost":1}"#.to_owned();
         let root =
@@ -117,9 +119,9 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
         [&native, &saved].map(|input| serde_json::to_value(crate::parse_fixture_plan(input).unwrap_err()).unwrap());
     for (roster, codecs) in [(&full, BUILTIN_PLAN_FORMATS), (&sqlite, BUILTIN_PLAN_FORMATS), (&full, &[][..])] {
         let plans = PlanRoster::new(roster, codecs);
-        for hint in [None, Some(Engine::Postgres)] {
+        for hint in [None, Some(ids::POSTGRES)] {
             for (input, expected) in [&native, &saved].into_iter().zip(&expected) {
-                let error = plans.parse(input, hint, |step, _| panic!("entered {step:?}")).unwrap_err();
+                let error = plans.parse(input, hint.clone(), |step, _| panic!("entered {step:?}")).unwrap_err();
                 let PlanReadError::Invalid(error) = error else { panic!("unexpected {error:?}") };
                 assert_eq!(&serde_json::to_value(error).unwrap(), expected);
             }
@@ -131,16 +133,18 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
     }
     let shallow = make_native(MAX_PLAN_DEPTH);
     let shallow_wire = make_saved(MAX_PLAN_DEPTH);
-    for hint in [None, Some(Engine::Postgres)] {
+    for hint in [None, Some(ids::POSTGRES)] {
         for input in [&shallow, &shallow_wire] {
             let mut codec_calls = 0;
             let admitted = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS)
-                .parse(input, hint, |step, _| codec_calls += usize::from(step == crate::admission::PlanReadStep::Codec))
+                .parse(input, hint.clone(), |step, _| {
+                    codec_calls += usize::from(step == crate::admission::PlanReadStep::Codec)
+                })
                 .unwrap();
             assert_eq!(admitted.depth(), MAX_PLAN_DEPTH);
             assert_eq!(codec_calls, 1);
             let excluded = PlanRoster::new(&sqlite, BUILTIN_PLAN_FORMATS)
-                .parse(input, hint, |step, _| panic!("entered {step:?}"))
+                .parse(input, hint.clone(), |step, _| panic!("entered {step:?}"))
                 .unwrap_err();
             assert!(
                 matches!(excluded, PlanReadError::Refused(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == "postgres")
@@ -152,7 +156,7 @@ fn scoped_ingress_checks_operator_depth_before_owner_or_codec() {
 #[test]
 fn native_xml_text_graph_and_v1_json_check_depth_before_membership() {
     use crate::admission::{BUILTIN_PLAN_FORMATS, PlanReadError, PlanRoster};
-    use culprit_core::{Engine, EngineRefusal, Roster};
+    use culprit_core::EngineRefusal;
     use serde_json::json;
 
     fn showplan(depth: usize) -> String {
@@ -207,19 +211,19 @@ fn native_xml_text_graph_and_v1_json_check_depth_before_membership() {
         json!({"query_block":root}).to_string()
     }
 
-    let full = culprit_core::builtin_roster();
-    let empty = Roster::new([]).unwrap();
+    let full = culprit_portable_roster::builtin_roster();
+    let empty = culprit_portable_roster::builtin_subset(&[]).unwrap();
     let reader = PlanRoster::new(&full, BUILTIN_PLAN_FORMATS);
     let excluded = PlanRoster::new(&empty, BUILTIN_PLAN_FORMATS);
-    type ShapeCase = (&'static str, Engine, fn(usize) -> String, usize, usize);
+    type ShapeCase = (&'static str, EngineId, fn(usize) -> String, usize, usize);
     let cases: [ShapeCase; 7] = [
-        ("Showplan XML", Engine::Mssql, showplan, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
-        ("PostgreSQL text", Engine::Postgres, postgres_text, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
-        ("MySQL tree", Engine::Mysql, mysql_text, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
-        ("SQLite rows", Engine::Sqlite, sqlite_rows, 32, 33),
-        ("ClickHouse recorded JSON", Engine::Clickhouse, clickhouse_flat, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
-        ("MySQL v1", Engine::Mysql, mysql_v1, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
-        ("MariaDB v1", Engine::Mysql, maria_v1, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("Showplan XML", ids::MSSQL, showplan, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("PostgreSQL text", ids::POSTGRES, postgres_text, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("MySQL tree", ids::MYSQL, mysql_text, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("SQLite rows", ids::SQLITE, sqlite_rows, 32, 33),
+        ("ClickHouse recorded JSON", ids::CLICKHOUSE, clickhouse_flat, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("MySQL v1", ids::MYSQL, mysql_v1, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
+        ("MariaDB v1", ids::MYSQL, maria_v1, MAX_PLAN_DEPTH, MAX_PLAN_DEPTH),
     ];
     for (name, id, make, maximum, saved_depth) in cases {
         let supported = make(maximum);
@@ -229,7 +233,7 @@ fn native_xml_text_graph_and_v1_json_check_depth_before_membership() {
         assert_eq!(good.depth(), saved_depth, "{name}");
         let no_owner = excluded.parse(&supported, None, |step, _| panic!("{name} entered {step:?}")).unwrap_err();
         assert!(
-            matches!(no_owner, PlanReadError::Refused(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == culprit_core::wire_name(&id))
+            matches!(no_owner, PlanReadError::Refused(EngineRefusal::UnknownEngine { tag }) if tag.as_ref() == id.as_str())
         );
         let without_codec = PlanRoster::new(&full, &[]);
         let refused = [&reader, &excluded, &without_codec].map(|reader| {

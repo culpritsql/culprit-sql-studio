@@ -41,10 +41,9 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
             n.walk(&mut below);
             below.iter().any(|b| misestimated.get(&b.id).is_some_and(|m| *m > 0.0))
         };
-        match cx.engine() {
+        match cx.engine().as_str() {
             // EXPLAIN QUERY PLAN reports no spills.
-            Engine::Sqlite | Engine::Clickhouse => continue,
-            Engine::Postgres | Engine::Yugabyte => {
+            "postgres" | "yugabyte" => {
                 let disk_kb = n.facts().sort_space_kb.filter(|_| n.facts().sort_on_disk == Some(true));
                 let batches = n.facts().hash_batches.map(f64::from).filter(|b| *b > 1.0);
                 let agg_batches = n.facts().hash_aggregate_batches.map(f64::from).filter(|b| *b > 1.0);
@@ -70,7 +69,7 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
                 d.verify = t!("insight.spill.work_mem.verify");
             }
             // MariaDB's ANALYZE counts a sort's merge passes: it didn't fit in sort_buffer_size.
-            Engine::Mysql => {
+            "mysql" => {
                 let passes = n.facts().sort_merge_passes.filter(|passes| *passes > 0).map(f64::from);
                 d.title = match passes {
                     Some(passes) => {
@@ -94,7 +93,7 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
                 };
                 d.verify = t!("insight.spill.sort_buffer.verify");
             }
-            Engine::Mssql => {
+            "mssql" => {
                 d.title = match culprit_core::plan_facts::spill_pages(n) {
                     Some(pages) => {
                         t!("insight.spill.tempdb.title_size", op = &n.op, size = format::bytes(pages * 8192.0))
@@ -110,6 +109,7 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
                 d.fix = t!("insight.spill.tempdb.fix");
                 d.verify = t!("insight.spill.tempdb.verify");
             }
+            _ => continue,
         }
         if n.kind == NodeKind::Sort {
             d.fix = [d.fix, t!("insight.spill.fix.order")].join(" ");

@@ -1,10 +1,12 @@
+use culprit_core::engines::ids;
+
 use super::*;
 use culprit_core::plan_facts::{
     PlanMemoryGrantFeedback, PlanMemoryGrantFeedbackIssue as Issue, PlanMemoryGrantFeedbackState as State,
 };
 
 fn disabled_plan() -> Plan {
-    let mut plan = actual(Engine::Mssql, measured(0, "Sort", NodeKind::Sort, 100.0, 100.0, 1.0), 40.0);
+    let mut plan = actual(ids::MSSQL, measured(0, "Sort", NodeKind::Sort, 100.0, 100.0, 1.0), 40.0);
     plan.facts_mut().memory_grant_feedback = Some(PlanMemoryGrantFeedback {
         state: State::DisabledUnstable,
         previous_grant_kb: Some("9007199254740993".into()),
@@ -89,7 +91,7 @@ fn same_plan_actual_runtime_is_required_even_when_a_saved_field_claims_disabled_
             "fractional-executions" => plan.root.act_executions = Some(1.5),
             "invalid-rows" => plan.root.act_rows = Some(f64::NAN),
             "unqualified-native" => plan.facts_mut().memory_grant_feedback.as_mut().unwrap().runtime_observed = false,
-            "other-engine" => plan.engine = Engine::Postgres,
+            "other-engine" => plan.engine = ids::POSTGRES,
             _ => panic!(),
         }
         assert!(feedback_insight(&plan).is_none(), "{case}");

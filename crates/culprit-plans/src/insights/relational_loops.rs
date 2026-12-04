@@ -1,4 +1,6 @@
 //! One actual TVP-fed loop can establish repeated access without identifying harmful reuse or an optimal join.
+use culprit_core::engines::ids;
+
 use super::{
     relational_inputs::{AccessComparison, exact_count, serial_executions},
     *,
@@ -165,7 +167,7 @@ fn direct_inner_access(node: &PlanNode) -> bool {
 fn single_serial_path(cx: &Cx, join: &PlanNode) -> bool {
     let mut ids = std::collections::BTreeSet::new();
     cx.plan.kind == PlanKind::Actual
-        && cx.engine() == Engine::Mssql
+        && cx.engine() == ids::MSSQL
         && join.facts().inner_join == Some(true)
         && serial_executions(join) == Some(1.0)
         && cx.nodes.iter().all(|node| ids.insert(node.id))

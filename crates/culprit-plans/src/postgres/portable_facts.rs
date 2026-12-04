@@ -1,5 +1,8 @@
 //! Saved-wire presence of PostgreSQL and YSQL facts before numeric and trigger normalization.
 
+#[cfg(test)]
+use culprit_core::engines::ids;
+
 use serde_json::Value;
 
 use crate::portable_shape::{FactScope, RawFact};
@@ -31,14 +34,13 @@ fn has_trigger_measurements(value: &Value) -> bool {
 mod tests {
     use super::*;
     use crate::portable_shape::raw_claim_tests::{NormalizationCase as Case, assert_normalization_claims};
-    use culprit_core::Engine;
     use serde_json::json;
 
     #[test]
     fn raw_postgres_only_reducers_cover_each_typed_claim() {
         let cases = ["heap_fetches", "lossy_heap_blocks", "exact_heap_blocks"]
             .map(|field| Case::number(FactScope::Operator, field));
-        assert_normalization_claims(POSTGRES_ONLY, cases.into(), &[Engine::Postgres]);
+        assert_normalization_claims(POSTGRES_ONLY, cases.into(), &[ids::POSTGRES]);
     }
 
     #[test]
@@ -65,6 +67,6 @@ mod tests {
             ]
             .map(|field| Case::number(FactScope::Operator, field)),
         );
-        assert_normalization_claims(SHARED, cases, &[Engine::Postgres, Engine::Yugabyte]);
+        assert_normalization_claims(SHARED, cases, &[ids::POSTGRES, ids::YUGABYTE]);
     }
 }

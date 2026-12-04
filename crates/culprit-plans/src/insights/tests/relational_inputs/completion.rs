@@ -1,3 +1,5 @@
+use culprit_core::engines::ids;
+
 use super::*;
 use culprit_core::plan_facts::{PlanScanCompletion, PlanScanThread};
 
@@ -38,7 +40,7 @@ fn a_completed_qualified_tvp_scan_distinguishes_consumed_input_kept_rows_and_sta
     let mut root = measured(0, "Stream Aggregate", NodeKind::Aggregate, 1.0, 1.0, 1.0);
     root.facts_mut().serial_execution_count = Some("1".into());
     root.children.push(input);
-    let plan = actual(Engine::Mssql, root, 400.0);
+    let plan = actual(ids::MSSQL, root, 400.0);
     let concern = estimate_concern(&plan);
     assert!(concern.detail.contains(&completed_counts(&plan)));
     assert!(concern.detail.contains(&t!("insight.relational_input.root_output", actual = "1")));
@@ -186,7 +188,7 @@ fn spill_and_type_conversion_remain_independent_competing_mechanisms_even_with_c
     sort.warnings.push(PlanWarning::Spill);
     sort.runtime = Some(culprit_core::NodeRuntime { spill_pages: Some(128.0), ..Default::default() });
     sort.children.push(scan);
-    let mut plan = actual(Engine::Mssql, sort, 400.0);
+    let mut plan = actual(ids::MSSQL, sort, 400.0);
     plan.facts_mut().conversions.push(culprit_core::PlanConversion {
         issue: culprit_core::PlanConversionIssue::SeekPlan,
         expression: expression.into(),
@@ -207,7 +209,7 @@ fn every_aggregate_compute_or_sort_ancestor_requires_exact_source_issued_serial_
             let mut parent = measured(0, "native ancestor", kind, 1.0, 1.0, 1.0);
             parent.facts_mut().serial_execution_count = Some("1".into());
             parent.children.push(completed_input().root);
-            let mut plan = actual(Engine::Mssql, parent, 400.0);
+            let mut plan = actual(ids::MSSQL, parent, 400.0);
             let expected = completed_counts(&plan);
             assert!(estimate_concern(&plan).detail.contains(&expected));
             match missing {

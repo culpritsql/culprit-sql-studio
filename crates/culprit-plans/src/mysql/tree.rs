@@ -7,9 +7,11 @@
 //! ```
 //! Estimates and measurements are per loop; Culprit's model wants totals for actual rows and time.
 
+use culprit_core::engines::ids;
+
 use std::collections::HashMap;
 
-use culprit_core::{Engine, Error, NodeKind, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t};
+use culprit_core::{Error, NodeKind, Plan, PlanKind, PlanNode, PlanWarning, Properties, Result, t};
 
 use crate::mysql::{aliases, unquote};
 use culprit_core::plan_facts::PlanTemporaryTableUse;
@@ -96,7 +98,7 @@ pub fn parse(tree: &str, statement: Option<&str>, schema: Option<&str>) -> Resul
             ..Default::default()
         },
         view: None,
-        engine: Engine::Mysql,
+        engine: ids::MYSQL,
         kind: PlanKind::Actual,
         statement: statement.map(str::to_string),
         total_cost: root.subtree_cost,

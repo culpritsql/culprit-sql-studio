@@ -1,4 +1,6 @@
-use culprit_core::{Engine, Error, Plan, PlanKind, PlanNode, Result, signals::DocdbMetrics, t};
+use culprit_core::engines::ids;
+
+use culprit_core::{Error, Plan, PlanKind, PlanNode, Result, signals::DocdbMetrics, t};
 use serde_json::Value;
 
 fn number(v: &Value, key: &str) -> Option<f64> {
@@ -82,7 +84,7 @@ pub fn parse(raw: &str, kind: PlanKind, statement: Option<&str>) -> Result<Plan>
 pub fn from_value(value: &Value, kind: PlanKind, statement: Option<&str>) -> Result<Plan> {
     let mut plan = crate::postgres::from_value(value, kind, statement)?;
     let top = value.as_array().and_then(|v| v.first()).unwrap_or(value);
-    plan.engine = Engine::Yugabyte;
+    plan.engine = ids::YUGABYTE;
     plan.facts_mut().estimated_cost_unavailable = number(&top["Plan"], "Total Cost").is_none();
     plan.facts_mut().docdb = metrics(top, false);
     enrich(&mut plan.root, &top["Plan"]);
@@ -139,7 +141,7 @@ mod tests {
             executed.facts_mut().execution_protection = protection;
             let enriched = native(executed).unwrap();
             assert_eq!(enriched.facts().execution_protection, protection);
-            assert_eq!(enriched.engine, Engine::Yugabyte);
+            assert_eq!(enriched.engine, ids::YUGABYTE);
             assert_eq!(enriched.facts().docdb.as_ref().unwrap().rows_scanned, Some(19_492.0));
         }
     }
@@ -162,7 +164,7 @@ mod tests {
         let raw = include_str!("../../providers/culprit-yugabyte/tests/data/scan.json");
         let plan =
             parse(raw, PlanKind::Actual, Some("SELECT * FROM public.orders WHERE customer_id = 42 LIMIT 10")).unwrap();
-        assert_eq!(plan.engine, Engine::Yugabyte);
+        assert_eq!(plan.engine, ids::YUGABYTE);
         assert_eq!(plan.facts().docdb.as_ref().unwrap().rows_scanned, Some(19_492.0));
         let scan = &plan.root.children[0];
         assert_eq!(scan.rows_read_total(), Some(19_492.0));

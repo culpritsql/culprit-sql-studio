@@ -1,10 +1,12 @@
 //! Current catalog metadata contextualizes a retained input; it cannot establish its compilation schema or cause.
+use culprit_core::engines::ids;
+
 use culprit_core::{
-    Engine, Plan, format, plan_view::PlanCurrentTypeSchemaView, t, telemetry::MssqlCurrentTypeSchemaStatus,
+    EngineId, Plan, format, plan_view::PlanCurrentTypeSchemaView, t, telemetry::MssqlCurrentTypeSchemaStatus,
 };
 
-pub(crate) fn require_owner(id: Engine, present: bool) -> culprit_core::ResolveResult<()> {
-    if present && id != Engine::Mssql {
+pub(crate) fn require_owner(id: EngineId, present: bool) -> culprit_core::ResolveResult<()> {
+    if present && id != ids::MSSQL {
         return Err(culprit_core::EngineRefusal::InvalidSource);
     }
     Ok(())
