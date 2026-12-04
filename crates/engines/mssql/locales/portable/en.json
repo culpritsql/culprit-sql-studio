@@ -21,6 +21,7 @@
       "insight.parameter_lookup.verify": "ef5cb53f72803bcbf412d0c39030d256957d30a62beed8df27ea4375316bdd3c"
     }
   },
+  "core.engines.mssql.limitation.estimated_plan": "An estimated or stored compilation plan does not measure the rows, timing or waits of the run you are investigating. Runtime-only problems require recorded runtime evidence or an explicitly measured run.",
   "core.engines.mssql.plan_format": ".sqlplan or showplan XML (SSMS, Query Store)",
   "core.model.capability.showplan": "Estimated plans (SHOWPLAN)",
   "core.sql.mssql_second_statement_hint": "SQL Server reads `{word}` here as the start of another statement. Run or explain one statement at a time.",
@@ -201,6 +202,13 @@
   "provider.mssql.plan.no_operators": "The query plan has no operators",
   "provider.mssql.plan.no_statement": "The plan XML contains no statement with a query plan",
   "provider.mssql.plan.unreadable": "Could not read the SQL Server plan XML: {error}",
+  "ui.connection_security.description.mssql_required": "Encryption is required. The server certificate and hostname must verify unless you choose to trust the certificate.",
+  "ui.connection_security.description.optional": "Culprit does not require encryption. The server may still require an encrypted connection.",
+  "ui.connection_security.description.strict": "Require strict encryption and certificate verification. The server must support TDS 8.0.",
+  "ui.connection_security.mode.optional": "Optional · server decides",
+  "ui.connection_security.mode.strict": "Strict encryption",
+  "ui.plans.share.save_sqlplan": "Save the .sqlplan",
+  "ui.plans.share.save_sqlplan_hint": "Opens in SSMS and other plan viewers",
   "view.plan_page_server_io.invalid": "The recorded page-server counters could not be validated.",
   "view.plan_page_server_io.limit.partial": "Some native counters or runtime threads are missing, invalid or exceed the retained limit. Their totals remain unknown.",
   "view.plan_page_server_io.limit.recorded": "These counts belong to this operator’s recorded runtime threads. They do not establish a current execution, read latency, cache hit ratio or the cause of an incident.",

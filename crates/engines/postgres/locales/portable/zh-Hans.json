@@ -1,10 +1,12 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.engines.postgres.limitation.generic_plan": "8aecee9d7eb8b4a7822f1e39de4966c2e81ca3417190db5dce9e7f0178740f12",
       "core.engines.postgres.plan_format": "e5adab777580f99cffb14077f909d6c08c2b8d41f132a600d9c00b9707b32496",
       "core.engines.postgres.timescale_plan_format": "f85488343446bb4e547ccc56b6a0a2d1b7a0c74e5a63522c21503bafd5e25cac"
     }
   },
+  "core.engines.postgres.limitation.generic_plan": "新获取的通用执行计划使用的是当前连接的角色、设置与 search_path，可能与应用程序的定制计划不同。实际行数、落盘（spill）和耗时需要通过实测执行计划获取。",
   "core.engines.postgres.plan_format": "文本或 FORMAT JSON 格式的 EXPLAIN 或 EXPLAIN ANALYZE",
   "core.engines.postgres.timescale_plan_format": "PostgreSQL EXPLAIN，包含超表（hypertable）与数据块（chunk）算子"
 }

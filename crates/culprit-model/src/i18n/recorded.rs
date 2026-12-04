@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use super::{Arg, CatalogKey, StoredCatalogKey, borrow_catalog_key, store_catalog_key};
+use super::{Arg, CatalogKey, LanguageContext, StoredCatalogKey, borrow_catalog_key, store_catalog_key};
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
@@ -88,6 +88,11 @@ impl Message {
         let Some((before, rest)) = rest.split_last() else { return last.clone() };
         let tail = Self::catalog(pair, &[("first", before.into()), ("last", last.into())]);
         rest.iter().rev().fold(tail, |tail, first| crate::message!("common.list.more", first = first, rest = tail))
+    }
+
+    /// Render the recipe and all nested arguments using the request's language.
+    pub fn render_in(&self, context: &LanguageContext) -> String {
+        context.with_formatters(|| self.render())
     }
 
     pub fn render(&self) -> String {

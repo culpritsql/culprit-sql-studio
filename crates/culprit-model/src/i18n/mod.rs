@@ -1,7 +1,5 @@
-//! What Culprit says, in the reader's language. Every message lives in a language catalog, `locales/<code>.json` at the
-//! repository root: one file per language, compiled into the library by `build.rs` (a new file is a new language at the
-//! next build; nothing is read from disk at run time). English (`en.json`) is the source every other catalog translates;
-//! a key a language hasn't translated reads in English.
+//! What Culprit says, in the reader's language. Templates live in owner fragments, and build.rs assembles the
+//! languages from those fragments and their central metadata. A missing translation falls back to English.
 //!
 //! Code asks for a message by key with [`t!`]: `t!("check.heavy_query.title", handle = handle, share = share)`. The
 //! language is the one [`scope`] set for the work on this thread (analysis runs on one thread), English otherwise.
@@ -22,7 +20,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 pub use async_scope::scope_async;
-pub use key::{CatalogKey, StoredCatalogKey, borrow_catalog_key, catalog_key_text, store_catalog_key};
+pub use key::{
+    CatalogKey, StoredCatalogKey, borrow_catalog_key, catalog_key_belongs_to, catalog_key_text, store_catalog_key,
+};
 pub use language_code::is_language_code;
 pub use localized_text::LocalizedText;
 #[cfg(test)]
@@ -47,9 +47,10 @@ include!(concat!(env!("OUT_DIR"), "/catalog_policy.rs"));
 pub use __browser_catalog_key as checked_browser_key;
 
 // Bind these in Model so downstream macro expansions use the real core macros.
-#[cfg(culprit_browser_catalog)]
 #[doc(hidden)]
 pub mod catalog_diagnostics {
+    pub use ::core::assert;
+    #[cfg(culprit_browser_catalog)]
     pub use ::core::{compile_error, concat, stringify};
 }
 
@@ -184,38 +185,62 @@ pub fn current() -> Arc<Lang> {
         .unwrap_or_else(english)
 }
 
-/// Run `f` with its messages in `code` (English for a language Culprit doesn't have), restoring the language before.
-pub fn scope<R>(code: &str, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<Arc<Lang>>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let previous = self.0.take();
-            CURRENT.with(|c| *c.borrow_mut() = previous);
-        }
-    }
-    let lang = language(code).unwrap_or_else(english);
-    let _restore = Restore(CURRENT.with(|c| c.borrow_mut().replace(lang)));
-    f()
+/// The immutable language selected at a request boundary. Clones can render on separate workers.
+#[derive(Clone)]
+pub struct LanguageContext {
+    language: Arc<Lang>,
 }
 
-/// The message `key` in the current language, with `args` in it. A key it hasn't translated reads in English;
-/// a key absent from English reads as the key itself.
-pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
-    let key = catalog_key_text(key);
-    let lang = current();
-    match lang.message_by_text(key) {
-        Some(message) => format_message(message, args, &lang),
-        None => {
-            let english = english();
-            match english.message_by_text(key) {
-                Some(message) => {
-                    let rendered = format_message(message, args, &english);
-                    if lang.direction == "rtl" { format!("\u{2066}{rendered}\u{2069}") } else { rendered }
-                }
-                None => key.to_string(),
+impl LanguageContext {
+    /// Resolve a catalog code, using English when that catalog is unavailable.
+    pub fn new(code: &str) -> Self {
+        Self { language: language(code).unwrap_or_else(english) }
+    }
+
+    pub fn language(&self) -> &Lang {
+        &self.language
+    }
+
+    pub fn format_number(&self, number: f64) -> String {
+        format_number(number, &self.language)
+    }
+
+    /// Render a key in this request, then English, then its raw spelling.
+    pub fn t(&self, key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
+        let key = catalog_key_text(key);
+        let lang = &self.language;
+        if let Some(message) = lang.message_by_text(key) {
+            return format_message(message, args, lang);
+        }
+        let fallback = english();
+        let Some(message) = fallback.message_by_text(key) else { return key.to_owned() };
+        let rendered = format_message(message, args, &fallback);
+        if lang.direction == "rtl" { format!("\u{2066}{rendered}\u{2069}") } else { rendered }
+    }
+
+    // Recorded number, unit and date arguments still use the synchronous Model formatters.
+    // Pin their request language for the duration of rendering, with no process setting change.
+    pub(super) fn with_formatters<R>(&self, f: impl FnOnce() -> R) -> R {
+        struct Restore(Option<Arc<Lang>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let previous = self.0.take();
+                CURRENT.with(|c| *c.borrow_mut() = previous);
             }
         }
+        let _restore = Restore(CURRENT.with(|c| c.borrow_mut().replace(self.language.clone())));
+        f()
     }
+}
+
+/// Run `f` with its messages in `code` (English for a language Culprit doesn't have), restoring the language before.
+pub fn scope<R>(code: &str, f: impl FnOnce() -> R) -> R {
+    LanguageContext::new(code).with_formatters(f)
+}
+
+/// Render in the compatibility thread/process language. New request boundaries can use [`LanguageContext::t`].
+pub fn t(key: CatalogKey<'_>, args: &[(&str, Arg)]) -> String {
+    LanguageContext { language: current() }.t(key, args)
 }
 
 /// `key!("common.noun.time")`: a message key handed on rather than said here (to [`t`] later, by the code it is given

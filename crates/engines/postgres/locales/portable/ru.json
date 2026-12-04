@@ -1,10 +1,12 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.engines.postgres.limitation.generic_plan": "8aecee9d7eb8b4a7822f1e39de4966c2e81ca3417190db5dce9e7f0178740f12",
       "core.engines.postgres.plan_format": "e5adab777580f99cffb14077f909d6c08c2b8d41f132a600d9c00b9707b32496",
       "core.engines.postgres.timescale_plan_format": "f85488343446bb4e547ccc56b6a0a2d1b7a0c74e5a63522c21503bafd5e25cac"
     }
   },
+  "core.engines.postgres.limitation.generic_plan": "Новый обобщённый план строится с ролью, параметрами и search_path текущего подключения и может отличаться от специализированного плана приложения. Фактическое число строк, сбросы на диск и тайминги требуют измеренного плана.",
   "core.engines.postgres.plan_format": "EXPLAIN или EXPLAIN ANALYZE в текстовом формате или FORMAT JSON",
   "core.engines.postgres.timescale_plan_format": "PostgreSQL EXPLAIN, включая операторы гипертаблиц и чанков"
 }

@@ -1,9 +1,17 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.engines.mssql.limitation.estimated_plan": "52426102658d25b6cffccfa2cbbaf35b95fe09aa2c253006508cde8ad717d142",
       "core.engines.mssql.plan_format": "48e89c75c28b59b489a06ba99a7f349ec84bc03db2d73e8dcd3620a2689b1b7e",
       "core.model.capability.showplan": "a47bf1e736b62753e4fd89fa1bba556ad6c87b95e50f00cf73e2de9f8911a02c",
       "core.sql.mssql_second_statement_hint": "ddc54ec0fc0fc4d704618e50a3c0bb8ec8b5cad82d896dcd1169e0f0d27ea6bb",
+      "ui.connection_security.description.mssql_required": "207acf8bb67f963a0e8adc35284e5e8d878c1da04d5b0b4d4d9525b8e567aac5",
+      "ui.connection_security.description.optional": "7bb16a0b345f1fb4ef08ad6fea673b9413ba9989fc6e1331ef3330d998b13741",
+      "ui.connection_security.description.strict": "75870ab44d6b34d24e8f54deef7728706ba2e188ff4f2172f3632d0ca22740a1",
+      "ui.connection_security.mode.optional": "51c903699fb6e3ca6ee53a70400d11db38a8d3a33a11c55bd60d9bce15fd6b7b",
+      "ui.connection_security.mode.strict": "36e5ce170465058150fa17005938f9c488c67805657ae370ae00b089312f04c8",
+      "ui.plans.share.save_sqlplan": "a6f80320fa859682667fe1c414c4f30f7dfe22bf31064b96327f3c1c40db583b",
+      "ui.plans.share.save_sqlplan_hint": "1401245e7fd4fdc6cc608b712a341e5d5b7bcf21c66bdd5fe7f21a7e6b77ba33",
       "view.plan_page_server_io.limit.partial": "e9ee60e8b5ac4dc323686538e8910fb6deca68b5761afcb5c447117df4bdf044",
       "view.plan_page_server_io.limit.recorded": "ac2cb0cf506d7aedcf97e2ab0416ed9150b914ee7c8634e793cfe46b1f2dc598",
       "view.plan_page_server_io.lob_read_aheads": "9b34b88c28f52238ea9aa92aff35b6e7fc1cd26004489551ff9be1bee6c19bf0",
@@ -13,9 +21,17 @@
       "view.plan_page_server_io.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14"
     }
   },
+  "core.engines.mssql.limitation.estimated_plan": "推定プランや保存されたコンパイル済みプランには、調査対象の実行における実際の行数、所要時間、待機時間は含まれません。実行時固有の問題には、記録された実行時データまたは明示的な計測実行が必要です。",
   "core.engines.mssql.plan_format": ".sqlplan または showplan XML (SSMS, Query Store)",
   "core.model.capability.showplan": "推定プラン (SHOWPLAN)",
   "core.sql.mssql_second_statement_hint": "SQL Server はここにある `{word}` を別のステートメントの開始とみなします。一度に 1 つのステートメントずつ実行またはプラン表示してください。",
+  "ui.connection_security.description.mssql_required": "暗号化が必須です。サーバー証明書を信頼する設定にしない限り、サーバー証明書とホスト名の検証が必要です。",
+  "ui.connection_security.description.optional": "Culprit 側では暗号化を必須としませんが、サーバー側で暗号化接続が要求される場合があります。",
+  "ui.connection_security.description.strict": "厳格な暗号化と証明書検証を必須とします。サーバーが TDS 8.0 に対応している必要があります。",
+  "ui.connection_security.mode.optional": "任意 · サーバーに従う",
+  "ui.connection_security.mode.strict": "厳格な暗号化",
+  "ui.plans.share.save_sqlplan": ".sqlplan を保存",
+  "ui.plans.share.save_sqlplan_hint": "SSMS や他のプランビューアーで開けます",
   "view.plan_page_server_io.limit.partial": "一部のネイティブカウンターまたは実行時スレッドが欠落・無効であるか、保持上限を超えています。それらの合計は不明のままです。",
   "view.plan_page_server_io.limit.recorded": "これらのカウントはこのオペレーターの記録された実行時スレッドに属します。現在の実行、読み取りレイテンシ、キャッシュヒット率、またはインシデントの原因を示すものではありません。",
   "view.plan_page_server_io.lob_read_aheads": "LOB ページサーバー先行読み取りページ数",

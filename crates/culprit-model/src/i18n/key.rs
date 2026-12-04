@@ -40,12 +40,12 @@ impl<'de> serde::Deserialize<'de> for BrowserCatalogKey<'_> {
 }
 
 #[cfg(not(culprit_browser_catalog))]
-pub fn catalog_key_text(key: CatalogKey<'_>) -> &str {
+pub const fn catalog_key_text(key: CatalogKey<'_>) -> &str {
     key
 }
 
 #[cfg(culprit_browser_catalog)]
-pub fn catalog_key_text(key: CatalogKey<'_>) -> &str {
+pub const fn catalog_key_text(key: CatalogKey<'_>) -> &str {
     key.as_str()
 }
 
@@ -84,4 +84,67 @@ macro_rules! catalog_key {
     ($key:tt) => {
         $crate::i18n::checked_browser_key!($key)
     };
+}
+
+/// Check membership without exposing the ordering of keys or constructing a lookup token.
+#[doc(hidden)]
+pub const fn catalog_key_belongs_to(owner: &str, key: &str) -> bool {
+    use std::cmp::Ordering::*;
+    let entries = super::embedded_catalog::CATALOG_KEY_OWNERS;
+    let (mut first, mut end) = (0, entries.len());
+    while first < end {
+        let middle = first + (end - first) / 2;
+        let (candidate, actual_owner) = entries[middle];
+        match compare_text(candidate, key) {
+            Less => first = middle + 1,
+            Greater => end = middle,
+            Equal => return matches!(compare_text(actual_owner, owner), Equal),
+        }
+    }
+    false
+}
+
+const fn compare_text(left: &str, right: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering::*;
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    let mut i = 0;
+    while i < left.len() && i < right.len() {
+        if left[i] < right[i] {
+            return Less;
+        }
+        if left[i] > right[i] {
+            return Greater;
+        }
+        i += 1;
+    }
+    if left.len() < right.len() {
+        Less
+    } else if left.len() > right.len() {
+        Greater
+    } else {
+        Equal
+    }
+}
+
+/// Name an owner's English message. The key must belong to that owner's fragment at compile time.
+///
+/// The result is a normal lookup key and can be passed to a renderer or recorded in a message.
+/// In the browser it also has to be in the browser catalog manifest.
+///
+/// ```compile_fail
+/// let _ = culprit_model::owner_catalog_key!("feature.plans", "common.duration.ms");
+/// ```
+#[macro_export]
+macro_rules! owner_catalog_key {
+    ($owner:literal, $key:tt) => {{
+        const KEY: $crate::i18n::CatalogKey<'static> = {
+            let key = $crate::catalog_key!($key);
+            $crate::i18n::catalog_diagnostics::assert!(
+                $crate::i18n::catalog_key_belongs_to($owner, $crate::i18n::catalog_key_text(key)),
+                "Catalog key does not belong to this owner. Check the fragment and dev/catalog-owners.toml.",
+            );
+            key
+        };
+        KEY
+    }};
 }

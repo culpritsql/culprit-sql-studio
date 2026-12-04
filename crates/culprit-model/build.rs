@@ -1,9 +1,11 @@
 //! Compiles English and, with the default `locales` feature, every translation catalog into the library.
-//! A language is one file, picked up by the next build; nothing is read from disk when Culprit runs.
+//! Central metadata selects the languages; the generated input index selects the owner fragments.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
 
 #[path = "src/i18n/language_code.rs"]
 mod language_code;
@@ -78,7 +80,8 @@ fn browser_policy(keys: &BTreeSet<String>) -> String {
             "Wrapper macros must capture and forward the key as tokens (`tt`). ",
             "If the correctly spelled key is missing, add it to locales/en.json and ",
             "crates/culprit-model/browser-catalog.keys. Received: ",
-            $crate::i18n::catalog_diagnostics::stringify!($($unmatched)*)
+            $crate::i18n::catalog_diagnostics::stringify!($($unmatched)*),
+            "\nEdit the owner's English fragment and run python3 dev/catalog.py bundle --write to refresh the projection."
         ))
     };
 }
@@ -87,6 +90,99 @@ fn browser_policy(keys: &BTreeSet<String>) -> String {
     policy.push_str("}\n");
     policy.push_str(&matcher);
     policy
+}
+
+fn read_object(path: &Path) -> Map<String, Value> {
+    println!("cargo:rerun-if-changed={}", path.display());
+    let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+struct CatalogInputs {
+    metadata: PathBuf,
+    fragments: Vec<(String, PathBuf)>,
+}
+
+impl CatalogInputs {
+    fn read(manifest: &Path, browser: bool) -> Self {
+        let root = manifest.parent().unwrap().parent().unwrap();
+        let index = read_object(&manifest.join("locales/inputs.json"));
+        let metadata = root.join(index["metadata"].as_str().expect("catalog metadata directory"));
+        let browser_owners: BTreeSet<_> = index["browser_owners"]
+            .as_array()
+            .expect("catalog browser owners")
+            .iter()
+            .map(|value| value.as_str().expect("catalog owner name"))
+            .collect();
+        let fragments: Vec<_> = index["fragments"]
+            .as_object()
+            .expect("catalog fragment directories")
+            .iter()
+            .filter(|(owner, _)| !browser || browser_owners.contains(owner.as_str()))
+            .map(|(owner, path)| (owner.clone(), root.join(path.as_str().expect("catalog fragment directory"))))
+            .collect();
+        assert!(!fragments.is_empty(), "expected catalog fragments");
+        if browser {
+            assert_eq!(fragments.len(), browser_owners.len(), "catalog input index names an unknown browser owner");
+        }
+        Self { metadata, fragments }
+    }
+
+    fn languages(&self, translations: bool) -> Vec<String> {
+        if !translations {
+            return vec!["en".into()];
+        }
+        println!("cargo:rerun-if-changed={}", self.metadata.display());
+        let mut languages: Vec<_> = std::fs::read_dir(&self.metadata)
+            .expect("read catalog metadata directory")
+            .filter_map(|entry| {
+                let name = entry.expect("catalog metadata entry").file_name();
+                let code = name.to_str()?.strip_suffix(".json")?;
+                language_code::is_language_code(code).then(|| code.to_owned())
+            })
+            .collect();
+        languages.sort();
+        assert!(languages.iter().any(|code| code == "en"), "expected English catalog metadata");
+        languages
+    }
+
+    fn assemble(&self, code: &str) -> (Value, BTreeMap<String, &str>) {
+        let file = format!("{code}.json");
+        let mut metadata = read_object(&self.metadata.join(&file));
+        metadata.remove("source_hashes");
+        let mut catalog = BTreeMap::from([("_meta".to_owned(), Value::Object(metadata))]);
+        let mut owners = BTreeMap::new();
+        for (owner, directory) in &self.fragments {
+            let path = directory.join(&file);
+            let mut messages = read_object(&path);
+            assert!(
+                matches!(messages.remove("_meta"), Some(Value::Object(fields))
+                    if fields.keys().all(|field| field == "source_hashes")),
+                "{}: owner fragments may contain fingerprints only in _meta",
+                path.display(),
+            );
+            for (key, value) in messages {
+                assert!(value.is_string(), "{}: {key}: expected a string template", path.display());
+                assert!(
+                    catalog.insert(key.clone(), value).is_none(),
+                    "{}: duplicate catalog key {key}",
+                    path.display()
+                );
+                owners.insert(key, owner.as_str());
+            }
+        }
+        (Value::Object(catalog.into_iter().collect()), owners)
+    }
+}
+
+fn write_catalog(out: &mut String, code: &str, catalog: &Value, framed: bool) {
+    let json = serde_json::to_string(catalog).expect("serialize catalog messages");
+    if framed {
+        let payload = format!("{BROWSER_CATALOG_MARKER}{}:{json}", json.len());
+        writeln!(out, "    ({code:?}, {payload:?}),").expect("write catalog payload");
+    } else {
+        writeln!(out, "    ({code:?}, {json:?}),").expect("write catalog payload");
+    }
 }
 
 fn write_storage_wire(manifest: &Path, target: &Path) {
@@ -121,38 +217,38 @@ fn write_storage_wire(manifest: &Path, target: &Path) {
 
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
-    let dir = manifest.join("../../locales").canonicalize().expect("the locales directory");
     let translations = std::env::var_os("CARGO_FEATURE_LOCALES").is_some();
     let browser_keys = browser_keys(&manifest, translations);
+    let inputs = CatalogInputs::read(&manifest, browser_keys.is_some());
+    let (mut english, mut owners) = inputs.assemble("en");
     println!("cargo:rustc-check-cfg=cfg(culprit_browser_catalog)");
-    // A file added, removed or edited there rebuilds the catalogs.
-    println!("cargo:rerun-if-changed={}", dir.display());
-    let mut catalogs: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
-        .expect("read locales/")
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            let code = path.file_name()?.to_str()?.strip_suffix(".json")?.to_string();
-            (language_code::is_language_code(&code) && (translations || code == "en")).then_some((code, path))
-        })
-        .collect();
-    catalogs.sort();
-    let mut out = String::from("/// Every `locales/<code>.json`, by language code, as the build found them.\n");
-    out.push_str("pub(crate) static CATALOGS: &[(&str, &str)] = &[\n");
-    for (code, path) in &catalogs {
-        println!("cargo:rerun-if-changed={}", path.display());
-        let text = std::fs::read_to_string(path).expect("read a language catalog");
-        let mut catalog: serde_json::Value = serde_json::from_str(&text).expect("a JSON language catalog");
-        catalog["_meta"].as_object_mut().expect("catalog metadata").remove("source_hashes");
-        if let Some(keys) = &browser_keys {
-            select_messages(&mut catalog, keys);
+    if let Some(keys) = &browser_keys {
+        select_messages(&mut english, keys);
+        owners.retain(|key, _| keys.contains(key));
+    }
+
+    let mut out = String::from("pub(crate) static CATALOGS: &[(&str, &str)] = &[\n");
+    for code in inputs.languages(translations) {
+        if code == "en" {
+            write_catalog(&mut out, &code, &english, browser_keys.is_some());
+        } else {
+            let (catalog, translated) = inputs.assemble(&code);
+            for (key, owner) in translated {
+                assert_eq!(
+                    owners.get(&key).copied(),
+                    Some(owner),
+                    "{code}: {key} has no English message in the {owner} fragment"
+                );
+            }
+            write_catalog(&mut out, &code, &catalog, false);
         }
-        let mut runtime = serde_json::to_string(&catalog).expect("serialize catalog messages");
-        if browser_keys.is_some() {
-            runtime = format!("{BROWSER_CATALOG_MARKER}{}:{runtime}", runtime.len());
-        }
-        writeln!(out, "    ({code:?}, {runtime:?}),").expect("write to a String");
+    }
+    out.push_str("];\npub(super) const CATALOG_KEY_OWNERS: &[(&str, &str)] = &[\n");
+    for (key, owner) in owners {
+        writeln!(out, "    ({key:?}, {owner:?}),").expect("write owner membership");
     }
     out.push_str("];\n");
+
     let target = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     std::fs::write(target.join("catalogs.rs"), out).expect("write catalogs.rs");
     write_storage_wire(&manifest, &target);

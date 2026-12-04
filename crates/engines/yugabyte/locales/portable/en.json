@@ -1,5 +1,7 @@
 {
   "_meta": {},
+  "core.engines.yugabyte.limitation.generic_plans": "Captured generic plans use this login's current role and settings. Actual DocDB RPCs and rows scanned require EXPLAIN ANALYZE with DIST.",
+  "core.engines.yugabyte.limitation.sharding": "An index's sharding keys affect distributed reads and write hotspots. Suggested ordered keys use explicit ASC/DESC; review partitioning before deployment.",
   "core.engines.yugabyte.plan_format": "EXPLAIN (ANALYZE, DIST, FORMAT JSON), including DocDB storage metrics",
   "engine.plans.format.yugabyte_json": "YugabyteDB EXPLAIN (DIST, FORMAT JSON)",
   "insight.leading_wildcard.fix.yugabyte": "Use a prefix filter when it preserves the intended search. For substring search, evaluate a supported search index or search service; PostgreSQL trigram GIN support is not assumed for DocDB.",
@@ -9,5 +11,6 @@
   "insight.note.yugabyte_estimated": "Without EXPLAIN ANALYZE DIST, actual DocDB RPCs, storage rows scanned and execution timings are unknown.",
   "provider.yugabyte.error.malformed_plan": "YSQL returned malformed plan JSON",
   "provider.yugabyte.error.no_plan_text": "YSQL returned no native plan text",
-  "provider.yugabyte.error.plan_too_big": "The native YSQL plan exceeds the 8 MiB capture budget"
+  "provider.yugabyte.error.plan_too_big": "The native YSQL plan exceeds the 8 MiB capture budget",
+  "provider.yugabyte.plan.redacted_constants": "This retained YSQL plan redacts constants; the original values cannot establish filter selectivity."
 }

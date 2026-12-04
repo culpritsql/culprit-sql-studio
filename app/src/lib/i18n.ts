@@ -7,21 +7,21 @@ import { isLanguageCode } from "./language-code";
 /** A language's own description, from its catalog's `_meta`. */
 export type LanguageMeta = Locale & { name: string; english_name: string; direction?: "ltr" | "rtl" };
 
-/** A language's catalog: `locales/<code>.json`, its keys and messages beside its `_meta`. */
+/** A language's assembled owner messages and locale metadata. */
 export type Catalog = { _meta: LanguageMeta } & Record<string, unknown>;
 
 /** A language the app can be shown in. */
 export type Language = { code: string; name: string; englishName: string };
 
 const KEY = "culprit.language";
+// The same generated English projection works in Bun tests without Vite.
 const ENGLISH = english as unknown as Catalog;
 const catalogs = new Map<string, Catalog>([["en", ENGLISH]]);
 const listeners = new Set<() => void>();
 let current = "en";
 
 /**
- * Every catalog the build found (`locales/*.json`, see catalogs.ts): a language is one file, so adding one needs no
- * code. A file whose name isn't a language code (`en`, `pt-BR`) is not a catalog.
+ * Every locale with metadata and its fragments, as assembled by catalogs.ts.
  */
 export function registerCatalogs(found: Record<string, Catalog>): void {
   for (const [code, catalog] of Object.entries(found)) {

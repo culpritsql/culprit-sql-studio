@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Work on a language catalog (locales/<code>.json) without editing JSON by hand.
+"""Work on owner catalog fragments without editing translations by hand.
 
     python3 dev/catalog.py todo <code> [prefix]     the messages <code> lacks, as JSON {key: English}, to translate
     python3 dev/catalog.py add <code> <file.json>   put the translated {key: message} pairs in <file.json> into the catalog
@@ -7,7 +7,7 @@
     python3 dev/catalog.py prune <code>             drop messages English no longer has, or whose arguments it changed
     python3 dev/catalog.py stale [<code>] [--check]   report changed English and translations without a source fingerprint
     python3 dev/catalog.py ownership --check        check materialized fragments and browser ownership
-    python3 dev/catalog.py ownership --write        refresh fragments from the published locale bundles
+    python3 dev/catalog.py bundle --write           publish bundles and build inputs from owner fragments
     python3 dev/catalog.py review <code>            record that this catalog was reviewed against today's English
     python3 dev/catalog.py track <code>             recover source fingerprints from translation history, once
 
@@ -19,6 +19,7 @@ import json
 import hashlib
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import catalog_ownership
@@ -36,6 +37,8 @@ BROWSER_CATALOG_RAW = {
     ),
     "crates/culprit-model/src/presentation.rs": ("i18n::t(self.key)",),
     "crates/culprit-model/src/profile.rs": ("i18n::t(key)", "i18n::t(key)"),
+    # Metric labels also retain their checked key for citation and translation.
+    "crates/culprit-model/src/plan_leaves.rs": ("i18n::t(key)", "i18n::t(key)"),
     "crates/culprit-model/src/capability.rs": ("i18n::t(key)",),
     "crates/culprit-model/src/span.rs": ("Message::catalog(key)",),
     # Unit/month dispatch and previously recorded, locally built messages.
@@ -59,12 +62,18 @@ def browser_catalog_source_dirs(root, manifest):
 
 
 def load(code):
-    return json.loads((LOCALES / f"{code}.json").read_text(encoding="utf-8"))
+    return catalog_ownership.read_locale(ROOT, catalog_ownership.Ownership.read(OWNERSHIP), code)
 
 
 def save(code, catalog):
-    text = catalog_ownership.catalog_text(catalog)
-    (LOCALES / f"{code}.json").write_text(text, encoding="utf-8")
+    ownership = catalog_ownership.Ownership.read(OWNERSHIP)
+    owners = ownership.resolve(catalog if code == "en" else load("en"), OWNERSHIP)
+    metadata, fragments = catalog_ownership.project(catalog, owners, ownership.fragments)
+    catalog_ownership.write_projection(catalog_ownership.projection_files(ROOT, ownership, code, metadata, fragments))
+
+
+def languages():
+    return catalog_ownership.locale_codes(ROOT, catalog_ownership.Ownership.read(OWNERSHIP))
 
 
 def fingerprint(message):
@@ -178,17 +187,17 @@ def prune(code):
 def status():
     english = load("en")
     total = len(english) - 1
-    for path in sorted(LOCALES.glob("*.json")):
-        own = json.loads(path.read_text(encoding="utf-8"))
+    for code in languages():
+        own = load(code)
         said = sum(1 for k in own if k != "_meta" and k in english)
-        revisit = stale_messages(english, own) if path.stem != "en" else {}
-        print(f"{path.stem:8} {own['_meta']['english_name']:12} {said:5} of {total} ({100 * said // max(total, 1)}%)"
+        revisit = stale_messages(english, own) if code != "en" else {}
+        print(f"{code:8} {own['_meta']['english_name']:12} {said:5} of {total} ({100 * said // max(total, 1)}%)"
               + (f", {len(revisit)} need source review" if revisit else ""))
 
 
 def stale(code=None, check=False):
     english = load("en")
-    codes = [code] if code else [p.stem for p in sorted(LOCALES.glob("*.json")) if p.stem != "en"]
+    codes = [code] if code else [language for language in languages() if language != "en"]
     found = {language: stale_messages(english, load(language)) for language in codes}
     found = {language: messages for language, messages in found.items() if messages}
     print(json.dumps(found, indent=2, ensure_ascii=False, sort_keys=True))
@@ -204,16 +213,47 @@ def review(code):
 def track(code):
     """Recover the English present when each existing translation last changed. This preserves old sources rather
     than pretending an existing translation was reviewed against a later English rewording."""
-    def git(*args):
-        return subprocess.run(["git", "-C", str(LOCALES.parent), *args], check=True, capture_output=True, text=True).stdout
+    def git(*args, check=True):
+        return subprocess.run(["git", "-C", str(ROOT), *args], check=check, capture_output=True, text=True)
 
-    commits = git("log", "--reverse", "--format=%H", "--", f"locales/{code}.json").splitlines()
+    ownership_path = OWNERSHIP.relative_to(ROOT).as_posix()
+    ownership = catalog_ownership.Ownership.read(OWNERSHIP)
+
+    def history_paths(language):
+        filename = f"{language}.json"
+        return [f"locales/{filename}", f"{ownership.metadata}/{filename}",
+                *(f"{directory}/{filename}" for directory in ownership.fragments.values())]
+
+    def at_revision(revision, language):
+        filename = f"{language}.json"
+
+        def file(path):
+            result = git("show", f"{revision}:{path}", check=False)
+            return result.stdout if result.returncode == 0 else None
+
+        if past_rules := file(ownership_path):
+            past = tomllib.loads(past_rules)
+            if metadata := file(f'{past["metadata"]}/{filename}'):
+                fragments = {}
+                for entry in past["owners"].values():
+                    path = f'{entry["fragment"]}/{filename}'
+                    if (text := file(path)) is None:
+                        raise ValueError(f"{revision}: catalog fragment missing from history: {path}")
+                    dictionary = json.loads(text)
+                    meta = dictionary.pop("_meta")
+                    fragments[path] = catalog_ownership.Fragment(dictionary, meta.get("source_hashes", {}))
+                return catalog_ownership.merge(json.loads(metadata), fragments)
+        # Revisions before the fragment landing published only the assembled dictionaries.
+        published = file(f"locales/{filename}")
+        return json.loads(published) if published else {}
+
+    commits = git("log", "--reverse", "--format=%H", "--", *history_paths(code)).stdout.splitlines()
     previous, recovered = {}, {}
     for commit in commits:
-        catalog = json.loads(git("show", f"{commit}:locales/{code}.json"))
+        catalog = at_revision(commit, code)
         changed = {key: value for key, value in catalog.items() if key != "_meta" and value != previous.get(key)}
         if changed:
-            english = json.loads(git("show", f"{commit}:locales/en.json"))
+            english = at_revision(commit, "en")
             for key, value in changed.items():
                 if key in english:
                     recovered[key] = (value, fingerprint(english[key]))
@@ -236,9 +276,9 @@ if __name__ == "__main__":
         prune(args[1])
     elif args == ["status"]:
         status()
-    elif args in (["ownership", "--check"], ["ownership", "--write"]):
+    elif args and args[0] in {"ownership", "bundle"} and args[1:] in (["--check"], ["--write"]):
         try:
-            catalog_ownership.check(LOCALES, OWNERSHIP, BROWSER_MANIFEST, write=args[1] == "--write")
+            catalog_ownership.check(LOCALES, OWNERSHIP, BROWSER_MANIFEST, root=ROOT, write=args[1] == "--write", check_inputs=True)
         except (OSError, ValueError) as error:
             sys.exit(f"catalog ownership: {error}")
     elif args[:1] == ["stale"] and len(args) <= 3:

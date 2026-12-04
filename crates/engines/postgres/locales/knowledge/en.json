@@ -244,7 +244,6 @@
   "core.engines.postgres.database_setting": "Set {name} to {value} for this database only, as its owner: sessions that connect after the change use it, and other databases on the server keep theirs.",
   "core.engines.postgres.deadlocks": "PostgreSQL keeps a cumulative deadlock count in SQL, but the graphs and statements are only in the server log. Import the relevant log entries to explain the pattern. Turning on log_lock_waits also logs waits longer than deadlock_timeout.",
   "core.engines.postgres.index_advice_sources": "PostgreSQL doesn't record missing-index requests. Candidates come from captured plans that read whole tables, foreign keys, and the table scan counters.",
-  "core.engines.postgres.limitation.generic_plan": "A newly obtained generic plan uses this connection's role, settings and search path; it may differ from the application's custom plan. Actual rows, spills and timing require a measured plan.",
   "core.engines.postgres.limitation.logs": "Deadlock graphs, statement errors and auto_explain output live in server logs. SQL counters alone cannot reconstruct them; import the relevant logs or correlate application telemetry.",
   "core.engines.postgres.limitation.pg_stat_statements": "pg_stat_statements keeps aggregate totals, not per-request traces, historical parameter values or the plan used by each execution. Culprit's scans provide comparisons only over their recorded intervals.",
   "core.engines.postgres.refresh_statistics.cost": "ANALYZE reads a sample of the table and does not block reads or writes.",

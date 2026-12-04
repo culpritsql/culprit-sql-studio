@@ -46,9 +46,11 @@ class TranslationSources(unittest.TestCase):
         self.root = Path(self.directory.name)
         self.locales = self.root / "locales"
         self.locales.mkdir()
-        self.patch = patch.object(catalog, "LOCALES", self.locales)
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
+        rule = self.root / "catalog-owners.toml"
+        rule.write_text('metadata = "metadata"\n[owners.model]\nfragment = "model"\nkeys = ["message"]\n')
+        state = patch.multiple(catalog, ROOT=self.root, LOCALES=self.locales, OWNERSHIP=rule)
+        state.start()
+        self.addCleanup(state.stop)
         self.write("en", "Read {name}.")
         self.write("fr", "Lire {name}.")
 
@@ -81,12 +83,42 @@ class TranslationSources(unittest.TestCase):
             subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Catalog test", "-c", "user.email=catalog@example.invalid", "commit", "-m", "Catalog"], check=True, capture_output=True)
 
         subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+        for sentence in ("Read {name}.", "Inspect {name}."):
+            self.write("en", sentence)
+            for code in ("en", "fr"):
+                (self.locales / f"{code}.json").write_text(catalog_ownership.catalog_text(catalog.load(code)))
+            commit()
+        catalog.track("fr")
+        self.assertEqual(catalog.load("fr")["_meta"]["source_hashes"]["message"], catalog.fingerprint("Read {name}."))
+        self.assertEqual(catalog.stale_messages(catalog.load("en"), catalog.load("fr"))["message"]["status"], "stale")
+
+    def test_history_reads_fragment_edits_without_published_bundles(self):
+        def commit():
+            subprocess.run(["git", "-C", str(self.root), "add", "catalog-owners.toml", "metadata", "model"],
+                           check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(self.root), "-c", "user.name=Catalog test",
+                            "-c", "user.email=catalog@example.invalid", "commit", "-m", "Fragments"],
+                           check=True, capture_output=True)
+
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
         commit()
         self.write("en", "Inspect {name}.")
         commit()
         catalog.track("fr")
-        self.assertEqual(catalog.load("fr")["_meta"]["source_hashes"]["message"], catalog.fingerprint("Read {name}."))
         self.assertEqual(catalog.stale_messages(catalog.load("en"), catalog.load("fr"))["message"]["status"], "stale")
+        self.assertEqual(catalog.load("fr")["_meta"]["source_hashes"]["message"], catalog.fingerprint("Read {name}."))
+
+    def test_add_and_stale_ignore_the_flattened_projection(self):
+        self.write("en", "Read {name}.")
+        (self.locales / "en.json").write_text('{"_meta": {}, "message": "Read {wrong}."}')
+        changes = self.root / "translation.json"
+        changes.write_text(json.dumps({"message": "Inspecter {name}."}))
+        with contextlib.redirect_stdout(io.StringIO()):
+            catalog.add("fr", changes)
+            self.assertEqual(catalog.stale("fr", check=True), 0)
+        self.assertEqual(catalog.load("fr")["message"], "Inspecter {name}.")
+        self.assertTrue((self.root / "model/fr.json").is_file())
+        self.assertFalse((self.locales / "fr.json").exists())
 
     def test_a_batch_cannot_claim_to_translate_english_changed_after_export(self):
         output = io.StringIO()
@@ -153,6 +185,16 @@ prefixes = ["provider.example."]
         self.write_english()
 
     def write_english(self):
+        # Build fixtures by file placement; the check itself must diagnose unowned keys.
+        ownership = catalog_ownership.Ownership.read(self.map_path)
+        owners = {
+            key: ownership.exact.get(key) or catalog_ownership.prefix_owner(ownership.prefixes, key) or "model"
+            for key in self.english if key != "_meta"
+        }
+        metadata, fragments = catalog_ownership.project(self.english, owners, ownership.fragments)
+        catalog_ownership.write_projection(
+            catalog_ownership.projection_files(self.root, ownership, "en", metadata, fragments)
+        )
         self.english_path.write_bytes(catalog_ownership.catalog_text(self.english).encode("utf-8"))
 
     def check(self, *, write=True):
@@ -173,7 +215,9 @@ prefixes = ["provider.example."]
         with self.assertRaisesRegex(ValueError, "do not round-trip byte for byte"):
             self.check(write=False)
         self.check()
-        self.assertEqual(path.read_bytes(), expected)
+        self.assertNotEqual(path.read_bytes(), expected)
+        self.assertIn(b"Find", self.english_path.read_bytes())
+        self.check(write=False)
 
     def test_check_refuses_a_message_in_the_wrong_owner(self):
         self.check()
@@ -238,7 +282,7 @@ prefixes = ["common.future."]
     def test_round_trip_compares_bytes_even_when_json_is_equal(self):
         self.english_path.write_text(json.dumps(self.english), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, r"en\.json: catalog fragments do not round-trip byte for byte"):
-            self.check()
+            self.check(write=False)
 
     def test_provider_owned_browser_key_is_reported(self):
         self.browser.write_text("common.read\nprovider.example.denied\n", encoding="utf-8")
@@ -268,6 +312,33 @@ prefixes = ["feature.example."]
         self.browser.write_text("common.read\nprovider.example.denied\n", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, r"engine\.example\.provider: 1 \(limit 0\)"):
             self.check()
+
+    def test_moving_a_browser_key_allows_only_a_lower_owner_limit(self):
+        self.browser.write_text("common.read\nprovider.example.denied\n")
+        self.assertIn("1 outside portable ownership", self.check())
+        self.map_path.write_text(self.rules
+                                 .replace('keys = ["model.explicit"]', 'keys = ["model.explicit", "provider.example.denied"]')
+                                 .replace('browser_limit = 1\nprefixes = ["provider.example."]',
+                                          'keys = ["provider.example.future"]'))
+        self.english["provider.example.future"] = "New provider wording."
+        self.write_english()
+        self.assertIn("0 outside portable ownership", self.check(write=False))
+        self.browser.write_text("common.read\nprovider.example.denied\nprovider.example.future\n")
+        with self.assertRaisesRegex(ValueError, r"engine\.example\.provider: 1 \(limit 0\)"):
+            self.check(write=False)
+
+    def test_declared_browser_files_cover_every_selected_fragment(self):
+        ownership = catalog_ownership.Ownership.read(self.map_path)
+        owners = ownership.resolve(self.english, self.map_path)
+        index = catalog_ownership.bundle_index(
+            ownership, ["common.read", "provider.example.denied"], owners, ["en"]
+        )
+        self.assertEqual(catalog_ownership.browser_inputs(index), {
+            "index": catalog_ownership.INPUT_INDEX,
+            "metadata": "metadata/en.json",
+            "model": "model/locales/en.json",
+            "engine.example.provider": "engines/example/locales/provider/en.json",
+        })
 
 
 class MaterializedCatalogs(unittest.TestCase):

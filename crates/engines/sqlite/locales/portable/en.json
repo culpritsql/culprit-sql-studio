@@ -1,6 +1,8 @@
 {
   "_meta": {},
   "core.engines.estimated_plans.explain_query_plan": "Estimated plans (EXPLAIN QUERY PLAN)",
+  "core.engines.sqlite.limitation.access_paths": "EXPLAIN QUERY PLAN records access paths, not estimated or measured rows, costs or timing. Query durations and errors require a supported application log; request traces need request identifiers in that telemetry.",
+  "core.engines.sqlite.limitation.library": "Plans are obtained with Culprit's SQLite library, which may differ from the application's version, modules or build options. Logged placeholders are planned with NULL values, so value-dependent access paths may differ.",
   "core.engines.sqlite.plan_format": "EXPLAIN QUERY PLAN, as the sqlite3 shell prints it",
   "engine.plans.format.sqlite_text": "SQLite EXPLAIN QUERY PLAN",
   "insight.automatic_index.detail": "{serves, select, join {No index on {table} fits this join, so SQLite builds one for each run and throws it away.} other {No index on {table} fits this search, so SQLite builds one for each run and throws it away.}}",

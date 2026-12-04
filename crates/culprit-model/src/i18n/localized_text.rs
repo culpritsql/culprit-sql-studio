@@ -1,5 +1,5 @@
 //! Rendered saved wording and its authoritative catalog source have one mutation owner.
-use super::Message;
+use super::{LanguageContext, Message};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -21,7 +21,16 @@ impl LocalizedText {
     }
     pub fn new(message: impl Into<Message>) -> Self {
         let message = message.into();
-        Self { text: message.render(), source: message.is_translatable().then_some(message) }
+        let text = message.render();
+        Self::from_render(text, message)
+    }
+    pub fn new_in(context: &LanguageContext, message: impl Into<Message>) -> Self {
+        let message = message.into();
+        let text = message.render_in(context);
+        Self::from_render(text, message)
+    }
+    fn from_render(text: String, message: Message) -> Self {
+        Self { text, source: message.is_translatable().then_some(message) }
     }
     pub fn text(&self) -> &str {
         &self.text

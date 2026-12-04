@@ -1,5 +1,6 @@
 {
   "_meta": {},
+  "core.engines.postgres.limitation.generic_plan": "A newly obtained generic plan uses this connection's role, settings and search path; it may differ from the application's custom plan. Actual rows, spills and timing require a measured plan.",
   "core.engines.postgres.plan_format": "EXPLAIN or EXPLAIN ANALYZE, as text or FORMAT JSON",
   "core.engines.postgres.timescale_plan_format": "PostgreSQL EXPLAIN, including hypertable and chunk operators",
   "engine.plans.format.postgres_json": "PostgreSQL EXPLAIN (FORMAT JSON)",

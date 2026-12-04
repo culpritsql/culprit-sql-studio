@@ -216,3 +216,41 @@ fn an_unlisted_native_literal_keeps_the_missing_key_fallback() {
     let key = crate::key!("no.such.browser.key");
     assert_eq!(t(key, &[]), key);
 }
+
+#[test]
+fn owner_key_matches_its_fragment_in_both_builds() {
+    const KEY: CatalogKey<'static> = crate::owner_catalog_key!("model", "common.duration.ms");
+    assert_eq!(catalog_key_text(KEY), "common.duration.ms");
+    assert!(!catalog_key_belongs_to("feature.plans", catalog_key_text(KEY)));
+}
+
+#[cfg(feature = "locales")]
+#[test]
+fn simultaneous_language_contexts_render_in_their_own_language() {
+    use std::sync::Barrier;
+
+    let english = LanguageContext::new("en");
+    let french = LanguageContext::new("fr");
+    let key = crate::catalog_key!("engine.query_log.statements");
+    let args = [("n", 1234.into()), ("count", 1234.into())];
+    let recipe = crate::message!("engine.query_log.statements", n = 1234, count = MessageValue::Count(1234.0));
+    let expected_en = scope("en", || (t(key, &args), recipe.render()));
+    let expected_fr = scope("fr", || (t(key, &args), recipe.render()));
+    assert_ne!(expected_en, expected_fr);
+    assert!(expected_en.1.contains("1.2K"));
+    assert!(expected_fr.1.contains("1,2K"));
+    let barrier = Barrier::new(2);
+    std::thread::scope(|workers| {
+        for (reader, ambient, expected) in [(english, "fr", expected_en), (french, "en", expected_fr)] {
+            let (args, recipe, barrier) = (&args, &recipe, &barrier);
+            workers.spawn(move || {
+                scope(ambient, || {
+                    barrier.wait();
+                    let actual = (reader.t(key, args), recipe.render_in(&reader));
+                    assert_eq!(actual, expected);
+                    assert_eq!(current().code, ambient);
+                });
+            });
+        }
+    });
+}

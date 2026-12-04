@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.engines.mssql.limitation.estimated_plan": "52426102658d25b6cffccfa2cbbaf35b95fe09aa2c253006508cde8ad717d142",
       "core.engines.mssql.plan_format": "48e89c75c28b59b489a06ba99a7f349ec84bc03db2d73e8dcd3620a2689b1b7e",
       "core.model.capability.showplan": "a47bf1e736b62753e4fd89fa1bba556ad6c87b95e50f00cf73e2de9f8911a02c",
       "core.sql.mssql_second_statement_hint": "ddc54ec0fc0fc4d704618e50a3c0bb8ec8b5cad82d896dcd1169e0f0d27ea6bb",
@@ -181,6 +182,13 @@
       "provider.mssql.plan.no_operators": "a6cd5507aa0a2412dee98685de715fe5a4acc13255040f06c30a35a4846efbe2",
       "provider.mssql.plan.no_statement": "11aacc1b3a08546af0536c7630c1798c3875e513d7b2e1e14e1dd8bf6cac79bc",
       "provider.mssql.plan.unreadable": "eff04984b535236738497eae5ab447b9d04bcd952f072cfc3a43e9f86c9c0fa3",
+      "ui.connection_security.description.mssql_required": "207acf8bb67f963a0e8adc35284e5e8d878c1da04d5b0b4d4d9525b8e567aac5",
+      "ui.connection_security.description.optional": "7bb16a0b345f1fb4ef08ad6fea673b9413ba9989fc6e1331ef3330d998b13741",
+      "ui.connection_security.description.strict": "75870ab44d6b34d24e8f54deef7728706ba2e188ff4f2172f3632d0ca22740a1",
+      "ui.connection_security.mode.optional": "51c903699fb6e3ca6ee53a70400d11db38a8d3a33a11c55bd60d9bce15fd6b7b",
+      "ui.connection_security.mode.strict": "36e5ce170465058150fa17005938f9c488c67805657ae370ae00b089312f04c8",
+      "ui.plans.share.save_sqlplan": "a6f80320fa859682667fe1c414c4f30f7dfe22bf31064b96327f3c1c40db583b",
+      "ui.plans.share.save_sqlplan_hint": "1401245e7fd4fdc6cc608b712a341e5d5b7bcf21c66bdd5fe7f21a7e6b77ba33",
       "view.plan_page_server_io.invalid": "a324cb8f433ff27076ed48d927309b66c68f14745bdcb7d688669ef398614faf",
       "view.plan_page_server_io.limit.partial": "e9ee60e8b5ac4dc323686538e8910fb6deca68b5761afcb5c447117df4bdf044",
       "view.plan_page_server_io.limit.recorded": "ac2cb0cf506d7aedcf97e2ab0416ed9150b914ee7c8634e793cfe46b1f2dc598",
@@ -191,6 +199,7 @@
       "view.plan_page_server_io.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14"
     }
   },
+  "core.engines.mssql.limitation.estimated_plan": "Un plan estimado o un plan de compilación guardado no mide las filas, los tiempos ni las esperas de la ejecución que estás investigando. Los problemas que solo aparecen en ejecución requieren evidencia de ejecución registrada o una ejecución medida de forma explícita.",
   "core.engines.mssql.plan_format": ".sqlplan o XML de showplan (SSMS, Query Store)",
   "core.model.capability.showplan": "Planes estimados (SHOWPLAN)",
   "core.sql.mssql_second_statement_hint": "SQL Server lee aquí `{word}` como el inicio de otra instrucción. Ejecuta u obtén el plan de una sola instrucción cada vez.",
@@ -371,6 +380,13 @@
   "provider.mssql.plan.no_operators": "El plan de consulta no tiene operadores",
   "provider.mssql.plan.no_statement": "El XML del plan no contiene ninguna instrucción con un plan de consulta",
   "provider.mssql.plan.unreadable": "No se pudo leer el XML del plan de SQL Server: {error}",
+  "ui.connection_security.description.mssql_required": "El cifrado es obligatorio. Deben verificarse el certificado y el nombre de host del servidor, salvo que elijas confiar en el certificado.",
+  "ui.connection_security.description.optional": "Culprit no exige cifrado. El servidor puede seguir exigiendo una conexión cifrada.",
+  "ui.connection_security.description.strict": "Exigir cifrado estricto y verificación del certificado. El servidor debe admitir TDS 8.0.",
+  "ui.connection_security.mode.optional": "Opcional · decide el servidor",
+  "ui.connection_security.mode.strict": "Cifrado estricto",
+  "ui.plans.share.save_sqlplan": "Guardar el .sqlplan",
+  "ui.plans.share.save_sqlplan_hint": "Se abre en SSMS y otros visores de planes",
   "view.plan_page_server_io.invalid": "No se han podido validar los contadores registrados del servidor de páginas.",
   "view.plan_page_server_io.limit.partial": "Algunos contadores nativos o subprocesos de ejecución faltan, no son válidos o superan el límite de retención. Sus totales siguen siendo desconocidos.",
   "view.plan_page_server_io.limit.recorded": "Estos recuentos corresponden a los subprocesos de ejecución registrados para este operador. No permiten establecer una ejecución actual, la latencia de lectura, la tasa de aciertos de caché ni la causa de un incidente.",

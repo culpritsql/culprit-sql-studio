@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.engines.mssql.limitation.estimated_plan": "52426102658d25b6cffccfa2cbbaf35b95fe09aa2c253006508cde8ad717d142",
       "core.engines.mssql.plan_format": "48e89c75c28b59b489a06ba99a7f349ec84bc03db2d73e8dcd3620a2689b1b7e",
       "core.model.capability.showplan": "a47bf1e736b62753e4fd89fa1bba556ad6c87b95e50f00cf73e2de9f8911a02c",
       "core.sql.mssql_second_statement_hint": "ddc54ec0fc0fc4d704618e50a3c0bb8ec8b5cad82d896dcd1169e0f0d27ea6bb",
@@ -181,6 +182,13 @@
       "provider.mssql.plan.no_operators": "a6cd5507aa0a2412dee98685de715fe5a4acc13255040f06c30a35a4846efbe2",
       "provider.mssql.plan.no_statement": "11aacc1b3a08546af0536c7630c1798c3875e513d7b2e1e14e1dd8bf6cac79bc",
       "provider.mssql.plan.unreadable": "eff04984b535236738497eae5ab447b9d04bcd952f072cfc3a43e9f86c9c0fa3",
+      "ui.connection_security.description.mssql_required": "207acf8bb67f963a0e8adc35284e5e8d878c1da04d5b0b4d4d9525b8e567aac5",
+      "ui.connection_security.description.optional": "7bb16a0b345f1fb4ef08ad6fea673b9413ba9989fc6e1331ef3330d998b13741",
+      "ui.connection_security.description.strict": "75870ab44d6b34d24e8f54deef7728706ba2e188ff4f2172f3632d0ca22740a1",
+      "ui.connection_security.mode.optional": "51c903699fb6e3ca6ee53a70400d11db38a8d3a33a11c55bd60d9bce15fd6b7b",
+      "ui.connection_security.mode.strict": "36e5ce170465058150fa17005938f9c488c67805657ae370ae00b089312f04c8",
+      "ui.plans.share.save_sqlplan": "a6f80320fa859682667fe1c414c4f30f7dfe22bf31064b96327f3c1c40db583b",
+      "ui.plans.share.save_sqlplan_hint": "1401245e7fd4fdc6cc608b712a341e5d5b7bcf21c66bdd5fe7f21a7e6b77ba33",
       "view.plan_page_server_io.invalid": "a324cb8f433ff27076ed48d927309b66c68f14745bdcb7d688669ef398614faf",
       "view.plan_page_server_io.limit.partial": "e9ee60e8b5ac4dc323686538e8910fb6deca68b5761afcb5c447117df4bdf044",
       "view.plan_page_server_io.limit.recorded": "ac2cb0cf506d7aedcf97e2ab0416ed9150b914ee7c8634e793cfe46b1f2dc598",
@@ -191,6 +199,7 @@
       "view.plan_page_server_io.unknown": "b764cdc0eab7137467211272fa539f1260d1bf2e71bcf6ff3bdc960f5c16aa14"
     }
   },
+  "core.engines.mssql.limitation.estimated_plan": "Un plan estimé ou un plan de compilation stocké ne mesure ni les lignes, ni les durées, ni les attentes de l’exécution que vous examinez. Les problèmes propres à l’exécution exigent des éléments d’exécution enregistrés ou une exécution explicitement mesurée.",
   "core.engines.mssql.plan_format": ".sqlplan ou XML showplan (SSMS, Query Store)",
   "core.model.capability.showplan": "Plans estimés (SHOWPLAN)",
   "core.sql.mssql_second_statement_hint": "SQL Server lit ici `{word}` comme le début d’une autre instruction. Exécutez ou expliquez une instruction à la fois.",
@@ -371,6 +380,13 @@
   "provider.mssql.plan.no_operators": "Le plan de requête n’a aucun opérateur",
   "provider.mssql.plan.no_statement": "Le XML du plan ne contient aucune instruction avec un plan de requête",
   "provider.mssql.plan.unreadable": "Impossible de lire le XML du plan SQL Server : {error}",
+  "ui.connection_security.description.mssql_required": "Le chiffrement est obligatoire. Le certificat et le nom d’hôte du serveur doivent être vérifiés, sauf si vous choisissez de faire confiance au certificat.",
+  "ui.connection_security.description.optional": "Culprit n’exige pas de chiffrement. Le serveur peut néanmoins exiger une connexion chiffrée.",
+  "ui.connection_security.description.strict": "Exige le chiffrement strict et la vérification du certificat. Le serveur doit prendre en charge TDS 8.0.",
+  "ui.connection_security.mode.optional": "Facultatif · le serveur décide",
+  "ui.connection_security.mode.strict": "Chiffrement strict",
+  "ui.plans.share.save_sqlplan": "Enregistrer le .sqlplan",
+  "ui.plans.share.save_sqlplan_hint": "S’ouvre dans SSMS et d’autres visionneuses de plans",
   "view.plan_page_server_io.invalid": "Les compteurs enregistrés des serveurs de pages n’ont pas pu être validés.",
   "view.plan_page_server_io.limit.partial": "Certains compteurs natifs ou threads d’exécution sont absents, invalides ou dépassent la limite de conservation. Leurs totaux restent inconnus.",
   "view.plan_page_server_io.limit.recorded": "Ces compteurs correspondent aux threads d’exécution enregistrés pour cet opérateur. Ils ne permettent d’établir ni une exécution actuelle, ni la latence de lecture, ni le taux de succès du cache, ni la cause d’un incident.",

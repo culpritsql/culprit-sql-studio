@@ -1,6 +1,7 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.engines.postgres.limitation.generic_plan": "8aecee9d7eb8b4a7822f1e39de4966c2e81ca3417190db5dce9e7f0178740f12",
       "core.engines.postgres.plan_format": "e5adab777580f99cffb14077f909d6c08c2b8d41f132a600d9c00b9707b32496",
       "core.engines.postgres.timescale_plan_format": "f85488343446bb4e547ccc56b6a0a2d1b7a0c74e5a63522c21503bafd5e25cac",
       "engine.plans.format.postgres_json": "15baa3d823ba6911d71fe2e211749e843d4b618f4d82739f0213a7ae747d376a",
@@ -55,6 +56,7 @@
       "provider.postgres.plan.unreadable": "36b56d2776c93e7058ac0a82077c5029af06c858745ce1364368b211180d136b"
     }
   },
+  "core.engines.postgres.limitation.generic_plan": "Un plan genérico recién obtenido usa el rol, los ajustes y el search_path de esta conexión; puede diferir del plan personalizado de la aplicación. Las filas reales, los volcados y los tiempos requieren un plan medido.",
   "core.engines.postgres.plan_format": "EXPLAIN o EXPLAIN ANALYZE, como texto o FORMAT JSON",
   "core.engines.postgres.timescale_plan_format": "EXPLAIN de PostgreSQL, incluidos los operadores de hypertable y chunk",
   "engine.plans.format.postgres_json": "PostgreSQL EXPLAIN (FORMAT JSON)",

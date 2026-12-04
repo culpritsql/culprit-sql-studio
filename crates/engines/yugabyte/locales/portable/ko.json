@@ -1,8 +1,12 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.engines.yugabyte.limitation.generic_plans": "0762aff121edbb906c929d3fef3e116ef11f2f63038897237fb017af97ee6aaf",
+      "core.engines.yugabyte.limitation.sharding": "6ce075be6c7378f9ece0913c840f63d8d17f6034734071c9c179c83d553ec195",
       "core.engines.yugabyte.plan_format": "b52737a6bd5ed25f01a8bfba53545898a68e44a123871f8428410608098c2d94"
     }
   },
+  "core.engines.yugabyte.limitation.generic_plans": "포착된 일반 실행 계획은 현재 로그인의 역할과 설정을 사용합니다. 실제 DocDB RPC 수와 스캔한 행 수를 확인하려면 DIST 옵션이 포함된 EXPLAIN ANALYZE가 필요합니다.",
+  "core.engines.yugabyte.limitation.sharding": "인덱스의 샤딩 키는 분산 읽기와 쓰기 핫스팟에 영향을 줍니다. 제안된 정렬 키는 명시적 ASC/DESC를 사용하므로 배포 전에 파티셔닝을 검토하세요.",
   "core.engines.yugabyte.plan_format": "DocDB 스토리지 지표를 포함한 EXPLAIN (ANALYZE, DIST, FORMAT JSON)"
 }

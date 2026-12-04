@@ -2,6 +2,8 @@
   "_meta": {
     "source_hashes": {
       "core.engines.estimated_plans.explain_query_plan": "24f913565f1f46bbbedb8512bdd06ec9222e226a8b26d906bcb6ba2c68536852",
+      "core.engines.sqlite.limitation.access_paths": "a514ef6e16b344f802426472dcc4643ef74226d53ba0b6ae5eeeb97c909075e8",
+      "core.engines.sqlite.limitation.library": "2d485cde03e36224afa18ea2daf658da8cc771e530f97129323cd72c267b1122",
       "core.engines.sqlite.plan_format": "197e2884dd26ed4319daf95aa348de9001ee48e6f8b416ad9d05b7e6086a4964",
       "engine.plans.format.sqlite_text": "f8a4791d0dacc65bcf8341e3ed15fb94b146daacea6e8ba8ec33e8be50fb20c9",
       "insight.automatic_index.detail": "8b18143f339b5950421e4f4fdee7cdc90cf87b35852e6b63f9e90dc8f34ab21e",
@@ -30,6 +32,8 @@
     }
   },
   "core.engines.estimated_plans.explain_query_plan": "Plans estimés (EXPLAIN QUERY PLAN)",
+  "core.engines.sqlite.limitation.access_paths": "EXPLAIN QUERY PLAN enregistre les chemins d’accès, pas les lignes, coûts ou durées estimés ou mesurés. Les durées et les erreurs des requêtes exigent un journal applicatif pris en charge ; les traces de requêtes applicatives exigent des identifiants de requête dans cette télémétrie.",
+  "core.engines.sqlite.limitation.library": "Les plans sont obtenus avec la bibliothèque SQLite de Culprit, dont la version, les modules ou les options de compilation peuvent différer de ceux de l’application. Les paramètres fictifs journalisés sont planifiés avec des valeurs NULL : les chemins d’accès qui dépendent des valeurs peuvent donc différer.",
   "core.engines.sqlite.plan_format": "EXPLAIN QUERY PLAN, tel que l’affiche le shell sqlite3",
   "engine.plans.format.sqlite_text": "SQLite EXPLAIN QUERY PLAN",
   "insight.automatic_index.detail": "{serves, select, join {Aucun index sur {table} ne convient à cette jointure : SQLite en construit donc un à chaque exécution, puis le jette.} other {Aucun index sur {table} ne convient à cette recherche : SQLite en construit donc un à chaque exécution, puis le jette.}}",

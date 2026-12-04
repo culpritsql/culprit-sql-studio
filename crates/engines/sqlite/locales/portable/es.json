@@ -2,6 +2,8 @@
   "_meta": {
     "source_hashes": {
       "core.engines.estimated_plans.explain_query_plan": "24f913565f1f46bbbedb8512bdd06ec9222e226a8b26d906bcb6ba2c68536852",
+      "core.engines.sqlite.limitation.access_paths": "a514ef6e16b344f802426472dcc4643ef74226d53ba0b6ae5eeeb97c909075e8",
+      "core.engines.sqlite.limitation.library": "2d485cde03e36224afa18ea2daf658da8cc771e530f97129323cd72c267b1122",
       "core.engines.sqlite.plan_format": "197e2884dd26ed4319daf95aa348de9001ee48e6f8b416ad9d05b7e6086a4964",
       "engine.plans.format.sqlite_text": "f8a4791d0dacc65bcf8341e3ed15fb94b146daacea6e8ba8ec33e8be50fb20c9",
       "insight.automatic_index.detail": "8b18143f339b5950421e4f4fdee7cdc90cf87b35852e6b63f9e90dc8f34ab21e",
@@ -30,6 +32,8 @@
     }
   },
   "core.engines.estimated_plans.explain_query_plan": "Planes estimados (EXPLAIN QUERY PLAN)",
+  "core.engines.sqlite.limitation.access_paths": "EXPLAIN QUERY PLAN registra rutas de acceso, no filas, costos ni tiempos estimados o medidos. Las duraciones y los errores de las consultas requieren un registro de la aplicación compatible; las trazas de solicitudes necesitan identificadores de solicitud en esa telemetría.",
+  "core.engines.sqlite.limitation.library": "Los planes se obtienen con la biblioteca de SQLite de Culprit, que puede diferir de la versión, los módulos o las opciones de compilación de la aplicación. Los marcadores de posición registrados se planifican con valores NULL, así que las rutas de acceso que dependen de los valores pueden diferir.",
   "core.engines.sqlite.plan_format": "EXPLAIN QUERY PLAN, tal como lo imprime el shell sqlite3",
   "engine.plans.format.sqlite_text": "SQLite EXPLAIN QUERY PLAN",
   "insight.automatic_index.detail": "{serves, select, join {Ningún índice de {table} sirve para esta combinación, así que SQLite crea uno en cada ejecución y luego lo descarta.} other {Ningún índice de {table} sirve para esta búsqueda, así que SQLite crea uno en cada ejecución y luego lo descarta.}}",

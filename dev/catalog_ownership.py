@@ -1,4 +1,4 @@
-"""Validate ownership and lossless fragmentation of the published locale dictionaries."""
+"""Assemble and validate the owner fragments and their published projections."""
 
 import argparse
 import json
@@ -7,6 +7,9 @@ import tomllib
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+
+
+INPUT_INDEX = "crates/culprit-model/locales/inputs.json"
 
 
 OWNER_ID = re.compile(r"model|engine\.[a-z0-9-]+\.(?:portable|knowledge|provider)|(?:family|feature|front)\.[a-z0-9-]+")
@@ -187,10 +190,12 @@ def invalid_constant(spelling):
     raise ValueError(f"{spelling} is not valid JSON")
 
 
-def read_dictionary(path):
+def read_dictionary(path, *, metadata_only=False):
     original = path.read_bytes()
     try:
         dictionary = json.loads(original, object_pairs_hook=unique_properties, parse_constant=invalid_constant)
+        if metadata_only:
+            dictionary = {"_meta": dictionary}
         if not isinstance(dictionary, dict) or not isinstance(dictionary.get("_meta"), dict):
             raise ValueError("expected a message dictionary with _meta")
         hashes = dictionary["_meta"].get("source_hashes", {})
@@ -226,9 +231,8 @@ def write_projection(files):
 def read_projection(root, ownership, language):
     filename = f"{language}.json"
     metadata_path = root / ownership.metadata / filename
-    metadata = json.loads(metadata_path.read_bytes(), object_pairs_hook=unique_properties, parse_constant=invalid_constant)
-    if not isinstance(metadata, dict):
-        raise ValueError(f"{metadata_path}: expected a locale metadata object")
+    _, wrapper = read_dictionary(metadata_path, metadata_only=True)
+    metadata = wrapper["_meta"]
     fragments = {}
     for directory in ownership.fragments.values():
         path = root / directory / filename
@@ -240,19 +244,63 @@ def read_projection(root, ownership, language):
     return metadata, fragments
 
 
-def check(locales, map_path, browser_manifest, *, root=None, write=False):
+def locale_codes(root, ownership):
+    return [path.stem for path in sorted((root / ownership.metadata).glob("*.json"))]
+
+
+def read_locale(root, ownership, language):
+    metadata, fragments = read_projection(root, ownership, language)
+    return merge(metadata, fragments)
+
+
+def bundle_index(ownership, browser_keys, owners, languages):
+    return {
+        "metadata": ownership.metadata,
+        "fragments": ownership.fragments,
+        "languages": languages,
+        "browser_owners": sorted({owners[key] for key in browser_keys}),
+    }
+
+
+def browser_inputs(index):
+    return {
+        "index": INPUT_INDEX,
+        "metadata": f'{index["metadata"]}/en.json',
+        **{owner: f'{index["fragments"][owner]}/en.json' for owner in index["browser_owners"]},
+    }
+
+
+def sync_inputs(root, index, *, write):
+    path = root / "dev/browser-inputs.toml"
+    original = path.read_text(encoding="utf-8")
+    inputs = browser_inputs(index)
+    if tomllib.loads(original).get("catalog") != inputs:
+        if not write:
+            raise ValueError(f"{path}: catalog input paths changed. Run dev/catalog.py bundle --write.")
+        group = [f'{json.dumps(key)} = {json.dumps(value)}' for key, value in inputs.items()]
+        replacement = "[catalog]\n" + "\n".join(group) + "\n"
+        previous = re.compile(r"^\[catalog\][^\S\n]*\n.*?(?=^\[|\Z)", re.M | re.S)
+        updated, count = previous.subn(lambda _: replacement + "\n", original)
+        path.write_text(updated.rstrip() + "\n" if count else original.rstrip() + "\n\n" + replacement,
+                        encoding="utf-8")
+    output_file(root / INPUT_INDEX, catalog_text(index).encode(), write)
+
+
+def output_file(path, expected, write):
+    if path.is_file() and path.read_bytes() == expected:
+        return
+    if not write:
+        raise ValueError(f"{path}: generated projection differs. Run dev/catalog.py bundle --write.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(expected)
+
+
+def check(locales, map_path, browser_manifest, *, root=None, write=False, check_inputs=False):
     root = root if root is not None else map_path.parent.parent
     ownership = Ownership.read(map_path)
-    english_path = locales / "en.json"
-    original, english = read_dictionary(english_path)
+    english = read_locale(root, ownership, "en")
     owners = ownership.resolve(english, map_path)
-    dictionaries = sorted(locales.glob("*.json"))
-    projections = []
-    for path in dictionaries:
-        source, dictionary = (original, english) if path == english_path else read_dictionary(path)
-        metadata, fragments = project(dictionary, owners, ownership.fragments)
-        verify_round_trip(path, source, metadata, fragments)
-        projections.append((path, source, projection_files(root, ownership, path.stem, metadata, fragments)))
+    codes = locale_codes(root, ownership)
 
     keys = browser_manifest.read_text(encoding="utf-8").splitlines()
     if not keys or keys != sorted(set(keys)):
@@ -260,17 +308,31 @@ def check(locales, map_path, browser_manifest, *, root=None, write=False):
     findings = ownership.browser_findings(keys, owners)
     ownership.check_browser_limits(findings, map_path)
 
-    for path, source, files in projections:
-        if write:
-            write_projection(files)
-        metadata, fragments = read_projection(root, ownership, path.stem)
-        verify_round_trip(path, source, metadata, fragments)
-        for part, expected in files.items():
+    assembled = {}
+    for language in codes:
+        metadata, fragments = read_projection(root, ownership, language)
+        dictionary = merge(metadata, fragments)
+        expected_meta, expected_parts = project(dictionary, owners, ownership.fragments)
+        for part, expected in projection_files(root, ownership, language, expected_meta, expected_parts).items():
             if part.read_bytes() != catalog_text(expected).encode("utf-8"):
                 raise ValueError(f"{part}: fragment differs from the declared catalog projection")
+        assembled[language] = catalog_text(dictionary).encode("utf-8")
 
+    obsolete = {path.stem for path in locales.glob("*.json")} - set(codes)
+    if obsolete:
+        raise ValueError("published bundles with no locale metadata: " + ", ".join(sorted(obsolete)))
+    for language, data in assembled.items():
+        path = locales / f"{language}.json"
+        if not write and path.is_file():
+            if path.read_bytes() != data:
+                raise ValueError(f"{path}: catalog fragments do not round-trip byte for byte. "
+                                 "Run dev/catalog.py bundle --write.")
+        else:
+            output_file(path, data, write)
+    if check_inputs:
+        sync_inputs(root, bundle_index(ownership, keys, owners, codes), write=write)
     print(f"Catalog ownership: {len(owners):,} keys, {len(ownership.fragments)} owners. "
-          f"Byte-for-byte round trip verified for {len(dictionaries)} locale files.")
+          f"Byte-for-byte round trip verified for {len(codes)} locale files.")
     print(f"Browser ownership: {len(keys):,} keys checked, {len(findings)} outside portable ownership")
     for key, owner in findings:
         print(f"  {key} -> {owner} ({ownership.fragments[owner]})")
@@ -279,12 +341,12 @@ def check(locales, map_path, browser_manifest, *, root=None, write=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="check the materialized fragments (default)")
-    mode.add_argument("--write", action="store_true", help="refresh fragments from the published locale bundles")
+    mode.add_argument("--check", action="store_true", help="check the published projections (default)")
+    mode.add_argument("--write", action="store_true", help="regenerate projections from the owner fragments")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     try:
         check(root / "locales", root / "dev/catalog-owners.toml",
-              root / "crates/culprit-model/browser-catalog.keys", write=args.write)
+              root / "crates/culprit-model/browser-catalog.keys", write=args.write, check_inputs=True)
     except (OSError, ValueError) as error:
         parser.exit(1, f"catalog ownership: {error}\n")

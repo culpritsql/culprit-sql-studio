@@ -99,7 +99,7 @@ keys = [
 
 [owners."engine.mssql.knowledge"]
 fragment = "crates/engines/mssql/locales/knowledge"
-browser_limit = 83
+browser_limit = 82
 prefixes = [
     "check.compilation_policy.",
     "check.compile_pressure.",
@@ -131,7 +131,6 @@ prefixes = [
     "check.tuning_advice.",
     "check.untrusted_constraint.",
     "collected.memory_clerks.",
-    "core.engines.mssql.limitation.",
     "core.engines.mssql.refresh_statistics.",
     "engine.cached_plans.",
     "incident.agent.",
@@ -238,6 +237,8 @@ keys = [
     "core.engines.mssql.errors_note",
     "core.engines.mssql.index_advice_sources",
     "core.engines.mssql.integrity_history",
+    "core.engines.mssql.limitation.host",
+    "core.engines.mssql.limitation.query_store",
     "core.engines.mssql.runtime_cache_note",
     "core.engines.mssql.runtime_note",
     "core.engines.mssql.session_advice",
@@ -347,6 +348,7 @@ prefixes = [
     "view.plan_page_server_io.limit.",
 ]
 keys = [
+    "core.engines.mssql.limitation.estimated_plan",
     "core.engines.mssql.plan_format",
     "core.model.capability.showplan",
     "core.sql.mssql_second_statement_hint",
@@ -412,6 +414,13 @@ keys = [
     "provider.mssql.deadlocks.no_graph",
     "provider.mssql.deadlocks.no_graph.hint",
     "provider.mssql.deadlocks.unreadable",
+    "ui.connection_security.description.mssql_required",
+    "ui.connection_security.description.optional",
+    "ui.connection_security.description.strict",
+    "ui.connection_security.mode.optional",
+    "ui.connection_security.mode.strict",
+    "ui.plans.share.save_sqlplan",
+    "ui.plans.share.save_sqlplan_hint",
     "view.plan_page_server_io.invalid",
     "view.plan_page_server_io.lob_read_aheads",
     "view.plan_page_server_io.lob_reads",
@@ -734,7 +743,7 @@ keys = [
 
 [owners."engine.postgres.knowledge"]
 fragment = "crates/engines/postgres/locales/knowledge"
-browser_limit = 42
+browser_limit = 41
 prefixes = [
     "check.checkpoint_pressure.",
     "check.config.autovacuum.",
@@ -753,7 +762,6 @@ prefixes = [
     "check.worker_shortfall.",
     "check.xid_age.",
     "core.engines.pg_stat_statements.",
-    "core.engines.postgres.limitation.",
     "core.engines.postgres.refresh_statistics.",
     "core.engines.postgres.refusal.",
     "core.engines.postgres.unused_index.",
@@ -805,6 +813,8 @@ keys = [
     "core.engines.postgres.database_setting",
     "core.engines.postgres.deadlocks",
     "core.engines.postgres.index_advice_sources",
+    "core.engines.postgres.limitation.logs",
+    "core.engines.postgres.limitation.pg_stat_statements",
     "core.engines.postgres.session_reset",
     "core.model.capability.pg_stat_statements",
     "core.waits.category.log.gist.postgres",
@@ -902,6 +912,7 @@ prefixes = [
     "insight.workers_short.",
 ]
 keys = [
+    "core.engines.postgres.limitation.generic_plan",
     "core.engines.postgres.plan_format",
     "core.engines.postgres.timescale_plan_format",
     "engine.plans.format.postgres_json",
@@ -962,7 +973,7 @@ keys = [
 
 [owners."engine.sqlite.knowledge"]
 fragment = "crates/engines/sqlite/locales/knowledge"
-browser_limit = 38
+browser_limit = 36
 prefixes = [
     "check.config.sqlite_foreign_keys.",
     "check.config.sqlite_free_pages.",
@@ -971,7 +982,6 @@ prefixes = [
     "check.logged_errors.",
     "check.sqlite_wal.",
     "core.engines.sqlite.index_advice_sources.",
-    "core.engines.sqlite.limitation.",
     "core.engines.sqlite.refresh_statistics.",
     "core.engines.sqlite.refusal.",
 ]
@@ -987,6 +997,8 @@ keys = [
     "common.bring_back.sqlite",
     "core.blocking.advice.prevent.sqlite",
     "core.engines.sqlite.change_setting",
+    "core.engines.sqlite.limitation.connections",
+    "core.engines.sqlite.limitation.wal",
     "core.engines.sqlite.runtime_note",
     "core.engines.sqlite.unused_index",
     "core.engines.sqlite.wait_not_per_statement",
@@ -1008,6 +1020,8 @@ prefixes = [
 ]
 keys = [
     "core.engines.estimated_plans.explain_query_plan",
+    "core.engines.sqlite.limitation.access_paths",
+    "core.engines.sqlite.limitation.library",
     "core.engines.sqlite.plan_format",
     "engine.plans.format.sqlite_text",
     "insight.leading_wildcard.fix.sqlite",
@@ -1051,11 +1065,10 @@ keys = [
 
 [owners."engine.yugabyte.knowledge"]
 fragment = "crates/engines/yugabyte/locales/knowledge"
-browser_limit = 35
+browser_limit = 32
 prefixes = [
     "check.internal_retries.",
     "core.engines.yugabyte.index_advice_sources.",
-    "core.engines.yugabyte.limitation.",
     "core.engines.yugabyte.refresh_statistics.",
     "core.engines.yugabyte.refusal.",
     "incident.native.ysql.",
@@ -1070,6 +1083,8 @@ keys = [
     "core.engines.yugabyte.change_setting",
     "core.engines.yugabyte.database_setting",
     "core.engines.yugabyte.deadlocks",
+    "core.engines.yugabyte.limitation.nodes",
+    "core.engines.yugabyte.limitation.storage",
     "core.engines.yugabyte.runtime_note",
     "core.engines.yugabyte.session_target",
     "core.engines.yugabyte.unused_index",
@@ -1080,7 +1095,6 @@ keys = [
     "engine.connection.yugabyte_not_azure",
     "engine.connection.yugabyte_not_rds",
     "evidence.docdb_sharding_missing",
-    "provider.yugabyte.plan.redacted_constants",
     "support.lock_holder.log.yugabyte",
     "support.lock_holder.yugabyte",
     "support.since.cluster_nodes",
@@ -1111,6 +1125,8 @@ keys = [
 [owners."engine.yugabyte.portable"]
 fragment = "crates/engines/yugabyte/locales/portable"
 keys = [
+    "core.engines.yugabyte.limitation.generic_plans",
+    "core.engines.yugabyte.limitation.sharding",
     "core.engines.yugabyte.plan_format",
     "engine.plans.format.yugabyte_json",
     "insight.leading_wildcard.fix.yugabyte",
@@ -1121,6 +1137,7 @@ keys = [
     "provider.yugabyte.error.malformed_plan",
     "provider.yugabyte.error.no_plan_text",
     "provider.yugabyte.error.plan_too_big",
+    "provider.yugabyte.plan.redacted_constants",
 ]
 
 [owners."engine.yugabyte.provider"]
@@ -1735,7 +1752,7 @@ keys = [
 
 [owners."feature.core"]
 fragment = "crates/culprit-core/locales/core"
-browser_limit = 166
+browser_limit = 152
 prefixes = [
     "core.blocking.headline.",
     "core.blocking.lock.",
@@ -1749,10 +1766,6 @@ prefixes = [
     "core.cloud.",
     "core.connection_security.",
     "core.dashboard.",
-    "core.engines.log.",
-    "core.engines.log_written.",
-    "core.engines.planning.",
-    "core.engines.write_rows.",
     "core.events.",
     "core.finding.",
     "core.io.",
@@ -1789,7 +1802,6 @@ prefixes = [
     "model.window_of.",
 ]
 keys = [
-    "collection.invalid_source",
     "core.blocking.advice.idle",
     "core.blocking.advice.idle_in_transaction",
     "core.blocking.advice.native_session",
@@ -1806,8 +1818,6 @@ keys = [
     "core.changes.switch.captured_what",
     "core.changes.times",
     "core.changes.unavailable",
-    "core.connection.network_port_unavailable",
-    "core.engines.refusal.cant",
     "core.model.capability.generic_plans",
     "core.model.capability.index_usage",
     "core.model.capability.missing_indexes",
@@ -1822,7 +1832,6 @@ keys = [
     "core.model.capability.statistics",
     "core.model.capability.table_stats",
     "core.model.capability.wait_stats",
-    "core.model.session_id",
     "core.sql.no_statement",
     "core.sql.several_statements",
     "core.sql.several_statements_hint",
@@ -1835,7 +1844,6 @@ keys = [
     "engine.changes.not_a_timestamp_hint",
     "engine.changes.population_invalid",
     "engine.changes.recent_empty",
-    "engine.connection.unknown_engine",
     "engine.execution.reads_only",
     "engine.execution.reads_only_hint",
     "model.no_query_history",
@@ -2126,6 +2134,14 @@ keys = [
     "plans.parse.xml_namespace",
     "plans.parse.xml_tags",
     "ui.plan_surface.generic_settings",
+    "ui.plan_surface.generic_sqlite",
+    "ui.plans.share.copy_pr_hint",
+    "ui.plans.share.no_native",
+    "ui.plans.share.save_html_hint",
+    "ui.plans.share.save_json",
+    "ui.plans.share.save_json_hint",
+    "ui.plans.share.save_native",
+    "ui.plans.share.save_native_hint",
     "view.plan_shares.cheap",
     "view.plan_shares.guess_note",
     "view.plan_shares.guess_note_repeated",
@@ -2482,6 +2498,10 @@ prefixes = [
     "common.impact.",
     "common.plan_kind.",
     "common.weekday.",
+    "core.engines.log.",
+    "core.engines.log_written.",
+    "core.engines.planning.",
+    "core.engines.write_rows.",
 ]
 keys = [
     "common.bring_back.wanted",
@@ -2503,6 +2523,16 @@ keys = [
     "common.widen_index.clustered",
     "common.widen_index.held",
     "common.widen_index.primary_key",
+    "ui.connection_security.description.disabled",
+    "ui.connection_security.description.preferred",
+    "ui.connection_security.description.required",
+    "ui.connection_security.description.verify_ca",
+    "ui.connection_security.description.verify_identity",
+    "ui.connection_security.mode.disabled",
+    "ui.connection_security.mode.preferred",
+    "ui.connection_security.mode.required",
+    "ui.connection_security.mode.verify_ca",
+    "ui.connection_security.mode.verify_identity",
 ]
 
 [owners."feature.synthesis"]
@@ -2689,7 +2719,7 @@ keys = [
 
 [owners."front.app"]
 fragment = "app/locales"
-browser_limit = 45
+browser_limit = 25
 prefixes = [
     "desktop.",
     "onboarding.",
@@ -2715,7 +2745,6 @@ prefixes = [
     "ui.confirm_run.",
     "ui.connection_card.",
     "ui.connection_outcomes.",
-    "ui.connection_security.",
     "ui.connection_settings.",
     "ui.connections.",
     "ui.dashboard.",
@@ -2768,7 +2797,7 @@ prefixes = [
     "ui.plan_raw.",
     "ui.plan_type_schema.",
     "ui.plan_view.",
-    "ui.plans.",
+    "ui.plans.welcome.",
     "ui.population_picker.",
     "ui.queries.",
     "ui.query_progress.",
@@ -2815,6 +2844,40 @@ prefixes = [
 ]
 keys = [
     "ui.clipboard.copy_failed",
+    "ui.connection_security.ca_certificate",
+    "ui.connection_security.ca_extends_default_roots",
+    "ui.connection_security.certificate_files",
+    "ui.connection_security.certificate_options",
+    "ui.connection_security.choose_ca",
+    "ui.connection_security.choose_file",
+    "ui.connection_security.configure",
+    "ui.connection_security.custom",
+    "ui.connection_security.default",
+    "ui.connection_security.encryption_only",
+    "ui.connection_security.from_string",
+    "ui.connection_security.hostname",
+    "ui.connection_security.hostname_hint",
+    "ui.connection_security.import_default",
+    "ui.connection_security.local_file",
+    "ui.connection_security.may_be_unencrypted",
+    "ui.connection_security.postgres_ca",
+    "ui.connection_security.provider_default",
+    "ui.connection_security.required",
+    "ui.connection_security.saved",
+    "ui.connection_security.source_tls_not_imported",
+    "ui.connection_security.sqlite",
+    "ui.connection_security.subtitle",
+    "ui.connection_security.system_trust",
+    "ui.connection_security.title",
+    "ui.connection_security.tls_mode",
+    "ui.connection_security.trust",
+    "ui.connection_security.trust_hint",
+    "ui.connection_security.trust_warning",
+    "ui.connection_security.unencrypted",
+    "ui.connection_security.unknown",
+    "ui.connection_security.unreadable_ca",
+    "ui.connection_security.verify_identity",
+    "ui.connection_security.weaker_than_default",
     "ui.counter_ratios.source",
     "ui.dashboard_skeleton.loading",
     "ui.engines.refused",
@@ -2825,7 +2888,6 @@ keys = [
     "ui.plan_surface.diagram_hint",
     "ui.plan_surface.generic",
     "ui.plan_surface.generic_history",
-    "ui.plan_surface.generic_sqlite",
     "ui.plan_surface.label",
     "ui.plan_surface.objects",
     "ui.plan_surface.objects_hint",
@@ -2836,6 +2898,36 @@ keys = [
     "ui.plan_surface.redacted",
     "ui.plan_surface.tree",
     "ui.plan_surface.tree_hint",
+    "ui.plans.baseline_tip",
+    "ui.plans.clipboard_empty",
+    "ui.plans.close",
+    "ui.plans.collapse",
+    "ui.plans.compare_as_b",
+    "ui.plans.compare_needs_two",
+    "ui.plans.compare_title",
+    "ui.plans.copied",
+    "ui.plans.copy_text",
+    "ui.plans.drop",
+    "ui.plans.drop_hint",
+    "ui.plans.dropped_name",
+    "ui.plans.dropped_origin",
+    "ui.plans.expand",
+    "ui.plans.file_too_large",
+    "ui.plans.one_plan",
+    "ui.plans.open",
+    "ui.plans.open_title",
+    "ui.plans.paste",
+    "ui.plans.paste_title",
+    "ui.plans.pasted_name",
+    "ui.plans.pasted_origin",
+    "ui.plans.press_to_paste",
+    "ui.plans.reading",
+    "ui.plans.row_meta",
+    "ui.plans.row_meta_no_cost",
+    "ui.plans.sample_missing",
+    "ui.plans.sample_origin",
+    "ui.plans.saved_to",
+    "ui.plans.sub",
     "ui.pool_settings.fields_limited",
     "ui.result_export.row_mismatch",
     "ui.screenshot.copied",
@@ -2880,6 +2972,7 @@ prefixes = [
 ]
 keys = [
     "collection.cancellation_unconfirmed",
+    "collection.invalid_source",
     "collection.source_not_ready",
     "collection.source_stopped",
     "common.bytes.b",
@@ -2894,6 +2987,9 @@ keys = [
     "common.percent",
     "common.percent.above",
     "common.percent.below",
+    "core.connection.network_port_unavailable",
+    "core.engines.refusal.cant",
+    "core.model.session_id",
     "delivery.capacity",
     "delivery.conflict",
     "delivery.destination_changed",
@@ -2904,6 +3000,7 @@ keys = [
     "delivery.storage",
     "delivery.transport",
     "delivery.unsupported_schema",
+    "engine.connection.unknown_engine",
     "model.when.across_days",
     "model.when.at",
     "model.when.between",

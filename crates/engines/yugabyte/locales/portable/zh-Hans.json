@@ -1,8 +1,12 @@
 {
   "_meta": {
     "source_hashes": {
+      "core.engines.yugabyte.limitation.generic_plans": "0762aff121edbb906c929d3fef3e116ef11f2f63038897237fb017af97ee6aaf",
+      "core.engines.yugabyte.limitation.sharding": "6ce075be6c7378f9ece0913c840f63d8d17f6034734071c9c179c83d553ec195",
       "core.engines.yugabyte.plan_format": "b52737a6bd5ed25f01a8bfba53545898a68e44a123871f8428410608098c2d94"
     }
   },
+  "core.engines.yugabyte.limitation.generic_plans": "已捕获的通用执行计划使用的是当前登录账户的角色和设置。要获取实际的 DocDB RPC 次数与扫描行数，需要执行带 DIST 选项的 EXPLAIN ANALYZE。",
+  "core.engines.yugabyte.limitation.sharding": "索引的分片键（sharding key）会影响分布式读取与写入热点。建议的有序键会显式声明 ASC/DESC；部署前请审阅分区策略。",
   "core.engines.yugabyte.plan_format": "EXPLAIN (ANALYZE, DIST, FORMAT JSON)，包含 DocDB 存储指标"
 }

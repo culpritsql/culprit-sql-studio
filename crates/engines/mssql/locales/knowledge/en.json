@@ -852,7 +852,6 @@
   "core.engines.mssql.errors_note": "Query Store counts errors but doesn't keep them; the finding shows how to capture them.",
   "core.engines.mssql.index_advice_sources": "This login can't read SQL Server's missing-index requests (VIEW DATABASE STATE), so candidates come from captured plans and foreign keys only.",
   "core.engines.mssql.integrity_history": "A recorded success does not show current integrity. Availability groups report the primary’s check; its time has no UTC offset.",
-  "core.engines.mssql.limitation.estimated_plan": "An estimated or stored compilation plan does not measure the rows, timing or waits of the run you are investigating. Runtime-only problems require recorded runtime evidence or an explicitly measured run.",
   "core.engines.mssql.limitation.host": "Host CPU and filesystem capacity need their own measurements, such as connected cloud telemetry. Backup recoverability and database corruption are not checked by the statistics scan; they need backup/recovery validation and an appropriate integrity investigation.",
   "core.engines.mssql.limitation.query_store": "Query Store records aggregate executions and plan history, not an application's request trace or every parameter value. Caller identity and transaction boundaries need application telemetry.",
   "core.engines.mssql.refresh_statistics.cost": "Reads a sample of the table; run it outside peak hours on very large tables.",
