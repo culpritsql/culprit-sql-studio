@@ -1163,9 +1163,16 @@ pub fn log_next_waits_in(snapshot: &Snapshot, slower_than: Option<f64>, profile:
 /// Whether [`find_lock_holder_in`] has what holds `q`'s locks found live, while it waits: it still runs, more than once,
 /// and its waits (`waits`, at least; every run without it) come at least once an hour.
 pub fn catches_live(snapshot: &Snapshot, q: &QueryStat, waits: Option<f64>) -> bool {
-    !crate::ran_once(q)
-        && crate::query_stopped(snapshot, q).is_none()
-        && !too_rare_to_catch(snapshot, waits.unwrap_or(q.executions))
+    lock_advice(snapshot, q, waits) == culprit_check_kit::evidence::LockAdvice::Live
+}
+
+fn lock_advice(snapshot: &Snapshot, query: &QueryStat, waits: Option<f64>) -> culprit_check_kit::evidence::LockAdvice {
+    culprit_check_kit::evidence::lock_advice(
+        snapshot.base().fields().workload.as_ref(),
+        query,
+        snapshot.workload_absence_problem().is_none(),
+        waits,
+    )
 }
 
 /// How to find what holds the locks statement `q` waits for, in the words every check that names a lock wait uses: Live
@@ -1177,30 +1184,28 @@ pub fn find_lock_holder_in(
     waits: Option<f64>,
     profile: &culprit_core::Profile,
 ) -> LockHolder {
-    let rare = too_rare_to_catch(snapshot, waits.unwrap_or(q.executions));
+    use culprit_check_kit::evidence::LockAdvice;
     // What logs the next ones, by name: no settings are given for a statement that ran once or no longer runs.
     let log = || culprit_core::i18n::t(profile.lock_history(profile.server_policy(&snapshot.server)).label, &[]);
-    // A statement that ran once is history (`ran_once`): nothing is set up for it unless it runs again.
-    if crate::ran_once(q) {
-        let window = snapshot
-            .workload
-            .as_ref()
-            .map(|w| w.window_phrase())
-            .unwrap_or_else(|| t!("support.lock_holder.the_window"));
-        return LockHolder { lead: t!("support.lock_holder.ran_once", window = window, log = log()), sql: None };
-    }
-    if crate::query_stopped(snapshot, q).is_some() {
-        return LockHolder {
-            lead: if rare {
+    match lock_advice(snapshot, q, waits) {
+        LockAdvice::RanOnce => {
+            let window = snapshot
+                .workload
+                .as_ref()
+                .map(|w| w.window_phrase())
+                .unwrap_or_else(|| t!("support.lock_holder.the_window"));
+            return LockHolder { lead: t!("support.lock_holder.ran_once", window = window, log = log()), sql: None };
+        }
+        LockAdvice::Stopped { rare } => {
+            let lead = if rare {
                 t!("support.lock_holder.stopped_rare", log = log())
             } else {
                 t!("support.lock_holder.stopped")
-            },
-            sql: None,
-        };
-    }
-    if catches_live(snapshot, q, waits) {
-        return LockHolder { lead: t!("support.lock_holder.live"), sql: None };
+            };
+            return LockHolder { lead, sql: None };
+        }
+        LockAdvice::Live => return LockHolder { lead: t!("support.lock_holder.live"), sql: None },
+        LockAdvice::Log => {}
     }
     let logged = log_next_waits_in(snapshot, None, profile);
     let window = snapshot.workload.as_ref().map(|w| w.window_phrase()).unwrap_or_default();

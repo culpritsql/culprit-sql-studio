@@ -21,7 +21,7 @@
 extern crate self as culprit_check_kit;
 
 #[doc(hidden)]
-pub use culprit_model::{Finding, Result};
+pub use culprit_model::{Result, finding::Finding};
 
 pub mod evidence;
 pub mod sections;

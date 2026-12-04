@@ -83,10 +83,14 @@ pub(crate) fn assesses_all(
 /// Adapt shared decisions while the existing pipeline still publishes Core findings.
 pub(crate) fn legacy<C>(
     decl: &CheckDecl,
-    decision: Decision<C>,
+    mut decision: Decision<C>,
     verdict: Verdict,
-    words: Words,
+    mut words: Words,
 ) -> culprit_core::Finding {
+    words.apply_evidence(&mut decision.evidence).expect("one wording per evidence row");
+    if let Some(name) = words.subject_name {
+        decision.subject.name = name;
+    }
     let mut result =
         crate::support::finding(decl.id.as_str(), &decision.subject_key, verdict.category, decision.subject);
     let mut facts = decision.facts;
@@ -112,7 +116,6 @@ pub(crate) fn legacy<C>(
     }
     result.title = words.title;
     result.summary = words.summary;
-    assert_eq!(decision.evidence.metrics.len(), words.metric_labels.len(), "one label per metric");
     result.metrics = decision
         .evidence
         .metrics

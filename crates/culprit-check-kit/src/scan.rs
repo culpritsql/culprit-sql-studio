@@ -64,6 +64,7 @@ impl<T> Contributed<T> {
 #[engine_owners(api = culprit_model)]
 pub struct Contributions {
     pub config_cases: Option<Contributed<Vec<ConfigCase>>>,
+    pub automatic_plan_correction: Option<Contributed<bool>>,
     pub dashboard: Option<Contributed<Vec<DashboardSignal>>>,
     pub jobs: Option<JobsSection<JobEntryRow>>,
     pub sections: Vec<GenericSection>,
@@ -89,11 +90,9 @@ impl<'s> Scan<'s> {
     /// Contributions must originate in the paired acquisition before a check can see them.
     pub fn open(base: &'s SnapshotBase, engine: Engine, contributions: &'s Contributions) -> Result<Self> {
         let claims = OwnerVisitor::collect(contributions).map_err(|_| EngineRefusal::InvalidSource)?;
+        Self::check_origins(base, contributions)?;
         let scan = Self { base, engine, contributions };
-        if !contributions.measurements_are_valid()
-            || !scan.origins().all(|origin| scan.matches_origin(origin))
-            || scan.server().engine != engine.id()
-        {
+        if scan.server().engine != engine.id() {
             return Err(EngineRefusal::InvalidSource.into());
         }
         let owner = engine.id();
@@ -104,19 +103,29 @@ impl<'s> Scan<'s> {
         Ok(scan)
     }
 
-    fn origins(&self) -> impl Iterator<Item = &SectionProvenance> {
-        let slots = self.contributions;
-        slots
-            .config_cases
-            .iter()
-            .map(|slot| &slot.provenance)
-            .chain(slots.dashboard.iter().map(|slot| &slot.provenance))
-            .chain(slots.jobs.iter().map(|section| &section.header.provenance))
-            .chain(slots.sections.iter().map(|section| &section.header.provenance))
+    /// Bind source identities and clocks before a composition resolves the scan's owner.
+    pub fn check_origins(base: &SnapshotBase, slots: &Contributions) -> Result<()> {
+        let config = slots.config_cases.iter().map(|slot| &slot.provenance);
+        let corrections = slots.automatic_plan_correction.iter().map(|slot| &slot.provenance);
+        let dashboard = slots.dashboard.iter().map(|slot| &slot.provenance);
+        let jobs = slots.jobs.iter().map(|section| &section.header.provenance);
+        let sections = slots.sections.iter().map(|section| &section.header.provenance);
+        if slots.measurements_are_valid()
+            && config
+                .chain(corrections)
+                .chain(dashboard)
+                .chain(jobs)
+                .chain(sections)
+                .all(|origin| Self::matches_origin(base, origin))
+        {
+            Ok(())
+        } else {
+            Err(EngineRefusal::InvalidSource.into())
+        }
     }
 
-    fn matches_origin(&self, origin: &SectionProvenance) -> bool {
-        let fields = self.base.fields();
+    fn matches_origin(base: &SnapshotBase, origin: &SectionProvenance) -> bool {
+        let fields = base.fields();
         origin.engine == fields.server.engine
             && origin.scan_id.as_deref() == Some(fields.id.as_str())
             && origin.database == fields.identity
@@ -141,8 +150,29 @@ impl<'s> Scan<'s> {
         &self.base.fields().taken_at
     }
 
+    /// Reopen an owner projection against the exact admitted scan that supplied its evidence.
+    pub fn contribution<'a, T: EngineOwners<culprit_model::EngineId>>(
+        &self,
+        contribution: &'a Contributed<T>,
+    ) -> Result<&'a T> {
+        let claims = OwnerVisitor::collect(contribution).map_err(|_| EngineRefusal::InvalidSource)?;
+        if !Self::matches_origin(self.base, &contribution.provenance) {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        let owner = self.engine.id();
+        claims.admit(
+            |id| if *id == owner { Ok(()) } else { Err(EngineRefusal::InvalidSource) },
+            || EngineRefusal::InvalidSource,
+        )?;
+        Ok(&contribution.value)
+    }
+
     pub fn config_cases(&self) -> Option<&'s [ConfigCase]> {
         self.contributions.config_cases.as_ref().map(|slot| slot.value.as_slice())
+    }
+
+    pub fn automatic_plan_correction(&self) -> Option<bool> {
+        self.contributions.automatic_plan_correction.as_ref().map(|slot| slot.value)
     }
 
     pub fn dashboard_signals(&self) -> Option<&'s [DashboardSignal]> {

@@ -210,6 +210,20 @@ fn activity(snapshot: &Snapshot, profile: &culprit_core::Profile) -> Option<Acti
 
 /// Independent category totals and statement evidence, with the admitted owner for the window policy.
 /// Native activity and mechanism commentary remain above this input.
+/// The portable wait view can state scope and source without native mechanism commentary.
+pub struct WaitBasis {
+    pub scope: WaitScope,
+    pub source: String,
+    /// Missing timings are distinct from a measured zero.
+    pub total_ms: Option<f64>,
+}
+
+pub fn basis_from_scan(scan: &Scan<'_>) -> WaitBasis {
+    let input = WaitInput::from_scan(scan);
+    let (scope, source) = input.scope_and_source();
+    WaitBasis { scope, source, total_ms: input.total_ms() }
+}
+
 pub(crate) struct WaitInput<'s> {
     engine: Engine,
     server: &'s ServerInfo,

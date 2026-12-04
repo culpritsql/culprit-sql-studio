@@ -530,13 +530,7 @@ pub(crate) fn admit_explanation<R>(
 /// with the time behind it: a Low finding with a large share of a quiet database's few milliseconds (or a warning the
 /// plan says is harmless) never tops a Medium one.
 fn rank(findings: &mut [Finding]) {
-    findings.sort_by(|a, b| {
-        a.actionability
-            .cmp(&b.actionability)
-            .then(a.inactive.cmp(&b.inactive))
-            .then(b.severity.cmp(&a.severity))
-            .then(b.impact.score.total_cmp(&a.impact.score))
-    });
+    findings.sort_by(|a, b| crate::plugin_scan::compare_findings(&a.base, &b.base));
 }
 
 #[cfg(test)]

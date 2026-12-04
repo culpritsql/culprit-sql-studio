@@ -52,7 +52,8 @@ pub(crate) const CHECKS: &[&dyn Check] = &[
 ];
 
 /// Completed portable registrations, in the same relative order as the legacy query checks.
-pub(crate) const PORTABLE_CHECKS: &[&dyn culprit_check_kit::Check] = &[&repeated_request::RepeatedRequestDiagnosis];
+pub(crate) const PORTABLE_CHECKS: &[&dyn culprit_check_kit::Check] =
+    &[&repeated_request::RepeatedRequestDiagnosis, &regression::RegressionDiagnosis, &temp_spill::TempSpillDiagnosis];
 
 pub(crate) const HEAVY_SHARE: f64 = 0.05;
 

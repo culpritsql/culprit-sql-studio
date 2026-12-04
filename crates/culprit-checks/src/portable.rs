@@ -2,17 +2,18 @@
 
 use culprit_check_kit::{Check, Contributions, Scan};
 use culprit_core::{CheckEngines, EngineAccess, ResolvedSnapshot};
-use culprit_model::{Finding, Result, Roster};
+use culprit_model::{Result, Roster, finding::Finding};
 
 use crate::{checks, plugin_scan};
 
 /// Run a previously opened scan. A caller may supply owner-bound diagnoses and extension checks.
-pub fn analyze(scan: &Scan<'_>, roster: &Roster, extra: &[&dyn Check]) -> Result<Vec<Finding>> {
+fn analyze_builtins(scan: &Scan<'_>, roster: &Roster, extra: &[&dyn Check]) -> Result<Vec<Finding>> {
     let parameter = checks::queries::parameter_sensitive::ParameterSensitiveDiagnosis { roster };
     let big_result = checks::signals::big_result::BigResultDiagnosis { roster };
     let portable: &[&dyn Check] = &[
         &parameter,
         &big_result,
+        &checks::deadlocks::DeadlocksDiagnosis,
         &checks::signals::replica_lag::ReplicaLagDiagnosis,
         &checks::signals::untrusted_constraint::UntrustedConstraintDiagnosis,
         &checks::pressure::network_wait::NetworkWaitDiagnosis,
@@ -21,7 +22,7 @@ pub fn analyze(scan: &Scan<'_>, roster: &Roster, extra: &[&dyn Check]) -> Result
     ];
     let ordered =
         checks::ordered_portable(roster, checks::queries::PORTABLE_CHECKS.iter().chain(portable).chain(extra).copied());
-    plugin_scan::run_admitted(roster, scan, &ordered)
+    plugin_scan::analyze(scan, roster, &ordered)
 }
 
 /// Open an admitted Core snapshot, attaching the configuration contribution from its owning read.
@@ -36,7 +37,19 @@ pub fn analyze_portable_snapshot(
     if source.engine().id() == culprit_core::engine_ids::MSSQL {
         contributions.config_cases = checks::config::query_store::query_store_contribution(snapshot, access)?;
     }
-    let scan = plugin_scan::open(roster, snapshot.base(), &contributions)?;
+    if let Some(enabled) = checks::tuning::automatic_plan_correction(snapshot) {
+        let fields = snapshot.base().fields();
+        contributions.automatic_plan_correction = Some(culprit_check_kit::Contributed::new(
+            culprit_model::SectionProvenance {
+                engine: source.engine().id(),
+                scan_id: Some(fields.id.clone()),
+                database: fields.identity.clone(),
+                taken_at: fields.taken_at.clone(),
+            },
+            enabled,
+        ));
+    }
+    let scan = plugin_scan::open_scan(roster, snapshot.base(), &contributions)?;
     let mut bound_checks = snapshot_checks(source, &scan)?;
     if let Some(check) = checks::config::kit_check(snapshot, access, CheckEngines::Admitted(roster).plans())? {
         bound_checks.push(check);
@@ -113,7 +126,7 @@ fn analyze_with_native_signals(
         &yugabyte::internal_retries::InternalRetriesDiagnosis { evidence: &retries },
     ];
     let checks = signals.iter().chain(extra).copied().collect::<Vec<_>>();
-    analyze(scan, source.roster(), &checks)
+    analyze_builtins(scan, source.roster(), &checks)
 }
 
 fn snapshot_checks<'a>(source: ResolvedSnapshot<'a>, scan: &Scan<'_>) -> Result<Vec<Box<dyn Check + 'a>>> {

@@ -1,9 +1,9 @@
 use culprit_model::{
-    Capability, CheckId, Engine, EngineId, EngineRefusal, Finding, FindingFacts, FindingId, Fix, Metric, MetricKey,
-    Result, Severity, Unit, UtcInstant,
+    Capability, CheckId, Engine, EngineId, EngineRefusal, FindingId, Fix, Metric, MetricKey, Result, Severity, Unit,
+    UtcInstant,
     finding::{
-        Actionability, Category, CheckInfo, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole,
-        Impact, QueryRef, Subject, VerificationBasis,
+        Actionability, Category, CheckInfo, Confidence, DashboardSignalSlot, ElapsedTimeExplanation, Finding,
+        FindingFacts, FindingRole, Impact, QueryRef, Subject, VerificationBasis,
     },
 };
 
@@ -148,6 +148,8 @@ pub struct Decision<Case> {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Words {
+    /// Optional display wording for a subject whose identity is supplied separately by the decision.
+    pub subject_name: Option<String>,
     pub title: String,
     pub summary: String,
     pub fix: Option<Fix>,
@@ -163,9 +165,36 @@ pub struct Words {
     pub query_notes: Vec<Option<String>>,
 }
 
+impl Words {
+    /// Apply presentation overrides after verifying they align with the decision's rows.
+    pub fn apply_evidence(&mut self, evidence: &mut Evidence) -> Result<()> {
+        let metrics = evidence.metrics.len();
+        let queries = evidence.queries.len();
+        if self.metric_labels.len() != metrics
+            || (!self.metric_texts.is_empty() && self.metric_texts.len() != metrics)
+            || (!self.query_notes.is_empty() && self.query_notes.len() != queries)
+        {
+            return Err(EngineRefusal::InvalidSource.into());
+        }
+        for (metric, text) in evidence.metrics.iter_mut().zip(self.metric_texts.drain(..)) {
+            if let Some(text) = text {
+                metric.value = MetricValue::Text(text);
+            }
+        }
+        for (query, note) in evidence.queries.iter_mut().zip(self.query_notes.drain(..)) {
+            query.note = note;
+        }
+        Ok(())
+    }
+}
+
 pub trait Diagnosis: Send + Sync {
     type Case<'s>;
     fn declaration(&self) -> &CheckDecl;
+    /// A delegated diagnosis can publish another finding family without changing its registered check.
+    fn finding_family<'a>(&'a self, _: &Self::Case<'_>) -> &'a CheckId {
+        &self.declaration().id
+    }
     fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>>;
     fn verdict(&self, case: &Self::Case<'_>) -> Verdict;
     fn word(&self, wording: &Wording<'_>, case: &Self::Case<'_>) -> Words;
@@ -180,7 +209,7 @@ pub fn run_diagnosis<D: Diagnosis>(diagnosis: &D, scan: &Scan<'_>) -> Result<Vec
         .decide(scan)?
         .into_iter()
         .map(|decision| {
-            let id = FindingId::new(&declaration.id, &decision.subject_key)?;
+            let id = FindingId::new(diagnosis.finding_family(&decision.case), &decision.subject_key)?;
             let verdict = diagnosis.verdict(&decision.case);
             let wording = Wording::for_decision(scan, decision.rate_basis, decision.tense);
             let words = diagnosis.word(&wording, &decision.case);
@@ -194,24 +223,13 @@ fn build_finding<Case>(
     id: FindingId,
     decision: Decision<Case>,
     verdict: Verdict,
-    words: Words,
+    mut words: Words,
 ) -> Result<Finding> {
-    let metrics = decision.evidence.metrics.len();
-    let queries = decision.evidence.queries.len();
-    if words.metric_labels.len() != metrics
-        || (!words.metric_texts.is_empty() && words.metric_texts.len() != metrics)
-        || (!words.query_notes.is_empty() && words.query_notes.len() != queries)
-    {
-        return Err(EngineRefusal::InvalidSource.into());
-    }
     let mut evidence = decision.evidence;
-    for (metric, text) in evidence.metrics.iter_mut().zip(words.metric_texts) {
-        if let Some(text) = text {
-            metric.value = MetricValue::Text(text);
-        }
-    }
-    for (query, note) in evidence.queries.iter_mut().zip(words.query_notes) {
-        query.note = note;
+    words.apply_evidence(&mut evidence)?;
+    let mut subject = decision.subject;
+    if let Some(name) = words.subject_name {
+        subject.name = name;
     }
     let mut facts = decision.facts;
     if let Some(role) = declaration.refine_role {
@@ -247,7 +265,7 @@ fn build_finding<Case>(
         confidence: verdict.confidence,
         title: words.title,
         summary: words.summary,
-        subject: decision.subject,
+        subject,
         impact: Impact {
             score: score(evidence.impact.score, verdict.severity)?,
             db_time_share: evidence.impact.db_time_share,

@@ -1,11 +1,11 @@
 use std::sync::Mutex;
 
 use culprit_model::{
-    CheckId, Coverage, DatabaseIdentity, EngineId, EngineRefusal, Environment, Finding, JobEntryRow, LocalizedText,
-    Metric, SectionBody, SectionCell, SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable,
+    CheckId, Coverage, DatabaseIdentity, EngineId, EngineRefusal, Environment, JobEntryRow, LocalizedText, Metric,
+    SectionBody, SectionCell, SectionColumn, SectionEntry, SectionProvenance, SectionStatus, SectionTable,
     SectionValue, ServerInfo, SnapshotBase, SnapshotBaseFields, Source, SourceId, SourceState, Unit, UtcInstant,
     catalog_key,
-    finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, FindingRole},
+    finding::{Actionability, Category, DashboardSignalSlot, ElapsedTimeExplanation, Finding, FindingRole},
 };
 
 use crate::{
@@ -60,7 +60,7 @@ fn base(engine: EngineId, coverage: Coverage) -> SnapshotBase {
             waits: Vec::new(),
             resources: Vec::new(),
             pressure: None,
-            deadlocks: Vec::new(),
+            deadlocks: None,
             evictions_before: None,
             sizes_before: None,
             scan_request: None,
@@ -131,6 +131,30 @@ fn slots_require_the_selected_acquisition_and_preserve_missing_evidence() {
 }
 
 #[test]
+fn automatic_correction_requires_matching_provenance_and_keeps_off_distinct_from_unknown() {
+    let base = base(profile::ID, Coverage::default());
+    let owner = profile::engine();
+    let empty = Contributions::default();
+    let scan = Scan::open(&base, owner, &empty).unwrap();
+    assert_eq!(scan.automatic_plan_correction(), None);
+    assert!(!*scan.contribution(&Contributed::new(provenance(), false)).unwrap());
+    let stale = SectionProvenance { scan_id: Some("previous".into()), ..provenance() };
+    assert!(scan.contribution(&Contributed::new(stale.clone(), false)).is_err());
+
+    for enabled in [false, true] {
+        let contributions = Contributions {
+            automatic_plan_correction: Some(Contributed::new(provenance(), enabled)),
+            ..Default::default()
+        };
+        assert_eq!(Scan::open(&base, owner, &contributions).unwrap().automatic_plan_correction(), Some(enabled));
+    }
+    let contributions =
+        Contributions { automatic_plan_correction: Some(Contributed::new(stale, false)), ..Default::default() };
+    assert!(Scan::check_origins(&base, &contributions).is_err());
+    assert!(Scan::open(&base, owner, &contributions).is_err());
+}
+
+#[test]
 fn optional_rates_refuse_unknown_and_keep_measured_zero() {
     assert_eq!(evidence::counter_rate_per_day(None, Some(24.0)), None);
     assert_eq!(evidence::counter_rate_per_day(Some(0.0), None), None);
@@ -157,8 +181,8 @@ mod external_consumer {
         Verdict, Wording, Words, check, evidence::RateBasis,
     };
     use culprit_model::{
-        FindingFacts, MetricKey, Result, Severity, Unit,
-        finding::{Actionability, Category, Confidence, QueryRef, Subject, SubjectKind},
+        CheckId, MetricKey, Result, Severity, Unit,
+        finding::{Actionability, Category, Confidence, FindingFacts, QueryRef, Subject, SubjectKind},
     };
     use std::sync::Mutex;
 
@@ -172,6 +196,12 @@ mod external_consumer {
 
         fn declaration(&self) -> &CheckDecl {
             &self.declaration
+        }
+
+        fn finding_family<'a>(&'a self, _: &&str) -> &'a CheckId {
+            static ALTERNATE_FAMILY: std::sync::LazyLock<CheckId> =
+                std::sync::LazyLock::new(|| CheckId::parse("alternate-example").unwrap());
+            &ALTERNATE_FAMILY
         }
 
         fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<&'s str>>> {
@@ -218,6 +248,7 @@ mod external_consumer {
             assert_eq!(wording.first_statement_word(" /* unterminated SELECT"), None);
             assert_eq!(wording.first_statement_word(r#""quoted" SELECT"#), None);
             Words {
+                subject_name: Some(wording.quote_identifier(case)),
                 title: wording.quote_identifier(case),
                 summary: culprit_model::t!("core.finding.actionability.history"),
                 metric_labels: vec![culprit_model::t!("common.metric.runs"); 2],
@@ -248,7 +279,9 @@ fn external_check_preserves_decision_verdict_and_wording_order() {
     assert_eq!(*detector.visits.lock().unwrap(), ["decide", "verdict", "word"]);
     assert_eq!(findings.len(), 1);
     let finding = &findings[0];
-    assert_eq!(finding.id.as_str(), "external-example:orders");
+    assert_eq!(finding.id.as_str(), "alternate-example:orders");
+    assert_eq!(finding.check.as_str(), "external-example");
+    assert_eq!(finding.subject.name, r#""orders""#);
     assert_eq!(finding.title, r#""orders""#);
     assert_eq!(finding.impact.score, 20.0);
     assert_eq!(finding.actionability, Actionability::History);

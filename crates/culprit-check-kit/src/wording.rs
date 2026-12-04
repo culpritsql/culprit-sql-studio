@@ -79,6 +79,10 @@ impl<'s> Wording<'s> {
         self.tense
     }
 
+    pub fn profile(&self) -> &'static culprit_model::Profile {
+        self.engine.spec()
+    }
+
     pub fn quote_identifier(&self, name: &str) -> String {
         self.engine.dialect().quote(name)
     }

@@ -2,12 +2,22 @@
 
 use crate::evidence::{QueryMeasure, Requirement as Evidence};
 use culprit_core::{
-    Category, CheckInfo, Confidence, Finding, Fix, Metric, PlanVariant, QueryStat, QueryTrend, Severity, Snapshot,
-    SubjectKind, Timeline, TimelineSource, Unit, format, key, t,
+    Category, CheckInfo, Confidence, Finding, Fix, PlanVariant, QueryStat, QueryTrend, Severity, Snapshot, SubjectKind,
+    Timeline, TimelineSource, Unit, format, key, t,
 };
 
-use crate::queries::{apply_impact, time_noun};
+use crate::queries::time_noun;
 use crate::support::*;
+use culprit_check_kit::{
+    Applicability, CheckDecl, Decision, Diagnosis, ImpactEvidence, Scan, ScoreBasis, Tense, Verdict, Wording, Words,
+    evidence::RateBasis,
+};
+use culprit_model::{
+    CheckId, Result, WorkloadKind,
+    finding::{FindingFacts, FindingPlanChange, FindingRole},
+    workload::Workload,
+};
+use std::sync::LazyLock;
 
 /// "Much slower": the average run takes at least twice as long as before, and a few milliseconds more.
 pub(super) const MIN_FACTOR: f64 = 2.0;
@@ -111,7 +121,9 @@ pub struct Regression<'s> {
     after_hours: f64,
     /// A slower plan that first ran when it got slower, and the faster one before it.
     plan: Option<PlanChange<'s>>,
-    impact: Option<QueryImpact>,
+    db_time_share: f64,
+    workload_kind: Option<WorkloadKind>,
+    automatic_plan_correction: Option<bool>,
     score: f64,
     severity: Severity,
     confidence: Confidence,
@@ -129,6 +141,14 @@ fn regressions_in(
 
 fn regressions<'s>(snapshot: &'s Snapshot, queries: impl Iterator<Item = &'s QueryStat>) -> Vec<Regression<'s>> {
     let Some(workload) = &snapshot.workload else { return Vec::new() };
+    regression_cases(workload, snapshot.server.started_at.as_deref(), queries)
+}
+
+fn regression_cases<'s>(
+    workload: &'s Workload,
+    started_at: Option<&str>,
+    queries: impl Iterator<Item = &'s QueryStat>,
+) -> Vec<Regression<'s>> {
     let Some(timeline) = workload.timeline.as_ref().filter(|t| t.len() >= 4) else { return Vec::new() };
     // A bucket of the slow query log averages the runs it kept, the slow ones: a wider tail (one lock episode) reads as
     // the statement getting slower while its typical run didn't change.
@@ -144,7 +164,7 @@ fn regressions<'s>(snapshot: &'s Snapshot, queries: impl Iterator<Item = &'s Que
                 .map(|i| timeline.statement_bucket(trend, i).map_or((None, None), |(t, r)| (Some(t), Some(r))))
                 .unzip();
             let s = shift(&QueryTrend { time_ms, executions }, timeline.len())?;
-            regression_of(snapshot, timeline, q, s)
+            regression_of(workload, started_at, timeline, q, s)
         })
         .collect();
     cases.sort_by(|a, b| b.score.total_cmp(&a.score));
@@ -153,7 +173,8 @@ fn regressions<'s>(snapshot: &'s Snapshot, queries: impl Iterator<Item = &'s Que
 }
 
 fn regression_of<'s>(
-    snapshot: &Snapshot,
+    workload: &Workload,
+    started_at: Option<&str>,
     timeline: &'s Timeline,
     q: &'s QueryStat,
     s: Shift,
@@ -174,7 +195,8 @@ fn regression_of<'s>(
     let plan = plan_change(timeline, q, &s);
     let factor = s.factor();
     // Runs that came in bursts are graded on their total, never extrapolated to a day.
-    let amount = severity_for_recent_time(burst_hours(snapshot, q, after_hours), s.after_time_ms, 1.0);
+    let hours = if workload.cadence(q).is_burst() { after_hours.max(24.0) } else { after_hours };
+    let amount = severity_for_recent_time(hours, s.after_time_ms, 1.0);
     let mut severity = severity_for_share(share_after).min(amount);
     if factor >= 3.0 && extra_share >= 0.05 {
         severity = severity.max(Severity::Medium.min(amount));
@@ -183,10 +205,7 @@ fn regression_of<'s>(
         if timeline.source == TimelineSource::QueryStore { Confidence::High } else { Confidence::Medium };
     // A server that started just before the step runs its first hours on a cold cache: slower, and not for good. Under
     // a day of slow runs since then it is something to watch, not a regression yet.
-    let restarted = snapshot
-        .server
-        .started_at
-        .as_deref()
+    let restarted = started_at
         .and_then(parse_epoch_seconds)
         .filter(|at| (since_epoch - 2.0 * 3600.0..=since_epoch + 3600.0).contains(at))
         .is_some()
@@ -202,7 +221,9 @@ fn regression_of<'s>(
         since,
         after_hours,
         plan,
-        impact: query_impact(snapshot, &[q]),
+        db_time_share: workload.statement_share(q).min(1.0),
+        workload_kind: workload.kind(),
+        automatic_plan_correction: None,
         score: score_for_share(share_after.max(extra_share)),
         severity,
         confidence,
@@ -225,42 +246,144 @@ fn regression_verdict(case: &Regression<'_>) -> culprit_check_kit::Verdict {
     }
 }
 
+static DECLARATION: LazyLock<CheckDecl> = LazyLock::new(|| {
+    use crate::checks::pressure::kit;
+    use culprit_check_kit::evidence::Requirement;
+    let mut declaration = CheckDecl::new(CheckId::parse("regression").unwrap(), Category::Queries);
+    declaration.applicability = Applicability::Where(|engine| engine.spec().check_support().query_plans_or_regression);
+    declaration.refine_role = Some(FindingRole::Regression);
+    declaration.requires = &[Requirement::Observed(|scan| {
+        scan.base().fields().workload.as_ref().is_some_and(|workload| {
+            workload.timeline.as_ref().is_some_and(|timeline| {
+                timeline.len() >= 4
+                    && !matches!(timeline.source, TimelineSource::SlowLog | TimelineSource::ClickHouseLog)
+            })
+        }) && kit::assesses_all(scan, None, |query| query.trend.is_some())
+    })];
+    declaration
+});
+
+pub(crate) struct RegressionDiagnosis;
+
+impl Diagnosis for RegressionDiagnosis {
+    type Case<'s> = Regression<'s>;
+
+    fn declaration(&self) -> &CheckDecl {
+        &DECLARATION
+    }
+
+    fn decide<'s>(&self, scan: &Scan<'s>) -> Result<Vec<Decision<Self::Case<'s>>>> {
+        let Some(workload) = scan.base().fields().workload.as_ref() else { return Ok(vec![]) };
+        Ok(regression_cases(
+            workload,
+            scan.server().started_at.as_deref(),
+            crate::checks::pressure::kit::app_queries(workload, scan.engine()),
+        )
+        .into_iter()
+        .map(|mut case| {
+            case.automatic_plan_correction = scan.automatic_plan_correction();
+            decision(case)
+        })
+        .collect())
+    }
+
+    fn verdict(&self, case: &Regression<'_>) -> Verdict {
+        regression_verdict(case)
+    }
+
+    fn word(&self, wording: &Wording<'_>, case: &Regression<'_>) -> Words {
+        words(case, wording.server(), wording.profile(), time_basis(case.workload_kind), case.automatic_plan_correction)
+    }
+}
+
+culprit_check_kit::check!(RegressionDiagnosis);
+
+fn time_basis(kind: Option<WorkloadKind>) -> String {
+    t!("queries.time_noun", of = if kind == Some(WorkloadKind::SlowLog) { "slow_log" } else { "database" })
+}
+
+fn decision(case: Regression<'_>) -> Decision<Regression<'_>> {
+    use crate::checks::pressure::kit::{number, text};
+
+    let shift = &case.shift;
+    let daily = (case.after_hours >= culprit_model::workload::PER_DAY_MIN_HOURS)
+        .then_some(shift.extra_ms() * 24.0 / case.after_hours);
+    let mut metrics = vec![
+        number(key!("check.regression.metric.before"), shift.before_ms, Unit::Ms),
+        number(key!("check.regression.metric.since_then"), shift.after_ms, Unit::Ms),
+        match daily {
+            Some(per_day) => number(key!("common.metric.extra_time_per_day"), per_day, Unit::Ms),
+            None => number(key!("common.metric.extra_time"), shift.extra_ms(), Unit::Ms),
+        },
+        text(key!("check.regression.metric.started"), case.since.to_owned()),
+    ];
+    let plan_change = case.plan.as_ref().map(|change| {
+        metrics.push(text(key!("check.regression.metric.plan_change"), change.new.id.clone()));
+        FindingPlanChange { from: change.old.id.clone(), to: change.new.id.clone() }
+    });
+    let facts = FindingFacts { focuses_plan_view: true, plan_change, ..Default::default() };
+    Decision {
+        subject_key: case.query.id.clone(),
+        subject: subject(SubjectKind::Query, &case.query.id),
+        evidence: culprit_check_kit::Evidence {
+            impact: ImpactEvidence {
+                score: ScoreBasis::Explicit(case.score),
+                db_time_share: Some(case.db_time_share),
+                time_ms_per_day: daily,
+            },
+            metrics,
+            queries: query_refs(&[case.query]),
+            ..Default::default()
+        },
+        facts,
+        rate_basis: RateBasis::ObservedTotal,
+        tense: Tense::Current,
+        case,
+    }
+}
+
 fn regression_finding(
     snapshot: &Snapshot,
     (access, regression): (culprit_core::EngineAccess, Regression<'_>),
 ) -> Finding {
-    let Regression { query: q, shift: s, since, after_hours, .. } = &regression;
-    let (q, since, after_hours) = (*q, *since, *after_hours);
-    let when = when_phrase(since);
     let verdict = regression_verdict(&regression);
-    let mut f = finding("regression", &q.id, verdict.category, subject(SubjectKind::Query, &q.id));
-    f.facts.focuses_plan_view = true;
-    if let Some(impact) = &regression.impact {
-        apply_impact(snapshot, &mut f, impact);
-    }
-    let extra_per_day = s.extra_ms() * 24.0 / after_hours;
-    // A day's worth only when the slow period covers most of one; under that it would be an extrapolation.
-    f.impact.time_ms_per_day = (after_hours >= culprit_core::PER_DAY_MIN_HOURS).then_some(extra_per_day);
-    f.impact.score = regression.score;
+    let words = words(
+        &regression,
+        &snapshot.server,
+        access.profile(),
+        time_noun(snapshot),
+        crate::tuning::automatic_plan_correction(snapshot),
+    );
+    crate::checks::pressure::kit::legacy(&DECLARATION, decision(regression), verdict, words)
+}
+
+fn words(
+    regression: &Regression<'_>,
+    server: &culprit_model::ServerInfo,
+    profile: &culprit_model::Profile,
+    time: String,
+    automatic_correction: Option<bool>,
+) -> Words {
+    let Regression { query: q, shift: s, since, .. } = regression;
+    let since = *since;
+    let when = when_phrase(since);
     let factor = times(s.factor());
-    f.impact.set_label(t!("common.impact.times_slower", factor = factor.clone()));
-    f.severity = verdict.severity;
-    f.confidence = verdict.confidence;
-    f.actionability = verdict.actionability;
+    let mut words =
+        Words { impact_label: t!("common.impact.times_slower", factor = factor.clone()), ..Default::default() };
     if regression.restarted {
-        f.caveats.push(t!(
+        words.caveats.push(t!(
             "check.regression.caveat.restarted",
-            server = access.profile().server_policy(&snapshot.server).name(),
-            when = snapshot.server.started_at.as_deref().map(when_phrase).unwrap_or_default()
+            server = profile.server_policy(server).name(),
+            when = server.started_at.as_deref().map(when_phrase).unwrap_or_default()
         ));
     }
     let query = capitalize(&query_handle(q));
-    f.title = match &regression.plan {
+    words.title = match &regression.plan {
         Some(_) => t!("check.regression.title.plan_changed", query = query, factor = factor, when = when.clone()),
         None => t!("check.regression.title", query = query, factor = factor, when = when.clone()),
     };
     let before = format::duration(s.before_ms);
-    let mut summary = vec![step_sentence(snapshot, &regression, false)];
+    let mut summary = vec![step_sentence(time, regression, false)];
     summary.push(match &regression.plan {
         Some(change) => t!(
             "check.regression.summary.plan_change",
@@ -274,46 +397,45 @@ fn regression_finding(
         None if q.workload_plans().len() > 1 => t!("check.regression.summary.no_new_plan"),
         None => t!("check.regression.summary.plan_unknown"),
     });
-    f.summary = summary.join(" ");
-    f.queries = query_refs(&[q]);
-    f.metrics.push(Metric::said(culprit_core::key!("check.regression.metric.before"), s.before_ms, Unit::Ms));
-    f.metrics.push(Metric::said(culprit_core::key!("check.regression.metric.since_then"), s.after_ms, Unit::Ms));
-    if after_hours >= 20.0 {
-        f.metrics.push(Metric::said(culprit_core::key!("common.metric.extra_time_per_day"), extra_per_day, Unit::Ms));
-    } else {
-        f.metrics.push(Metric::said(culprit_core::key!("common.metric.extra_time"), s.extra_ms(), Unit::Ms));
-    }
-    f.metrics.push(Metric::said_text(culprit_core::key!("check.regression.metric.started"), short_when(since)));
+    words.summary = summary.join(" ");
+    words.metric_labels = vec![
+        t!("check.regression.metric.before"),
+        t!("check.regression.metric.since_then"),
+        if regression.after_hours >= culprit_model::workload::PER_DAY_MIN_HOURS {
+            t!("common.metric.extra_time_per_day")
+        } else {
+            t!("common.metric.extra_time")
+        },
+        t!("check.regression.metric.started"),
+    ];
+    words.metric_texts = vec![None, None, None, Some(short_when(since))];
     if let Some(change) = &regression.plan {
-        f.metrics.push(Metric::said_text(
-            culprit_core::key!("check.regression.metric.plan_change"),
-            t!("check.regression.plan_change", from = &change.old.id, to = &change.new.id),
-        ));
-        f.facts.plan_change =
-            Some(culprit_core::FindingPlanChange { from: change.old.id.clone(), to: change.new.id.clone() });
+        words.metric_labels.push(t!("check.regression.metric.plan_change"));
+        words.metric_texts.push(Some(t!("check.regression.plan_change", from = &change.old.id, to = &change.new.id)));
     }
-    let force_sql = regression.plan.as_ref().and_then(|change| access.profile().force_plan_sql(&q.id, &change.old.id));
-    f.fix = Some(match (&regression.plan, force_sql) {
+    let force_sql = regression.plan.as_ref().and_then(|change| profile.force_plan_sql(&q.id, &change.old.id));
+    words.fix = Some(match (&regression.plan, force_sql) {
         (Some(change), Some(sql)) => {
             let mut fix = vec![t!("check.regression.fix.force", plan = &change.old.id)];
-            fix.extend(crate::tuning::hand_forcing_note(snapshot));
+            if automatic_correction == Some(true) {
+                fix.push(t!("check.tuning_advice.hand_forcing_note"));
+            }
             Fix { summary: fix.join(" "), sql: Some(sql), cost: None }
         }
         (Some(_), None) => Fix { summary: t!("check.regression.fix.compare_plans"), sql: None, cost: None },
         (None, _) => Fix { summary: t!("check.regression.fix.find_change", when = when), sql: None, cost: None },
     });
-    f.verify = vec![t!("check.regression.verify", before = before)];
+    words.verify = vec![t!("check.regression.verify", before = before)];
     if regression.timeline.source == TimelineSource::Scans {
-        f.caveats.push(t!("check.regression.caveat.scans"));
+        words.caveats.push(t!("check.regression.caveat.scans"));
     }
-    f
+    words
 }
 
 /// The step in a regression's runs, as its own finding says it ("Until Oct 11, 10:44 UTC it averaged …"), or
 /// (`told_elsewhere`) as a finding that takes it in says it ("Query Store's timeline: until …").
-fn step_sentence(snapshot: &Snapshot, regression: &Regression<'_>, told_elsewhere: bool) -> String {
+fn step_sentence(time: String, regression: &Regression<'_>, told_elsewhere: bool) -> String {
     let Regression { shift: s, since, after_hours, .. } = regression;
-    let time = time_noun(snapshot);
     let (until, before, after, runs) =
         (short_when(since), format::duration(s.before_ms), format::duration(s.after_ms), format::count(s.after_runs));
     // A day's worth over most of a day of slow runs; under that, their total over the span.
@@ -376,7 +498,7 @@ fn regression_timeline_with<'s>(
     queries: impl Iterator<Item = &'s QueryStat>,
 ) -> Option<String> {
     let regression = regressions(snapshot, queries).into_iter().find(|r| r.query.id == query)?;
-    Some(step_sentence(snapshot, &regression, true))
+    Some(step_sentence(time_noun(snapshot), &regression, true))
 }
 
 struct PlanChange<'a> {

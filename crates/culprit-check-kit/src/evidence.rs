@@ -1,9 +1,9 @@
 //! Numeric gates and coverage rules shared by portable findings.
 
 use culprit_model::{
-    QueryStat, SourceState,
+    SourceState,
     coverage::source_outcome,
-    workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS},
+    workload::{PER_DAY_MIN_HOURS, QueryStat, RATE_MIN_HOURS},
 };
 
 use crate::Scan;
@@ -15,7 +15,7 @@ pub const MIN_ABSENCE_HOURS: f64 = 7.0 * HOURS_PER_DAY;
 mod history;
 
 pub use culprit_model::plan::INDEX_KEEPS_AT_MOST;
-pub use history::{all_stopped, query_is_history, query_stopped, ran_once};
+pub use history::{LockAdvice, all_stopped, lock_advice, query_is_history, query_stopped, ran_once};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum RateBasis {
