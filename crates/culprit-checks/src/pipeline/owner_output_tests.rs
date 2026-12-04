@@ -117,10 +117,10 @@ fn admitted_replay_of_retained_input_matches_saved_serialization_with_all_engine
     assert_eq!(analyzer.revision.as_deref(), revision.filter(|value| !value.trim().is_empty()));
     // The saved replay oracle was captured without a build revision.
     analyzer.revision = None;
-    // Reversing format 64, plan_version, and typed operator names in both snapshots
-    // reproduces the saved replay digest byte for byte.
+    // Format 65 records scan intent separately and serializes portable pressure
+    // before native pressure. Both snapshots keep the same replay evidence.
     assert_eq!(
         culprit_core::telemetry::digest(&serde_json::to_vec(&admitted).unwrap()),
-        "2f0500890b08fe9c4c3931fb43ffaf19ddb376afece360c0795734560fce8a9b"
+        "95089b85c9c9098d508a6732b6711baac4d94ef1544d5e9ccf13961ddd2d2185"
     );
 }
