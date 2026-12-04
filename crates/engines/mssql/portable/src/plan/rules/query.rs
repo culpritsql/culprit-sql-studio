@@ -1,0 +1,362 @@
+use super::predicates::MismatchAdvice;
+use super::*;
+
+pub(super) fn implicit_conversion(cx: &Cx) -> Vec<Draft> {
+    let Some(evidence) = conversion_evidence(cx.plan, cx.policy) else { return Vec::new() };
+    let node = evidence.node();
+    let text = evidence.expression();
+    let effect = evidence.effect();
+    let blocks_seek = evidence.blocks_seek();
+    let column = Some(evidence.column().to_string());
+    let target = Some(evidence.target().to_string());
+    let advice = MismatchAdvice::from_evidence(&evidence);
+    let impact = node.map_or(0.05, |n| cx.share(n));
+    let mut d = Draft::new(
+        MssqlPlanRule::ImplicitConversion.id(),
+        InsightArea::Query,
+        impact,
+        node.map(|n| vec![n.id]).unwrap_or_default(),
+    );
+    // The column and the type it is converted to, where the plan names them.
+    let (named, col) = (known(column.is_some()), column.clone().unwrap_or_default());
+    let (typed, to) = (known(target.is_some()), target.clone().unwrap_or_default());
+    let expression = format::predicate(text);
+    if blocks_seek {
+        d.floor = Severity::Medium;
+        d.title = t!("insight.implicit_conversion.title.blocks_seek", named = named, column = &col);
+        d.detail = t!(
+            "insight.implicit_conversion.detail.blocks_seek",
+            named = named,
+            column = &col,
+            typed = typed,
+            target = &to,
+            expression = &expression
+        );
+    } else if let Some(title) = effect.warning_title(&col) {
+        d.cap = Severity::Low;
+        d.title = title;
+        d.detail = format!(
+            "{} {}",
+            advice.summary().unwrap_or_else(|| t!(
+                "insight.implicit_conversion.detail.warning",
+                column = &col,
+                target = &to,
+                expression = &expression
+            )),
+            effect.consequence().expect("a neutral native warning retains its qualified consequence")
+        );
+    } else if effect == ConversionEffect::Estimates {
+        d.cap = Severity::Low;
+        d.title = t!("insight.implicit_conversion.title.estimates", named = named, column = &col);
+        d.detail = t!(
+            "insight.implicit_conversion.detail.estimates",
+            named = named,
+            column = &col,
+            typed = typed,
+            target = &to,
+            expression = &expression
+        );
+    } else {
+        d.cap = Severity::Low;
+        d.title = t!("insight.implicit_conversion.title.per_row", named = named, column = &col);
+        d.detail = t!(
+            "insight.implicit_conversion.detail.per_row",
+            named = named,
+            column = &col,
+            typed = typed,
+            target = &to,
+            expression = &expression
+        );
+    }
+    d.fix = advice.fix(column.as_deref(), target.as_deref());
+    d.verify = advice.verification().unwrap_or_else(|| {
+        if blocks_seek {
+            t!("insight.implicit_conversion.verify_seek")
+        } else {
+            t!("insight.implicit_conversion.verify", named = named, column = &col)
+        }
+    });
+    vec![d]
+}
+
+pub(super) fn scalar_udf(cx: &Cx) -> Vec<Draft> {
+    let blocks_parallel =
+        cx.plan.facts().parallelism_blocker.as_deref() == Some("TSQLUserDefinedFunctionsNotParallelizable");
+    let mut out = Vec::new();
+    // Time spent in scalar functions, measured apart from the plan's costs (SQL Server 2016 SP2+ actual plans).
+    let measured = match (cx.plan.facts().udf_elapsed_ms, elapsed_ms(cx.plan)) {
+        (Some(udf), Some(total)) if total > 0.0 => Some((udf, (udf / total).min(1.0))),
+        _ => None,
+    };
+    for n in cx.nodes.iter().filter(|n| !n.facts().user_functions.is_empty()) {
+        let names = n.facts().user_functions.join(", ");
+        // In a seek's keys a function is worked out once per seek, not per row.
+        let in_seek = n.facts().functions_in_seek_only == Some(true);
+        let calls = if in_seek { n.runs() } else { rows_out(n).max(n.children.first().map_or(0.0, rows_out)) };
+        // The plan's costs leave the function's body out, so its own share says little: the measured time does, and
+        // without it the number of calls is the evidence.
+        let impact = measured.map_or_else(|| cx.share(n), |(_, share)| share);
+        let mut d = Draft::new(MssqlPlanRule::ScalarUdf.id(), InsightArea::Query, impact, vec![n.id]);
+        if measured.is_none() && calls >= MANY_ROWS {
+            d.floor = Severity::Medium;
+        }
+        d.title = if in_seek {
+            t!("insight.scalar_udf.title.per_seek", names = &names, n = calls, calls = format::count(calls))
+        } else {
+            t!("insight.scalar_udf.title.per_row", names = &names, n = calls, calls = format::count(calls))
+        };
+        d.detail = [
+            if blocks_parallel {
+                t!("insight.scalar_udf.detail.per_row_serial")
+            } else {
+                t!("insight.scalar_udf.detail.per_row")
+            },
+            match measured {
+                Some((ms, share)) => t!(
+                    "insight.scalar_udf.detail.measured",
+                    time = format::duration(ms),
+                    share = format::percent(share)
+                ),
+                None => t!("insight.scalar_udf.detail.unmeasured"),
+            },
+        ]
+        .join(" ");
+        d.fix = t!("insight.scalar_udf.fix");
+        d.verify = t!("insight.scalar_udf.verify");
+        out.push(d);
+    }
+    if out.is_empty() && blocks_parallel {
+        let mut d = Draft::new(MssqlPlanRule::ScalarUdf.id(), InsightArea::Query, 0.1, vec![cx.plan.root.id]);
+        d.fixed_weight = true;
+        d.subtree = true;
+        d.floor = Severity::Medium;
+        d.title = t!("insight.scalar_udf.serial.title");
+        d.detail = t!("insight.scalar_udf.serial.detail");
+        d.fix = t!("insight.scalar_udf.serial.fix");
+        d.verify = t!("insight.scalar_udf.serial.verify");
+        out.push(d);
+    }
+    out
+}
+
+pub(super) fn optimizer_limits(cx: &Cx) -> Vec<Draft> {
+    let mut out = Vec::new();
+    let facts = cx.plan.facts();
+    if let Some(limit) = facts.optimization_early_abort.as_deref().and_then(OptimizationLimit::from_native) {
+        let mut d = Draft::new(MssqlPlanRule::OptimizerTimeout.id(), InsightArea::Query, 0.1, vec![cx.plan.root.id]);
+        // TimeOut is an optimizer task threshold, not elapsed time or a client execution timeout. Neither native
+        // limit proves the selected plan is poor or identifies an incident-time compiler-memory owner.
+        // https://learn.microsoft.com/troubleshoot/sql/database-engine/performance/troubleshoot-optimizer-timeout-performance
+        d.fixed_weight = true;
+        d.subtree = true;
+        d.cap = Severity::Low;
+        let (title, detail, fix) = match limit {
+            OptimizationLimit::SearchBudget => (
+                t!("insight.optimizer_timeout.title"),
+                t!("insight.optimizer_timeout.detail.search_budget"),
+                t!("insight.optimizer_timeout.fix.search_budget"),
+            ),
+            OptimizationLimit::CompilerMemory => (
+                t!("insight.optimizer_timeout.title_memory"),
+                t!("insight.optimizer_timeout.detail.compiler_memory"),
+                t!("insight.optimizer_timeout.fix.compiler_memory"),
+            ),
+        };
+        d.title = title;
+        let mut context = vec![detail];
+        context.extend(optimizer_compilation_context(facts));
+        d.detail = context.join(" ");
+        d.fix = fix;
+        d.verify = t!("insight.optimizer_timeout.verify");
+        out.push(d);
+    }
+    if cx.plan.facts().cardinality_estimator == Some(70) {
+        let mut d = Draft::new(MssqlPlanRule::LegacyCe.id(), InsightArea::Server, 0.02, vec![cx.plan.root.id]);
+        d.fixed_weight = true;
+        d.subtree = true;
+        d.cap = Severity::Low;
+        d.title = t!("insight.legacy_ce.title");
+        d.detail = t!("insight.legacy_ce.detail");
+        d.fix = t!("insight.legacy_ce.fix");
+        d.verify = t!("insight.legacy_ce.verify");
+        out.push(d);
+    }
+    out
+}
+
+fn optimizer_compilation_context(facts: &PlanFacts) -> Vec<String> {
+    let mut context = Vec::new();
+    if let Some(elapsed) = facts.compile_ms.and_then(culprit_model::plan_facts::nonnegative) {
+        context.push(t!("insight.optimizer_timeout.context.elapsed", elapsed = format::duration(elapsed)));
+    }
+    if let Some(cpu) = facts.compile_cpu_ms.and_then(culprit_model::plan_facts::nonnegative) {
+        context.push(t!("insight.optimizer_timeout.context.cpu", cpu = format::duration(cpu)));
+    }
+    if let Some(memory) = facts.compile_memory_kb.and_then(culprit_model::plan_facts::nonnegative) {
+        context.push(t!(
+            "insight.optimizer_timeout.context.memory",
+            memory = t!("common.bytes.kib", n = format::digits(memory.to_string()))
+        ));
+    }
+    context
+}
+
+pub(super) fn remote_query(cx: &Cx) -> Vec<Draft> {
+    cx.nodes
+        .iter()
+        .filter(|n| n.op.starts_with("Remote"))
+        .take(1)
+        .map(|n| {
+            let mut d = Draft::new(MssqlPlanRule::RemoteQuery.id(), InsightArea::Query, cx.subtree(n), vec![n.id]);
+            d.cap = Severity::Medium;
+            // Remote Insert, Update and Delete send rows the other way: each one is a round trip to the other server.
+            let writes = ["Remote Insert", "Remote Update", "Remote Delete"].contains(&n.op.as_str());
+            if writes {
+                let rows = n.children.first().map_or_else(|| rows_out(n), rows_out);
+                d.title =
+                    t!("insight.remote_query.writes.title", n = plural_n(rows), count = rows_text(rows), op = &n.op);
+                d.detail = t!("insight.remote_query.writes.detail");
+                d.fix = t!("insight.remote_query.writes.fix");
+                d.verify = t!("insight.remote_query.writes.verify");
+            } else {
+                let rows = rows_out(n);
+                d.title = t!("insight.remote_query.reads.title", n = plural_n(rows), count = rows_text(rows));
+                d.detail = t!("insight.remote_query.reads.detail");
+                d.fix = t!("insight.remote_query.reads.fix");
+                d.verify = t!("insight.remote_query.reads.verify");
+            }
+            d
+        })
+        .collect()
+}
+
+enum OptimizationLimit {
+    SearchBudget,
+    CompilerMemory,
+}
+
+impl OptimizationLimit {
+    fn from_native(reason: &str) -> Option<Self> {
+        match reason {
+            "TimeOut" => Some(Self::SearchBudget),
+            "MemoryLimitExceeded" => Some(Self::CompilerMemory),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn parallelism_blocked(cx: &Cx) -> Vec<Draft> {
+    // The plan doesn't carry the server's cost threshold for parallelism; the snapshot's settings may
+    // ([`COST_THRESHOLD`]). Without them, below its default (5) no setting would make the plan parallel, and only above
+    // the 50 it's commonly raised to does running serially say much.
+    const DEFAULT_THRESHOLD: f64 = 5.0;
+    const COMMON_THRESHOLD: f64 = 50.0;
+    let facts = cx.plan.facts();
+    let Some(reason) = facts.parallelism_blocker.as_deref() else { return Vec::new() };
+    let cost = cx.plan.total_cost;
+    let threshold = facts.cost_threshold_for_parallelism;
+    // A threshold still at its default is one Culprit's own advice raises to the common 50
+    // (config:cost-threshold-for-parallelism): a plan under that would stay on one CPU once it is raised, so removing
+    // what keeps it serial now is no advice to give beside it. One answer for both findings.
+    let bar = match threshold {
+        Some(t) if t <= DEFAULT_THRESHOLD => COMMON_THRESHOLD,
+        Some(t) => t,
+        None => DEFAULT_THRESHOLD,
+    };
+    if reason == "TSQLUserDefinedFunctionsNotParallelizable" || cost < bar {
+        return Vec::new();
+    }
+    // Which MAXDOP is 1: the statement's own hint, or the database's or the server's setting as the snapshot read them.
+    let statement = cx.statement();
+    let hinted = statement.match_indices("maxdop").any(|(at, _)| {
+        statement[at + 6..]
+            .trim_start()
+            .strip_prefix('1')
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+    });
+    let (database, server) = (facts.database_maxdop, facts.server_maxdop);
+    // Which setting keeps MAXDOP at 1, as far as the plan and the snapshot say.
+    let maxdop = if hinted {
+        Maxdop::Hint
+    } else if database == Some(1) {
+        Maxdop::Database
+    } else if database.is_none_or(|d| d == 0) && server == Some(1) {
+        Maxdop::Server
+    } else if database.is_some() && server.is_some() {
+        Maxdop::Elsewhere
+    } else {
+        Maxdop::Unknown
+    };
+    let mut d =
+        Draft::new(MssqlPlanRule::ParallelismBlocked.id(), InsightArea::Parallelism, 0.1, vec![cx.plan.root.id]);
+    d.fixed_weight = true;
+    d.subtree = true;
+    d.cap = if cost >= COMMON_THRESHOLD { Severity::Medium } else { Severity::Low };
+    // SQL Server's own reason on a plan expensive enough to go parallel is Medium; a cheap one's is Low.
+    d.floor = d.cap;
+    d.title = match reason {
+        "MaxDOPSetToOne" => match maxdop {
+            Maxdop::Hint => t!("insight.parallelism_blocked.title.maxdop_hint"),
+            Maxdop::Database => t!("insight.parallelism_blocked.title.maxdop_database"),
+            Maxdop::Server => t!("insight.parallelism_blocked.title.maxdop_server"),
+            Maxdop::Elsewhere => t!("insight.parallelism_blocked.title.maxdop_elsewhere"),
+            Maxdop::Unknown => t!("insight.parallelism_blocked.title.maxdop_unknown"),
+        },
+        "EstimatedDOPIsOne" => t!("insight.parallelism_blocked.title.one_cpu"),
+        "NoParallelPlansInDesktopOrExpressEdition" => t!("insight.parallelism_blocked.title.edition"),
+        "CouldNotGenerateValidParallelPlan" => t!("insight.parallelism_blocked.title.no_valid_plan"),
+        "NonParallelizableIntrinsicFunction" => t!("insight.parallelism_blocked.title.intrinsic_function"),
+        "TableVariableTransactionsDoNotSupportParallelNestedTransaction" => {
+            t!("insight.parallelism_blocked.title.table_variable")
+        }
+        "NoParallelForMemoryOptimizedTables" => t!("insight.parallelism_blocked.title.memory_optimized"),
+        "UpdatingWritebackVariable" => t!("insight.parallelism_blocked.title.writeback_variable"),
+        "CLRUserDefinedFunctionRequiresDataAccess" => t!("insight.parallelism_blocked.title.clr_function"),
+        _ => t!("insight.parallelism_blocked.title.reported", reason = reason),
+    };
+    // The plan's estimated cost and the thresholds, as whole numbers.
+    let whole = |v: f64| format::digits(format!("{v:.0}"));
+    d.detail = match threshold {
+        Some(t) if t <= DEFAULT_THRESHOLD => t!(
+            "insight.parallelism_blocked.detail.default_threshold",
+            cost = whole(cost),
+            threshold = whole(t),
+            common = whole(COMMON_THRESHOLD)
+        ),
+        Some(t) => t!("insight.parallelism_blocked.detail.threshold", cost = whole(cost), threshold = whole(t)),
+        None => [
+            t!("insight.parallelism_blocked.detail.cost", cost = whole(cost)),
+            if cost >= COMMON_THRESHOLD {
+                t!("insight.parallelism_blocked.detail.unknown_threshold_passed")
+            } else {
+                t!("insight.parallelism_blocked.detail.unknown_threshold")
+            },
+        ]
+        .join(" "),
+    };
+    d.fix = match reason {
+        "MaxDOPSetToOne" if hinted => t!("insight.parallelism_blocked.fix.maxdop_hint"),
+        "MaxDOPSetToOne" if database == Some(1) => t!("insight.parallelism_blocked.fix.maxdop_database"),
+        "MaxDOPSetToOne" if server == Some(1) => t!("insight.parallelism_blocked.fix.maxdop_server"),
+        "MaxDOPSetToOne" if database.is_some() && server.is_some() => {
+            t!("insight.parallelism_blocked.fix.maxdop_elsewhere")
+        }
+        "MaxDOPSetToOne" => t!("insight.parallelism_blocked.fix.maxdop_unknown"),
+        _ => t!("insight.parallelism_blocked.fix.other"),
+    };
+    d.verify = t!("insight.parallelism_blocked.verify");
+    vec![d]
+}
+
+enum Maxdop {
+    /// The statement's own OPTION (MAXDOP 1).
+    Hint,
+    /// The database's MAXDOP.
+    Database,
+    /// The server's max degree of parallelism, the database leaving it to the server.
+    Server,
+    /// Neither, though both are known: a Query Store hint, a workload group, or a setting changed since.
+    Elsewhere,
+    /// The snapshot doesn't say.
+    Unknown,
+}

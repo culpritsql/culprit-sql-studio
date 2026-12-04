@@ -132,7 +132,7 @@ static CONNECTION: ConnectionProfile = ConnectionProfile {
     read_safety: &READ_SAFETY,
 };
 
-static PLAN: PlanProfile = PlanProfile {
+pub(crate) static PLAN: PlanProfile = PlanProfile {
     catalog_numbers: culprit_model::profile::PlanCatalogNumbers {
         logical_table_row_estimates: false,
         parallel_settings: Some(culprit_model::profile::ParallelCatalogSettings {

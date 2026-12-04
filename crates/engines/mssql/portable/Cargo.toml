@@ -12,6 +12,12 @@ doctest = false
 [features]
 default = []
 native-profile = ["culprit-model/native-profile"]
+plan-codecs = ["dep:roxmltree"]
 
 [dependencies]
 culprit-model = { path = "../../../culprit-model", default-features = false }
+chrono.workspace = true
+roxmltree = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+ts-rs.workspace = true

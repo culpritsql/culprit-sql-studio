@@ -1,0 +1,179 @@
+//! Reading XML: showplans, deadlock graphs, an IDE's data sources. roxmltree reads nested elements by recursion, and
+//! so do the walks over what it returns, so a document nested deep enough exhausts the stack of whichever thread reads
+//! it (an unoptimized build overflows 2 MiB at under 200 levels; a pasted file can nest thousands). Every reader goes
+//! through [`read`], which refuses a document nested deeper than [`MAX_DEPTH`] before parsing it. Native builds
+//! parse and walk on a thread sized for that depth. WebAssembly runs the same bounded operation synchronously; its
+//! package supplies the matching stack budget without requiring operating-system threads.
+
+#[cfg(feature = "plan-codecs")]
+use super::XmlFailure;
+
+/// The deepest element nesting read. A showplan's long predicates nest a few hundred levels at most.
+pub const MAX_DEPTH: usize = 1024;
+
+/// A stack that fits [`MAX_DEPTH`] levels of parsing and walking in an unoptimized build, with room to spare.
+#[cfg(all(feature = "plan-codecs", not(target_arch = "wasm32")))]
+const STACK: usize = 32 * 1024 * 1024;
+
+/// Parse `text` (no DTD) and hand the outcome to `walk`. Native builds use a thread sized for it. A document deeper than
+/// [`MAX_DEPTH`] reaches `walk` as an error, found by a scan that doesn't recurse.
+#[cfg(feature = "plan-codecs")]
+pub fn read<T: Send>(text: &str, walk: impl FnOnce(Result<roxmltree::Document<'_>, XmlFailure>) -> T + Send) -> T {
+    let parse_and_walk = || {
+        let doc = if nests_deeper_than(text, MAX_DEPTH) {
+            Err(XmlFailure::xml_depth())
+        } else {
+            let options = roxmltree::ParsingOptions { allow_dtd: false, ..roxmltree::ParsingOptions::default() };
+            roxmltree::Document::parse_with_options(text, options).map_err(|error| {
+                let failure = XmlFailure::xml(error);
+                // roxmltree counts LF for positions, so a bare CR can shift both coordinates.
+                if text.match_indices('\r').any(|(index, _)| text.as_bytes().get(index + 1) != Some(&b'\n')) {
+                    failure.without_position()
+                } else {
+                    failure
+                }
+            })
+        };
+        walk(doc)
+    };
+    #[cfg(target_arch = "wasm32")]
+    {
+        parse_and_walk()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::scope(|scope| {
+        // Starting a thread fails only when the system is out of threads or memory.
+        let worker = std::thread::Builder::new()
+            .name("culprit-xml".into())
+            .stack_size(STACK)
+            .spawn_scoped(scope, parse_and_walk)
+            .unwrap_or_else(|e| panic!("could not start a thread to read XML: {e}"));
+        worker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+/// Keep original coordinates unless accepting clipboard whitespace requires normalization.
+pub(crate) fn document_text(text: &str) -> (&str, bool) {
+    let without_bom = text.trim_start_matches('\u{feff}');
+    let trimmed = without_bom.trim().trim_start_matches('\u{feff}').trim();
+    let xml_whitespace = without_bom.trim_matches([' ', '\t', '\r', '\n']);
+    // The parser accepts one leading BOM and XML whitespace, but a declaration must start the document.
+    if trimmed != xml_whitespace
+        || text.len() - without_bom.len() > '\u{feff}'.len_utf8()
+        || (trimmed.starts_with("<?xml") && !without_bom.starts_with("<?xml"))
+    {
+        (trimmed, false)
+    } else {
+        (text, true)
+    }
+}
+
+/// Whether some element in `text` is nested more than `limit` deep: start tags open a level, end tags close one,
+/// self-closing tags, comments, CDATA, processing instructions and declarations don't count.
+pub fn nests_deeper_than(text: &str, limit: usize) -> bool {
+    let b = text.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    let skip_to = |from: usize, end: &[u8]| -> usize {
+        b[from..].windows(end.len()).position(|w| w == end).map_or(b.len(), |p| from + p + end.len())
+    };
+    while i < b.len() {
+        if b[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        let rest = &b[i..];
+        if rest.starts_with(b"<!--") {
+            i = skip_to(i + 4, b"-->");
+        } else if rest.starts_with(b"<![CDATA[") {
+            i = skip_to(i + 9, b"]]>");
+        } else if rest.starts_with(b"<?") {
+            i = skip_to(i + 2, b"?>");
+        } else if rest.starts_with(b"</") {
+            depth = depth.saturating_sub(1);
+            i = skip_to(i + 2, b">");
+        } else if rest.starts_with(b"<!") {
+            i = skip_to(i + 2, b">");
+        } else {
+            // A start tag: to its `>`, past quoted attribute values, which may hold `>` and `/`.
+            let mut j = i + 1;
+            let mut quote = None;
+            while j < b.len() {
+                match (quote, b[j]) {
+                    (Some(q), c) if c == q => quote = None,
+                    (None, b'"' | b'\'') => quote = Some(b[j]),
+                    (None, b'>') => break,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if b.get(j.wrapping_sub(1)) != Some(&b'/') {
+                depth += 1;
+                if depth > limit {
+                    return true;
+                }
+            }
+            i = j + 1;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nesting_counts_elements_not_comments_cdata_or_self_closing_tags() {
+        assert!(!nests_deeper_than("<a><b/><c x=\"1 > 0 / 2\"><d></d></c></a>", 3));
+        assert!(nests_deeper_than("<a><b><c><d/></c></b></a>", 2));
+        assert!(!nests_deeper_than("<a><!-- <b><c><d> --><![CDATA[<e><f>]]><?pi <g>?></a>", 1));
+        assert!(!nests_deeper_than("<a></a><a></a><a></a>", 1), "siblings are not nesting");
+    }
+
+    #[cfg(feature = "plan-codecs")]
+    #[test]
+    fn a_document_nested_deeper_than_the_limit_is_an_error_not_a_stack_overflow() {
+        let deep = format!("{}{}", "<a>".repeat(100_000), "</a>".repeat(100_000));
+        // On a small stack, as a worker thread might have: the read runs on its own.
+        let outcome = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || read(&deep, |doc| doc.map(|d| d.descendants().count())))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(outcome.unwrap_err(), XmlFailure::xml_depth());
+
+        let fits = format!("{}{}", "<a>".repeat(MAX_DEPTH), "</a>".repeat(MAX_DEPTH));
+        let read_back = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || read(&fits, |doc| doc.map(|d| d.descendants().count())))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(read_back, Ok(MAX_DEPTH + 1), "the deepest document read parses on any caller's stack");
+    }
+}
+
+#[cfg(feature = "plan-codecs")]
+pub(super) const ENCODINGS: [(&str, &str); 2] =
+    [("encoding=\"utf-16\"", "encoding=\"utf-8\""), ("encoding='utf-16'", "encoding='utf-8'")];
+
+#[cfg(feature = "plan-codecs")]
+pub(super) fn decode_input(input: &[u8]) -> Option<String> {
+    let decode = |units: Vec<u16>| {
+        String::from_utf16(&units)
+            .map(|text| ENCODINGS.iter().fold(text, |text, &(old, new)| text.replacen(old, new, 1)))
+            .ok()
+    };
+    match input {
+        [0xFF, 0xFE, rest @ ..] => {
+            decode(rest.as_chunks::<2>().0.iter().map(|bytes| u16::from_le_bytes(*bytes)).collect())
+        }
+        [0xFE, 0xFF, rest @ ..] => {
+            decode(rest.as_chunks::<2>().0.iter().map(|bytes| u16::from_be_bytes(*bytes)).collect())
+        }
+        [0xEF, 0xBB, 0xBF, rest @ ..] => std::str::from_utf8(rest).ok().map(str::to_owned),
+        _ => std::str::from_utf8(input).ok().map(str::to_owned),
+    }
+}

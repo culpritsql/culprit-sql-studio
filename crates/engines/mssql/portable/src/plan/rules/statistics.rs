@@ -1,0 +1,108 @@
+use super::predicates::identifiers;
+use super::*;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StaleIndexStatistics {
+    pub table: String,
+    pub columns: Vec<String>,
+    pub indexes: Vec<String>,
+    pub table_rows: Option<f64>,
+}
+
+pub fn stale_index_statistics(plan: &PortablePlan, policy: &'static PlanPolicy) -> Option<StaleIndexStatistics> {
+    if plan.engine != crate::ID || *policy.id != crate::ID {
+        return None;
+    }
+    let cx = Cx::new(plan, policy);
+    let (node, columns) =
+        cx.nodes.iter().find_map(|node| missing_statistics_columns(node).map(|cols| (*node, cols)))?;
+    keys_without_statistics(&cx, node, columns)
+}
+
+fn missing_statistics_columns(node: &PlanNode) -> Option<&[String]> {
+    use culprit_model::plan_facts::RelationalInputKind::{LocalTableVariable, TableValuedParameter};
+    (node.warnings.contains(&PlanWarning::MissingStatistics)
+        && !matches!(relational_input_kind(node), Some(LocalTableVariable | TableValuedParameter)))
+    .then_some(&node.facts().columns_without_statistics)
+}
+
+pub(super) fn missing_statistics(cx: &Cx) -> Vec<Draft> {
+    cx.nodes
+        .iter()
+        .filter_map(|n| missing_statistics_columns(n).map(|evidence| (*n, evidence)))
+        .take(1)
+        .map(|(n, columns)| {
+            let mut d = Draft::new(MssqlPlanRule::MissingStatistics.id(), InsightArea::Statistics, cx.subtree(n), vec![n.id]);
+            d.cap = Severity::Low;
+            d.title = t!(
+                "insight.missing_statistics.title",
+                named = known(!columns.is_empty()),
+                columns = columns.join(", ")
+            );
+            d.detail = match keys_without_statistics(cx, n, columns) {
+                Some(context) => stale_index_statistics_detail(&context, None),
+                None => t!("insight.missing_statistics.detail"),
+            };
+            if let Some(kind) = relational_input_kind(n) {
+                d.fix = relational_input_advice(kind, &what(n));
+            } else {
+                d.fix = t!("insight.missing_statistics.fix");
+                d.fix_sql = Some("SELECT name, is_auto_create_stats_on, is_read_only\n  FROM sys.databases\n WHERE database_id = DB_ID();".into());
+            }
+            d.verify = t!("insight.missing_statistics.verify");
+            d
+        })
+        .collect()
+}
+
+pub(super) fn relational_input_advice(kind: culprit_model::plan_facts::RelationalInputKind, table: &str) -> String {
+    use culprit_model::plan_facts::RelationalInputKind::*;
+    match kind {
+        TableValuedParameter => t!("insight.misestimate.fix.tvp", table = table),
+        LocalTableVariable => t!("insight.misestimate.fix.local_table_variable", table = table),
+        TemporaryTable => t!("insight.misestimate.fix.temporary_table", table = table),
+        TableValuedFunction => t!("insight.misestimate.fix.tvf", table = table),
+        Unknown => t!("insight.misestimate.fix.unknown_relational_input", table = table),
+    }
+}
+
+fn keys_without_statistics(cx: &Cx, n: &PlanNode, columns: &[String]) -> Option<StaleIndexStatistics> {
+    let table = n.object.clone()?;
+    let columns: Vec<String> = columns.iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
+    if columns.is_empty() {
+        return None;
+    }
+    let mut indexes = columns.iter().map(|c| index_seeked_on(cx, &table, c)).collect::<Option<Vec<_>>>()?;
+    indexes.dedup();
+    let leaf = table_leaf(&table);
+    let table_rows = n.table_rows.or_else(|| {
+        cx.nodes
+            .iter()
+            .filter(|m| m.object.as_deref().is_some_and(|o| table_leaf(o).eq_ignore_ascii_case(&leaf)))
+            .find_map(|m| m.table_rows)
+    });
+    Some(StaleIndexStatistics { table, columns, indexes, table_rows })
+}
+
+pub fn stale_index_statistics_detail(s: &StaleIndexStatistics, catalog: Option<&str>) -> String {
+    let mut detail = vec![t!(
+        "insight.missing_statistics.seek_keys",
+        columns = format::list(&s.columns),
+        indexes = format::list(&s.indexes)
+    )];
+    detail.extend(catalog.map(|said| t!("insight.missing_statistics.catalog", said = said.trim_end_matches('.'))));
+    detail.join(" ")
+}
+
+fn index_seeked_on(cx: &Cx, table: &str, column: &str) -> Option<String> {
+    let leaf = table_leaf(table);
+    cx.nodes.iter().find_map(|n| {
+        let same_table = n.object.as_deref().is_some_and(|o| table_leaf(o).eq_ignore_ascii_case(&leaf));
+        let keyed = n.seek_predicate.as_deref().is_some_and(|seek| {
+            top_level_and(seek)
+                .into_iter()
+                .any(|part| identifiers(part).first().is_some_and(|k| k.eq_ignore_ascii_case(column)))
+        });
+        n.index.as_deref().filter(|_| same_table && keyed).map(table_leaf)
+    })
+}
