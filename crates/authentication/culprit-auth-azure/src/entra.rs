@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use culprit_core::{
-    ConnectionSpec, EngineId, Error, ErrorCode, Profile, ResolvedConnection, Result,
+    ConnectionSpec, Engine, EngineId, Error, ErrorCode, ResolvedConnection, Result,
     connection::entra_host_allowed_for_suffixes, t,
 };
 use serde_json::Value;
@@ -19,7 +19,10 @@ use crate::interactive_http::{self as http, OAuthStatus, Reply};
 use culprit_core::error::FailureClass;
 
 type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
-use culprit_auth::{CommandRunner, DeviceCodePrompt, SecretStore, SignInEvent, SignInHandler};
+use culprit_auth::{
+    AuthKind, AuthenticationInput, AuthenticationOptions, CommandRunner, DatabaseCredential, DatabaseTokenRequest,
+    DeviceCodePrompt, SecretStore, SignInEvent, SignInHandler,
+};
 
 const LOGIN_HOST: &str = "https://login.microsoftonline.com";
 /// The Azure CLI's public client id: the default Azure.Identity's `DeviceCodeCredential` uses too.
@@ -63,16 +66,20 @@ impl Authority {
     /// Connection options `entra-tenant` / `entra-client-id`, then `CULPRIT_ENTRA_TENANT` / `CULPRIT_ENTRA_CLIENT_ID`, then
     /// the defaults (`organizations`, the Azure CLI's client id).
     pub fn for_spec(spec: &ConnectionSpec) -> Result<Authority> {
-        let pick = |option: &str, env: &str, default: &str| {
-            spec.option(option)
+        Self::for_options(authentication_options(spec))
+    }
+
+    fn for_options(options: AuthenticationOptions<'_>) -> Result<Self> {
+        let pick = |value: Option<&str>, env: &str, default: &str| {
+            value
                 .map(str::to_string)
                 .or_else(|| std::env::var(env).ok())
                 .filter(|v| !v.trim().is_empty())
                 .unwrap_or_else(|| default.to_string())
         };
         Authority::new(
-            &pick("entra-tenant", "CULPRIT_ENTRA_TENANT", DEFAULT_TENANT),
-            &pick("entra-client-id", "CULPRIT_ENTRA_CLIENT_ID", AZURE_CLI_CLIENT_ID),
+            &pick(options.tenant, "CULPRIT_ENTRA_TENANT", DEFAULT_TENANT),
+            &pick(options.client_id, "CULPRIT_ENTRA_CLIENT_ID", AZURE_CLI_CLIENT_ID),
         )
     }
 
@@ -111,14 +118,36 @@ enum Login {
     DeviceCode,
 }
 
-fn login_mode(spec: &ConnectionSpec) -> Result<Login> {
-    let value = spec.option("entra-login").map(str::to_string).or_else(|| std::env::var("CULPRIT_ENTRA_LOGIN").ok());
+fn login_mode(login: Option<&str>) -> Result<Login> {
+    let value = login.map(str::to_string).or_else(|| std::env::var("CULPRIT_ENTRA_LOGIN").ok());
     match value.as_deref().map(str::to_ascii_lowercase).as_deref() {
         None | Some("") | Some("auto") => Ok(Login::Auto),
         Some("azure-cli" | "az") => Ok(Login::AzureCli),
         Some("device-code") => Ok(Login::DeviceCode),
         Some(other) => Err(Error::invalid(t!("engine.entra.unknown_login", mode = other))
             .with_hint(t!("engine.entra.unknown_login_hint"))),
+    }
+}
+
+fn authentication_options(spec: &ConnectionSpec) -> AuthenticationOptions<'_> {
+    AuthenticationOptions {
+        tenant: spec.option("entra-tenant"),
+        client_id: spec.option("entra-client-id"),
+        login: spec.option("entra-login"),
+    }
+}
+
+fn authentication_input(engine: Engine, spec: &ConnectionSpec) -> AuthenticationInput<'_> {
+    AuthenticationInput {
+        request: DatabaseTokenRequest {
+            engine,
+            host: &spec.host,
+            port: spec.port,
+            username: spec.user.as_deref(),
+            region: spec.option("region"),
+        },
+        kind: spec.auth,
+        options: authentication_options(spec),
     }
 }
 
@@ -211,40 +240,39 @@ impl EntraAuth {
 
     pub async fn credential(
         &self,
-        owner: culprit_core::ResolvedEngine,
+        owner: Engine,
         spec: &ConnectionSpec,
         secrets: &dyn SecretStore,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        self.token(owner, spec, secrets).await.map(|token| crate::database_credential(owner.id(), token))
+        self.credential_for_input(authentication_input(owner, spec), secrets).await
     }
     pub async fn credential_in(
         &self,
         connection: ResolvedConnection<'_>,
         secrets: &dyn SecretStore,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        let engine = connection.engine();
-        let token = self.token_for_profile(engine.id(), connection.wire(), secrets, engine.spec()).await?;
-        Ok(crate::database_credential(engine.id(), token))
+        self.credential(connection.engine(), connection.wire(), secrets).await
+    }
+
+    async fn credential_for_input(
+        &self,
+        input: AuthenticationInput<'_>,
+        secrets: &dyn SecretStore,
+    ) -> Result<DatabaseCredential> {
+        let engine = input.request.engine.id();
+        let token = self.token_for_input(input, secrets).await?;
+        Ok(crate::database_credential(engine, token))
     }
 
     /// A token for `spec`'s host, refused unless the host is an Azure database host for that engine.
-    pub async fn token(
-        &self,
-        owner: culprit_core::ResolvedEngine,
-        spec: &ConnectionSpec,
-        secrets: &dyn SecretStore,
-    ) -> Result<Secret> {
-        self.token_for_profile(owner.id(), spec, secrets, owner.spec()).await
+    pub async fn token(&self, owner: Engine, spec: &ConnectionSpec, secrets: &dyn SecretStore) -> Result<Secret> {
+        self.token_for_input(authentication_input(owner, spec), secrets).await
     }
 
-    async fn token_for_profile(
-        &self,
-        engine: EngineId,
-        spec: &ConnectionSpec,
-        secrets: &dyn SecretStore,
-        profile: &Profile,
-    ) -> Result<Secret> {
-        let host = spec.host.as_str();
+    async fn token_for_input(&self, input: AuthenticationInput<'_>, secrets: &dyn SecretStore) -> Result<Secret> {
+        let engine = input.request.engine.id();
+        let profile = input.request.engine.spec();
+        let host = input.request.host;
         if !entra_host_allowed_for_suffixes(host, profile.entra_allowed_host_suffixes()) {
             return Err(Error::new(
                 ErrorCode::PermissionDenied,
@@ -252,7 +280,7 @@ impl EntraAuth {
             )
             .with_hint(t!("engine.entra.host_refused_hint")));
         }
-        let mode = login_mode(spec)?;
+        let mode = login_mode(input.options.login)?;
         let cli_error = if mode == Login::DeviceCode {
             None
         } else {
@@ -262,7 +290,7 @@ impl EntraAuth {
                 Err(e) => Some(e),
             }
         };
-        let authority = Authority::for_spec(spec)?;
+        let authority = Authority::for_options(input.options)?;
         match self.device_token(engine, &authority, secrets).await {
             Ok(token) => Ok(token),
             Err(e) if e.code == ErrorCode::Unsupported => Err(match cli_error {
@@ -535,15 +563,15 @@ pub async fn azure_cli_token(runner: &dyn CommandRunner, engine: EngineId) -> Re
 
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseAuthentication for EntraAuth {
-    fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::Entra
+    fn auth_kind(&self) -> AuthKind {
+        AuthKind::Entra
     }
     async fn credential(
         &self,
-        connection: ResolvedConnection<'_>,
+        input: AuthenticationInput<'_>,
         secrets: &dyn SecretStore,
-    ) -> Result<culprit_auth::DatabaseCredential> {
-        self.credential_in(connection, secrets).await
+    ) -> Result<DatabaseCredential> {
+        self.credential_for_input(input, secrets).await
     }
     fn set_sign_in_handler(&self, handler: Option<SignInHandler>) {
         self.set_handler(handler);
@@ -551,10 +579,10 @@ impl culprit_auth::DatabaseAuthentication for EntraAuth {
     fn cancel_sign_in(&self) {
         self.cancel();
     }
-    fn sign_out(&self, connections: &[ConnectionSpec], secrets: &dyn SecretStore) -> Result<usize> {
-        let mut authorities = vec![Authority::for_spec(&ConnectionSpec::default())?];
-        for spec in connections {
-            if let Ok(authority) = Authority::for_spec(spec)
+    fn sign_out(&self, options: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize> {
+        let mut authorities = vec![Authority::for_options(AuthenticationOptions::default())?];
+        for &options in options {
+            if let Ok(authority) = Authority::for_options(options)
                 && !authorities.contains(&authority)
             {
                 authorities.push(authority);
@@ -873,17 +901,22 @@ mod tests {
     #[tokio::test]
     async fn tokens_never_go_to_other_hosts() {
         let auth = EntraAuth::with_endpoint(Script::new(vec![]), Arc::new(NoCommands));
-        let spec = ConnectionSpec { host: "db.attacker.example".into(), ..Default::default() };
-        let e = auth
-            .token(
-                culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),
-                &spec,
-                &Memory::default(),
-            )
+        let input = AuthenticationInput {
+            request: DatabaseTokenRequest {
+                engine: culprit_portable_roster::builtin_roster().require(&engine_ids::POSTGRES).unwrap(),
+                host: "db.attacker.example",
+                port: None,
+                username: None,
+                region: None,
+            },
+            kind: AuthKind::Entra,
+            options: AuthenticationOptions { login: Some("invalid-mode"), ..Default::default() },
+        };
+        let error = culprit_auth::DatabaseAuthentication::credential(&auth, input, &Memory::default())
             .await
             .err()
             .expect("credential refused");
-        assert_eq!(e.code, ErrorCode::PermissionDenied);
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
     }
 
     #[test]
@@ -917,7 +950,7 @@ mod tests {
         );
         let mut spec = ConnectionSpec::default();
         spec.options.insert("entra-login".into(), "weird".into());
-        let e = login_mode(&spec).unwrap_err();
+        let e = login_mode(spec.option("entra-login")).unwrap_err();
         assert_eq!(e.message, "Unknown entra-login `weird`");
         assert_eq!(e.hint.as_deref(), Some("Use auto, azure-cli or device-code"));
 

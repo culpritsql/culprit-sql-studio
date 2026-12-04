@@ -12,7 +12,7 @@ doctest = false
 [dependencies]
 async-trait.workspace = true
 culprit-auth.workspace = true
-culprit-core = { path = "../../culprit-core", default-features = false, features = ["locales"] }
+culprit-model = { path = "../../culprit-model", default-features = false, features = ["locales"] }
 culprit-notify.workspace = true
 culprit-read = { path = "../../culprit-read", default-features = false }
 ring.workspace = true

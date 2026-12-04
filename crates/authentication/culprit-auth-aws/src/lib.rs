@@ -188,8 +188,8 @@ impl AwsCli {
 
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseTokenProvider for AwsCli {
-    fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::AwsIam
+    fn auth_kind(&self) -> culprit_auth::AuthKind {
+        culprit_auth::AuthKind::AwsIam
     }
     async fn database_token(
         &self,
@@ -202,15 +202,15 @@ impl culprit_auth::DatabaseTokenProvider for AwsCli {
 
 #[async_trait::async_trait]
 impl culprit_auth::DatabaseAuthentication for AwsCli {
-    fn auth_kind(&self) -> culprit_core::AuthKind {
-        culprit_core::AuthKind::AwsIam
+    fn auth_kind(&self) -> culprit_auth::AuthKind {
+        culprit_auth::AuthKind::AwsIam
     }
     async fn credential(
         &self,
-        connection: ResolvedConnection<'_>,
+        input: culprit_auth::AuthenticationInput<'_>,
         _: &dyn culprit_auth::SecretStore,
     ) -> Result<culprit_auth::DatabaseCredential> {
-        self.credential_in(connection).await
+        culprit_auth::DatabaseTokenProvider::database_token(self, input.request).await
     }
 }
 

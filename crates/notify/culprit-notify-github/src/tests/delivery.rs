@@ -491,7 +491,7 @@ async fn a_rejected_issue_create_after_label_preflight_explains_the_failure_and_
 
 #[tokio::test]
 async fn rejected_git_hub_statuses_keep_typed_transport_facts_and_curated_errors() {
-    use culprit_core::error::{FailureClass, HttpFailure};
+    use culprit_model::error::{FailureClass, HttpFailure};
     use culprit_notify::ObservedHttpResponse;
 
     let throttled = HttpFailure::Throttled { retry_after_seconds: Some(23) };
@@ -505,7 +505,7 @@ async fn rejected_git_hub_statuses_keep_typed_transport_facts_and_curated_errors
             throttling: Default::default(),
         })]);
         let error = deliver(AlertTransition::Triggered, &rejected).await.unwrap_err();
-        assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+        assert_eq!(error.code, culprit_model::ErrorCode::QueryFailed);
         assert_eq!(error.message, t!("notify.delivery.http_failed", sink = SINK_KIND, status = status.to_string()));
         assert_eq!(error.hint, None);
         assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(expected)));
@@ -518,7 +518,7 @@ async fn rejected_git_hub_statuses_keep_typed_transport_facts_and_curated_errors
         reply(403, json!("private response")),
     ]);
     let error = deliver(AlertTransition::Triggered, &forbidden).await.unwrap_err();
-    assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+    assert_eq!(error.code, culprit_model::ErrorCode::QueryFailed);
     assert_eq!(error.message, t!("notify.github.label_creation_failed", label = "culprit", status = "403"));
     assert_eq!(error.hint.as_deref(), Some(t!("notify.github.forbidden_hint").as_str()));
     assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Authentication)));
@@ -526,7 +526,7 @@ async fn rejected_git_hub_statuses_keep_typed_transport_facts_and_curated_errors
 
 #[tokio::test]
 async fn throttled_issue_lookup_keeps_oversized_and_interrupted_body_errors_and_retry_delay() {
-    use culprit_core::error::{FailureClass, HttpFailure};
+    use culprit_model::error::{FailureClass, HttpFailure};
     use culprit_notify::{ObservedHttpResponse, ResponseBodyError};
 
     let throttled = HttpFailure::Throttled { retry_after_seconds: Some(23) };
@@ -557,7 +557,7 @@ async fn throttled_issue_lookup_keeps_oversized_and_interrupted_body_errors_and_
 
 #[tokio::test]
 async fn github_forbidden_reports_throttling_only_with_rate_limit_facts() {
-    use culprit_core::error::{FailureClass, HttpFailure};
+    use culprit_model::error::{FailureClass, HttpFailure};
     use culprit_notify::{HttpThrottling, ObservedHttpResponse};
 
     let injected = HttpFailure::Throttled { retry_after_seconds: Some(u32::MAX) };
@@ -608,7 +608,7 @@ async fn github_forbidden_reports_throttling_only_with_rate_limit_facts() {
 
 #[tokio::test]
 async fn an_injected_forbidden_class_cannot_select_the_throttled_lookup_body_error() {
-    use culprit_core::error::{FailureClass, HttpFailure};
+    use culprit_model::error::{FailureClass, HttpFailure};
     use culprit_notify::{ObservedHttpResponse, ResponseBodyError};
 
     let transport = RecordedTransport::with_observed_replies([Ok(ObservedHttpResponse {

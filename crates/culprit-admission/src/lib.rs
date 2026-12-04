@@ -1,0 +1,7 @@
+//! Durable source admission, native shutdown fencing and recovery configuration.
+
+mod admission;
+pub mod durable_fs;
+pub mod recovery_config;
+
+pub use admission::{SourceAdmission, SourceGate, SourcePermit, observation_identity};

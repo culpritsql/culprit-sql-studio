@@ -6,7 +6,7 @@ use crate::{
     },
 };
 use chrono::{DateTime, Duration, Utc};
-use culprit_core::{Result, Roster, t};
+use culprit_model::{Result, Roster, t};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, btree_map::Entry},
@@ -48,12 +48,12 @@ impl Default for AlertEvaluationPolicy {
 impl AlertEvaluationPolicy {
     pub fn validate(&self) -> Result<()> {
         if self.novelty_horizon_seconds == 0 || self.min_consecutive_windows == 0 || self.min_consecutive_windows > 32 {
-            return Err(culprit_core::Error::invalid(t!("notify.config.invalid_policy")));
+            return Err(culprit_model::Error::invalid(t!("notify.config.invalid_policy")));
         }
         if let Some(origin) = &self.archive_viewer_origin
             && culprit_auth::https_origin(origin).is_none()
         {
-            return Err(culprit_core::Error::invalid(t!("notify.config.invalid_origin")));
+            return Err(culprit_model::Error::invalid(t!("notify.config.invalid_origin")));
         }
         Ok(())
     }
@@ -78,7 +78,7 @@ impl AlertEvaluationPolicy {
 #[serde(deny_unknown_fields)]
 pub struct IncidentAlertInput {
     #[serde(default)]
-    pub engine: Option<culprit_core::EngineId>,
+    pub engine: Option<culprit_model::EngineId>,
     pub target_id: String,
     pub original_scope_id: String,
     pub original_source: String,
@@ -118,7 +118,7 @@ impl IncidentAlertInput {
 #[serde(deny_unknown_fields)]
 pub struct FindingAlertInput {
     #[serde(default)]
-    pub engine: Option<culprit_core::EngineId>,
+    pub engine: Option<culprit_model::EngineId>,
     pub resource_id: String,
     pub finding_id: String,
     pub check_id: String,
@@ -141,7 +141,7 @@ pub struct FindingAlertInput {
 #[serde(deny_unknown_fields)]
 pub struct RegressionAlertInput {
     #[serde(default)]
-    pub engine: Option<culprit_core::EngineId>,
+    pub engine: Option<culprit_model::EngineId>,
     pub resource_id: String,
     pub regression_id: String,
     pub observed_until: String,
@@ -214,7 +214,7 @@ impl AlertBatchInput {
         {
             Ok(ValidatedAlertBatch(self))
         } else {
-            Err(culprit_core::Error::invalid(t!("notify.config.invalid_history_key")))
+            Err(culprit_model::Error::invalid(t!("notify.config.invalid_history_key")))
         }
     }
 }
@@ -677,5 +677,5 @@ fn availability_event(
 pub(crate) fn parse_utc(value: &str) -> Result<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(value)
         .map(|dt| dt.with_timezone(&Utc))
-        .map_err(|_| culprit_core::Error::invalid(t!("notify.config.invalid_timestamp")))
+        .map_err(|_| culprit_model::Error::invalid(t!("notify.config.invalid_timestamp")))
 }

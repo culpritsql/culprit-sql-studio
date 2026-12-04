@@ -1,8 +1,6 @@
 //! Unconfirmed native work permanently closes admission for this owner. Only a new owner starts healthy.
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, SourceShutdown},
-};
+use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_protocol::SourceShutdown;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},

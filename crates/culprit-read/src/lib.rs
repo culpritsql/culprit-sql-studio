@@ -1,36 +1,17 @@
 //! Bounded row delivery is independent of a native protocol. Every emitted page stays provisional until the driver
 //! has consumed its completion response. This crate owns no connections, schedules, secrets or destination state.
-use culprit_core::{Result, telemetry::CollectionStop};
+use culprit_model::{Result, error_detail::CollectionStop};
 use tokio::sync::{mpsc, watch};
 
-#[cfg(feature = "telemetry")]
 mod application;
-#[cfg(feature = "telemetry")]
-pub use application::application_budget;
-#[cfg(feature = "telemetry")]
+pub mod cancellation;
 mod fence;
-#[cfg(feature = "telemetry")]
-mod frozen;
-#[cfg(feature = "telemetry")]
-mod profile;
-#[cfg(feature = "telemetry")]
-mod progress;
-#[cfg(feature = "telemetry")]
 mod session;
-#[cfg(feature = "telemetry")]
-pub use frozen::{FrozenObservation, FrozenSource, ObservationReader};
-#[cfg(feature = "telemetry")]
-pub use profile::{GuardedTelemetrySource, SourceProfileGuard};
-#[cfg(feature = "telemetry")]
-pub use progress::{PagedProgress, SourceProgress};
-#[cfg(feature = "telemetry")]
-pub use session::{CursorStep, SettledSession, StreamingCursor, confirm_shutdown};
-#[cfg(feature = "telemetry")]
-mod snapshot;
-#[cfg(feature = "telemetry")]
+
+pub use application::application_budget;
+pub use culprit_protocol::{SettledSession, confirm_shutdown};
 pub use fence::{ReadFence, ReadWork};
-#[cfg(feature = "telemetry")]
-pub use snapshot::{SnapshotBuffer, SnapshotReader, SnapshotRecheck, SnapshotRecord, SnapshotScope, SnapshotSource};
+pub use session::{CursorStep, StreamingCursor};
 
 const BUFFERED_BATCHES: usize = 1;
 
@@ -281,12 +262,6 @@ impl ReadBudget {
     }
 }
 
-#[cfg(feature = "telemetry")]
-fn invalid_source() -> culprit_core::Error {
-    culprit_core::Error::new(culprit_core::ErrorCode::QueryFailed, culprit_core::t!("collection.invalid_source"))
-        .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::InvalidPage))
-}
-
 #[cfg(test)]
 mod budget_tests {
     use super::*;
@@ -311,20 +286,3 @@ mod budget_tests {
         );
     }
 }
-
-#[cfg(feature = "telemetry")]
-pub mod admission;
-pub mod cancellation;
-pub mod durable_fs;
-#[cfg(feature = "telemetry")]
-pub mod recovery_config;
-#[cfg(feature = "telemetry")]
-pub mod warehouse_fleet;
-#[cfg(feature = "telemetry")]
-pub mod warehouse_incidents;
-#[cfg(feature = "telemetry")]
-pub use warehouse_fleet::{WarehouseFleetReader, WarehouseFleetTask};
-#[cfg(feature = "telemetry")]
-pub use warehouse_incidents::{
-    WarehouseArtifactsTask, WarehouseIncidentReader, WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
-};

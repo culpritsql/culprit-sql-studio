@@ -9,19 +9,12 @@ publish.workspace = true
 [lib]
 doctest = false
 
-[features]
-default = ["telemetry"]
-telemetry = ["culprit-core/telemetry"]
-
 [dependencies]
-serde.workspace = true
-ring.workspace = true
-culprit-core = { path = "../culprit-core", default-features = false, features = ["locales"] }
-async-trait.workspace = true
+culprit-model = { path = "../culprit-model", default-features = false, features = ["locales"] }
+culprit-protocol = { path = "../culprit-protocol", default-features = false }
 tokio.workspace = true
-serde_json.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+async-trait.workspace = true
 futures-util.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

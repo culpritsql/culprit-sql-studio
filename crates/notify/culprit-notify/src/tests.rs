@@ -1,7 +1,6 @@
 use super::*;
 use culprit_auth::{BearerTokenProvider, DatabaseTokenProvider, PasswordCredential};
-use culprit_core::Secret;
-use culprit_core::engine_ids;
+use culprit_model::Secret;
 use std::collections::BTreeMap;
 
 #[tokio::test]
@@ -140,7 +139,7 @@ impl NotificationSink for CustomSink {
 
 fn sample_incident(revision: &str, lifecycle: &str, first_obs: &str, obs_until: &str) -> IncidentAlertInput {
     IncidentAlertInput {
-        engine: Some(engine_ids::MSSQL),
+        engine: Some(culprit_model::EngineId::from_static("mssql")),
         target_id: "db:mssql:orders".into(),
         original_scope_id: "scope-1".into(),
         original_source: "mssql.activity".into(),
@@ -169,7 +168,9 @@ fn incident_sql_is_withheld_without_an_admitted_owner() {
         incidents: vec![sample_incident("1", "active", at, at)],
         ..Default::default()
     };
-    let roster = std::sync::Arc::new(culprit_portable_roster::builtin_subset(&[engine_ids::POSTGRES]).unwrap());
+    let roster = std::sync::Arc::new(
+        culprit_portable_roster::builtin_subset(&[culprit_model::EngineId::from_static("postgres")]).unwrap(),
+    );
     let evaluator = AlertEvaluator::new_in(AlertEvaluationPolicy::default(), roster).unwrap();
     let events = evaluator.evaluate(&batch, &mut DeduplicationState::default()).unwrap();
     assert_eq!(events.len(), 1);
@@ -252,7 +253,7 @@ fn incident_deduplication_ignores_revision_updates_suppresses_backfill_and_emits
 
 fn sample_finding(title: &str, until: &str) -> FindingAlertInput {
     FindingAlertInput {
-        engine: Some(engine_ids::MSSQL),
+        engine: Some(culprit_model::EngineId::from_static("mssql")),
         resource_id: "res-1".into(),
         finding_id: "missing-index:dbo.Orders(CustomerId)".into(),
         check_id: "missing-index".into(),
@@ -274,7 +275,7 @@ fn sample_finding(title: &str, until: &str) -> FindingAlertInput {
 
 fn sample_regression(until: &str) -> RegressionAlertInput {
     RegressionAlertInput {
-        engine: Some(engine_ids::MSSQL),
+        engine: Some(culprit_model::EngineId::from_static("mssql")),
         resource_id: "res-1".into(),
         regression_id: "query-regression:q99".into(),
         observed_until: until.into(),

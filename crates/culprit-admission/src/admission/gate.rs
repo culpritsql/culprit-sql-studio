@@ -1,8 +1,6 @@
 //! One native-work permit is shared by report scans and telemetry captures.
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, SourceShutdown},
-};
+use culprit_model::{Result, error_detail::CollectionStop};
+use culprit_protocol::SourceShutdown;
 use std::{
     marker::PhantomData,
     sync::{Arc, Mutex, MutexGuard},

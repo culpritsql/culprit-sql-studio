@@ -12,8 +12,9 @@ doctest = false
 [dependencies]
 async-trait.workspace = true
 chrono.workspace = true
+culprit-admission = { path = "../../culprit-admission" }
 culprit-auth.workspace = true
-culprit-core = { path = "../../culprit-core", default-features = false, features = ["locales"] }
+culprit-model = { path = "../../culprit-model", default-features = false, features = ["locales"] }
 culprit-read = { path = "../../culprit-read", default-features = false }
 serde.workspace = true
 serde_json.workspace = true

@@ -75,10 +75,10 @@ pub fn replace_file<'a>(path: &'a Path, bytes: &[u8]) -> io::Result<ReplacedFile
     fs::rename(temporary, path)?;
     Ok(ReplacedFile { parent })
 }
-pub fn random_id() -> culprit_core::Result<String> {
+pub fn random_id() -> culprit_model::Result<String> {
     let mut random = [0u8; 16];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut random)
-        .map_err(|_| culprit_core::Error::internal(culprit_core::t!("collection.random_failed")))?;
+        .map_err(|_| culprit_model::Error::internal(culprit_model::t!("collection.random_failed")))?;
     Ok(random.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 

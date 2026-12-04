@@ -1,7 +1,7 @@
 //! Pure alert deduplication state machine and pluggable outbound notification sink contracts.
 //! This crate owns zero network clients, cloud SDKs, database drivers, or warehouse write adapters.
 
-use culprit_core::Secret;
+use culprit_model::Secret;
 pub mod evaluator;
 mod event;
 pub mod store;
@@ -9,7 +9,7 @@ pub mod transport;
 
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
-use culprit_core::{Error, ErrorCode, Result, format, t};
+use culprit_model::{Error, ErrorCode, Result, format, t};
 use culprit_read::cancellation::CollectionCancellation;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -389,7 +389,7 @@ impl Notifier {
             };
             if cancellation.is_cancelled() {
                 if failures.is_empty() {
-                    failures.push((route.name.clone(), culprit_core::telemetry::CollectionStop::Cancelled.error()));
+                    failures.push((route.name.clone(), culprit_model::error_detail::CollectionStop::Cancelled.error()));
                 }
                 remaining.push(item);
                 continue;

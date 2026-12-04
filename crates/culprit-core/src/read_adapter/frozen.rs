@@ -1,6 +1,6 @@
 //! Paging an already observed, bounded frame never knows a native driver or a database family.
-use crate::{PagedProgress, invalid_source};
-use culprit_core::{Result, telemetry::*};
+use super::{PagedProgress, invalid_source};
+use crate::{Result, telemetry::*};
 
 const ENVELOPE_ALLOWANCE: usize = 1024;
 struct FrozenStream {
@@ -147,7 +147,7 @@ mod tests {
 #[cfg(test)]
 mod history_completion_tests {
     use super::*;
-    use culprit_core::engine_ids;
+    use crate::engine_ids;
     struct Reader {
         source: CollectionDescription,
         unchanged: bool,
@@ -176,7 +176,7 @@ mod history_completion_tests {
     }
     fn source(owner: bool, unchanged: bool) -> FrozenSource<Reader> {
         let mut database =
-            culprit_core::DatabaseIdentity::server(engine_ids::MSSQL, "controlled-db", "fixture.invalid", 1433, None);
+            crate::DatabaseIdentity::server(engine_ids::MSSQL, "controlled-db", "fixture.invalid", 1433, None);
         database.incarnation = Some("controlled-logical-database".into());
         let target = CollectionTarget::Database(database);
         let context = NativeReadContext {

@@ -1,10 +1,8 @@
 //! Durable workspace admission. Authentication may be cancelled; native work stays blocked until explicitly settled.
 mod gate;
 use crate::durable_fs;
-use culprit_core::{
-    Error, ErrorCode, Result,
-    telemetry::{CollectionAdmissionRecord, CollectionAdmissionStatus, CollectionStop, SourceAdmissionRoute},
-};
+use culprit_model::{Error, ErrorCode, Result, error_detail::CollectionStop, identity::CaptureIdentity};
+use culprit_protocol::{CollectionAdmissionRecord, CollectionAdmissionStatus, SourceAdmissionRoute};
 pub use gate::{SourceGate, SourcePermit};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,8 +14,8 @@ use std::{
 use tokio::sync::Mutex;
 
 /// A new observation is distinct from retries of retained evidence.
-pub fn observation_identity() -> Result<culprit_core::telemetry::CaptureIdentity> {
-    Ok(culprit_core::telemetry::CaptureIdentity { observation_id: durable_fs::random_id()?, revision: None })
+pub fn observation_identity() -> Result<CaptureIdentity> {
+    Ok(CaptureIdentity { observation_id: durable_fs::random_id()?, revision: None })
 }
 
 const FORMAT: u32 = 2;
@@ -33,16 +31,9 @@ enum Work {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Stored<W = Work> {
+struct Stored {
     format: u32,
-    work: W,
-}
-/// Format 1 recorded only saved connections.
-#[derive(Deserialize)]
-#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
-enum LegacyWork {
-    Quiet {},
-    Started { observation_id: String, connection: String },
+    work: Work,
 }
 struct Record {
     work: Work,
@@ -135,7 +126,7 @@ impl SourceAdmission {
         let owner = Self::open(root).await?;
         let mut journal = owner.journal.lock_owned().await;
         if !matches!(&journal.work, Work::Started { observation_id: pending, .. } if pending == observation_id) {
-            return Err(Error::invalid(culprit_core::t!("collection.admission.wrong_observation")));
+            return Err(Error::invalid(culprit_model::t!("collection.admission.wrong_observation")));
         }
         retire_providers();
         // One worker owns both transitions even if the command is dropped during the filesystem write.
@@ -161,8 +152,8 @@ impl Journal {
         durable_fs::sync_directory(&root).map_err(|_| storage())?;
         let owner = durable_fs::own_file(&root.join(LOCK_FILE)).map_err(|error| match error {
             durable_fs::OwnershipError::Contended => {
-                Error::new(ErrorCode::QueryFailed, culprit_core::t!("collection.admission.busy"))
-                    .with_detail(culprit_core::ErrorDetail::SourceAdmissionBusy)
+                Error::new(ErrorCode::QueryFailed, culprit_model::t!("collection.admission.busy"))
+                    .with_detail(culprit_model::ErrorDetail::SourceAdmissionBusy)
             }
             _ => storage(),
         })?;
@@ -202,16 +193,10 @@ fn read(root: &Path) -> Result<Record> {
     if bytes.len() > MAX_STATE_BYTES {
         return Err(storage());
     }
-    let work = match serde_json::from_slice::<Stored>(&bytes) {
-        Ok(Stored { format: FORMAT, work }) => work,
-        _ => match serde_json::from_slice::<Stored<LegacyWork>>(&bytes).map_err(|_| storage())? {
-            Stored { format: 1, work: LegacyWork::Quiet {} } => Work::Quiet {},
-            Stored { format: 1, work: LegacyWork::Started { observation_id, connection } } => {
-                Work::Started { observation_id, route: SourceAdmissionRoute::SavedConnection { name: connection } }
-            }
-            _ => return Err(storage()),
-        },
-    };
+    let Stored { format, work } = serde_json::from_slice(&bytes).map_err(|_| storage())?;
+    if format != FORMAT {
+        return Err(storage());
+    }
     if let Work::Started { observation_id, route } = &work
         && (!valid_observation(observation_id) || !route.matches_observation(observation_id))
     {
@@ -254,12 +239,12 @@ fn valid_observation(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 fn storage() -> Error {
-    Error::new(ErrorCode::QueryFailed, culprit_core::t!("collection.admission.storage"))
-        .with_hint(culprit_core::t!("collection.admission.storage_hint"))
-        .with_detail(culprit_core::ErrorDetail::CollectionStopped(CollectionStop::StorageFailed))
+    Error::new(ErrorCode::QueryFailed, culprit_model::t!("collection.admission.storage"))
+        .with_hint(culprit_model::t!("collection.admission.storage_hint"))
+        .with_detail(culprit_model::ErrorDetail::CollectionStopped(CollectionStop::StorageFailed))
 }
 fn unconfirmed() -> Error {
-    CollectionStop::CancellationUnconfirmed.error().with_hint(culprit_core::t!("collection.admission.recover_hint"))
+    CollectionStop::CancellationUnconfirmed.error().with_hint(culprit_model::t!("collection.admission.recover_hint"))
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Credentials are resolved by the embedding runtime; adapters never discover credentials or log token contents.
 use async_trait::async_trait;
-use culprit_core::Result;
-use culprit_core::Secret;
+pub use culprit_model::{AuthKind, Secret};
+use culprit_model::{Engine, Result};
 
 #[async_trait]
 pub trait BearerTokenProvider: Send + Sync {
@@ -9,12 +9,28 @@ pub trait BearerTokenProvider: Send + Sync {
 }
 
 pub struct DatabaseTokenRequest<'a> {
-    pub engine: culprit_core::ResolvedEngine,
+    pub engine: Engine,
     pub host: &'a str,
     pub port: Option<u16>,
     pub username: Option<&'a str>,
     pub region: Option<&'a str>,
 }
+
+/// Adapter options projected from the selected route. Missing values use the adapter's own defaults.
+#[derive(Clone, Copy, Default)]
+pub struct AuthenticationOptions<'a> {
+    pub tenant: Option<&'a str>,
+    pub client_id: Option<&'a str>,
+    pub login: Option<&'a str>,
+}
+
+/// An authentication request for an already admitted engine and the endpoint selected by the caller.
+pub struct AuthenticationInput<'a> {
+    pub request: DatabaseTokenRequest<'a>,
+    pub kind: AuthKind,
+    pub options: AuthenticationOptions<'a>,
+}
+
 pub struct DatabaseCredential {
     pub token: Secret,
     pub username: Option<String>,
@@ -22,7 +38,7 @@ pub struct DatabaseCredential {
 /// Native authentication owns its input requirements, principal metadata and host validation.
 #[async_trait]
 pub trait DatabaseTokenProvider: Send + Sync {
-    fn auth_kind(&self) -> culprit_core::AuthKind;
+    fn auth_kind(&self) -> AuthKind;
     async fn database_token(&self, request: DatabaseTokenRequest<'_>) -> Result<DatabaseCredential>;
 }
 
@@ -62,7 +78,7 @@ pub trait CredentialResolver: Send + Sync {
     fn validate_password(&self, profile: &str) -> Result<()>;
     fn password(&self, profile: &str) -> Result<PasswordCredential>;
     fn access_keys(&self, _profile: &str) -> Result<std::sync::Arc<dyn AccessKeyProvider>> {
-        Err(culprit_core::Error::invalid(culprit_core::t!("engine.credentials.invalid_profile")))
+        Err(culprit_model::Error::invalid(culprit_model::t!("engine.credentials.invalid_profile")))
     }
 }
 
@@ -85,7 +101,7 @@ pub fn https_origin(endpoint: &str) -> Option<String> {
     Some(format!("https://{}", host.to_ascii_lowercase()))
 }
 
-use culprit_core::Error;
+use culprit_model::Error;
 use std::{collections::HashMap, sync::Mutex};
 pub trait SecretStore: Send + Sync {
     fn get(&self, account: &str) -> Result<Option<Secret>>;
@@ -129,13 +145,13 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use ts_rs::TS;
 /// A process outcome safe to present without exposing either output stream.
-pub fn command_failure_status(status: std::process::ExitStatus) -> culprit_core::i18n::Message {
+pub fn command_failure_status(status: std::process::ExitStatus) -> culprit_model::i18n::Message {
     match status.code() {
-        Some(code) => culprit_core::message!(
+        Some(code) => culprit_model::message!(
             "engine.credentials.command_exit",
-            code = culprit_core::format::digits(code.to_string())
+            code = culprit_model::format::digits(code.to_string())
         ),
-        None => culprit_core::message!("engine.credentials.command_terminated"),
+        None => culprit_model::message!("engine.credentials.command_terminated"),
     }
 }
 
@@ -167,29 +183,23 @@ pub type SignInHandler = Arc<dyn Fn(SignInEvent) + Send + Sync>;
 /// remain separate: resolving an unattended profile must never start an interactive sign-in.
 #[async_trait]
 pub trait DatabaseAuthentication: Send + Sync {
-    fn auth_kind(&self) -> culprit_core::AuthKind;
-    async fn credential(
-        &self,
-        connection: culprit_core::ResolvedConnection<'_>,
-        secrets: &dyn SecretStore,
-    ) -> Result<DatabaseCredential>;
+    fn auth_kind(&self) -> AuthKind;
+    async fn credential(&self, input: AuthenticationInput<'_>, secrets: &dyn SecretStore)
+    -> Result<DatabaseCredential>;
     fn set_sign_in_handler(&self, _handler: Option<SignInHandler>) {}
     fn cancel_sign_in(&self) {}
-    fn sign_out(&self, _connections: &[culprit_core::ConnectionSpec], _secrets: &dyn SecretStore) -> Result<usize> {
+    fn sign_out(&self, _options: &[AuthenticationOptions<'_>], _secrets: &dyn SecretStore) -> Result<usize> {
         Ok(0)
     }
 }
 
 #[async_trait]
 pub trait AuthenticationService: Send + Sync {
-    async fn credential(
-        &self,
-        connection: culprit_core::ResolvedConnection<'_>,
-        secrets: &dyn SecretStore,
-    ) -> Result<DatabaseCredential>;
+    async fn credential(&self, input: AuthenticationInput<'_>, secrets: &dyn SecretStore)
+    -> Result<DatabaseCredential>;
     fn set_sign_in_handler(&self, handler: Option<SignInHandler>);
     fn cancel_sign_in(&self);
-    fn sign_out(&self, connections: &[culprit_core::ConnectionSpec], secrets: &dyn SecretStore) -> Result<usize>;
+    fn sign_out(&self, options: &[AuthenticationOptions<'_>], secrets: &dyn SecretStore) -> Result<usize>;
 }
 
 /// An authenticated native command client. Only the selected adapter interprets native CLI failures.

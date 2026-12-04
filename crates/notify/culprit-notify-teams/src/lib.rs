@@ -7,7 +7,7 @@
 
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
-use culprit_core::{Error, Result, t};
+use culprit_model::{Error, Result, t};
 use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
     SanitizedAlertEvent, SinkDeliveryReceipt, markdown_text, resolve_secret_endpoint,
@@ -143,7 +143,7 @@ impl NotificationSink for TeamsSink {
                     method: HttpMethod::Post,
                     url,
                     headers: vec![("Content-Type", "application/json".into())],
-                    body: Some(culprit_core::Secret::new(body)),
+                    body: Some(culprit_model::Secret::new(body)),
                     max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
                 },
                 cancellation,
@@ -197,7 +197,7 @@ mod tests {
             category: AlertCategory::Regression,
             transition: AlertTransition::Triggered,
             severity: AlertSeverity::High,
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_model::EngineId::from_static("mssql")),
             resource_alias: "shop-prod".into(),
             database_name: Some("shop".into()),
             environment: Some("production".into()),
@@ -264,7 +264,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejected_status_keeps_its_class_and_original_error() {
-        use culprit_core::{
+        use culprit_model::{
             ErrorCode,
             error::{FailureClass, HttpFailure},
         };

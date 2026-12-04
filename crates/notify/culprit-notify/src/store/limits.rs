@@ -6,7 +6,7 @@ use crate::{
     evaluator::{availability_dedup_key, finding_dedup_key, parse_utc, regression_dedup_key},
 };
 use chrono::{DateTime, Utc};
-use culprit_core::{Error, Result, format, t};
+use culprit_model::{Error, Result, format, t};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn history_limit() -> Error {

@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
-use culprit_core::{Error, Result, t};
+use culprit_model::{Error, Result, t};
 use culprit_notify::{
     HttpMethod, MAX_ALERT_RESPONSE_BYTES, NotificationSink, NotificationTransport, OutboundHttpRequest,
     SanitizedAlertEvent, SinkDeliveryReceipt, resolve_secret_endpoint,
@@ -174,7 +174,7 @@ impl NotificationSink for SlackSink {
                     method: HttpMethod::Post,
                     url,
                     headers: vec![("Content-Type", "application/json".into())],
-                    body: Some(culprit_core::Secret::new(body)),
+                    body: Some(culprit_model::Secret::new(body)),
                     max_response_bytes: MAX_ALERT_RESPONSE_BYTES,
                 },
                 cancellation,
@@ -229,7 +229,7 @@ mod tests {
             category: AlertCategory::Incident,
             transition: AlertTransition::Triggered,
             severity: AlertSeverity::Critical,
-            engine: Some(culprit_core::engine_ids::MSSQL),
+            engine: Some(culprit_model::EngineId::from_static("mssql")),
             resource_alias: "orders-prod".into(),
             database_name: Some("orders".into()),
             environment: Some("production".into()),
@@ -301,28 +301,28 @@ mod tests {
 
     #[tokio::test]
     async fn undocumented_success_status_is_rejected_with_or_without_a_body() {
-        use culprit_core::error::{FailureClass, HttpFailure};
+        use culprit_model::error::{FailureClass, HttpFailure};
 
         for status in [202, 204] {
             for failure in [ResponseBodyError::Interrupted, ResponseBodyError::TooLarge] {
                 let response =
                     ObservedHttpResponse { status, body: Err(failure), failure: None, throttling: Default::default() };
                 let error = deliver_reply(response).await.unwrap_err();
-                assert_eq!(error.code, culprit_core::ErrorCode::Internal);
+                assert_eq!(error.code, culprit_model::ErrorCode::Internal);
                 assert_eq!(error.message, t!("notify.delivery.response_too_large"));
                 assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Other)));
             }
             let response =
                 ObservedHttpResponse { status, body: Ok(Vec::new()), failure: None, throttling: Default::default() };
             let error = deliver_reply(response).await.unwrap_err();
-            assert_eq!(error.code, culprit_core::ErrorCode::QueryFailed);
+            assert_eq!(error.code, culprit_model::ErrorCode::QueryFailed);
             assert_eq!(error.diagnostic().unwrap().class, Some(FailureClass::Http(HttpFailure::Other)));
         }
     }
 
     #[tokio::test]
     async fn rejected_status_keeps_its_class_and_original_error() {
-        use culprit_core::{
+        use culprit_model::{
             ErrorCode,
             error::{FailureClass, HttpFailure},
         };

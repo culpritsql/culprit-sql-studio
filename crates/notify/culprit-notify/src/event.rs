@@ -1,5 +1,5 @@
 use crate::{AlertCategory, AlertSeverity, AlertTransition, sanitize_text, validate_deep_link};
-use culprit_core::{Roster, redact::redact_sql_for_grammar};
+use culprit_model::{Roster, sql::redact_sql_for_grammar};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ pub struct RedactedAlertEvent {
     pub transition: AlertTransition,
     pub severity: AlertSeverity,
     #[serde(default)]
-    pub engine: Option<culprit_core::EngineId>,
+    pub engine: Option<culprit_model::EngineId>,
     pub resource_alias: String,
     pub database_name: Option<String>,
     pub environment: Option<String>,

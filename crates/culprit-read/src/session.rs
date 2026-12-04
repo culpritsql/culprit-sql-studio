@@ -1,29 +1,6 @@
 //! Shared streaming-cursor and shutdown-confirmation primitives for owned native read sessions.
 use crate::ReadBatch;
-use culprit_core::{
-    Result,
-    telemetry::{CollectionStop, SourceShutdown},
-};
 use tokio::sync::{mpsc, oneshot};
-
-/// Convert an unconfirmed native shutdown into a canonical `CancellationUnconfirmed` stop error,
-/// taking precedence over any provisional `Ok` or `Err` result from the session.
-pub fn confirm_shutdown<T>(shutdown: SourceShutdown, result: Result<T>) -> Result<T> {
-    if shutdown == SourceShutdown::Unconfirmed { Err(CollectionStop::CancellationUnconfirmed.error()) } else { result }
-}
-
-/// An owned native read session whose terminal close must prove protocol quiescence before provisional rows are used.
-#[async_trait::async_trait]
-pub trait SettledSession: Send {
-    async fn settle_session(&mut self) -> SourceShutdown;
-
-    async fn finish<T: Send>(mut self, result: Result<T>) -> Result<T>
-    where
-        Self: Sized,
-    {
-        confirm_shutdown(self.settle_session().await, result)
-    }
-}
 
 /// Next transition of an owned [`StreamingCursor`].
 pub enum CursorStep<T> {
@@ -83,6 +60,8 @@ macro_rules! next_stream_batch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use culprit_model::{Error, error_detail::CollectionStop};
+    use culprit_protocol::{SettledSession, SourceShutdown};
 
     struct FakeSession {
         shutdown: SourceShutdown,
@@ -107,7 +86,7 @@ mod tests {
         assert_eq!(CollectionStop::from_error(&err), CollectionStop::CancellationUnconfirmed);
 
         let err = FakeSession { shutdown: SourceShutdown::Unconfirmed, closed: false }
-            .finish::<i32>(Err(culprit_core::Error::invalid("query error")))
+            .finish::<i32>(Err(Error::invalid("query error")))
             .await
             .unwrap_err();
         assert_eq!(CollectionStop::from_error(&err), CollectionStop::CancellationUnconfirmed);

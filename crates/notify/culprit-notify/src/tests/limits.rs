@@ -210,7 +210,7 @@ fn journal_byte_limit_includes_the_final_newline_on_read_and_write() {
     let err = store.save(&state).unwrap_err();
     assert_eq!(
         err.message,
-        culprit_core::t!("notify.store.byte_limit", size = (LIMIT + 1).to_string(), limit = LIMIT.to_string())
+        culprit_model::t!("notify.store.byte_limit", size = (LIMIT + 1).to_string(), limit = LIMIT.to_string())
     );
     assert!(std::fs::read(&path).unwrap() == bytes);
     bytes.push(b' ');

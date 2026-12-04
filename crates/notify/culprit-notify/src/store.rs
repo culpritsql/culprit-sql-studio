@@ -1,5 +1,5 @@
-use culprit_core::{Error, Result, format, t};
-use culprit_read::durable_fs;
+use culprit_admission::durable_fs;
+use culprit_model::{Error, Result, format, t};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -230,7 +230,7 @@ impl DeduplicationStore for MemoryDeduplicationStore {
     }
 }
 
-/// Atomic file-backed deduplication journal guarded by an exclusive lock file (`culprit_read::durable_fs`).
+/// Atomic file-backed deduplication journal guarded by an exclusive lock file (`culprit_admission::durable_fs`).
 pub struct DurableFileDeduplicationStore {
     state_path: PathBuf,
     _owner: durable_fs::ExclusiveFile,

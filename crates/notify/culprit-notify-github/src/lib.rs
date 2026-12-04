@@ -4,7 +4,7 @@ mod issues;
 
 use async_trait::async_trait;
 use culprit_auth::{CredentialResolver, https_origin};
-use culprit_core::{Error, Result, t};
+use culprit_model::{Error, Result, t};
 use culprit_notify::{
     NotificationSink, NotificationTransport, SanitizedAlertEvent, SinkDeliveryReceipt, markdown_text,
 };
@@ -235,7 +235,7 @@ mod tests {
     };
     use std::sync::Arc;
 
-    struct Creds(culprit_core::Secret);
+    struct Creds(culprit_model::Secret);
     fn user_credentials() -> Creds {
         Creds("ghp_testtoken".into())
     }
@@ -271,7 +271,7 @@ mod tests {
             category: AlertCategory::HighFinding,
             transition,
             severity,
-            engine: Some(culprit_core::engine_ids::POSTGRES),
+            engine: Some(culprit_model::EngineId::from_static("postgres")),
             resource_alias: "orders-prod".into(),
             database_name: Some("orders".into()),
             environment: Some("production".into()),
