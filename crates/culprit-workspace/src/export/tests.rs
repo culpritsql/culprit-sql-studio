@@ -42,9 +42,12 @@ fn retained_native_exports_preserve_missing_costs_and_row_estimates() {
 /// The demo's report with its first query finding saying which values a plan was compiled for, as the
 /// parameter-sensitivity check does.
 fn report_quoting_values() -> (Report, String) {
+    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
-    let mut report = culprit_checks::analyze(serde_json::from_str(&text).expect("snapshot"));
+    let mut report =
+        culprit_checks::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner).unwrap();
     let f = report.findings.iter_mut().find(|f| !f.queries.is_empty()).expect("a query finding");
     f.summary = format!(
         "{} It was compiled for `@p0 = N'9b9143e3-90c5-f111-bf5b-000d3aacaa10', @p1 = N'secret-ish'`.",
@@ -129,6 +132,8 @@ fn shared_findings_explain_deadlock_collection_limits_without_exposing_private_n
 /// The demo's snapshot with values planted everywhere data can reach a scan: in statements, in plan predicates, and
 /// in the values plans were compiled for, one of them holding a backtick and a quote to break naive parsing.
 fn report_with_planted_values() -> Report {
+    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
     let mut snapshot: culprit_core::Snapshot = serde_json::from_str(&text).expect("snapshot");
@@ -142,7 +147,7 @@ fn report_with_planted_values() -> Report {
             p.compiled = Some("@p0 = N'x`y''z', @p1 = N'PLANTED-3', @p2 = (424242)".into());
         }
     }
-    culprit_checks::analyze(snapshot)
+    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
 }
 
 #[test]
@@ -170,11 +175,14 @@ fn shared_text_is_checked_from_a_redacted_snapshot() {
 
 #[test]
 fn a_step_the_plan_puts_no_cost_on_gets_no_share_in_an_export() {
+    let roster = culprit_core::Roster::new([Engine::Mysql]).unwrap();
+    let owner = roster.require(&Engine::Mysql).unwrap();
     // MySQL costs the scan and nothing above it: no "100%" for the scan beside an uncosted filesort, and no "0%" for
     // the steps it doesn't cost. The export says why there is no share instead.
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mysql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
-    let report = culprit_checks::analyze(serde_json::from_str(&text).expect("snapshot"));
+    let report =
+        culprit_checks::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner).unwrap();
     let finding = report.findings.iter().find(|f| f.id == "heavy-query:19bd4ff468839ea3").expect("the scan's finding");
     let options = ExportOptions { redact: false, ..Default::default() };
     let markdown = finding_markdown(&report, finding, &options);
@@ -192,10 +200,13 @@ fn a_step_the_plan_puts_no_cost_on_gets_no_share_in_an_export() {
 
 #[test]
 fn a_total_wait_reads_to_the_second_as_its_title_says_it() {
+    let roster = culprit_core::Roster::new([Engine::Mssql]).unwrap();
+    let owner = roster.require(&Engine::Mssql).unwrap();
     // 152 s waiting: "2 min 32 s", as the finding's title says it, not a rounded "3 min" under it.
     let text = std::fs::read_to_string(format!("{}/../../fixtures/mssql-demo.json", env!("CARGO_MANIFEST_DIR")))
         .expect("fixture");
-    let report = culprit_checks::analyze(serde_json::from_str(&text).expect("snapshot"));
+    let report =
+        culprit_checks::analyze_admitted(serde_json::from_str(&text).expect("snapshot"), &[], &roster, owner).unwrap();
     let mut finding = report.findings[0].clone();
     finding.id = "row-lock-waits:test".into();
     finding.metrics = vec![

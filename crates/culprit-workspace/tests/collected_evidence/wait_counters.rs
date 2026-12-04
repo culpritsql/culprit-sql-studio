@@ -35,6 +35,8 @@ async fn replayed_database_waits_keep_their_native_categories_and_mechanisms() {
 
 #[tokio::test]
 async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_and_qualification() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     for case in WaitCounterCase::ALL {
         let (source, records) = test_support::wait_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
@@ -66,7 +68,7 @@ async fn authentic_wait_captures_and_saved_scans_share_exact_rows_counts_clocks_
         });
         scan.pressure.get_or_insert_with(Default::default).wait_counters = Some(Box::new(scan_read));
         scan.format = culprit_core::SNAPSHOT_FORMAT;
-        let saved = culprit_checks::analyze(scan);
+        let saved = culprit_checks::analyze_admitted(scan, &[], &roster, owner).unwrap();
         let report = saved.wait_counters.as_ref().unwrap();
         assert_eq!(
             serde_json::to_value(&report.entries).unwrap(),
@@ -115,6 +117,8 @@ async fn missing_warehouse_wait_rows_keep_original_native_counts_and_read_gap_wi
 
 #[tokio::test]
 async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and_unknown_reset_after_recovery() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     for case in test_support::PoolWaitCounterCase::ALL {
         let (source, records) = test_support::pool_wait_counter_evidence(case);
         let fixture = Fixture::new(source.clone(), records.clone()).await;
@@ -136,7 +140,12 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
         snapshot.id = format!("pool-waits-{case:?}");
         snapshot.server.database = "different-current-database".into();
         snapshot.pressure.get_or_insert_with(Default::default).wait_counters = Some(Box::new(read.clone()));
-        let saved = culprit_checks::analyze(snapshot);
+        assert_eq!(
+            culprit_core::ResolvedSnapshot::resolve(&snapshot, &roster).err(),
+            Some(culprit_core::EngineRefusal::InvalidSource),
+        );
+        snapshot.identity.as_mut().unwrap().database = "different-current-database".into();
+        let saved = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         let expected = saved.wait_counters.as_ref().unwrap();
         assert_eq!(serde_json::to_value(expected).unwrap(), serde_json::to_value(&analysis.report).unwrap());
         assert!(expected.entries.iter().all(|entry| entry.observation.scope == culprit_core::MeasurementScope::Pool
@@ -162,7 +171,10 @@ async fn pool_current_originals_and_saved_reports_keep_scope_tier_visibility_and
             assert!(expected.entries.is_empty());
             assert_ne!(expected.summary, culprit_core::t!("view.wait_counters.summary.empty"));
         }
-        let shared = culprit_core::redact::redact_snapshot(&saved.snapshot);
+        let shared = culprit_core::redact::redact_snapshot_in(
+            &culprit_core::ResolvedSnapshot::open(&saved.snapshot, &roster, owner).unwrap(),
+        )
+        .unwrap();
         assert!(shared.pressure.as_ref().unwrap().wait_counters.is_none());
         assert!(shared.source_problem(&[culprit_core::source_id::WAITS]).is_some());
         assert!(!serde_json::to_string(&shared).unwrap().contains("11111111-1111-1111-1111-111111111111"));

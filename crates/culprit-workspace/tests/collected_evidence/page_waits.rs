@@ -56,9 +56,15 @@ fn scan(source: &CollectionDescription, rows: &[TelemetryRecord]) -> Snapshot {
 
 #[tokio::test]
 async fn authenticated_page_targets_reuse_scan_explanations_and_reference_original_waiters_once() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     for (source, rows) in page_wait_evidence_cases() {
         let expected = if source.target.database().is_some() {
-            culprit_checks::analyze(scan(&source, &rows)).operational.page_waits.unwrap()
+            culprit_checks::analyze_admitted(scan(&source, &rows), &[], &roster, owner)
+                .unwrap()
+                .operational
+                .page_waits
+                .unwrap()
         } else {
             let coverage = &source.observation.snapshot().unwrap().sources[0];
             let outcome = SourceOutcome { source: coverage.source.clone(), state: coverage.state, reason: None };
@@ -251,6 +257,8 @@ async fn ended_and_changed_tasks_keep_original_page_and_index_points_without_cur
 
 #[tokio::test]
 async fn mismatched_task_request_clock_or_ended_statement_proof_cannot_be_exported_or_explained() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     let (source, rows) = task_cases().next().unwrap();
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -276,7 +284,7 @@ async fn mismatched_task_request_clock_or_ended_statement_proof_cannot_be_export
         assert!(!row.is_valid(), "{field}");
         record.key = row.key().unwrap();
         assert!(ExportedRecord::new(&source, capture.capture(), broken[0].clone()).is_err(), "{field}");
-        let rejected = culprit_checks::analyze(scan(&source, &broken));
+        let rejected = culprit_checks::analyze_admitted(scan(&source, &broken), &[], &roster, owner).unwrap();
         assert!(rejected.page_waits.is_none(), "{field}");
     }
 }
@@ -747,6 +755,8 @@ async fn unresolved_waiters_from_another_scope_remain_unowned_original_context()
 
 #[tokio::test]
 async fn mismatched_page_coordinates_cannot_enter_authenticated_export_or_a_scan_explanation() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     let (source, rows) = page_wait_evidence_cases().remove(0);
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -771,7 +781,7 @@ async fn mismatched_page_coordinates_cannot_enter_authenticated_export_or_a_scan
         }
         assert!(!row.is_valid(), "{field}");
         assert!(ExportedRecord::new(&source, capture.capture(), broken[0].clone()).is_err(), "{field}");
-        let rejected = culprit_checks::analyze(scan(&source, &broken));
+        let rejected = culprit_checks::analyze_admitted(scan(&source, &broken), &[], &roster, owner).unwrap();
         assert!(rejected.page_waits.is_none(), "{field}");
         assert!(
             rejected

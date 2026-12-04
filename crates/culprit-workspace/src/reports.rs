@@ -1270,7 +1270,9 @@ mod tests {
         };
         let original = contents();
         let mut current = make("20261018T120000", "2026-10-18T12:00:00Z").snapshot;
-        rebase_on_scans(&dir, &mut current);
+        let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+        let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+        rebase_on_scans_in(&dir, &mut current, owner);
         assert_eq!(current.contention_before.as_ref().unwrap().taken_at, old.snapshot.taken_at);
         assert_eq!(current.contention_before.as_ref().unwrap().since(&current.indexes[0]).unwrap().waits, 0.0);
         assert_eq!(contents(), original);
@@ -1278,7 +1280,7 @@ mod tests {
         let mut unknown = make("20261018T113000", "2026-10-18T11:30:00Z");
         unknown.snapshot.indexes[0].contention.as_mut().unwrap().reset = culprit_core::ResetMarker::Unknown;
         save(&dir, &unknown).unwrap();
-        rebase_on_scans(&dir, &mut current);
+        rebase_on_scans_in(&dir, &mut current, owner);
         assert!(current.contention_before.is_none());
         fs::remove_dir_all(dir).unwrap();
     }

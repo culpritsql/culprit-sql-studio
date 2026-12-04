@@ -439,6 +439,8 @@ async fn missing_pool_body_cannot_become_measured_cpu_but_independent_ring_histo
 }
 #[test]
 fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and_sharing_withdraws_proof() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     let [a, b] = test_support::process_cpu_interval_originals(test_support::ProcessCpuIntervalCase::Exact);
     let mut snapshot: Box<culprit_core::Snapshot> =
         serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/mssql-demo.json")))
@@ -450,7 +452,7 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
             RecordedOperationalRead::Captured { read: Box::new(b) },
         ],
     );
-    let report = replay_cpu_originals(&snapshot);
+    let report = replay_cpu_originals(&snapshot, &roster, owner);
     assert!(report.process_cpu_interval.as_ref().unwrap().available);
     let mut conflict = a;
     conflict.observations.remove(0);
@@ -464,16 +466,19 @@ fn imported_cpu_original_conflicts_withdraw_interval_even_beyond_display_cap_and
     }
     cpu_originals.push(RecordedOperationalRead::Captured { read: Box::new(conflict) });
     culprit_core::facts::mssql::set_process_cpu_originals(&mut snapshot, cpu_originals);
-    let report = replay_cpu_originals(&snapshot);
+    let report = replay_cpu_originals(&snapshot, &roster, owner);
     assert!(!report.process_cpu_interval.as_ref().unwrap().available);
     assert_eq!(culprit_core::facts::mssql::process_cpu_originals(&snapshot).len(), MAX_RECORDED_OPERATIONAL_READS + 3);
-    let shared = culprit_core::redact::redact_snapshot(&snapshot);
+    let shared = culprit_core::redact::redact_snapshot_in(
+        &culprit_core::ResolvedSnapshot::open(&snapshot, &roster, owner).unwrap(),
+    )
+    .unwrap();
     assert!(
         culprit_core::facts::mssql::process_cpu_originals(&shared)
             .iter()
             .all(|original| matches!(original, RecordedOperationalRead::Unavailable { .. }))
     );
-    let shared = culprit_checks::analyze(shared);
+    let shared = culprit_checks::analyze_admitted(shared, &[], &roster, owner).unwrap();
     let text = serde_json::to_string(&shared.instance_resources).unwrap();
     assert!(!text.contains("controlled-cpu") && !text.contains("total_cpu_usage_ms"));
 }
@@ -546,8 +551,12 @@ fn changed_native_cpu_counter_or_owner_cannot_borrow_an_original_structural_rece
     assert!(culprit_checks::instance_resources::compare_cpu_originals(&first, &foreign).is_err());
 }
 
-fn replay_cpu_originals(snapshot: &culprit_core::Snapshot) -> Box<culprit_core::InstanceResourceReport> {
-    let mut report = culprit_checks::analyze(snapshot.clone());
+fn replay_cpu_originals(
+    snapshot: &culprit_core::Snapshot,
+    roster: &culprit_core::Roster,
+    owner: culprit_core::ResolvedEngine,
+) -> Box<culprit_core::InstanceResourceReport> {
+    let mut report = culprit_checks::analyze_admitted(snapshot.clone(), &[], roster, owner).unwrap();
     report.instance_resources.take().unwrap()
 }
 

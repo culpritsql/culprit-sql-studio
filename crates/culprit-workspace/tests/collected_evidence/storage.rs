@@ -103,6 +103,8 @@ async fn missing_file_body_preserves_original_count_with_no_recovery_hydration_o
 
 #[tokio::test]
 async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_indivisibly_for_sharing() {
+    let roster = culprit_core::Roster::new([culprit_core::Engine::Mssql]).unwrap();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
     let (source, rows) = test_support::storage_evidence(StorageCase::FileCensus);
     let fixture = Fixture::new(source.clone(), rows.clone()).await;
     let capture = fixture.read_families(&[EvidenceFamily::OperationalSamples]).await;
@@ -131,15 +133,24 @@ async fn saved_storage_reanalysis_retains_the_original_census_and_withdraws_it_i
     let raw = serde_json::to_vec(&snapshot).unwrap();
     let mut restored: culprit_core::Snapshot = serde_json::from_slice(&raw).unwrap();
     restored.server.database = "later-scan-database".into();
-    let report = culprit_checks::analyze(restored.clone())
+    assert_eq!(
+        culprit_core::ResolvedSnapshot::resolve(&restored, &roster).err(),
+        Some(culprit_core::EngineRefusal::InvalidSource),
+    );
+    restored.identity.as_mut().unwrap().database = "later-scan-database".into();
+    let report = culprit_checks::analyze_admitted(restored.clone(), &[], &roster, owner)
+        .unwrap()
         .operational
         .storage
         .expect("the actual saved-report pipeline reuses the original read");
     assert_eq!(serde_json::to_value(&report).unwrap(), serde_json::to_value(expected.report).unwrap());
     assert_eq!(report.target, source.target);
-    let shared = culprit_core::redact::redact_snapshot(&restored);
+    let shared = culprit_core::redact::redact_snapshot_in(
+        &culprit_core::ResolvedSnapshot::open(&restored, &roster, owner).unwrap(),
+    )
+    .unwrap();
     assert!(culprit_core::facts::mssql::storage_read(&shared).is_none());
-    assert!(culprit_checks::analyze(shared.clone()).storage.is_none());
+    assert!(culprit_checks::analyze_admitted(shared.clone(), &[], &roster, owner).unwrap().storage.is_none());
     assert!(
         shared.sources.iter().any(|source| source.source == culprit_core::source_id::FILE_CAPACITY
             && source.state == SourceState::Unavailable)
