@@ -184,12 +184,10 @@ static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: None,
-    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(culprit_model::catalog_key!(
-        "insight.leading_wildcard.fix.mysql"
-    ))),
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(leading_wildcard_wording)),
     plan_export_flavor_labels: &[PlanFlavorLabel { token: MARIADB_PRODUCT.id, label: MARIADB_PRODUCT.label }],
     coverage_wording: PlanCoverageWording { generic_override: None, regular: Some(plan_coverage_note) },
-    non_sargable_advice: non_sargable_advice,
+    non_sargable_advice,
     statistics_advice: Some(statistics_advice),
     spill_advice: Some(culprit_model::PlanSpillAdvice::SortMergePasses),
     deadlock_retry_detail: Some(TextSpec {
@@ -804,14 +802,26 @@ fn added_index(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
     Ok(Some(MaintenanceKind::IndexCreate))
 }
 
-fn non_sargable_advice(flavor: Option<&str>, version: Option<&str>) -> culprit_model::NonSargableAdvice {
-    let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, flavor, version);
-    let wording = if mariadb {
-        catalog_key!("insight.non_sargable.fix.mariadb")
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
+    if is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version) {
+        culprit_model::t!(
+            "insight.non_sargable.fix.mariadb",
+            column = input.column,
+            table = input.table,
+            function = input.function
+        )
     } else {
-        catalog_key!("insight.non_sargable.fix.mysql")
-    };
-    culprit_model::NonSargableAdvice { wording, preserve_function_case: mariadb }
+        culprit_model::t!(
+            "insight.non_sargable.fix.mysql",
+            column = input.column,
+            table = input.table,
+            function = input.lowercase_function
+        )
+    }
+}
+
+fn leading_wildcard_wording(_: &str, _: &str) -> String {
+    culprit_model::t!("insight.leading_wildcard.fix.mysql")
 }
 
 fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {

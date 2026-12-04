@@ -64,8 +64,8 @@ pub struct PlanProfile {
     pub plan_export_flavor_labels: &'static [PlanFlavorLabel],
     pub coverage_wording: PlanCoverageWording,
     pub leading_wildcard_advice: Option<LeadingWildcardAdvice>,
-    pub non_sargable_advice: fn(Option<&str>, Option<&str>) -> NonSargableAdvice,
-    pub statistics_advice: Option<fn(StatisticsAdviceInput<'_>) -> (String, Option<String>)>,
+    pub non_sargable_advice: fn(NonSargableAdviceInput<'_>) -> String,
+    pub statistics_advice: Option<StatisticsAdvice>,
     pub spill_advice: Option<PlanSpillAdvice>,
     pub deadlock_retry_detail: Option<TextSpec>,
     pub deadlock_limitation: Option<TextSpec>,
@@ -95,12 +95,12 @@ pub struct PlanProfile {
 /// Advice an owner can give for a leading wildcard on a filtered column.
 #[derive(Clone, Copy)]
 pub struct LeadingWildcardAdvice {
-    pub wording: CatalogKey<'static>,
+    pub wording: fn(&str, &str) -> String,
     pub index_sql: Option<fn(LeadingWildcardIndexInput<'_>) -> Option<String>>,
 }
 
 impl LeadingWildcardAdvice {
-    pub const fn text(wording: CatalogKey<'static>) -> Self {
+    pub const fn text(wording: fn(&str, &str) -> String) -> Self {
         Self { wording, index_sql: None }
     }
 }
@@ -114,11 +114,18 @@ pub struct LeadingWildcardIndexInput<'a> {
     pub table_kind: Option<&'a str>,
 }
 
-/// Wording for a function around a filtered column.
-pub struct NonSargableAdvice {
-    pub wording: CatalogKey<'static>,
-    pub preserve_function_case: bool,
+/// The filtered column and function spelling available to the owner's advice renderer.
+pub struct NonSargableAdviceInput<'a> {
+    pub column: &'a str,
+    pub table: &'a str,
+    pub function: &'a str,
+    pub lowercase_function: &'a str,
+    pub flavor: Option<&'a str>,
+    pub server_version: Option<&'a str>,
 }
+
+/// Render statistics advice and any supported maintenance SQL.
+pub type StatisticsAdvice = fn(StatisticsAdviceInput<'_>) -> (String, Option<String>);
 
 /// An actionable relation and plain predicate columns, already resolved by the plan rule.
 pub struct StatisticsAdviceInput<'a> {

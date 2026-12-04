@@ -78,18 +78,13 @@ static PLAN: PlanProfile = PlanProfile {
     infer_unqualified_catalog_objects: false,
     date_cast_index_use: DateCastIndexUse::TreatAsWrapped,
     parallel_worker_rows: None,
-    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(culprit_model::catalog_key!(
-        "insight.leading_wildcard.fix.sqlite"
-    ))),
+    leading_wildcard_advice: Some(culprit_model::LeadingWildcardAdvice::text(leading_wildcard_wording)),
     plan_export_flavor_labels: &[],
     coverage_wording: PlanCoverageWording {
         generic_override: Some(catalog_key!("insight.note.generic_sqlite")),
         regular: Some(|_| Some(catalog_key!("insight.note.sqlite"))),
     },
-    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
-        wording: catalog_key!("insight.non_sargable.fix.sqlite"),
-        preserve_function_case: false,
-    },
+    non_sargable_advice,
     statistics_advice: None,
     spill_advice: None,
     deadlock_retry_detail: Some(TextSpec {
@@ -458,6 +453,19 @@ fn connection_churn_spec(_server: ServerPolicyInput<'_>) -> Option<ConnectionChu
         detail: ConnectionChurnDetail::Static(key!("check.connection_churn.detail.sqlite")),
         fix: ConnectionChurnFix::Static(key!("check.connection_churn.fix.sqlite")),
     })
+}
+
+fn leading_wildcard_wording(_: &str, _: &str) -> String {
+    culprit_model::t!("insight.leading_wildcard.fix.sqlite")
+}
+
+fn non_sargable_advice(input: culprit_model::NonSargableAdviceInput<'_>) -> String {
+    culprit_model::t!(
+        "insight.non_sargable.fix.sqlite",
+        column = input.column,
+        table = input.table,
+        function = input.lowercase_function
+    )
 }
 
 #[cfg(test)]

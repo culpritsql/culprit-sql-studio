@@ -710,6 +710,7 @@ insight.misestimate.detail.unused
 insight.misestimate.fix.below
 insight.misestimate.fix.local_table_variable
 insight.misestimate.fix.mariadb_columns
+insight.misestimate.fix.mssql
 insight.misestimate.fix.mssql_columns
 insight.misestimate.fix.mysql_columns
 insight.misestimate.fix.postgres
