@@ -4,11 +4,12 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[cfg(not(culprit_browser_catalog))]
+use crate::t;
 pub use crate::wire_leaves::{Counter, Digest, UtcInstant, parse_utc_instant};
 use crate::{
     MeasurementScope, Period, Result,
     identity::{DatabaseIdentity, NativeIdentity},
-    t,
 };
 
 /// Minimum observed period used for rates and growing-window comparisons.
@@ -50,6 +51,7 @@ pub enum ComparisonReason {
     InvalidTime,
 }
 
+#[cfg(not(culprit_browser_catalog))]
 impl ComparisonReason {
     pub fn explanation(&self) -> String {
         match self {

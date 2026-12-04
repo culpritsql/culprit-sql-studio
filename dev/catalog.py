@@ -41,6 +41,11 @@ BROWSER_CATALOG_RAW = {
     "crates/culprit-model/src/plan_leaves.rs": ("i18n::t(key)", "i18n::t(key)"),
     "crates/culprit-model/src/capability.rs": ("i18n::t(key)",),
     "crates/culprit-model/src/span.rs": ("Message::catalog(key)",),
+    # Native report readers. Source.reads is a CatalogKey, and workload selects from two checked literals.
+    "crates/culprit-model/src/coverage.rs": (
+        "i18n::t(self.reads)", "Message::catalog(source.reads)", "Message::catalog(source.reads)",
+    ),
+    "crates/culprit-model/src/workload.rs": ("Message::catalog(key)",),
     # Unit/month dispatch and previously recorded, locally built messages.
     "crates/culprit-model/src/format.rs": ("i18n::t(UNITS[unit])", "i18n::t(name)"),
     "crates/culprit-model/src/i18n/recorded.rs": (

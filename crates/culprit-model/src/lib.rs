@@ -6,6 +6,8 @@ pub mod capability;
 pub mod catalog;
 pub mod cloud_provider;
 pub mod connection_security;
+// The standalone plan package omits native capture and report presentation.
+#[cfg(not(culprit_browser_catalog))]
 pub mod coverage;
 pub mod dialect;
 pub mod disclosure;
@@ -15,6 +17,7 @@ pub mod engine_owners;
 pub mod error;
 pub mod error_detail;
 pub mod file_kind;
+#[cfg(not(culprit_browser_catalog))]
 pub mod finding;
 pub mod fix;
 pub mod format;
@@ -37,27 +40,36 @@ pub mod products;
 pub mod profile;
 mod provenance;
 pub mod redaction_token;
+#[cfg(not(culprit_browser_catalog))]
 pub mod resources;
 pub mod roster;
 mod secret;
+#[cfg(not(culprit_browser_catalog))]
 pub mod sections;
 pub mod server;
+#[cfg(not(culprit_browser_catalog))]
 pub use sections::*;
 pub mod session;
+#[cfg(not(culprit_browser_catalog))]
 pub mod snapshot;
+#[cfg(not(culprit_browser_catalog))]
 pub mod span;
 pub mod sql;
 pub mod statement_metrics;
 pub mod time;
+#[cfg(not(culprit_browser_catalog))]
 pub mod ts_exports;
+#[cfg(not(culprit_browser_catalog))]
 pub mod waits;
 pub mod wire_leaves;
+#[cfg(not(culprit_browser_catalog))]
 pub mod workload;
 
 pub use auth_kind::AuthKind;
 pub use capability::*;
 pub use cloud_provider::CloudProvider;
 pub use connection_security::{ConnectionSecurityMode, ConnectionSecuritySpec};
+#[cfg(not(culprit_browser_catalog))]
 pub use coverage::{CollectorNote, Coverage, Source, SourceOutcome, SourceState, StateSourceCoverage};
 pub use dialect::*;
 pub use engine::{Engine, EngineId, ResolvedEngine};
@@ -73,7 +85,9 @@ pub use identity::{
     DatabaseIdentity, DatabaseLocation, NativeActivityIdentity, NativeIdentity, NativePlanIdentity,
     NativeQueryIdentity, ScanReference, SharedResourceIdentity, SharedResourceKind,
 };
-pub use ids::{CheckId, ConnectionName, FindingId, MetricKey, SourceId, StoreKind};
+#[cfg(not(culprit_browser_catalog))]
+pub use ids::ConnectionName;
+pub use ids::{CheckId, FindingId, MetricKey, SourceId, StoreKind};
 pub use index_state::IndexState;
 pub use live_values::*;
 pub use measurement::MeasurementScope;
@@ -93,14 +107,15 @@ pub use roster::{EngineRefusal, ResolveResult, Roster, RosterBuildError, ValueAd
 pub use secret::Secret;
 pub use server::{ResolvedServer, ServerInfo, version_at_least};
 pub use session::{SessionAction, session_number};
+#[cfg(not(culprit_browser_catalog))]
 pub use snapshot::{Environment, SnapshotBase, SnapshotBaseFields};
+#[cfg(not(culprit_browser_catalog))]
 pub use span::*;
 pub use statement_metrics::*;
 pub use time::{
     Comparison, ComparisonReason, CounterTransition, MeasurementContext, MeasurementPeriod, MeasurementSource,
     ObservationBounds, ObservationWindow, ResetMarker, SourceContinuity, TelemetryInterval, WorkloadKind,
 };
-pub use waits::{SignalScope, WaitScope};
 pub use wire_leaves::{Counter, Digest, UtcInstant, parse_utc_instant, valid_digest};
 
 /// The exact string used by a wire-tagged enum in saved data and generated facts.

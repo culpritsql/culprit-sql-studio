@@ -2623,12 +2623,13 @@ def verify_browser_catalog_sources(root=ROOT):
 
 def without_native_browser_items(code):
     syntax = mask_tokens(code, literals=True)
+    non_browser = r'feature\s*=\s*"native-profile"|not\(\s*culprit_browser_catalog\s*\)'
     ranges = []
     for attr in ATTR.finditer(syntax):
         if ranges and attr.start() < ranges[-1][1]:
             continue
         end = after_balanced(syntax, attr.end(), BRACKETS, "[")
-        if not re.fullmatch(r'\s*cfg\(\s*feature\s*=\s*"native-profile"\s*\)\s*', code[attr.end():end - 1]):
+        if not re.fullmatch(rf'\s*cfg\(\s*(?:{non_browser})\s*\)\s*', code[attr.end():end - 1]):
             continue
         while other := FOLLOWING_ATTRIBUTE.match(syntax, end):
             end = after_balanced(syntax, other.end(), BRACKETS, "[")

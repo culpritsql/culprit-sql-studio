@@ -15,6 +15,7 @@ const BROWSER_CATALOG_MARKER: &str = "\u{1e}culprit-browser-catalog.v2\0";
 fn browser_keys(manifest: &Path, translations: bool) -> Option<BTreeSet<String>> {
     if translations
         || std::env::var_os("CARGO_FEATURE_BROWSER_CATALOG").is_none()
+        || std::env::var_os("CARGO_FEATURE_NATIVE_PROFILE").is_some()
         || std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32")
     {
         return None;
