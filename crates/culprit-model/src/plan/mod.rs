@@ -5,6 +5,7 @@ const DECODE_STACK_BYTES: usize = include!("decode_stack_mib.txt") * 1024 * 1024
 
 mod activity;
 pub mod actual;
+mod assessment;
 mod catalog;
 mod codec;
 pub mod deadlock;
@@ -27,6 +28,7 @@ pub use crate::{
 };
 pub use activity::ActivityClient;
 pub use actual::*;
+pub use assessment::*;
 pub use catalog::*;
 pub use codec::*;
 pub use deadlock::{
