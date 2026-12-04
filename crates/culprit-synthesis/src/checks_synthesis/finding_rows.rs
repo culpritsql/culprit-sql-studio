@@ -71,3 +71,48 @@ pub(super) fn redact_links(projected: &mut DerivedFinding, grammar: &culprit_cor
         cause.summary = culprit_core::redact::redact_prose_in_mode_for_grammar(&cause.summary, grammar, false);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_evidence::analytical::test_support::derived_diagnosis_output;
+    use serde_json::json;
+
+    #[test]
+    fn derived_findings_cannot_corroborate_a_bound_name_from_another_table() {
+        let mut snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
+        let name = r#"item "derived-display-canary""#;
+        snapshot.columns.iter_mut().find(|row| row.table == "customers" && row.name == "name").unwrap().name =
+            name.into();
+        snapshot
+            .indexes
+            .iter_mut()
+            .find(|row| row.table == "customers" && row.name == "ix_customers_region")
+            .unwrap()
+            .name = name.into();
+        let (_, mut envelope) = derived_diagnosis_output(false, false);
+        let mut row = envelope.findings.remove(0);
+        row.finding.subject = Subject { kind: SubjectKind::Index, name: name.into() };
+        row.finding.facts.catalog_refs = vec![
+            CatalogObjectRef::Column { schema: "shop".into(), table: "orders".into(), column: "status".into() },
+            CatalogObjectRef::Index { schema: "shop".into(), table: "orders".into(), index: "ix_orders_status".into() },
+        ];
+        row.finding.facts.histogram_columns = vec![name.into()];
+        row.finding.facts.index_keys = vec![name.into()];
+        for roster in [Roster::new([Engine::Mysql]).unwrap(), builtin_roster()] {
+            let access = RetainedAccess::Admitted { roster: &roster, owner: roster.require(&Engine::Mysql).unwrap() };
+            let mut rows = FindingRows::new();
+            let mut budget = OutputBudget::new(&envelope).unwrap();
+            rows.admit_from_snapshot(&row.finding, row.clone(), &snapshot, access, &mut budget).unwrap();
+            let output = serde_json::to_value(rows.finish()).unwrap();
+            let finding = &output[0]["finding"];
+            assert_eq!(finding["subject"]["name"], json!("…"));
+            assert_eq!(finding["facts"]["histogram_columns"], json!(["…"]));
+            assert_eq!(finding["facts"]["index_keys"], json!(["…"]));
+            assert_eq!(finding["facts"]["catalog_refs"], json!(row.finding.facts.catalog_refs));
+            assert_eq!(finding["id"], json!(row.finding.id));
+            assert!(!output.to_string().contains("derived-display-canary"));
+        }
+    }
+}

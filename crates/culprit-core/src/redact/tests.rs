@@ -1570,6 +1570,63 @@ fn f83_recorded_display_names_survive_an_unrelated_catalog_link() {
 }
 
 #[test]
+fn f83_column_and_index_names_must_match_their_catalog_binding() {
+    use crate::{CatalogObjectRef, ResolvedSnapshot, Roster, Subject, SubjectKind};
+
+    let report: crate::Report =
+        serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.report.json")).unwrap();
+    let name = r#"item "display-canary""#;
+    for (recorded_on, expected) in [(None, "…"), (Some("customers"), "…"), (Some("orders"), name)] {
+        let mut snapshot = report.snapshot.clone();
+        let mut finding = report.findings[0].clone();
+        finding.queries.clear();
+        finding.subject = Subject { kind: SubjectKind::Index, name: name.into() };
+        finding.facts = crate::FindingFacts {
+            table: Some("shop.orders".into()),
+            histogram_columns: vec![name.into()],
+            index_keys: vec![name.into()],
+            ..Default::default()
+        };
+        let column = snapshot.columns.iter().find(|row| row.table == "orders" && row.name == "status").unwrap();
+        let index =
+            snapshot.indexes.iter().find(|row| row.table == "orders" && row.name == "ix_orders_status").unwrap();
+        let bound_column = if recorded_on == Some("orders") { name } else { column.name.as_str() };
+        let bound_index = if recorded_on == Some("orders") { name } else { index.name.as_str() };
+        let column_ref =
+            CatalogObjectRef::Column { schema: "shop".into(), table: "orders".into(), column: bound_column.into() };
+        let index_ref =
+            CatalogObjectRef::Index { schema: "shop".into(), table: "orders".into(), index: bound_index.into() };
+        if let Some(table) = recorded_on {
+            let mut column = column.clone();
+            column.table = table.into();
+            column.name = name.into();
+            let mut index = index.clone();
+            index.table = table.into();
+            index.name = name.into();
+            snapshot.columns.push(column);
+            snapshot.indexes.push(index);
+        }
+
+        let relation = CatalogObjectRef::Table { schema: "shop".into(), table: "orders".into() };
+        for refs in [vec![column_ref, index_ref], vec![relation]] {
+            finding.facts.catalog_refs = refs;
+            for roster in [Roster::new([Engine::Mysql]).unwrap(), crate::builtin_roster()] {
+                let checked = ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
+                let shared = redact_finding_in(&finding, &checked).unwrap();
+                assert_eq!(shared.subject.name, expected, "{recorded_on:?}");
+                assert_eq!(shared.facts.histogram_columns, [expected], "{recorded_on:?}");
+                assert_eq!(shared.facts.index_keys, [expected], "{recorded_on:?}");
+                assert_eq!(shared.facts.catalog_refs, finding.facts.catalog_refs);
+                assert_eq!(shared.id, finding.id);
+                if expected == "…" {
+                    assert!(!serde_json::to_string(&shared).unwrap().contains("display-canary"));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn f70_plain_double_quoted_labels_are_withheld_without_requiring_code_spans() {
     let (mut snapshot, mut finding) = finding_with_current_plan();
     let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
