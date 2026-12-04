@@ -113,8 +113,12 @@ fn ysql_literals_are_redacted_without_losing_parameters_or_subplan_references() 
     let q = &mut snapshot.workload.as_mut().unwrap().queries[0];
     q.text = sql.into();
     let plan = q.plan.as_mut().unwrap();
-    plan.statement = Some(sql.into());
-    plan.root.predicate = Some("EXISTS(SubPlan 1) AND value=$tag$it's private-canary$tag$ AND n=42".into());
+    plan.edit_portable(|plan| {
+        plan.statement = Some(sql.into());
+        plan.root.predicate = Some("EXISTS(SubPlan 1) AND value=$tag$it's private-canary$tag$ AND n=42".into());
+        Ok(())
+    })
+    .unwrap();
     let shared = crate::redact::redact_snapshot_in(&crate::test_support::snapshot(&roster, &snapshot)).unwrap();
     assert!(!serde_json::to_string(&shared).unwrap().contains("private-canary"));
     let q = &shared.workload.as_ref().unwrap().queries[0];
@@ -128,8 +132,13 @@ fn retained_plan_bodies_are_redacted_with_their_parent_snapshot() {
     let mut snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.json")).unwrap();
     let q = snapshot.workload.as_mut().unwrap().queries.iter_mut().find(|q| q.plan.is_some()).unwrap();
     let mut cached = q.plan.clone().unwrap();
-    cached.statement = Some("SELECT 'PLANTED-cache-value'".into());
-    cached.raw = Some("PLANTED-cache-native-text".into());
+    cached
+        .edit_portable(|plan| {
+            plan.statement = Some("SELECT 'PLANTED-cache-value'".into());
+            plan.raw = Some("PLANTED-cache-native-text".into());
+            Ok(())
+        })
+        .unwrap();
     q.plan_history = Some(crate::PlanHistory {
         source: crate::LocalizedText::raw("native plan cache"),
         kind: crate::PlanHistoryKind::Cache,
@@ -151,11 +160,21 @@ fn snapshot_with_foreign_plans() -> Snapshot {
     let mysql: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/mysql-demo.json")).unwrap();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     let mut current = mysql.queries()[0].plan.clone().unwrap();
-    current.statement = Some(format!("SELECT \"{CURRENT_PLAN_SAMPLE}\""));
-    current.raw = Some(format!("EXPLAIN SELECT \"{CURRENT_PLAN_SAMPLE}\"").into());
+    current
+        .edit_portable(|plan| {
+            plan.statement = Some(format!("SELECT \"{CURRENT_PLAN_SAMPLE}\""));
+            plan.raw = Some(format!("EXPLAIN SELECT \"{CURRENT_PLAN_SAMPLE}\"").into());
+            Ok(())
+        })
+        .unwrap();
     let mut retained = current.clone();
-    retained.statement = Some(format!("SELECT \"{RETAINED_PLAN_SAMPLE}\""));
-    retained.raw = Some(format!("EXPLAIN SELECT \"{RETAINED_PLAN_SAMPLE}\"").into());
+    retained
+        .edit_portable(|plan| {
+            plan.statement = Some(format!("SELECT \"{RETAINED_PLAN_SAMPLE}\""));
+            plan.raw = Some(format!("EXPLAIN SELECT \"{RETAINED_PLAN_SAMPLE}\"").into());
+            Ok(())
+        })
+        .unwrap();
     query.plan = Some(current);
     query.plan_history = Some(crate::PlanHistory {
         source: "plan cache".into(),
@@ -205,7 +224,8 @@ fn scoped_finding_redaction_matches_saved_for_each_engine() {
         snapshot.server.engine = engine.id();
         snapshot.identity.as_mut().unwrap().engine = engine.id();
         let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
-        let plan = crate::Plan { engine: engine.id(), ..portable_plan.clone() };
+        let plan =
+            crate::Plan::new(crate::PortablePlan { engine: engine.id(), ..portable_plan.portable().clone() }).unwrap();
         query.plan = Some(plan.clone());
         query.plan_history.as_mut().unwrap().captured_plan = Some(plan);
         let checked = crate::ResolvedSnapshot::open(&snapshot, &roster, engine).unwrap();
@@ -228,7 +248,11 @@ fn core_review_finding_masks_literals_under_each_possible_owner() {
     let postgres: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
     let mut plan = postgres.queries().iter().find_map(|query| query.plan.clone()).unwrap();
     let sql = "SELECT $body$foreign-finding-marker$body$, 'snapshot-finding-marker'";
-    plan.statement = Some(sql.into());
+    plan.edit_portable(|plan| {
+        plan.statement = Some(sql.into());
+        Ok(())
+    })
+    .unwrap();
     let query = &mut snapshot.workload.as_mut().unwrap().queries[0];
     finding.queries = vec![crate::QueryRef { id: query.id.clone(), plan_node: None, note: None }];
     finding.summary = format!("Observed `{sql}`");
@@ -343,28 +367,32 @@ fn a_redacted_snapshot_keeps_no_planted_value() {
             p.compiled = Some("@p0 = N'PLANTED-compiled'".into());
         }
         if let Some(plan) = &mut q.plan {
-            plan.root.predicate = Some("[c] = N'PLANTED-predicate'".into());
-            plan.props.insert("Parameters".into(), "@p0 = N'PLANTED-props'".into());
-            // Insights written from the raw plan, as a collector leaves them.
-            plan.insights = Some(crate::PlanInsights {
-                items: vec![crate::PlanInsight {
-                    rule: "scan-filter".into(),
-                    area: crate::InsightArea::Index,
-                    severity: crate::Severity::Medium,
-                    impact: 0.5,
-                    fixed_weight: false,
-                    nodes: vec![1],
-                    title: "seen N'PLANTED-insight'".into(),
-                    detail: "seen N'PLANTED-detail'".into(),
-                    fix: "seen N'PLANTED-fix'".into(),
-                    fix_sql: Some("SELECT N'PLANTED-fix-sql'".into()),
-                    verify: "seen N'PLANTED-verify'".into(),
-                    index_hint: None,
+            plan.edit_portable(|plan| {
+                plan.root.predicate = Some("[c] = N'PLANTED-predicate'".into());
+                plan.props.insert("Parameters".into(), "@p0 = N'PLANTED-props'".into());
+                // Insights written from the raw plan, as a collector leaves them.
+                plan.insights = Some(crate::PlanInsights {
+                    items: vec![crate::PlanInsight {
+                        rule: crate::PortablePlanRule::ScanFilter.id(),
+                        area: crate::InsightArea::Index,
+                        severity: crate::Severity::Medium,
+                        impact: 0.5,
+                        fixed_weight: false,
+                        nodes: vec![1],
+                        title: "seen N'PLANTED-insight'".into(),
+                        detail: "seen N'PLANTED-detail'".into(),
+                        fix: "seen N'PLANTED-fix'".into(),
+                        fix_sql: Some("SELECT N'PLANTED-fix-sql'".into()),
+                        verify: "seen N'PLANTED-verify'".into(),
+                        index_hint: None,
+                        scan_context: Some(false),
+                    }],
+                    note: Some("seen N'PLANTED-insight'".into()),
                     scan_context: Some(false),
-                }],
-                note: Some("seen N'PLANTED-insight'".into()),
-                scan_context: Some(false),
-            });
+                });
+                Ok(())
+            })
+            .unwrap();
         }
     }
     let deadlock: crate::deadlock::Deadlock = serde_json::from_value(serde_json::json!({
@@ -933,11 +961,15 @@ fn plan_facts_and_plugin_fix_sql_share_the_same_redaction_boundary() {
         serde_json::from_str(include_str!("../../../../fixtures/mssql-demo.report.json")).unwrap();
     let plan = report.snapshot.workload.as_mut().unwrap().queries.iter_mut().find_map(|q| q.plan.as_mut()).unwrap();
     let value = "[plan-database-canary].[dbo].[orders].[tenant] = 'literal-value-canary'";
-    plan.props.insert("PlanAffectingConvert".into(), value.into());
-    let facts = &mut plan.root.facts;
-    facts.output_columns = Some(vec![value.into()]);
-    facts.columns_without_statistics = vec![value.into()];
-    facts.user_functions = vec!["[plan-database-canary].[dbo].[function_name]".into()];
+    plan.edit_portable(|plan| {
+        plan.props.insert("PlanAffectingConvert".into(), value.into());
+        let facts = &mut plan.root.facts;
+        facts.output_columns = Some(vec![value.into()]);
+        facts.columns_without_statistics = vec![value.into()];
+        facts.user_functions = vec!["[plan-database-canary].[dbo].[function_name]".into()];
+        Ok(())
+    })
+    .unwrap();
     let redacted =
         serde_json::to_string(&crate::redact::redact_plan_in(crate::test_support::plan(&roster, plan))).unwrap();
     assert!(!redacted.contains("plan-database-canary"));

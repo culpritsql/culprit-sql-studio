@@ -180,9 +180,9 @@ fn new_native_lookup_references_and_private_read_contexts_cannot_escape_in_share
         page_server_reads: None,
     });
     let plan = query.plan.as_mut().unwrap();
-    plan.facts.elapsed_ms = Some(123.0);
-    plan.facts.memory_granted_kb = Some(4096.0);
-    plan.facts.memory_max_used_kb = Some(1024.0);
+    plan.facts_mut().elapsed_ms = Some(123.0);
+    plan.facts_mut().memory_granted_kb = Some(4096.0);
+    plan.facts_mut().memory_max_used_kb = Some(1024.0);
     query.plan_history = Some(crate::PlanHistory {
         source: crate::LocalizedText::raw("native-cache"),
         kind: crate::PlanHistoryKind::Cache,

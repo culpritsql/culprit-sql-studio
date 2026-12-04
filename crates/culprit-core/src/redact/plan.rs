@@ -153,13 +153,15 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             }
             f
         };
+        let mut names = n.names.clone();
+        if policy.redact_database_qualifiers {
+            for relation in [&mut names.relation, &mut names.partition_parent].into_iter().flatten() {
+                relation.catalog = None;
+            }
+        }
         PlanNode {
+            names,
             facts,
-            runtime: n.runtime.as_ref().map(|runtime| {
-                let mut runtime = runtime.clone();
-                runtime.page_server_io = runtime.page_server_io.filter(|io| io.is_valid());
-                runtime
-            }),
             detail: n.detail.as_deref().map(|d| redact_plan_text(d, policy)),
             seek_predicate: n.seek_predicate.as_deref().map(|p| redact_plan_text(p, policy)),
             predicate: n.predicate.as_deref().map(|p| redact_plan_text(p, policy)),
@@ -172,17 +174,17 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
             ..n.clone()
         }
     }
-    let mut redacted = Plan {
+    let mut portable = crate::PortablePlan {
         view: None,
         statement: plan.statement.as_deref().map(|s| redact_sql_for_grammar(s, policy.grammar)),
         root: node(&plan.root, policy),
         props: redact_props(&plan.props, policy),
         raw: None,
         insights: None,
-        ..plan.clone()
+        ..plan.portable().clone()
     };
     {
-        let f = &mut redacted.facts;
+        let f = &mut portable.facts;
         f.flavor = f.flavor.as_deref().map(|v| redact_strings_for_grammar(v, policy.grammar));
         f.server_version = f.server_version.as_deref().map(|v| redact_strings_for_grammar(v, policy.grammar));
         f.memory_grant_warning =
@@ -204,9 +206,17 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
         f.optimization_early_abort =
             f.optimization_early_abort.as_deref().map(|v| redact_strings_for_grammar(v, policy.grammar));
         f.statistics_maintenance = f.statistics_maintenance.as_deref().map(|v| redact_plan_text(v, policy));
-        f.last_run_at = f.last_run_at.as_deref().map(|v| redact_strings_for_grammar(v, policy.grammar));
         f.virtual_indexes = f.virtual_indexes.iter().map(|v| redact_strings_for_grammar(v, policy.grammar)).collect();
     }
+    if policy.redact_database_qualifiers {
+        for hint in &mut portable.index_hints {
+            if let Some(target) = &mut hint.target {
+                target.catalog = None;
+            }
+        }
+    }
+    let mut redacted =
+        Plan::from_parts(portable, plan.native().cloned()).expect("redaction preserves the plan owner and tree");
     redacted.render_recorded_messages();
     redacted
 }

@@ -17,6 +17,8 @@ pub mod index_state;
 pub mod limits;
 pub mod live_values;
 pub mod measurement;
+pub mod plan_leaves;
+pub mod plan_names;
 pub mod plan_policy;
 pub mod platform;
 pub mod policy_values;
@@ -31,6 +33,7 @@ pub mod span;
 pub mod statement_metrics;
 pub mod ts_exports;
 pub mod waits;
+pub mod wire_leaves;
 
 pub use capability::*;
 pub use cloud_provider::CloudProvider;
@@ -47,6 +50,8 @@ pub use i18n::LocalizedText;
 pub use index_state::IndexState;
 pub use live_values::*;
 pub use measurement::MeasurementScope;
+pub use plan_leaves::*;
+pub use plan_names::*;
 pub use plan_policy::PlanPolicy;
 pub use platform::{PLATFORMS, Platform};
 pub use policy_values::*;
@@ -60,6 +65,7 @@ pub use session::{SessionAction, session_number};
 pub use span::*;
 pub use statement_metrics::*;
 pub use waits::{SignalScope, WaitScope};
+pub use wire_leaves::{Digest, UtcInstant, parse_utc_instant, valid_digest};
 
 /// The exact string used by a wire-tagged enum in saved data and generated facts.
 pub fn wire_name<T: serde::Serialize>(value: &T) -> String {

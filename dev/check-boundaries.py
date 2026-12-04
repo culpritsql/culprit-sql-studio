@@ -2070,6 +2070,23 @@ def resolved_dependency_entries(root, manifest):
         yield location, kind, alias, spec.get("package", alias), spec, dependency_path
 
 
+def verify_plan_companion_schema(root, manifest):
+    path = root / "crates/culprit-core/src/plan/native.rs"
+    if not path.is_file():
+        raise RuntimeError("plan companion schema has no Core wire declaration")
+    source = path.read_text(encoding="utf-8")
+    declaration = re.search(r"pub enum AnyNativePlan\s*\{([^}]*)\}", source)
+    if not declaration:
+        raise RuntimeError("plan companion schema has no AnyNativePlan union")
+    if 'tag = "engine", content = "facts", rename_all = "lowercase"' not in source:
+        raise RuntimeError("AnyNativePlan must use its adjacent engine and facts wire tags")
+    arms = re.findall(r"^\s*(\w+)\((\w+)\),\s*$", declaration[1], re.M)
+    expected = [(owner.tag, owner.native_plan_facts) for owner in manifest.in_presentation_order()
+                if owner.native_plan_facts]
+    if [(variant.lower(), payload) for variant, payload in arms] != expected:
+        raise RuntimeError("AnyNativePlan arms must match engines.toml in roster order")
+
+
 def verify_roster_sources(root, manifest):
     for relative, expected in ROSTER_GENERATOR["generated_files"](manifest).items():
         if not (root / relative).is_file() or (root / relative).read_bytes() != expected:
@@ -2092,6 +2109,8 @@ def portables_with_workspace_edges(manifest):
 
 def verify_portable_manifests(root, manifest):
     verify_roster_sources(root, manifest)
+    if (root / "crates/culprit-core/src/plan.rs").is_file():
+        verify_plan_companion_schema(root, manifest)
     paths = portable_package_manifests(manifest)
     paths["culprit-engine-owners-derive"] = paths[MODEL_PACKAGE] / "engine-owners-derive"
     actual_owners = {path.parent.relative_to(root) for path in (root / "crates/engines").glob("*/portable/Cargo.toml")}

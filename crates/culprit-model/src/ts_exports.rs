@@ -11,6 +11,11 @@ use crate::{
     StatisticsFreshness, WaitSampling, WaitScope, WriteLog, WriteRows,
 };
 
+use crate::{
+    Digest, Metric, Period, PlanBitmapOperation, PlanJoinKind, PlanNodeNames, PlanRelationKind, PlanRelationName,
+    PlanTemporaryTableUse, Severity, SqlIdent, Unit, UtcInstant,
+};
+
 pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     let config = Config::from_env().with_out_dir(directory);
     EngineFacts::export(&config)?;
@@ -47,6 +52,19 @@ pub fn write_typescript(directory: &Path) -> Result<(), ExportError> {
     WaitScope::export(&config)?;
     SignalScope::export(&config)?;
     FileKind::export(&config)?;
+    Severity::export(&config)?;
+    Unit::export(&config)?;
+    Metric::export(&config)?;
+    Period::export(&config)?;
+    UtcInstant::export(&config)?;
+    Digest::export(&config)?;
+    SqlIdent::export(&config)?;
+    PlanRelationKind::export(&config)?;
+    PlanRelationName::export(&config)?;
+    PlanNodeNames::export(&config)?;
+    PlanTemporaryTableUse::export(&config)?;
+    PlanJoinKind::export(&config)?;
+    PlanBitmapOperation::export(&config)?;
     Ok(())
 }
 

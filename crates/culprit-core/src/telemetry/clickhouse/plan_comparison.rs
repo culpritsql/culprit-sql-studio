@@ -24,7 +24,7 @@ impl ClickHouseRequestIdentity {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct ClickHouseOperatorShape {
-    pub fingerprint: String,
+    pub fingerprint: crate::Digest,
     pub steps: u32,
     pub joins: u32,
     pub sorts: u32,
@@ -32,10 +32,8 @@ pub struct ClickHouseOperatorShape {
 }
 
 impl ClickHouseOperatorShape {
-    #[cfg(feature = "telemetry")]
-    fn is_valid(&self) -> bool {
-        valid_digest(&self.fingerprint)
-            && (1..=CLICKHOUSE_MAX_PLAN_NODES).contains(&self.steps)
+    pub(crate) fn is_valid(&self) -> bool {
+        (1..=CLICKHOUSE_MAX_PLAN_NODES).contains(&self.steps)
             && u64::from(self.joins) + u64::from(self.sorts) + u64::from(self.aggregates) <= u64::from(self.steps)
     }
 }

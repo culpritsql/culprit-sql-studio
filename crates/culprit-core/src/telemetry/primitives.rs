@@ -13,10 +13,7 @@ pub fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Canonical lowercase SHA-256 identifiers used by native export and delivery contracts.
-pub fn valid_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
+pub use culprit_model::valid_digest;
 
 #[cfg(feature = "telemetry")]
 pub(crate) fn exact_counter(value: &str) -> bool {
@@ -135,21 +132,7 @@ pub(crate) fn valid_utc_instant(value: &str) -> bool {
     parse_utc_instant(value).is_ok()
 }
 
-/// Parse a bounded RFC 3339 instant without losing subsecond precision.
-pub fn parse_utc_instant(value: &str) -> Result<DateTime<Utc>> {
-    const MAX_INSTANT_BYTES: usize = 64;
-    const NANOSECOND_DIGITS: usize = 9;
-    if value.len() > MAX_INSTANT_BYTES
-        || value.split_once('.').is_some_and(|(_, fraction)| {
-            fraction.bytes().take_while(u8::is_ascii_digit).skip(NANOSECOND_DIGITS).any(|digit| digit != b'0')
-        })
-    {
-        return Err(crate::Error::invalid(crate::t!("collection.invalid_source")));
-    }
-    DateTime::parse_from_rfc3339(value)
-        .map(|time| time.with_timezone(&Utc))
-        .map_err(|_| crate::Error::invalid(crate::t!("collection.invalid_source")))
-}
+pub use culprit_model::parse_utc_instant;
 
 /// Frozen saved metadata only. This target establishes no database, replica, session or native member identity.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]

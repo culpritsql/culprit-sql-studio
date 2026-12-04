@@ -5,8 +5,14 @@ import argparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ROSTER = frozenset({"Engine.ts", "SqlSyntax.ts", "DatabaseProduct.ts", "engines.json"})
-MODEL = frozenset(name + ".ts" for name in """
+ROSTER = frozenset({"Engine.ts", "SqlSyntax.ts", "DatabaseProduct.ts", "engines.json",
+                    "Plan.ts", "AnyNativePlan.ts", "PlanRule.ts"})
+CORE_PLAN = frozenset({"PortablePlan.ts", "MssqlPlanFacts.ts", "YugabytePlanFacts.ts", "ClickHousePlanFacts.ts"})
+PLAN_MODEL = frozenset(name + ".ts" for name in """
+    Severity Unit Metric Period UtcInstant Digest SqlIdent PlanRelationKind PlanRelationName
+    PlanNodeNames PlanTemporaryTableUse PlanJoinKind PlanBitmapOperation
+""".split())
+MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     EngineFacts ProductFacts ServerInfo EngineAbilities Ability Capability MissingCapability
     CapabilityAction Platform CloudProvider ConnectionSecurityMode ConnectionSecuritySpec
     SessionAction SessionIdFormat IndexState MaintenanceKind PartitionTail ConstraintValidation
@@ -30,7 +36,7 @@ def files_in(directory):
 def binding_owners(paths):
     if MODEL & ROSTER:
         raise ValueError("the Model and roster declare the same binding")
-    if missing := (MODEL | ROSTER | {"source-ids.json"}) - paths:
+    if missing := (MODEL | ROSTER | CORE_PLAN | {"source-ids.json"}) - paths:
         raise ValueError(f"missing canonical bindings: {', '.join(sorted(missing))}")
     return {"roster": ROSTER, "model": MODEL, "core": paths - MODEL - ROSTER}
 
@@ -40,7 +46,7 @@ def staged_bindings(reference, stages):
     for index, first in enumerate(roots):
         if any(first.is_relative_to(second) or second.is_relative_to(first) for second in roots[index + 1:]):
             raise ValueError("the reference and all export directories must be disjoint")
-    paths = files_in(reference)
+    paths = files_in(reference) | CORE_PLAN | PLAN_MODEL | {"AnyNativePlan.ts", "PlanRule.ts"}
     result = {}
     for owner, required in binding_owners(paths).items():
         directory = stages[owner]
@@ -68,7 +74,8 @@ def main():
     try:
         bindings = staged_bindings(args.reference, stages)
         if args.check:
-            if drift := [name for name, data in bindings.items() if (args.reference / name).read_bytes() != data]:
+            if drift := [name for name, data in bindings.items()
+                         if not (args.reference / name).is_file() or (args.reference / name).read_bytes() != data]:
                 raise ValueError(f"binding drift: {', '.join(sorted(drift))}")
         else:
             output = args.stage.resolve()

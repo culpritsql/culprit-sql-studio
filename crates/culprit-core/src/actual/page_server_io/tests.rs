@@ -129,14 +129,21 @@ fn native_thread_policy_withholds_oversized_population_without_retaining_a_vecto
 #[test]
 fn saved_runtime_validation_rejects_repaired_totals_noncanonical_counts_and_duplicate_issues() {
     let original = recorded();
-    let runtime = crate::NodeRuntime { page_server_io: Some(Box::new(original.clone())), ..Default::default() };
-    let json = serde_json::to_value(&runtime).unwrap();
-    let decoded: crate::NodeRuntime = serde_json::from_value(json.clone()).unwrap();
-    assert_eq!(runtime, decoded);
+    let plan = crate::Plan::from_parts(
+        crate::plan::plan_fixture(crate::engine_ids::MSSQL),
+        Some(crate::AnyNativePlan::Mssql(crate::MssqlPlanFacts {
+            page_server_io: [(1, original.clone())].into(),
+            ..Default::default()
+        })),
+    )
+    .unwrap();
+    let json = serde_json::to_value(&plan).unwrap();
+    let decoded: crate::Plan = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(decoded.mssql_facts().unwrap().page_server_io[&1], original);
     for invalid in ["private-saved-counter", "1.1", "18446744073709551616", "01"] {
         let mut changed = json.clone();
-        changed["page_server_io"]["reads"] = invalid.into();
-        assert!(serde_json::from_value::<crate::NodeRuntime>(changed).is_err());
+        changed["native"]["facts"]["page_server_io"]["1"]["reads"] = invalid.into();
+        assert!(serde_json::from_value::<crate::Plan>(changed).is_err());
     }
     let mut changed = original;
     changed.issues.push(PlanPageServerIoIssue::DuplicateThread);

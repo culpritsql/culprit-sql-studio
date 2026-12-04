@@ -132,15 +132,16 @@ mod fixtures {
     }
 
     fn set_plan_depth(plan: &mut crate::Plan, depth: usize) {
-        plan.root.children.clear();
-        let leaf = plan.root.clone();
+        let mut leaf = plan.root.clone();
+        leaf.children.clear();
         let mut node = leaf.clone();
-        for _ in 1..depth {
+        for index in 1..depth {
             let mut parent = leaf.clone();
+            parent.id = leaf.id.checked_add(index as u32).unwrap();
             parent.children.push(node);
             node = parent;
         }
-        plan.root = node;
+        plan.replace_tree(node, &Default::default()).unwrap();
         assert_eq!(plan.depth(), depth);
     }
 
@@ -406,19 +407,15 @@ mod fixtures {
     #[test]
     fn plan_views_admit_nested_claims_even_when_the_root_matches() {
         use crate::engines::PlanView;
-        use crate::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
-
-        let mut plan = fixture_plan(fixture!("sqlite-demo"));
+        let mut portable = fixture_plan(fixture!("sqlite-demo")).portable().clone();
         let roster = sqlite_only();
-        let policy = roster.require(&plan.engine).unwrap().plan_policy();
-        assert!(PlanView::open(&plan, policy).is_ok());
-        plan.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
-            "2026-11-19T12:00:00Z".into(),
-            MssqlCurrentTypeSchemaStatus::Restricted,
-        )));
+        let policy = roster.require(&portable.engine).unwrap().plan_policy();
+        assert!(PlanView::open(&crate::Plan::new(portable.clone()).unwrap(), policy).is_ok());
+        portable.warnings.push(crate::PlanWarning::MemoryGrant);
+        let plan = crate::Plan::new(portable).unwrap();
         let excluded = roster.resolve(&crate::engine_ids::MSSQL).unwrap_err();
         assert_eq!(roster.admit_value(&plan), Err(ValueAdmissionError::Refused(excluded.clone())));
-        assert_eq!(PlanView::resolve(&plan, &roster).err(), Some(excluded.clone()));
+        assert_eq!(PlanView::resolve(&plan, &roster).err(), Some(excluded));
         assert!(PlanView::open(&plan, policy).is_ok());
         assert!(PlanView::resolve(&plan, &culprit_portable_roster::builtin_roster()).is_ok());
     }
@@ -427,16 +424,21 @@ mod fixtures {
     fn plan_admission_checks_a_fixed_native_payload_independently_of_the_plan() {
         use crate::telemetry::{MssqlCurrentTypeSchema, MssqlCurrentTypeSchemaStatus};
 
-        let snapshot: Snapshot = serde_json::from_str(fixture!("sqlite-demo")).unwrap();
-        let mut plan = snapshot.queries().iter().find_map(|query| query.plan.clone()).unwrap();
+        let attachment = crate::AnyNativePlan::Mssql(crate::MssqlPlanFacts {
+            current_type_schema: Some(Box::new(MssqlCurrentTypeSchema::unavailable(
+                "2026-11-19T12:00:00Z".into(),
+                MssqlCurrentTypeSchemaStatus::Restricted,
+            ))),
+            ..Default::default()
+        });
+        let portable = crate::plan::plan_fixture(crate::engine_ids::MSSQL);
+        let plan = crate::Plan::from_parts(portable, Some(attachment.clone())).unwrap();
         let roster = sqlite_only();
-        assert_eq!(roster.admit_value(&plan), Ok(()));
-        plan.facts_mut().current_type_schema = Some(Box::new(MssqlCurrentTypeSchema::unavailable(
-            "2026-11-19T12:00:00Z".into(),
-            MssqlCurrentTypeSchemaStatus::Restricted,
-        )));
+        assert_eq!(roster.admit_value(&attachment), Err(refused(&roster, crate::engine_ids::MSSQL)));
         assert_eq!(roster.admit_value(&plan), Err(refused(&roster, crate::engine_ids::MSSQL)));
         assert_eq!(culprit_portable_roster::builtin_roster().admit_value(&plan), Ok(()));
+        let foreign = crate::plan::plan_fixture(crate::engine_ids::SQLITE);
+        assert!(crate::Plan::from_parts(foreign, Some(attachment)).is_err());
     }
 
     #[test]

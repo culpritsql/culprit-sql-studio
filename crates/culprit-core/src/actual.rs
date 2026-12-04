@@ -15,16 +15,13 @@ pub mod page_server_io;
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
+#[serde(deny_unknown_fields)]
 pub struct NodeRuntime {
     pub cpu_ms: Option<f64>,
     /// Pages (SQL Server) or buffers (Postgres) read, from memory or disk.
     pub logical_reads: Option<f64>,
     /// The part of `logical_reads` that had to come from disk.
     pub physical_reads: Option<f64>,
-    /// Native remote-page counters retain their own population and never become generic storage reads.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "page_server_io::deserialize")]
-    #[ts(optional)]
-    pub page_server_io: Option<Box<page_server_io::PlanPageServerIo>>,
     /// Rows each worker produced for parallel operators; uneven numbers mean one worker did most of the work.
     pub thread_rows: Vec<f64>,
     /// Pages written to and read back from tempdb / temp files: the operator ran out of memory.
@@ -399,7 +396,7 @@ fn actual_summary_for(plan: &Plan, triggers: impl FnOnce() -> Vec<TriggerTiming>
         operator_time_ms: own.as_ref().map(|times| nodes.iter().filter_map(|n| times.get(&n.id)).sum()),
         spill_pages: sum(&|n| n.runtime.as_ref().and_then(|r| r.spill_pages)),
         skew: worker_skew(plan),
-        last_run_at: facts.last_run_at.clone(),
+        last_run_at: facts.last_run_at.as_ref().map(|instant| instant.as_str().to_owned()),
         workers: facts.used_threads.map(f64::from),
     })
 }
@@ -442,6 +439,7 @@ mod tests {
 
     fn node(id: u32, time: f64, est: f64, act: f64, cost: f64, children: Vec<PlanNode>) -> PlanNode {
         PlanNode {
+            names: Default::default(),
             facts: Default::default(),
             id,
             op: format!("op{id}"),
@@ -468,7 +466,7 @@ mod tests {
     }
 
     fn plan(root: PlanNode) -> Plan {
-        Plan {
+        Plan::new(crate::PortablePlan {
             facts: Default::default(),
             view: None,
             engine: crate::engine_ids::POSTGRES,
@@ -481,7 +479,8 @@ mod tests {
             props: Properties::new(),
             raw: None,
             insights: None,
-        }
+        })
+        .unwrap()
     }
 
     #[test]
@@ -578,7 +577,11 @@ mod tests {
         assert_eq!(actual.rows, Some(1.0));
         assert_eq!((actual.memory_granted_kb, actual.memory_used_kb), (Some(1024.0), None));
         assert_eq!(actual.spill_pages, None);
-        p.root.act_time_ms = Some(10.0);
+        p.edit_portable(|plan| {
+            plan.root.act_time_ms = Some(10.0);
+            Ok(())
+        })
+        .unwrap();
         assert_eq!(
             crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap().cpu_ms,
             Some(0.0),
@@ -613,10 +616,18 @@ mod tests {
     fn actual_worker_distribution_requires_real_nonnegative_counts() {
         let roster = culprit_portable_roster::builtin_roster();
         let mut p = plan(node(0, 10.0, 1.0, 1.0, 1.0, vec![]));
-        p.root.runtime = Some(NodeRuntime { thread_rows: vec![95_000.0, 5_000.0], ..Default::default() });
+        p.edit_portable(|plan| {
+            plan.root.runtime = Some(NodeRuntime { thread_rows: vec![95_000.0, 5_000.0], ..Default::default() });
+            Ok(())
+        })
+        .unwrap();
         let skew = crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap().skew.unwrap();
         assert_eq!((skew.node, skew.threads, skew.busiest), (0, 2, 0.95));
-        p.root.runtime.as_mut().unwrap().thread_rows[1] = -1.0;
+        p.edit_portable(|plan| {
+            plan.root.runtime.as_mut().unwrap().thread_rows[1] = -1.0;
+            Ok(())
+        })
+        .unwrap();
         assert!(crate::actual::actual_summary_in(crate::test_support::plan(&roster, &p)).unwrap().skew.is_none());
         // Times no clock can read are unknown as they're read, never a measured value.
         let mut read = serde_json::to_value(crate::PlanFacts::default()).unwrap();

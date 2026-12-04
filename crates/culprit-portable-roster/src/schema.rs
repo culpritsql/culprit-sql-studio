@@ -1,6 +1,6 @@
 //! The canonical schema writer, independent of recursive TypeScript exports.
 
-use super::{builtin_roster, entries::TYPESCRIPT_UNIONS};
+use super::{builtin_roster, entries::TYPESCRIPT_SCHEMAS};
 use culprit_model::{Ability, Roster};
 use serde::{Serialize, Serializer, ser::SerializeMap};
 use std::{fs, io, path::Path};
@@ -20,7 +20,7 @@ impl Serialize for OrderedFacts<'_> {
 
 fn write_schemas(directory: &Path, facts: &str) -> io::Result<()> {
     fs::create_dir_all(directory)?;
-    for (filename, contents) in TYPESCRIPT_UNIONS {
+    for (filename, contents) in TYPESCRIPT_SCHEMAS {
         fs::write(directory.join(filename), contents)?;
     }
     fs::write(directory.join("engines.json"), facts)

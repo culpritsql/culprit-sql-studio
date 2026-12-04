@@ -29,6 +29,7 @@ class Owner:
     comparison_rank: int
     sql_syntax: str
     products: tuple[str, ...]
+    native_plan_facts: str | None
 
     @property
     def alias(self) -> str:
@@ -39,6 +40,7 @@ class Owner:
 class Manifest:
     owners: tuple[Owner, ...]
     union_docs: dict[str, str]
+    plan_rules: tuple[str, ...]
 
     def in_presentation_order(self) -> list[Owner]:
         return sorted(self.owners, key=lambda owner: owner.presentation_rank)
@@ -55,7 +57,7 @@ def wire_tag(field: str, value: object) -> str:
 
 def parse_owner(row: object) -> Owner:
     fields = ("package", "path", "tag", "presentation_rank", "comparison_rank", "sql_syntax", "products")
-    if not isinstance(row, dict) or row.keys() != set(fields):
+    if not isinstance(row, dict) or not set(fields) <= row.keys() <= set(fields) | {"native_plan_facts"}:
         raise ValueError(f"each engine must declare {', '.join(fields)}")
     tag = wire_tag("engine tag", row["tag"])
     if row["package"] != f"culprit-{tag}-portable" or row["path"] != f"crates/engines/{tag}/portable":
@@ -66,6 +68,9 @@ def parse_owner(row: object) -> Owner:
     products = row["products"]
     if not isinstance(products, list) or not products:
         raise ValueError(f"{tag}: products must be a nonempty array")
+    native = row.get("native_plan_facts")
+    if native is not None and (not isinstance(native, str) or not re.fullmatch(r"[A-Z][A-Za-z0-9]*PlanFacts", native)):
+        raise ValueError(f"{tag}: native_plan_facts must name a TypeScript plan facts type")
     return Owner(
         package=row["package"],
         path=row["path"],
@@ -74,6 +79,7 @@ def parse_owner(row: object) -> Owner:
         comparison_rank=row["comparison_rank"],
         sql_syntax=wire_tag("SQL syntax", row["sql_syntax"]),
         products=tuple(wire_tag("product tag", product) for product in products),
+        native_plan_facts=native,
     )
 
 
@@ -86,8 +92,8 @@ def require_unique(field: str, values) -> None:
 
 
 def parse_manifest(data: dict) -> Manifest:
-    if data.keys() != {"engines", "union_docs"}:
-        raise ValueError("the manifest must declare engines and union_docs")
+    if data.keys() != {"engines", "union_docs", "plan_rules"}:
+        raise ValueError("the manifest must declare engines, union_docs and plan_rules")
     if not isinstance(data["engines"], list) or not data["engines"]:
         raise ValueError("engines must be a nonempty array of portable owners")
     owners = tuple(parse_owner(row) for row in data["engines"])
@@ -106,7 +112,15 @@ def parse_manifest(data: dict) -> Manifest:
         doc = docs[name]
         if not isinstance(doc, str) or (doc and (not doc.isprintable() or "*/" in doc)):
             raise ValueError(f"{name}: union documentation must fit on one comment line")
-    return Manifest(owners, docs.copy())
+    raw_rules = data["plan_rules"]
+    if not isinstance(raw_rules, list) or not raw_rules:
+        raise ValueError("plan_rules must be a nonempty array of rule IDs")
+    rules = tuple(wire_tag("plan rule ID", rule) for rule in raw_rules)
+    if any(len(rule) > 64 for rule in rules):
+        raise ValueError("plan rule IDs have a 64-byte limit")
+    require_unique("plan rule ID", rules)
+    require_unique("native plan facts type", (owner.native_plan_facts for owner in owners if owner.native_plan_facts))
+    return Manifest(owners, docs.copy(), rules)
 
 
 def typescript_preview(manifest: Manifest) -> dict[str, bytes]:
@@ -123,6 +137,20 @@ def typescript_preview(manifest: Manifest) -> dict[str, bytes]:
         comment = f"/**\n * {doc}\n */\n" if doc else ""
         union = " | ".join(json.dumps(tag) for tag in variants[name])
         preview[f"{name}.ts"] = f"{TS_HEADER}{comment}export type {name} = {union};\n".encode("utf-8")
+    arms = [owner for owner in manifest.in_presentation_order() if owner.native_plan_facts is not None]
+    imports = "".join(f'import type {{ {owner.native_plan_facts} }} from "./{owner.native_plan_facts}";\n' for owner in arms)
+    native = " | ".join(
+        f'{{ "engine": {json.dumps(owner.tag)}, "facts": {owner.native_plan_facts} }}' for owner in arms
+    ) or "never"
+    preview["AnyNativePlan.ts"] = f"{TS_HEADER}{imports}\nexport type AnyNativePlan = {native};\n".encode("utf-8")
+    preview["Plan.ts"] = (
+        TS_HEADER
+        + 'import type { AnyNativePlan } from "./AnyNativePlan";\n'
+        + 'import type { PortablePlan } from "./PortablePlan";\n\n'
+        + 'export type Plan = PortablePlan & { plan_version: 1; native?: AnyNativePlan };\n'
+    ).encode("utf-8")
+    union = " | ".join(json.dumps(rule) for rule in manifest.plan_rules)
+    preview["PlanRule.ts"] = f"{TS_HEADER}export type PlanRule = {union};\n".encode("utf-8")
     return preview
 
 
@@ -185,7 +213,7 @@ def render_entries(manifest: Manifest) -> str:
         "];",
         "",
         "#[cfg(test)]",
-        "pub(super) static TYPESCRIPT_UNIONS: &[(&str, &str)] = &[",
+        "pub(super) static TYPESCRIPT_SCHEMAS: &[(&str, &str)] = &[",
     ]
     for filename, body in typescript_preview(manifest).items():
         lines.extend(["    (", f'        "{filename}",', "        concat!("])

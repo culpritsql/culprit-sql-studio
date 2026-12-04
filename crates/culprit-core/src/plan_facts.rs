@@ -25,16 +25,12 @@ pub use scan_completion::{MAX_PLAN_SCAN_THREADS, PlanScanCompletion, PlanScanThr
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(validate = Self::admit_native_options)]
+#[serde(deny_unknown_fields)]
 pub struct PlanFacts {
     /// The single original request whose terminal record supplied this plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recorded_execution: Option<crate::changes::Period>,
-    /// Bounded type metadata observed when this plan was read. It describes the current catalog at its own clock,
-    /// never the schema used at compilation, live input contents, parameter cardinality or a cause of the plan.
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "current_type_schema")]
-    #[ts(optional)]
-    pub current_type_schema: Option<Box<crate::telemetry::MssqlCurrentTypeSchema>>,
     /// Protection confirmed by the native provider for this measured execution. An imported or retained plan cannot
     /// establish how Culprit executed it, and therefore leaves this unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,16 +141,13 @@ pub struct PlanFacts {
     pub query_identifier: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub last_run_at: Option<String>,
+    pub last_run_at: Option<crate::UtcInstant>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "nonnegative_number")]
     #[ts(as = "Option<f64>", optional)]
     pub sample_limit_rows: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<String>>", optional)]
     pub virtual_indexes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub docdb: Option<crate::signals::DocdbMetrics>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sample_source: Option<PlanSampleSource>,
@@ -198,23 +191,13 @@ pub enum ExecutionProtection {
 
 /// A temporary intermediate result explicitly identified by the selected native plan. This records its
 /// operation, never storage placement, allocation size, spill duration or a memory-limit cause.
-#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(fixed = crate::engines::mysql::ID)]
-pub enum PlanTemporaryTableUse {
-    Grouping,
-    DuplicateRemoval,
-    Ordering,
-    Materialization,
-    Unknown,
-}
+pub use culprit_model::PlanTemporaryTableUse;
 
 #[derive(Serialize, Deserialize, TS, Clone, Debug, Default, PartialEq)]
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(validate = Self::admit_native_options)]
+#[serde(deny_unknown_fields)]
 pub struct PlanNodeFacts {
     /// A native index spool established by the plan reader. The portable spool kind alone cannot establish this.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -255,6 +238,12 @@ pub struct PlanNodeFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub inner_join: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub join_kind: Option<crate::PlanJoinKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bitmap_operation: Option<crate::PlanBitmapOperation>,
     /// Native build-input ownership for a nonadaptive inner hash join. This names its original direct child,
     /// not an inferred role from a generic join shape. Serial execution and complete input remain independent.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -285,18 +274,16 @@ pub struct PlanNodeFacts {
     // Why a listed partition may not be read by an execution. Its catalog size cannot establish rows read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub partition_pruning: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub partition_parent: Option<String>,
     // The catalog's native table kind. Managed storage can require different DDL from ordinary engine tables.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub table_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub index_method: Option<String>,
-    /// Only an original owned native Showplan Object IndexKind can establish this kind. Current catalog names cannot.
+    /// Native parent relation kind, when established by the parser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub mssql_index_parent_kind: Option<crate::telemetry::MssqlIndexParentKind>,
+    pub relation_kind: Option<crate::PlanRelationKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_relationship: Option<PlanParentRelationship>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -396,9 +383,6 @@ pub struct PlanNodeFacts {
     pub rows_produced_per_join: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_columns: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub docdb: Option<crate::signals::DocdbMetrics>,
 }
 
 impl PlanNodeFacts {
@@ -415,7 +399,8 @@ impl PlanNodeFacts {
     }
 
     fn has_mysql_operator_metadata(&self) -> bool {
-        self.filesort.is_some()
+        self.temporary_table.is_some()
+            || self.filesort.is_some()
             || self.estimated_filtered_percent.is_some()
             || self.sort_merge_passes.is_some()
             || self.join_buffer.is_some()
@@ -708,19 +693,13 @@ impl PlanConversion {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(fixed = crate::engines::mssql::ID)]
+#[serde(deny_unknown_fields)]
 pub struct PlanChangedColumn {
-    pub schema: Option<String>,
-    pub table: String,
-    pub column: String,
+    pub schema: Option<crate::SqlIdent>,
+    pub table: crate::SqlIdent,
+    pub column: crate::SqlIdent,
     pub data_type: String,
 }
-fn current_type_schema<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Box<crate::telemetry::MssqlCurrentTypeSchema>>, D::Error> {
-    Ok(Option::<Box<crate::telemetry::MssqlCurrentTypeSchema>>::deserialize(deserializer)?
-        .filter(|schema| schema.is_valid()))
-}
-
 fn is_false(value: &bool) -> bool {
     !*value
 }

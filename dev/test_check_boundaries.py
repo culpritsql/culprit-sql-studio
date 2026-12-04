@@ -11,7 +11,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from generated_bindings import MODEL, ROSTER, staged_bindings
+from generated_bindings import CORE_PLAN, MODEL, ROSTER, staged_bindings
 
 from test_signature_probes import SignatureProbeTests  # Run external signature probes in the standing gate.
 
@@ -276,12 +276,13 @@ class GeneratedBindingsTests(unittest.TestCase):
             stages = {owner: root / owner for owner in ("core", "model", "roster")}
             for path in (reference, *stages.values()):
                 path.mkdir()
-            groups = {"core": {"source-ids.json", "Plan.ts"}, "model": MODEL, "roster": ROSTER}
+            groups = {"core": {"source-ids.json"} | CORE_PLAN, "model": MODEL, "roster": ROSTER}
             for owner, names in groups.items():
                 for name in names:
                     (reference / name).write_text(owner)
                     (stages[owner] / name).write_text(owner)
             (stages["core"] / "Engine.ts").write_text("recursive shadow")
+            (stages["core"] / "Plan.ts").write_text("recursive shadow")
             (stages["core"] / "ServerInfo.ts").write_text("recursive shadow")
             assembled = staged_bindings(reference, stages)
             self.assertEqual(assembled, {path.name: path.read_bytes() for path in reference.iterdir()})
@@ -289,9 +290,26 @@ class GeneratedBindingsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "roster: missing owned bindings: Engine.ts"):
                 staged_bindings(reference, stages)
             (stages["roster"] / "Engine.ts").write_text("canonical")
+            (reference / "AnyNativePlan.ts").unlink()
+            self.assertEqual(staged_bindings(reference, stages)["AnyNativePlan.ts"], b"roster")
             (stages["model"] / "Engine.ts").write_text("unowned output")
             with self.assertRaisesRegex(ValueError, "model: unexpected bindings: Engine.ts"):
                 staged_bindings(reference, stages)
+
+
+    def test_plan_companion_arms_are_checked_against_the_manifest(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "crates/culprit-core/src/plan/native.rs"
+            source = (BOUNDARIES.ROOT / path.relative_to(root)).read_text()
+            path.parent.mkdir(parents=True)
+            path.write_text(source)
+            BOUNDARIES.verify_plan_companion_schema(root, BOUNDARIES.BUILTIN_MANIFEST)
+            for broken in (source.replace("Mssql(MssqlPlanFacts)", "Sqlite(MssqlPlanFacts)"),
+                           source.replace("Mssql(MssqlPlanFacts)", "Mssql(ClickHousePlanFacts)")):
+                path.write_text(broken)
+                with self.assertRaisesRegex(RuntimeError, "arms must match engines.toml"):
+                    BOUNDARIES.verify_plan_companion_schema(root, BOUNDARIES.BUILTIN_MANIFEST)
 
 
 class BrowserWorkflowInputTests(unittest.TestCase):

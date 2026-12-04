@@ -1,7 +1,7 @@
 //! Page-server counters belong to one native operator's runtime population, not a current incident or cache window.
 //! The Showplan schema places these optional unsigned integers on RunTimeCountersPerThread:
 //! https://schemas.microsoft.com/sqlserver/2004/07/showplan/sql2022/showplanxml.xsd
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use ts_rs::TS;
 
@@ -171,17 +171,6 @@ impl PlanPageServerIoBuilder {
 
 fn exact_count(value: &str) -> Option<u64> {
     (value.len() <= 20).then(|| value.parse::<u64>().ok()).flatten().filter(|count| count.to_string() == value)
-}
-
-/// Saved direct models use the same validation as native construction and pure presentation.
-pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Box<PlanPageServerIo>>, D::Error> {
-    let value = Option::<Box<PlanPageServerIo>>::deserialize(deserializer)?;
-    if value.as_ref().is_some_and(|value| !value.is_valid()) {
-        return Err(serde::de::Error::custom(crate::telemetry::CollectionStop::InvalidPage.error()));
-    }
-    Ok(value)
 }
 
 #[cfg(test)]

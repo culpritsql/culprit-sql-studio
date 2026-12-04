@@ -188,10 +188,20 @@ fn retained_response_requires_an_actual_plan_from_the_provenance_database_engine
     let original = actual_response();
     assert!(original.is_valid());
     let mut estimated = original.clone();
-    estimated.plan.kind = crate::PlanKind::Estimated;
+    estimated
+        .plan
+        .edit_portable(|plan| {
+            plan.kind = crate::PlanKind::Estimated;
+            Ok(())
+        })
+        .unwrap();
     assert!(!estimated.is_valid(), "a valid native DTO cannot turn an estimated plan into retained actual evidence");
     let mut wrong_engine = original.clone();
-    wrong_engine.plan.engine = crate::engine_ids::POSTGRES;
+    wrong_engine.plan = crate::Plan::new(crate::PortablePlan {
+        engine: crate::engine_ids::POSTGRES,
+        ..wrong_engine.plan.portable().clone()
+    })
+    .unwrap();
     assert!(!wrong_engine.is_valid());
     let mut wrong_source = original;
     wrong_source.provenance.statement.identity.sql_handle = "0x0000".into();
@@ -202,7 +212,11 @@ fn actual_response() -> RetainedActualPlan {
     let snapshot: crate::Snapshot =
         serde_json::from_str(include_str!("../../../../../fixtures/mssql-demo.json")).unwrap();
     let mut plan = snapshot.queries()[0].plan.as_ref().unwrap().clone();
-    plan.kind = crate::PlanKind::Actual;
+    plan.edit_portable(|plan| {
+        plan.kind = crate::PlanKind::Actual;
+        Ok(())
+    })
+    .unwrap();
     RetainedActualPlan { plan, provenance: provenance() }
 }
 

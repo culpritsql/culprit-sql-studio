@@ -1,0 +1,107 @@
+//! Bounded wire leaves used by plan evidence.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::{Error, Result, t};
+
+/// Parse a bounded RFC 3339 instant without losing subsecond precision.
+pub fn parse_utc_instant(value: &str) -> Result<DateTime<Utc>> {
+    const MAX_INSTANT_BYTES: usize = 64;
+    const NANOSECOND_DIGITS: usize = 9;
+    if value.len() > MAX_INSTANT_BYTES
+        || value.split_once('.').is_some_and(|(_, fraction)| {
+            fraction.bytes().take_while(u8::is_ascii_digit).skip(NANOSECOND_DIGITS).any(|digit| digit != b'0')
+        })
+    {
+        return Err(Error::invalid(t!("collection.invalid_source")));
+    }
+    DateTime::parse_from_rfc3339(value)
+        .map(|time| time.with_timezone(&Utc))
+        .map_err(|_| Error::invalid(t!("collection.invalid_source")))
+}
+
+/// RFC 3339 at supported precision. Preserve the observed spelling on the wire.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[serde(try_from = "String", into = "String")]
+#[ts(type = "string")]
+pub struct UtcInstant(String);
+
+impl UtcInstant {
+    pub fn parse(value: &str) -> Result<Self> {
+        parse_utc_instant(value)?;
+        Ok(Self(value.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for UtcInstant {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl TryFrom<String> for UtcInstant {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        parse_utc_instant(&value)?;
+        Ok(Self(value))
+    }
+}
+
+impl From<UtcInstant> for String {
+    fn from(value: UtcInstant) -> Self {
+        value.0
+    }
+}
+
+/// Canonical lowercase SHA-256 identifier.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, TS, crate::EngineOwners)]
+#[serde(try_from = "String", into = "String")]
+#[ts(type = "string")]
+pub struct Digest(String);
+
+impl Digest {
+    pub fn parse(value: &str) -> Result<Self> {
+        if !valid_digest(value) {
+            return Err(Error::invalid(t!("collection.invalid_source")));
+        }
+        Ok(Self(value.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Digest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl TryFrom<String> for Digest {
+    type Error = Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        if !valid_digest(&value) {
+            return Err(Error::invalid(t!("collection.invalid_source")));
+        }
+        Ok(Self(value))
+    }
+}
+
+impl From<Digest> for String {
+    fn from(value: Digest) -> Self {
+        value.0
+    }
+}
+
+pub fn valid_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}

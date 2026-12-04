@@ -101,7 +101,7 @@ pub struct PlanPageServerIoView {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 pub struct PlanInsightShare {
-    pub rule: String,
+    pub rule: crate::PlanRuleId,
     pub nodes: Vec<u32>,
     pub share: Option<f64>,
 }

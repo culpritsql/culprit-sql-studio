@@ -233,18 +233,19 @@ fn a_current_schema_does_not_rewrite_or_supply_original_declarations() {
 }
 
 #[test]
-fn plan_facts_preserve_valid_current_schema_and_withdraw_invalid_available_or_partial_context() {
-    let facts = crate::PlanFacts { current_type_schema: Some(Box::new(schema())), ..Default::default() };
-    let encoded = serde_json::to_value(&facts).unwrap();
-    let decoded: crate::PlanFacts = serde_json::from_value(encoded.clone()).unwrap();
-    assert_eq!(decoded.current_type_schema, facts.current_type_schema);
+fn saved_companion_preserves_valid_current_schema_and_refuses_invalid_context() {
+    let mut plan = crate::Plan::new(crate::plan::plan_fixture(crate::engine_ids::MSSQL)).unwrap();
+    plan.set_current_type_schema(Some(Box::new(schema()))).unwrap();
+    let encoded = serde_json::to_value(&plan).unwrap();
+    let decoded: crate::Plan = serde_json::from_value(encoded.clone()).unwrap();
+    assert_eq!(decoded.mssql_facts(), plan.mssql_facts());
     for case in ["empty-types", "partial-unavailable"] {
         let mut invalid = encoded.clone();
+        let schema = &mut invalid["native"]["facts"]["current_type_schema"];
         match case {
-            "empty-types" => invalid["current_type_schema"]["types"] = serde_json::json!([]),
-            _ => invalid["current_type_schema"]["status"] = "restricted".into(),
+            "empty-types" => schema["types"] = serde_json::json!([]),
+            _ => schema["status"] = "restricted".into(),
         }
-        let decoded: crate::PlanFacts = serde_json::from_value(invalid).unwrap();
-        assert!(decoded.current_type_schema.is_none(), "{case}");
+        assert!(serde_json::from_value::<crate::Plan>(invalid).is_err(), "{case}");
     }
 }

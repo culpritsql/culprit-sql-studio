@@ -1,3 +1,13 @@
+mod native;
+mod wire;
+
+pub use culprit_model::{
+    PlanBitmapOperation, PlanJoinKind, PlanNodeNames, PlanRelationKind, PlanRelationName, PlanRuleId, PortablePlanRule,
+    SqlIdent,
+};
+pub use native::{AnyNativePlan, ClickHousePlanFacts, MssqlPlanFacts, YugabytePlanFacts};
+pub use wire::{PLAN_WIRE_VERSION, Plan};
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -102,6 +112,9 @@ impl PlanWarning {
 #[derive(crate::EngineOwners)]
 pub struct PlanNode {
     pub id: u32,
+    #[serde(default, skip_serializing_if = "PlanNodeNames::is_empty")]
+    #[ts(as = "Option<PlanNodeNames>", optional)]
+    pub names: PlanNodeNames,
     pub op: String,
     pub kind: NodeKind,
     pub detail: Option<String>,
@@ -296,7 +309,7 @@ impl PlanNode {
         }
         let actual = self.act_rows?;
         if self.act_executions.is_some_and(|runs| runs <= 0.0)
-            || matches!(self.op.as_str(), "BitmapAnd" | "BitmapOr")
+            || self.facts.bitmap_operation.is_some()
             || (self.op == "Bitmap Index Scan" && self.reads_brin())
         {
             return None;
@@ -339,10 +352,9 @@ impl PlanNode {
                 }
             }
             let op = n.op.to_ascii_lowercase();
-            let detail = n.detail.as_deref().unwrap_or_default().to_ascii_lowercase();
             let limits = op == "top" || op.starts_with("limit");
             let semi = op.starts_with("nested loop")
-                && [op.as_str(), detail.as_str()].iter().any(|t| t.contains("semi") || t.contains("anti"));
+                && matches!(n.facts.join_kind, Some(PlanJoinKind::Semi | PlanJoinKind::Anti));
             let last = n.children.len().saturating_sub(1);
             for (i, child) in n.children.iter().enumerate() {
                 let subquery = matches!(
@@ -397,19 +409,17 @@ pub enum Guess {
 #[ts(export)]
 #[derive(crate::EngineOwners)]
 #[engine_owners(fixed = crate::engines::mssql::ID)]
+#[serde(deny_unknown_fields)]
 pub struct PlanIndexHint {
-    pub table: String,
-    pub equality: Vec<String>,
-    pub inequality: Vec<String>,
-    pub include: Vec<String>,
+    pub target: Option<PlanRelationName>,
+    pub equality: Vec<SqlIdent>,
+    pub inequality: Vec<SqlIdent>,
+    pub include: Vec<SqlIdent>,
     pub impact_pct: f64,
 }
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-#[engine_owners(owner = Self::admission_owner, validate = Self::validate_admission_depth)]
-pub struct Plan {
+#[derive(Serialize, Deserialize, TS, Clone, Debug, crate::EngineOwners)]
+pub struct PortablePlan {
     pub engine: EngineId,
     pub kind: PlanKind,
     pub statement: Option<String>,
@@ -457,13 +467,13 @@ impl Plan {
 
     pub fn render_recorded_messages(&mut self) {
         if let Some(source) = self.facts.sample_source {
-            self.props.insert("Sample".into(), source.sentence());
+            self.portable.props.insert("Sample".into(), source.sentence());
         }
     }
 
     pub fn clear_recorded_text(&mut self) {
         if self.facts.sample_source.is_some() {
-            self.props.remove("Sample");
+            self.portable.props.remove("Sample");
         }
     }
 
@@ -502,7 +512,7 @@ impl Plan {
         &self.facts
     }
     pub fn facts_mut(&mut self) -> &mut crate::PlanFacts {
-        &mut self.facts
+        &mut self.portable.facts
     }
     pub fn nodes(&self) -> Vec<&PlanNode> {
         let mut out = Vec::new();
@@ -608,17 +618,12 @@ impl Plan {
         if !self.weighed() || !engine_has_uncosted_steps() {
             return Vec::new();
         }
-        let temporary = |n: &PlanNode| {
-            [Some(n.op.as_str()), n.detail.as_deref()]
-                .into_iter()
-                .flatten()
-                .any(|t| t.to_ascii_lowercase().contains("temporary"))
-        };
         self.nodes()
             .into_iter()
             .filter(|n| {
                 n.self_cost <= 0.0
-                    && (matches!(n.kind, NodeKind::Sort | NodeKind::Aggregate | NodeKind::Spool) || temporary(n))
+                    && (matches!(n.kind, NodeKind::Sort | NodeKind::Aggregate | NodeKind::Spool)
+                        || n.facts().temporary_table.is_some())
             })
             .collect()
     }
@@ -635,7 +640,7 @@ impl Plan {
             node.self_cost = (node.subtree_cost - children).max(0.0);
             node.children.iter_mut().for_each(visit);
         }
-        visit(&mut self.root);
+        visit(&mut self.portable.root);
     }
 }
 
@@ -664,7 +669,7 @@ pub enum InsightArea {
 #[derive(crate::EngineOwners)]
 pub struct PlanInsight {
     /// Stable rule id, e.g. `key-lookups`.
-    pub rule: String,
+    pub rule: PlanRuleId,
     pub area: InsightArea,
     pub severity: Severity,
     /// Share of the plan's work at the operators involved, 0–1. The ranking key after severity.
@@ -785,5 +790,47 @@ mod words {
             ]
         );
         assert_eq!(too_deep().message, "The plan nests its steps more than 56 deep, deeper than a saved scan can hold");
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn plan_fixture(engine: crate::EngineId) -> PortablePlan {
+    PortablePlan {
+        engine,
+        kind: PlanKind::Estimated,
+        statement: None,
+        total_cost: 0.0,
+        root: PlanNode {
+            id: 1,
+            names: Default::default(),
+            op: "Scan".into(),
+            kind: NodeKind::Scan,
+            detail: None,
+            object: None,
+            index: None,
+            seek_predicate: None,
+            predicate: None,
+            est_rows: 0.0,
+            est_executions: 1.0,
+            act_rows: None,
+            act_executions: None,
+            rows_read: None,
+            table_rows: None,
+            subtree_cost: 0.0,
+            self_cost: 0.0,
+            act_time_ms: None,
+            runtime: None,
+            warnings: Vec::new(),
+            props: Properties::new(),
+            facts: Default::default(),
+            children: Vec::new(),
+        },
+        warnings: Vec::new(),
+        index_hints: Vec::new(),
+        props: Properties::new(),
+        facts: Default::default(),
+        raw: None,
+        insights: None,
+        view: None,
     }
 }

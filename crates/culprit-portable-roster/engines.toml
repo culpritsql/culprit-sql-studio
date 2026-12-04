@@ -1,6 +1,48 @@
 # Presentation rank controls public lists and engines.json.
 # Comparison rank controls historical sorting and the compatibility unions.
 
+# Keep this order aligned with the published rule registry.
+plan_rules = [
+    "deep-pagination",
+    "partition-filtering",
+    "cross-table-or",
+    "key-lookups",
+    "scan-filter",
+    "missing-index-hint",
+    "implicit-conversion",
+    "non-sargable",
+    "leading-wildcard",
+    "not-in",
+    "scalar-udf",
+    "parallelism-blocked",
+    "parallel-skew",
+    "eager-spool",
+    "automatic-index",
+    "spill",
+    "memory-grant",
+    "memory-grant-feedback",
+    "misestimate",
+    "relational-input-access",
+    "parameter-context",
+    "nested-loops",
+    "big-sort",
+    "no-join-predicate",
+    "missing-statistics",
+    "optimizer-timeout",
+    "legacy-ce",
+    "slow-compile",
+    "many-to-many",
+    "remote-query",
+    "heap-fetches",
+    "lossy-bitmap",
+    "workers-short",
+    "jit",
+    "correlated-subquery",
+    "join-buffer",
+    "temp-table-sort",
+    "index-ignored",
+]
+
 [union_docs]
 Engine = ""
 SqlSyntax = "The SQL grammar a server speaks, independently of its storage engine and measurements."
@@ -10,6 +52,7 @@ DatabaseProduct = "The database product a provider identified. Product branding 
 package = "culprit-mssql-portable"
 path = "crates/engines/mssql/portable"
 tag = "mssql"
+native_plan_facts = "MssqlPlanFacts"
 presentation_rank = 0
 comparison_rank = 1
 sql_syntax = "mssql"
@@ -28,6 +71,7 @@ products = ["postgres", "timescale"]
 package = "culprit-yugabyte-portable"
 path = "crates/engines/yugabyte/portable"
 tag = "yugabyte"
+native_plan_facts = "YugabytePlanFacts"
 presentation_rank = 2
 comparison_rank = 3
 sql_syntax = "postgres"
@@ -55,6 +99,7 @@ products = ["sqlite"]
 package = "culprit-clickhouse-portable"
 path = "crates/engines/clickhouse/portable"
 tag = "clickhouse"
+native_plan_facts = "ClickHousePlanFacts"
 presentation_rank = 5
 comparison_rank = 0
 sql_syntax = "clickhouse"

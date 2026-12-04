@@ -102,9 +102,33 @@ class EngineRosterTests(unittest.TestCase):
 
     def test_preview_is_byte_identical_to_g74_unions(self):
         preview = roster.typescript_preview(self.manifest)
-        self.assertEqual(preview.keys(), G74_UNIONS.keys())
+        self.assertTrue(G74_UNIONS.keys() <= preview.keys())
         for name, digest in G74_UNIONS.items():
             with self.subTest(name=name):
                 tracked = (roster.ROOT / "app/src/gen" / name).read_bytes()
                 self.assertEqual(hashlib.sha256(tracked).hexdigest(), digest)
                 self.assertEqual(preview[name], tracked)
+
+    def test_plans_have_the_flat_versioned_schema_and_ordered_native_arms(self):
+        preview = roster.typescript_preview(self.manifest)
+        self.assertIn(b"PortablePlan & { plan_version: 1; native?: AnyNativePlan }", preview["Plan.ts"])
+        self.assertEqual(preview["AnyNativePlan.ts"].splitlines()[-1],
+                         b'export type AnyNativePlan = { "engine": "mssql", "facts": MssqlPlanFacts } | '
+                         b'{ "engine": "yugabyte", "facts": YugabytePlanFacts } | '
+                         b'{ "engine": "clickhouse", "facts": ClickHousePlanFacts };')
+        ids = preview["PlanRule.ts"].splitlines()[-1].removeprefix(b"export type PlanRule = ").removesuffix(b";")
+        self.assertEqual([rule.strip(b'"').decode() for rule in ids.split(b" | ")], list(self.manifest.plan_rules))
+        self.assertEqual(len(self.manifest.plan_rules), 38)
+
+    def test_rejects_repeated_rules_and_non_type_native_payloads(self):
+        data = deepcopy(self.data)
+        data["plan_rules"].append(data["plan_rules"][0])
+        with self.assertRaisesRegex(ValueError, "duplicate plan rule ID"):
+            roster.parse_manifest(data)
+        self.data["engines"][0]["native_plan_facts"] = "../WrongPlanFacts"
+        with self.assertRaisesRegex(ValueError, "must name a TypeScript plan facts type"):
+            roster.parse_manifest(self.data)
+
+
+if __name__ == "__main__":
+    unittest.main()

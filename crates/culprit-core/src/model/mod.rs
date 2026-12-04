@@ -42,7 +42,7 @@ pub use workload::{
 /// The format a snapshot is saved in. One saved in another (by an older Culprit) isn't read: its fields may be missing
 /// or mean something else.
 #[cfg(feature = "telemetry")]
-pub const SNAPSHOT_FORMAT: u32 = 63;
+pub const SNAPSHOT_FORMAT: u32 = 64;
 
 /// [`SNAPSHOT_FORMAT`] as a snapshot writes it, and the refusal of any other as it is read.
 #[cfg(feature = "telemetry")]
@@ -828,4 +828,4 @@ pub struct ResultSet {
     pub messages: Vec<String>,
 }
 
-pub type Properties = BTreeMap<String, String>;
+pub use culprit_model::Properties;
