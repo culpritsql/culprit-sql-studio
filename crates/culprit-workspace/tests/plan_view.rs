@@ -196,16 +196,19 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     // Deliberately stale input: all endpoints must replace it with their own context.
     case.plan.view.as_mut().unwrap().cost_note = Some("obsolete".into());
     reader.plan = case.plan.clone();
-    let ws = culprit_workspace::Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
-        .with_provider(
-            Engine::Mssql,
-            culprit_workspace::ProviderRegistration::new(
-                std::sync::Arc::new(move |_, _context| Ok(Box::new(reader.clone()))),
-                culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                Vec::new(),
-            )
-            .unwrap(),
-        );
+    let ws = culprit_workspace::Workspace::open_in(
+        &home,
+        std::sync::Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap()),
+    )
+    .with_provider(
+        Engine::Mssql,
+        culprit_workspace::ProviderRegistration::new(
+            std::sync::Arc::new(move |_, _context| Ok(Box::new(reader.clone()))),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
     ws.add_connection(culprit_workspace::NewConnection {
         name: "replayed".into(),
         input: "mssql://reader@replay.invalid/culprit_demo".into(),
@@ -218,7 +221,9 @@ async fn workspace_plan_endpoints_project_the_selected_variant_and_execution_sta
     snapshot.connection = "replayed".into();
     snapshot.identity = Some(target);
     snapshot.workload.as_mut().unwrap().queries = vec![query];
-    let report = culprit_checks::analyze(snapshot);
+    let roster = ws.roster();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     culprit_workspace::reports::save(&ws.connection_reports_dir("replayed"), &report).unwrap();
     for id in ["slow", "fast", "unmeasured"] {
         {
@@ -264,20 +269,22 @@ fn retained_workspace(
     reader: Option<PlanReader>,
 ) -> (tempfile::TempDir, culprit_workspace::Workspace, culprit_core::Report) {
     let directory = tempfile::tempdir().unwrap();
-    let workspace =
-        culprit_workspace::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-            .with_provider(
-                Engine::Mssql,
-                culprit_workspace::ProviderRegistration::new(
-                    std::sync::Arc::new(move |_, _context| match &reader {
-                        Some(reader) => Ok(Box::new(reader.clone())),
-                        None => panic!("unverified retained-plan identity must fail before provider creation"),
-                    }),
-                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
-            );
+    let workspace = culprit_workspace::Workspace::open_in(
+        directory.path(),
+        std::sync::Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap()),
+    )
+    .with_provider(
+        Engine::Mssql,
+        culprit_workspace::ProviderRegistration::new(
+            std::sync::Arc::new(move |_, _context| match &reader {
+                Some(reader) => Ok(Box::new(reader.clone())),
+                None => panic!("unverified retained-plan identity must fail before provider creation"),
+            }),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
     workspace
         .add_connection(culprit_workspace::NewConnection {
             name: "replayed".into(),
@@ -291,7 +298,9 @@ fn retained_workspace(
     snapshot.connection = "replayed".into();
     snapshot.identity = target;
     snapshot.workload.as_mut().unwrap().queries = vec![query];
-    let report = culprit_checks::analyze(snapshot);
+    let roster = workspace.roster();
+    let owner = roster.require(&Engine::Mssql).unwrap();
+    let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
     (directory, workspace, report)
 }
@@ -396,17 +405,19 @@ async fn missing_report_query_plan_or_target_identity_refuses_retained_reads_bef
 #[tokio::test]
 async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_requiring_native_lookup_proof() {
     let directory = tempfile::tempdir().unwrap();
-    let workspace =
-        culprit_workspace::Workspace::open_in(directory.path(), std::sync::Arc::new(culprit_core::builtin_roster()))
-            .with_provider(
-                Engine::Postgres,
-                culprit_workspace::ProviderRegistration::new(
-                    std::sync::Arc::new(|_, _context| panic!("a refused capability cannot create a native provider")),
-                    culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
-                    Vec::new(),
-                )
-                .unwrap(),
-            );
+    let workspace = culprit_workspace::Workspace::open_in(
+        directory.path(),
+        std::sync::Arc::new(culprit_core::Roster::new([Engine::Postgres]).unwrap()),
+    )
+    .with_provider(
+        Engine::Postgres,
+        culprit_workspace::ProviderRegistration::new(
+            std::sync::Arc::new(|_, _context| panic!("a refused capability cannot create a native provider")),
+            culprit_workspace::ProviderConstructionPolicy::DeferredNativeWork,
+            Vec::new(),
+        )
+        .unwrap(),
+    );
     workspace
         .add_connection(culprit_workspace::NewConnection {
             name: "replayed".into(),
@@ -419,7 +430,9 @@ async fn an_engine_without_retained_plans_keeps_its_capability_refusal_without_r
     snapshot.connection = "replayed".into();
     let query_id = snapshot.queries()[0].id.clone();
     assert!(snapshot.queries()[0].native_identity.is_none());
-    let report = culprit_checks::analyze(snapshot);
+    let roster = workspace.roster();
+    let owner = roster.require(&Engine::Postgres).unwrap();
+    let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     culprit_workspace::reports::save(&workspace.connection_reports_dir("replayed"), &report).unwrap();
     let error =
         workspace.last_actual_plan_at("replayed", &query_id, None, Some(&report.snapshot.id)).await.unwrap_err();

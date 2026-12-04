@@ -389,7 +389,10 @@ fn failed_auxiliary_sessions_leave_checks_unassessed_even_without_a_capability_l
         for source in sources {
             assert_eq!(snapshot.source_outcome(source.name).unwrap().state, culprit_core::SourceState::Unavailable);
         }
-        let report = culprit_checks::analyze(snapshot);
+        let engine = snapshot.server.engine;
+        let roster = culprit_core::Roster::new([engine]).unwrap();
+        let owner = roster.require(&engine).unwrap();
+        let report = culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap();
         assert!(report.check_absence_problem(check).is_some(), "{check} cannot claim a clean result");
     }
 }

@@ -24,7 +24,7 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
     use std::sync::Arc;
 
     let home = tempfile::tempdir().unwrap();
-    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(home.path(), Arc::new(Roster::new([Engine::Mssql, Engine::Postgres]).unwrap()));
     ws.add_connection(NewConnection {
         name: "shop".into(),
         input: "mssql://reader@shop.example.test/shop".into(),
@@ -42,7 +42,9 @@ async fn saved_query_export_keeps_the_plan_bytes_and_requires_its_own_engine() {
         captured_plan_id: Some("retained".into()),
         captured_plan: Some(plan("pg-index.json")),
     });
-    let report = culprit_checks::analyze(snapshot);
+    let roster = ws.roster();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     reports::save(&ws.connection_reports_dir("shop"), &report).unwrap();
     let report_id = &report.snapshot.id;
     let options = ExportOptions::default();
@@ -252,9 +254,15 @@ fn notes_from_insights_appear_in_every_format() {
 
 #[test]
 fn finding_exports_never_name_the_connection_and_redact_query_text() {
-    for file in ["mssql-demo.report.json", "pg-demo.report.json", "mysql-demo.report.json"] {
+    for (file, engine) in [
+        ("mssql-demo.report.json", Engine::Mssql),
+        ("pg-demo.report.json", Engine::Postgres),
+        ("mysql-demo.report.json", Engine::Mysql),
+    ] {
         // Read the way a saved report is opened now: with today's checks, which the export runs too.
-        let report = culprit_checks::analyze(report(file).snapshot);
+        let roster = culprit_core::Roster::new([engine]).unwrap();
+        let owner = roster.require(&engine).unwrap();
+        let report = culprit_checks::analyze_admitted(report(file).snapshot, &[], &roster, owner).unwrap();
         for finding in &report.findings {
             for out in [
                 export::finding_markdown(&report, finding, &ExportOptions::default()),
@@ -293,7 +301,11 @@ fn finding_exports_never_name_the_connection_and_redact_query_text() {
 
 #[test]
 fn verification_reads_fixed_still_present_and_new_for_every_engine() {
-    for file in ["mssql-demo.report.json", "pg-demo.report.json", "mysql-demo.report.json"] {
+    for (file, engine) in [
+        ("mssql-demo.report.json", Engine::Mssql),
+        ("pg-demo.report.json", Engine::Postgres),
+        ("mysql-demo.report.json", Engine::Mysql),
+    ] {
         let before = report(file);
         assert!(before.findings.len() >= 2, "{file}");
         // The next scan, an hour later: running totals compare between two scans, never a scan and itself.

@@ -188,7 +188,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
     let home = temp_home("all-windows");
     let reports_dir = home.join("reports");
     std::fs::create_dir_all(&reports_dir).unwrap();
-    let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
+    let ws = Workspace::open_in(&home, Arc::new(culprit_core::Roster::new([Engine::Mssql]).unwrap()));
     let started = "2026-10-19T12:41:00Z";
 
     // Case 1: The user opened the app at 06:05 UTC (which ran a 7d scan) and then selected any timespan window
@@ -199,7 +199,9 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
     scan_0605.taken_at = "2026-10-23T06:05:00Z".into();
     scan_0605.server.started_at = Some(started.into());
     scan_0605.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60));
-    let r_0605 = culprit_checks::analyze(scan_0605);
+    let roster = ws.roster();
+    let owner = roster.require(&culprit_core::Engine::Mssql).unwrap();
+    let r_0605 = culprit_checks::analyze_admitted(scan_0605, &[], roster, owner).unwrap();
     std::fs::write(reports_dir.join("20261023T060500.000Z.json"), serde_json::to_vec(&r_0605).unwrap()).unwrap();
 
     for window_minutes in [60_u32, 360, 1440, 7 * 1440, 30 * 1440] {
@@ -227,7 +229,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
     scan_10h_ago.taken_at = "2026-10-22T20:00:00Z".into();
     scan_10h_ago.server.started_at = Some(started.into());
     scan_10h_ago.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60));
-    let r_10h_ago = culprit_checks::analyze(scan_10h_ago);
+    let r_10h_ago = culprit_checks::analyze_admitted(scan_10h_ago, &[], roster, owner).unwrap();
     std::fs::write(reports_dir.join("20261022T200000.000Z.json"), serde_json::to_vec(&r_10h_ago).unwrap()).unwrap();
 
     for window_minutes in [60_u32, 360, 1440, 7 * 1440, 30 * 1440] {
@@ -257,7 +259,7 @@ fn selecting_any_timespan_window_after_a_recent_scan_keeps_escalations_in_that_w
     scan_12h_ago.taken_at = "2026-10-22T18:00:00Z".into();
     scan_12h_ago.server.started_at = Some(started.into());
     scan_12h_ago.options = Some(SnapshotOptions::default().with_window_minutes(7 * 24 * 60));
-    let r_12h_ago = culprit_checks::analyze(scan_12h_ago);
+    let r_12h_ago = culprit_checks::analyze_admitted(scan_12h_ago, &[], roster, owner).unwrap();
     std::fs::write(reports_dir.join("20261022T180000.000Z.json"), serde_json::to_vec(&r_12h_ago).unwrap()).unwrap();
 
     for window_minutes in [1440_u32, 7 * 1440, 30 * 1440] {

@@ -5,6 +5,8 @@ use culprit_core::{
 use serde_json::{Value, json};
 
 fn analyze_log(code: Value) -> Report {
+    let roster = culprit_core::Roster::new([Engine::Sqlite]).unwrap();
+    let owner = roster.require(&Engine::Sqlite).unwrap();
     let lines = [
         json!({
             "sql": "SELECT value FROM items WHERE id = ?",
@@ -19,7 +21,13 @@ fn analyze_log(code: Value) -> Report {
         })
         .to_string(),
     ];
-    let (format, log) = culprit_querylog::read(lines.iter().map(String::as_str), Engine::Sqlite).expect("JSON log");
+    let mut reader = culprit_querylog::Reader::detect_with_grammar(lines.iter().map(String::as_str), owner.grammar())
+        .expect("JSON log");
+    let format = reader.format();
+    for line in &lines {
+        reader.line(line);
+    }
+    let log = reader.finish();
     assert!(!log.limited());
     let mut snapshot: Snapshot =
         serde_json::from_str(include_str!("../../../fixtures/sqlite-demo.json")).expect("SQLite snapshot fixture");
@@ -36,7 +44,7 @@ fn analyze_log(code: Value) -> Report {
     });
     snapshot.set_log_failures(log.failures());
     snapshot.workload = Some(log.workload(format, 100));
-    culprit_checks::analyze(snapshot)
+    culprit_checks::analyze_admitted(snapshot, &[], &roster, owner).unwrap()
 }
 
 #[test]

@@ -903,10 +903,13 @@ async fn scan_does_not_open_a_replacement_while_queued() {
 fn lint_cache_does_not_hide_disputed_report_ownership() {
     let home = tempfile::tempdir().unwrap();
     let state = Arc::new(State::default());
-    let ws = configured(home.path(), &state);
+    let ws = workspace_with_roster(home.path(), &state, culprit_core::Roster::new([Engine::Postgres]).unwrap());
+    add_pilot(&ws);
     ws.store.update("pilot", |row| row.id = "pilot".into()).unwrap();
     let snapshot: Snapshot = serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap();
-    let report = culprit_checks::analyze(snapshot);
+    let roster = ws.roster();
+    let owner = roster.require(&Engine::Postgres).unwrap();
+    let report = culprit_checks::analyze_admitted(snapshot, &[], roster, owner).unwrap();
     let path = ws.paths().reports_dir("pilot");
     crate::reports::save(&path, &report).unwrap();
     ws.lint_sql_for_connection("pilot", "SELECT 1").unwrap();
