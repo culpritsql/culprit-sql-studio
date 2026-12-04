@@ -150,7 +150,7 @@ pub fn page(title: &str, chips: &[String], body: &str, options: &ExportOptions, 
     )
 }
 
-fn strip(plan: &Plan, policy: Option<culprit_core::PlanPolicy>) -> String {
+fn strip(plan: &Plan, policy: culprit_core::PlanPolicy) -> String {
     let costs = super::top_costs_for(plan, 6, policy);
     // A plan that states no share for any step (no costs, or a step it doesn't cost) has no strip, only why.
     let note = super::shares_note_for(plan, policy)
@@ -188,7 +188,7 @@ fn strip(plan: &Plan, policy: Option<culprit_core::PlanPolicy>) -> String {
     format!("{bar}{legend}{note}")
 }
 
-fn steps_for(plan: &Plan, policy: Option<culprit_core::PlanPolicy>) -> String {
+fn steps_for(plan: &Plan, policy: culprit_core::PlanPolicy) -> String {
     let mut rows = Vec::new();
     fn walk<'a>(n: &'a PlanNode, depth: usize, out: &mut Vec<(&'a PlanNode, usize)>) {
         out.push((n, depth));
@@ -261,7 +261,7 @@ pub fn notes_html(notes: &[ExportNote], plan: &Plan) -> String {
     out
 }
 
-fn plan_figures_for(plan: &Plan, policy: Option<culprit_core::PlanPolicy>) -> String {
+fn plan_figures_for(plan: &Plan, policy: culprit_core::PlanPolicy) -> String {
     let mut out = String::from(r#"<div class="figures">"#);
     if plan.weighed() || plan.facts().estimated_cost_unavailable {
         out.push_str(&figure(&estimated_cost(plan), &t!("engine.export.page.figure.estimated_cost")));
@@ -289,18 +289,14 @@ fn figure(value: &str, label: &str) -> String {
 }
 
 /// One plan: its numbers, where the cost goes, the diagram, every step, notes and the statement.
-pub fn plan_html(plan: &Plan, title: &str, options: &ExportOptions, exported_at: &str) -> String {
-    plan_html_for(plan, title, options, exported_at, None)
-}
-
-pub(super) fn plan_html_for(
-    plan: &Plan,
+pub fn plan_html_in(
+    view: culprit_core::engines::PlanView<'_>,
     title: &str,
     options: &ExportOptions,
     exported_at: &str,
-    policy: Option<culprit_core::PlanPolicy>,
 ) -> String {
-    let plan = super::prepared_for(plan, options, policy);
+    let policy = view.policy();
+    let plan = super::prepared_in(view, options);
     let mut body = String::new();
     let _ = write!(body, "<h1>{}</h1>", escape(title));
     let _ = write!(
@@ -422,33 +418,16 @@ fn diff_marks(diff: &PlanDiff) -> (HashMap<u32, Mark>, HashMap<u32, Mark>) {
 
 /// Two plans compared: the verdict and why, the numbers side by side, what changed, the conditions that differ, and
 /// both diagrams with identical regions tinted alike.
-pub fn diff_html(
-    a: &Plan,
-    b: &Plan,
-    diff: &PlanDiff,
-    name_a: &str,
-    name_b: &str,
-    options: &ExportOptions,
-    exported_at: &str,
-) -> String {
-    let comparison =
-        super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b };
-    diff_html_for(&comparison, options, exported_at, None)
-}
-
 pub(super) fn diff_html_for(
     comparison: &super::DiffExport<'_>,
     options: &ExportOptions,
     exported_at: &str,
-    policies: Option<[culprit_core::PlanPolicy; 2]>,
+    policies: [culprit_core::PlanPolicy; 2],
 ) -> String {
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;
-    let [policy_a, policy_b] = policies.map_or([None; 2], |policies| policies.map(Some));
-    // The scoped exporter has already compared the admitted pair under these names and options.
-    let redacted_diff = (options.redact && policies.is_none()).then(|| crate::compare_redacted(a, name_a, b, name_b));
+    let [policy_a, policy_b] = policies;
     let (a, b) = (super::prepared_for(a, options, policy_a), super::prepared_for(b, options, policy_b));
-    let diff = redacted_diff.as_ref().unwrap_or(diff);
     let title = t!("engine.export.plan_comparison", a = name_a, b = name_b);
     let mut body = String::new();
     let _ = write!(body, "<h1>{}</h1>", escape(&title));

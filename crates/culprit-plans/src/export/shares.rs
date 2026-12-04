@@ -5,23 +5,6 @@ use culprit_core::{Plan, PlanNode, engines::PlanView, format, t};
 
 use crate::insights::{CheapPlanRuns, PlanInput, PlanRunContext, PlanRunTimes, WorkloadPlan, cheap_plan_runs_in};
 
-/// Standalone portable variant of `no_share_reason` without workload counters.
-pub fn no_share_reason_standalone(plan: &Plan, node: &PlanNode) -> Option<String> {
-    no_share_reason_with(plan, node, None)
-}
-
-/// Why a plan that weighs its steps states no share of its cost for step `node` (`Plan::step_share`), as a sentence to
-/// follow the step's name; `None` where it states one, or on a plan without costs (which has no shares to explain).
-#[cfg(feature = "telemetry")]
-pub fn no_share_reason(plan: &Plan, node: &PlanNode, q: Option<&QueryStat>) -> Option<String> {
-    let runs = q.map(|query| PlanRunContext::from_query(plan, query));
-    no_share_reason_with(plan, node, runs.as_ref())
-}
-
-pub fn no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
-    no_share_reason_for(PlanInput::Saved(plan), node, runs)
-}
-
 /// Explain an operator's missing share using the admitted plan and any capture-matched run context.
 pub fn no_share_reason_in(view: PlanView<'_>, node: &PlanNode, runs: Option<&WorkloadPlan<'_>>) -> Option<String> {
     let node = view.wire().nodes().into_iter().find(|&owned| std::ptr::eq(owned, node))?;
@@ -52,23 +35,6 @@ pub(crate) fn no_share_reason_for(
         return Some(cheap_plan_reason(input, runs));
     }
     Some(t!("view.plan_shares.uncosted_step", step = step_name(node)))
-}
-
-/// Standalone portable variant of `finding_no_share_reason` without workload counters.
-pub fn finding_no_share_reason_standalone(plan: &Plan, node: &PlanNode) -> Option<String> {
-    finding_no_share_reason_with(plan, node, None)
-}
-
-/// Why a finding's step states no share ([`finding_step_share`]): [`no_share_reason`], except that a step the finding
-/// is about which reads its table whole on a cheap plan is said as that read, whatever the table's size.
-#[cfg(feature = "telemetry")]
-pub fn finding_no_share_reason(plan: &Plan, node: &PlanNode, q: Option<&QueryStat>) -> Option<String> {
-    let runs = q.map(|query| PlanRunContext::from_query(plan, query));
-    finding_no_share_reason_with(plan, node, runs.as_ref())
-}
-
-pub fn finding_no_share_reason_with(plan: &Plan, node: &PlanNode, runs: Option<&PlanRunContext>) -> Option<String> {
-    finding_no_share_reason_for(PlanInput::Saved(plan), node, runs)
 }
 
 /// Explain a finding's missing share using the admitted plan and any capture-matched run context.
@@ -121,23 +87,6 @@ fn whole_read_reason(plan: &Plan, scan: &PlanNode) -> String {
             object = object
         ),
     }
-}
-
-/// Standalone portable variant of `shares_note` without workload counters.
-pub fn shares_note_standalone(plan: &Plan) -> Option<String> {
-    shares_note_with(plan, None)
-}
-
-/// Why no step of a plan that weighs its steps shows a share of its cost, said once under the plan wherever its steps
-/// are listed.
-#[cfg(feature = "telemetry")]
-pub fn shares_note(plan: &Plan, q: Option<&QueryStat>) -> Option<String> {
-    let runs = q.map(|query| PlanRunContext::from_query(plan, query));
-    shares_note_with(plan, runs.as_ref())
-}
-
-pub fn shares_note_with(plan: &Plan, runs: Option<&PlanRunContext>) -> Option<String> {
-    shares_note_for(PlanInput::Saved(plan), runs)
 }
 
 /// Explain why the admitted plan withholds shares of its cost.

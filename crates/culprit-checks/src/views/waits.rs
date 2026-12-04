@@ -16,11 +16,6 @@ const MIN_QUERY_WEIGHT: f64 = 0.005;
 /// "Big result sets" for the network explanation.
 const BIG_RESULT_ROWS: f64 = 10_000.0;
 
-/// Explain where the scan's database time went. `None` when the snapshot holds no waits at all.
-pub fn explain(snapshot: &Snapshot) -> Option<WaitsReport> {
-    explain_with(snapshot, snapshot.server.engine, snapshot.server.engine.spec())
-}
-
 pub fn explain_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Option<WaitsReport> {
     explain_with(snapshot, engine.id(), engine.profile())
 }

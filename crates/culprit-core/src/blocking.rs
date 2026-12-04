@@ -110,18 +110,6 @@ pub struct Blocking {
     pub waiting: u32,
 }
 
-/// The blocking chains in `sessions`, with lock details from `locks` where the engine provided them. `None` when
-/// nobody waits on anybody. Known-unqualified owner IDs retain their topology and waiter facts, but their captured
-/// session context cannot explain that node (for example, a PID whose native generation changed).
-pub fn analyze(
-    engine: Engine,
-    sessions: &[Session],
-    locks: &[LockWait],
-    unqualified_owner_ids: &[String],
-) -> Option<Blocking> {
-    analyze_in(engine.spec(), sessions, locks, unqualified_owner_ids)
-}
-
 pub fn analyze_in(
     profile: &crate::Profile,
     sessions: &[Session],

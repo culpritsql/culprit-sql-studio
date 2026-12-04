@@ -27,18 +27,16 @@ const OPERATIONS: [&str; 7] = [
 
 /// Parse EXPLAIN JSON. `schema` is the session's default database, used for unqualified tables; `statement` lets table
 /// aliases resolve back to table names.
-pub fn parse(json: &str, kind: PlanKind, statement: Option<&str>, schema: Option<&str>) -> Result<Plan> {
-    parse_at(json, kind, statement, schema, true, None)
-}
-
-pub(crate) fn parse_at(
+pub fn parse_in(
     json: &str,
     kind: PlanKind,
     statement: Option<&str>,
     schema: Option<&str>,
-    positioned: bool,
-    policy: Option<culprit_core::PlanPolicy>,
+    policy: culprit_core::PlanPolicy,
 ) -> Result<Plan> {
+    if policy.id() != Engine::Mysql {
+        return Err(crate::source_engine_mismatch());
+    }
     if json.len() > crate::MAX_PLAN_BYTES {
         return Err(crate::too_large(json.len()));
     }
@@ -46,7 +44,7 @@ pub(crate) fn parse_at(
     let value: Value = crate::mysql::json_members::parse(json).map_err(|e| {
         Error::internal(culprit_core::message!(
             "provider.mysql.plan.unreadable",
-            error = crate::json_parse_message(&e, positioned.then_some(json.as_bytes()))
+            error = crate::json_parse_message(&e, Some(json.as_bytes()))
         ))
     })?;
     from_normalized_json(&value, json, kind, statement, schema, policy)
@@ -75,17 +73,15 @@ pub(crate) fn from_normalized_json(
     kind: PlanKind,
     statement: Option<&str>,
     schema: Option<&str>,
-    policy: Option<culprit_core::PlanPolicy>,
+    policy: culprit_core::PlanPolicy,
 ) -> Result<Plan> {
     if plan_maria::detect_normalized(value)? {
         return plan_maria::parse_normalized(value, original, kind, statement, schema, policy);
     }
-    let block = value.get("query_block").and_then(Value::as_object).ok_or_else(|| {
-        Error::internal(t!(
-            "provider.mysql.plan.no_query_block",
-            server = policy.map_or_else(|| Engine::Mysql.label(), culprit_core::PlanPolicy::label)
-        ))
-    })?;
+    let block = value
+        .get("query_block")
+        .and_then(Value::as_object)
+        .ok_or_else(|| Error::internal(t!("provider.mysql.plan.no_query_block", server = policy.label())))?;
     let context = Context::new(statement, schema);
     let mut next_id = 0;
     let root = query_block(block, &context, &mut next_id);

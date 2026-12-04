@@ -13,11 +13,6 @@ mod value;
 pub use value::{PLATFORMS, Platform};
 
 impl Platform {
-    /// How a person names it: "Amazon RDS", "Azure Database for PostgreSQL".
-    pub fn label(self, engine: Engine) -> &'static str {
-        self.label_in(engine.spec())
-    }
-
     pub fn label_in(self, profile: &crate::Profile) -> &'static str {
         match self {
             Platform::AmazonRds => "Amazon RDS",

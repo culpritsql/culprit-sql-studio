@@ -69,11 +69,6 @@ impl Original<'_> {
     }
 }
 
-/// `primary` is one exact native Activity row, not a caller-selected display key or a SQL-text match.
-pub fn explain(originals: &[Original<'_>], primary: &DiagnosticEvidenceRef) -> Result<CommitPipelineReport> {
-    explain_with(originals, primary, None)
-}
-
 pub fn explain_in(
     originals: &[Original<'_>],
     primary: &DiagnosticEvidenceRef,

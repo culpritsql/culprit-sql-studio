@@ -10,7 +10,7 @@ use crate::insights::{PlanInput, PlanInsights, PlanRunContext};
 mod current_type_schema;
 pub(crate) use current_type_schema::require_owner as require_showplan_fact_owner;
 mod page_server_io;
-pub use current_type_schema::{explain as plan_type_schema, explain_in as plan_type_schema_in};
+pub use current_type_schema::explain_in as plan_type_schema_in;
 
 #[derive(Clone, Copy)]
 pub enum StepShare {
@@ -24,11 +24,6 @@ impl StepShare {
             Self::EstimatedCost(share) | Self::MeasuredTime { share, .. } => share,
         }
     }
-}
-
-/// The hottest displayed operator and the share used to select it.
-pub fn hottest_step(plan: &Plan) -> Option<(&PlanNode, StepShare)> {
-    hottest_step_for(plan, crate::insights::does_real_work(plan), |node| plan.step_share(node))
 }
 
 /// The hottest displayed operator and share under the admitted plan's policy.
@@ -71,21 +66,6 @@ pub struct PlanViewContext<'a> {
     pub insights: Option<&'a PlanInsights>,
 }
 
-pub fn plan_view_standalone(plan: &Plan) -> PlanView {
-    plan_view_with(plan, PlanViewContext { measurement: None, runs: None, insights: plan.insights.as_ref() })
-}
-
-#[cfg(feature = "telemetry")]
-pub fn plan_view(plan: &Plan, query: Option<&QueryStat>) -> PlanView {
-    with_insights(plan, query, plan.insights.as_ref())
-}
-
-#[cfg(feature = "telemetry")]
-pub fn with_insights(plan: &Plan, query: Option<&QueryStat>, insights: Option<&PlanInsights>) -> PlanView {
-    let measured = query.map(|query| (query, plan.engine.spec().statement_metrics().reads));
-    with_prepared_insights(PlanInput::Saved(plan), measured, insights)
-}
-
 /// Transitional saved/prepared presentation. Lane callers replace it with a checked workload plan.
 #[cfg(feature = "telemetry")]
 #[doc(hidden)]
@@ -98,7 +78,7 @@ pub fn with_prepared_insights(
         query_id: query.id.clone(),
         plan_id: query.plan_id.clone(),
     });
-    let runs = measured.map(|(query, unit)| PlanRunContext::for_plan_input(input, query, unit));
+    let runs = measured.map(|(query, unit)| PlanRunContext::from_query_with_read_unit(query, unit));
     plan_view_in(input, PlanViewContext { measurement, runs: runs.as_ref(), insights })
 }
 
@@ -115,10 +95,6 @@ pub fn with_insights_in(view: AdmittedPlanView<'_>, workload: &crate::insights::
         PlanInput::Resolved(view),
         PlanViewContext { measurement, runs: Some(workload.context()), insights: view.wire().insights.as_ref() },
     ))
-}
-
-pub fn plan_view_with(plan: &Plan, context: PlanViewContext<'_>) -> PlanView {
-    plan_view_in(PlanInput::Saved(plan), context)
 }
 
 /// Present a standalone plan under its admitted policy.
@@ -139,10 +115,7 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
     let real_work = input.does_real_work();
     let guessed: BTreeMap<_, _> = plan.guesses().into_iter().collect();
     let uncosted: Vec<_> = input.uncosted_steps().iter().map(|n| n.id).collect();
-    let actual = match input {
-        PlanInput::Saved(plan) => culprit_core::actual_summary(plan),
-        PlanInput::Resolved(view) => culprit_core::actual::actual_summary_in(view),
-    };
+    let actual = culprit_core::actual::actual_summary_in(input.view());
     let timed_total_ms = actual.as_ref().and_then(|a| a.operator_time_ms);
     let times = timed_total_ms.and_then(|_| culprit_core::self_times(plan));
     let mut subtree = BTreeMap::new();
@@ -201,10 +174,7 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
         })
         .collect();
     PlanView {
-        current_type_schema: match input {
-            PlanInput::Saved(plan) => plan_type_schema(plan),
-            PlanInput::Resolved(view) => plan_type_schema_in(view),
-        },
+        current_type_schema: plan_type_schema_in(input.view()),
         kind: plan.kind,
         query: measurement,
         focus_checks: culprit_core::plan_view::PLAN_FOCUS_CHECKS.iter().map(|id| (*id).into()).collect(),
@@ -226,9 +196,7 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
             .map(|i| PlanInsightShare {
                 rule: i.rule.clone(),
                 nodes: i.nodes.clone(),
-                share: if matches!(input, PlanInput::Resolved(_))
-                    && (i.nodes.is_empty() || i.nodes.iter().any(|id| !nodes.iter().any(|node| node.id == *id)))
-                {
+                share: if i.nodes.is_empty() || i.nodes.iter().any(|id| !nodes.iter().any(|node| node.id == *id)) {
                     None
                 } else {
                     crate::insights::stated_share_for(input, i)
@@ -236,20 +204,6 @@ fn plan_view_in(input: PlanInput<'_>, context: PlanViewContext<'_>) -> PlanView 
             })
             .collect(),
     }
-}
-
-pub fn present_plan_standalone(plan: &mut Plan) {
-    plan.view = Some(plan_view_standalone(plan));
-}
-
-#[cfg(feature = "telemetry")]
-pub fn present_plan(plan: &mut Plan, query: Option<&QueryStat>) {
-    plan.view = Some(plan_view(plan, query));
-}
-
-/// In-flight rows and timing are not a completed run. Its layout uses estimated cost, with progress overlaid separately.
-pub fn present_progress_plan(plan: &mut Plan) {
-    plan.view = Some(plan_view_standalone(&estimated_progress_plan(plan)));
 }
 
 /// Build the estimated layout for an admitted in-flight plan. Assign it to the original plan's view.

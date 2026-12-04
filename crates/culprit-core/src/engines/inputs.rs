@@ -10,58 +10,41 @@ use crate::{
 #[cfg(feature = "telemetry")]
 use crate::{Report, Snapshot};
 
-/// Transitional analysis input. Admitted entries supply a resolved handle; only legacy entry
-/// methods may construct a saved input. Neither ownership validation nor preparation can
-/// downgrade an admitted input. Landing 5 removes this seam and its legacy constructor.
+/// The admitted engine policy for a check and its helpers.
 #[derive(Clone, Copy)]
 pub struct EngineAccess {
-    id: EngineId,
-    engine: Option<ResolvedEngine>,
+    engine: ResolvedEngine,
 }
 
 impl EngineAccess {
-    /// Compatibility constructor for legacy entry methods, checked by dev/check-boundaries.py.
-    #[doc(hidden)]
-    pub fn for_legacy_entry(id: EngineId) -> Self {
-        Self { id, engine: None }
-    }
-
     pub fn admitted(engine: ResolvedEngine) -> Self {
-        Self { id: engine.id(), engine: Some(engine) }
+        Self { engine }
     }
 
     pub fn resolved(self) -> Option<ResolvedEngine> {
-        self.engine
+        Some(self.engine)
     }
 
     pub fn id(self) -> EngineId {
-        self.id
+        self.engine.id()
     }
 
     pub fn profile(self) -> &'static super::Profile {
-        match self.engine {
-            Some(engine) => engine.spec(),
-            None => self.id.spec(),
-        }
+        self.engine.spec()
     }
 
     pub fn grammar(self) -> &'static GrammarProfile {
-        self.profile().grammar()
+        self.engine.grammar()
     }
 
     pub fn require_owner(self, id: EngineId) -> Result<()> {
-        if let Some(engine) = self.engine {
-            require_owner(id, engine)?;
-        }
-        Ok(())
+        require_owner(id, self.engine)
     }
 
-    /// The legacy pipeline followed a prepare plug-in's new id. The admitted pipeline requires its original owner.
+    /// Preparation must preserve the admitted snapshot owner.
     #[cfg(feature = "telemetry")]
     pub fn after_prepare(&mut self, id: EngineId) -> Result<()> {
-        self.require_owner(id)?;
-        self.id = id;
-        Ok(())
+        self.require_owner(id)
     }
 
     #[cfg(feature = "telemetry")]

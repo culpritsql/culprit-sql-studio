@@ -171,13 +171,6 @@ fn finding_body(
     Ok(())
 }
 
-/// One finding as a page: what's happening, the evidence, the query with its plan (the step to look at outlined), the
-/// fix and how to verify it.
-pub fn finding_html(report: &Report, finding: &Finding, options: &ExportOptions) -> String {
-    finding_page(ReportExport::new(report, None, options).expect("legacy export has no admission"), finding)
-        .expect("legacy export has no admission")
-}
-
 pub fn finding_html_in(
     report: &culprit_core::ResolvedReport<'_>,
     finding: &Finding,
@@ -192,11 +185,6 @@ pub(super) fn finding_page(export: ReportExport<'_>, finding: &Finding) -> culpr
     finding_body(&mut body, &export, finding, "h1", 0)?;
     let chip = t!("engine.export.page.finding_chip", id = &finding.id);
     Ok(page(&title.title, &[export.label().to_string(), chip], &body, export.options, &exported_at()))
-}
-
-/// Every finding of a scan on one page, highest impact first.
-pub fn report_html(report: &Report, options: &ExportOptions) -> String {
-    report_page(report, None, options).expect("legacy export has no admission")
 }
 
 pub fn report_html_in(

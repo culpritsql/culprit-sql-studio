@@ -407,18 +407,6 @@ fn builtin_provider_owner(id: Engine) -> crate::ResolvedEngine {
     roster.require(&id).expect("the provider owner was installed")
 }
 
-impl dyn Provider + '_ {
-    /// Legacy standalone read. Live scans call the provider with their admitted input.
-    pub async fn deadlocks(&self, since_hours: f64) -> Result<crate::deadlock::DeadlockReport> {
-        self.deadlocks_in(since_hours, crate::EngineAccess::for_legacy_entry(self.engine())).await
-    }
-
-    /// Legacy standalone read. Live scans call the provider with their admitted input.
-    pub async fn recorded_changes(&self, since: &str) -> Result<Vec<crate::events::ChangeEvent>> {
-        self.recorded_changes_in(since, crate::EngineAccess::for_legacy_entry(self.engine())).await
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

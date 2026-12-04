@@ -937,11 +937,6 @@ pub(super) fn query_json(report: &Report, q: &QueryStat) -> Value {
     })
 }
 
-#[cfg(test)]
-pub(super) fn compact_report(report: &Report, path: &Path) -> Value {
-    compact_report_in(report, path, report.snapshot.server.engine.spec())
-}
-
 pub(super) fn compact_report_in(report: &Report, path: &Path, profile: &culprit_core::Profile) -> Value {
     let s = &report.snapshot;
     json!({

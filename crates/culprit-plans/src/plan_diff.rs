@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::plan_compare::{CompareContext, PlanName, Scenario, scenarios};
+use crate::plan_compare::{PlanName, Scenario, scenarios};
 use culprit_core::format::{self, digits};
 use culprit_core::plan::{NodeKind, Plan, PlanNode, PlanWarning};
 use culprit_core::{PlanPolicy, engines::PlanView, t};
@@ -153,16 +153,6 @@ impl HypotheticalIndexVerification {
 
 /// Compare a baseline estimated plan against a hypothetical estimated plan with virtual indexes, identifying which
 /// virtual indexes were chosen and computing the structural [`PlanDiff`].
-pub fn verify_hypothetical_index(baseline: Plan, hypothetical: Plan) -> HypotheticalIndexVerification {
-    let diff = plan_diff_named(
-        &baseline,
-        &t!("core.plan_diff.name.current"),
-        &hypothetical,
-        &t!("core.plan_diff.name.virtual_index"),
-    );
-    hypothetical_index_verification(baseline, hypothetical, diff)
-}
-
 /// Compare both plans under the roster used to obtain them.
 pub fn verify_hypothetical_index_in(
     baseline: Plan,
@@ -218,49 +208,13 @@ fn hypothetical_index_verification(
     }
     let uses_virtual_index = !used_virtual_indexes.is_empty();
     HypotheticalIndexVerification {
-        baseline,
-        hypothetical,
+        baseline: baseline.clone(),
+        hypothetical: hypothetical.clone(),
         diff,
         virtual_indexes,
         used_virtual_indexes,
         uses_virtual_index,
     }
-}
-
-/// Compare plan `b` against plan `a` (the baseline), naming them "plan A" and "plan B" in the headlines.
-pub fn plan_diff(a: &Plan, b: &Plan) -> PlanDiff {
-    compare(
-        a,
-        &PlanName { inline: &t!("core.plan_diff.name.plan_a"), initial: &t!("core.plan_diff.name.plan_a_initial") },
-        b,
-        &PlanName { inline: &t!("core.plan_diff.name.plan_b"), initial: &t!("core.plan_diff.name.plan_b_initial") },
-        crate::plan_compare::ScenarioCatalogs::default(),
-        None,
-    )
-}
-
-/// Compare plan `b` against plan `a` (the baseline); headlines refer to them by the given names ("Plan 815", "staging").
-pub fn plan_diff_named(a: &Plan, name_a: &str, b: &Plan, name_b: &str) -> PlanDiff {
-    plan_diff_in(a, name_a, b, name_b, &CompareContext::default())
-}
-
-/// [`plan_diff_named`] with what Culprit knows about the database (statistics from its latest scan), so scenarios can
-/// say "statistics on orders are stale".
-/// Transitional saved entry retained for callers still moving to checked inputs.
-#[doc(hidden)]
-pub fn plan_diff_in(a: &Plan, name_a: &str, b: &Plan, name_b: &str, context: &CompareContext) -> PlanDiff {
-    let catalogs = crate::plan_compare::ScenarioCatalogs::saved((a.engine == b.engine).then_some(context));
-    diff_with_catalogs(a, name_a, b, name_b, catalogs)
-}
-
-pub(crate) fn diff_with_catalogs(
-    a: &Plan,
-    name_a: &str,
-    b: &Plan,
-    name_b: &str,
-    catalogs: crate::plan_compare::ScenarioCatalogs<'_>,
-) -> PlanDiff {
-    compare(a, &PlanName::supplied(name_a), b, &PlanName::supplied(name_b), catalogs, None)
 }
 
 /// Compare operator trees after admitting both complete plans against one roster.
@@ -289,7 +243,7 @@ pub(crate) fn diff_for_admitted_pair(
         b.wire(),
         &PlanName::supplied(name_b),
         catalogs,
-        Some([a.policy(), b.policy()]),
+        [a.policy(), b.policy()],
     )
 }
 
@@ -299,7 +253,7 @@ fn compare(
     b: &Plan,
     name_b: &PlanName<'_>,
     catalogs: crate::plan_compare::ScenarioCatalogs<'_>,
-    policies: Option<[PlanPolicy; 2]>,
+    policies: [PlanPolicy; 2],
 ) -> PlanDiff {
     let fa = Flat::new(a);
     let fb = Flat::new(b);
@@ -793,7 +747,7 @@ fn headlines(
     fa: &Flat,
     fb: &Flat,
     [name_a, name_b]: [&PlanName<'_>; 2],
-    policies: Option<[PlanPolicy; 2]>,
+    policies: [PlanPolicy; 2],
 ) -> Vec<String> {
     let mut out = Vec::new();
     if !diff.comparable {
@@ -1672,8 +1626,6 @@ mod reply_admission_tests {
         trait AmbiguousIfDeserializable<Choice> {
             fn check() {}
         }
-        impl<T: ?Sized> AmbiguousIfDeserializable<()> for T {}
-        impl<T: serde::de::DeserializeOwned> AmbiguousIfDeserializable<u8> for T {}
         let _ = <HypotheticalIndexVerification as AmbiguousIfDeserializable<_>>::check;
 
         let plan = crate::parse_plan("QUERY PLAN\n`--SCAN orders").unwrap();

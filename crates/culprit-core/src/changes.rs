@@ -356,11 +356,6 @@ mod telemetry_changes {
         }
     }
 
-    /// Judge every query between the two periods.
-    pub fn compare(connection: &str, engine: Engine, data: PeriodData, options: &CompareOptions) -> Changes {
-        compare_with(connection, engine, engine.spec(), data, options)
-    }
-
     pub fn compare_in(
         connection: &str,
         engine: crate::ResolvedEngine,
@@ -548,11 +543,6 @@ mod telemetry_changes {
     pub fn times(ratio: f64) -> String {
         let n = if ratio >= 10.0 { format!("{ratio:.0}") } else { format!("{ratio:.1}") };
         t!("common.factor", n = digits(n))
-    }
-
-    /// Plain-language sentence for one query. Times are UTC here; the app shows them in local time.
-    pub fn headline(c: &QueryChange, engine: Engine, source: TimelineSource, min: f64) -> String {
-        headline_in(c, engine.spec(), source, min)
     }
 
     pub fn headline_in(c: &QueryChange, profile: &crate::Profile, source: TimelineSource, min: f64) -> String {

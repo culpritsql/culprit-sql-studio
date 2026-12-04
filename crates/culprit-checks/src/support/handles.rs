@@ -65,13 +65,6 @@ pub fn first_verb(text: &str) -> Option<(usize, &'static str)> {
         .min_by_key(|(at, _)| *at)
 }
 
-/// The table an INSERT, UPDATE, DELETE or MERGE names as the one it changes, as written (`dbo.orders`), unquoted and
-/// lower-cased: past a `WITH` list, `TOP (n)`, INTO, FROM and ONLY, and an alias (T-SQL's `UPDATE o … FROM orders o`)
-/// resolved to its table. `None` for a read, a table variable, or anything else.
-pub fn write_target(text: &str, engine: Engine) -> Option<String> {
-    write_target_in(text, engine.grammar())
-}
-
 pub fn write_target_in(text: &str, grammar: &GrammarProfile) -> Option<String> {
     if let Some(base) = culprit_core::sql::cte_write_target_for_grammar(text, grammar) {
         return Some(base.to_ascii_lowercase());
@@ -177,11 +170,6 @@ pub(crate) fn check_monitoring_query(q: &QueryStat, plan: Option<PlanInput<'_>>)
     plan.map_or_else(|| is_monitoring_text(&q.text), |plan| is_monitoring_query_in(q, plan))
 }
 
-/// Statements reading the engine's own catalogs (monitoring tools, IDEs, migrations' introspection): real load, but not the application's to fix.
-pub fn is_monitoring_query(q: &QueryStat) -> bool {
-    check_monitoring_query(q, check_query_plan(q, None))
-}
-
 pub fn is_monitoring_query_in(q: &QueryStat, plan: culprit_plans::insights::PlanInput<'_>) -> bool {
     let Ok(view) = plan.admitted_view() else { return is_monitoring_text(&q.text) };
     let policy = view.policy();
@@ -244,10 +232,6 @@ pub(crate) fn app_queries_with_profile<'a>(
 ) -> impl Iterator<Item = &'a QueryStat> {
     let policy = (profile.unqualified_monitoring_relations(), profile.grammar());
     snapshot.queries().iter().filter(move |q| !is_monitoring_with(&q.text, || policy))
-}
-
-pub fn app_queries(snapshot: &Snapshot) -> impl Iterator<Item = &QueryStat> {
-    app_queries_with_profile(snapshot, snapshot.server.engine.spec())
 }
 
 pub fn mentions_word(text: &str, word: &str) -> bool {

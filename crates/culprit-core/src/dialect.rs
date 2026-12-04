@@ -14,7 +14,7 @@ pub(crate) use grammar::strip_asc_desc;
 pub use grammar::{
     Backslash, CompilationDirective, DashCommentRule, Dialect, DollarQuote, DoubleQuote, GrammarProfile,
     HashLineComment, IdentifierQuote, ImplicitStatementBoundary, IndexKeys, LineCommentEnd, LineCommentKind, NewIndex,
-    Online, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode, SqlToken, UnicodeQuotes, quote_strict,
+    Online, PredicateCase, PreviewLimit, SettingTextLiteral, SqlMode, SqlToken, UnicodeQuotes,
 };
 #[cfg(feature = "telemetry")]
 pub use grammar::{CreateIndexGrammar, MaintenanceGrammar};
@@ -24,6 +24,6 @@ pub(crate) use identifiers::identifier_token_end_for_grammar;
 pub use identifiers::{catalog_identifier_parts_for_grammar, statement_identifier_prefix_for_grammar};
 #[cfg(feature = "telemetry")]
 pub(crate) use maintenance_kind::MaintenanceKind;
-pub use snapshot_ddl::{TableDdl, TableDdlItem};
 #[cfg(feature = "telemetry")]
-pub use snapshot_ddl::{snapshot_table_ddls, snapshot_table_ddls_for, table_ddl};
+pub use snapshot_ddl::snapshot_table_ddls_for;
+pub use snapshot_ddl::{TableDdl, TableDdlItem};

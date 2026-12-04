@@ -9,10 +9,7 @@ const MIN_GRANT_WAIT_MS: f64 = 100.0;
 
 pub(super) fn memory_grant_feedback(cx: &Cx) -> Vec<Draft> {
     use culprit_core::plan_facts::PlanMemoryGrantFeedback;
-    let feedback = match cx.input {
-        PlanInput::Saved(plan) => PlanMemoryGrantFeedback::disabled_in(plan),
-        PlanInput::Resolved(view) => PlanMemoryGrantFeedback::disabled_for_view(view),
-    };
+    let feedback = PlanMemoryGrantFeedback::disabled_for_view(cx.input.view());
     let Some(feedback) = feedback else {
         return Vec::new();
     };

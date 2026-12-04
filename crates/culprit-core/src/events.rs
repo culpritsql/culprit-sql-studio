@@ -341,13 +341,6 @@ impl EventSelection {
     }
 }
 
-/// Tie events to the queries that changed around them, append the strongest one to each query's headline, list the
-/// events in `changes.events` and mention them in the summary.
-pub fn correlate(changes: &mut Changes, events: Vec<ChangeEvent>) {
-    let grammar = changes.engine.grammar();
-    correlate_for_grammar(changes, events, grammar);
-}
-
 /// Correlate with the admitted grammar of this comparison's measured source.
 pub fn correlate_in(
     changes: &mut Changes,

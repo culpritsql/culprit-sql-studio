@@ -525,11 +525,6 @@ impl Pressure {
     }
 }
 
-/// The stable key, label and plain meaning of a category, worded for this engine.
-pub fn category_info(key: &str, engine: Engine) -> (String, String) {
-    category_info_in(key, engine.spec())
-}
-
 pub fn category_info_in(key: &str, profile: &crate::Profile) -> (String, String) {
     let name = profile.label();
     let (label, meaning) = match key {
@@ -555,12 +550,6 @@ pub fn category_info_in(key: &str, profile: &crate::Profile) -> (String, String)
     };
     let meaning = profile.unavailable_wait_categories().map(|reason| crate::i18n::t(reason, &[])).unwrap_or(meaning);
     (label, meaning)
-}
-
-/// What a category means, in its first sentence alone: [`category_info`]'s meaning, short enough for a tile. Its own
-/// message, never the meaning cut at a full stop.
-pub fn category_gist(key: &str, engine: Engine) -> String {
-    category_gist_in(key, engine.spec())
 }
 
 pub fn category_gist_in(key: &str, profile: &crate::Profile) -> String {

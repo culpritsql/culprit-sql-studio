@@ -44,11 +44,11 @@ pub(crate) mod yugabyte;
 
 #[cfg(feature = "telemetry")]
 pub(crate) use plan::redact_mssql_parameter_context;
+pub use plan::is_showplan_xml_document;
 pub(crate) use plan::redact_native_for_profile;
-pub use plan::{is_showplan_xml_document, redact_native, redact_parameter_context, redact_plan};
 pub use plan::{redact_native_in, redact_parameter_context_in, redact_plan_in};
 pub(crate) use sql::redact_sql_with_grammar;
-pub use sql::{redact_prose, redact_prose_for_grammar, redact_sql, redact_sql_in_mode, redact_strings, strip_database};
+pub use sql::{redact_prose_for_grammar, strip_database};
 pub use sql::{
     redact_prose_in_mode_for_grammar, redact_sql_for_grammar, redact_sql_in_mode_for_grammar,
     redact_strings_for_grammar,
@@ -333,20 +333,6 @@ fn admit_shared_evidence<T>(
             snapshot.record_unavailable_evidence(source, message);
             None
         }
-    }
-}
-
-/// A snapshot to build text that leaves the machine from (an export, a digest posted to chat): statements, plans,
-/// query samples and deadlock statements go through the SQL lexer, so their literals become placeholders, and the
-/// parameter values plans were compiled for are dropped. Findings checked from it can only quote what is left, so
-/// nothing has to be picked back out of their prose: re-check this, don't redact the findings of the original.
-#[cfg(feature = "telemetry")]
-pub fn redact_snapshot(snapshot: &Snapshot) -> Snapshot {
-    match redact_snapshot_with(snapshot, snapshot.server.engine.spec(), |plan| {
-        Ok::<_, std::convert::Infallible>(redact_plan(plan))
-    }) {
-        Ok(redacted) => redacted,
-        Err(never) => match never {},
     }
 }
 
@@ -854,14 +840,6 @@ fn is_iso_date_or_timestamp(s: &str) -> bool {
     } else {
         crate::format::epoch_seconds(trimmed).is_some()
     }
-}
-
-/// A second layer over [`redact_snapshot`], for text from a finding that wasn't checked from a redacted snapshot (a
-/// plug-in check an export can't re-run): its prose redacted with [`redact_prose`], which reads SQL out of prose by
-/// heuristics and so can't be the only layer. Fix SQL can also quote catalog predicates or plugin-supplied values.
-#[cfg(feature = "telemetry")]
-pub fn redact_finding(finding: &Finding, engine: Engine) -> Finding {
-    redact_finding_for_grammar(finding, engine.grammar())
 }
 
 /// Build a detached sharing projection under the admitted snapshot and evidence grammars.

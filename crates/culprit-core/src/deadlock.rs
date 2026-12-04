@@ -230,11 +230,6 @@ impl Deadlock {
         }
     }
 
-    /// Clear native actor labels and redact captured SQL before an imported/shared graph is exposed.
-    pub fn redact(&mut self, engine: Engine) {
-        self.redact_in(engine.spec());
-    }
-
     pub fn redact_in(&mut self, profile: &crate::Profile) {
         redact_processes_for_grammar(&mut self.processes, profile.grammar());
         classify_in(profile, self);
@@ -271,11 +266,6 @@ fn table_level(kind: &str) -> bool {
 fn row_level(kind: &str) -> bool {
     let k = kind.to_ascii_lowercase();
     k == "keylock" || k == "ridlock" || k == "pagelock" || k == "record" || k == "transaction" || k == "tuple"
-}
-
-/// Name the pattern and write the headline, explanation and fixes.
-pub fn classify(engine: Engine, deadlock: &mut Deadlock) {
-    classify_in(engine.spec(), deadlock);
 }
 
 pub fn classify_in(profile: &crate::Profile, deadlock: &mut Deadlock) {

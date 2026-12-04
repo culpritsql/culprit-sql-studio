@@ -7,10 +7,6 @@ use crate::{
 
 pub const MAX_MAINTENANCE_STATEMENT_BYTES: usize = 64 * 1024;
 
-pub fn classify_maintenance(engine: Engine, observation: &ActivityObservation) -> MaintenanceClassification {
-    classify_maintenance_for_grammar(engine.grammar(), observation)
-}
-
 pub fn classify_maintenance_for_grammar(
     grammar: &crate::dialect::GrammarProfile,
     observation: &ActivityObservation,

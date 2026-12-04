@@ -65,12 +65,6 @@ fn annotate(snapshot: &mut Snapshot, admitted: Option<(EngineAccess, CheckPlans<
     }
 }
 
-/// A retained cache plan has no operator measurements from the statement's selected workload period.
-pub fn present_retained_plan(plan: &mut Plan, note: &str) {
-    plan.insights = Some(retained_insights(PlanInput::Saved(plan), note));
-    culprit_plans::view::present_plan(plan, None);
-}
-
 pub fn present_retained_plan_in(
     plan: &mut Plan,
     note: &str,
@@ -96,12 +90,6 @@ fn retained_insights(plan: PlanInput<'_>, note: &str) -> PlanInsights {
         item.fix_sql = None;
     }
     PlanInsights { scan_context: Some(true), items, note: Some(note.into()) }
-}
-
-/// Read a captured or fetched plan in the context of the selected scan. Structural concerns remain useful for
-/// growing tables even when the selected workload does not justify treating them as current incidents.
-pub fn query_plan_insights(snapshot: &Snapshot, query: &QueryStat, plan: &Plan) -> PlanInsights {
-    query_plan_insights_in(snapshot, query, PlanInput::Saved(plan), None)
 }
 
 pub fn query_plan_insights_in(

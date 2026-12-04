@@ -125,10 +125,6 @@ struct Shape {
 }
 
 impl Aggregator {
-    pub fn new(engine: Engine) -> Self {
-        Self::with_grammar(engine.grammar())
-    }
-
     pub fn with_grammar(grammar: &'static GrammarProfile) -> Self {
         Aggregator {
             grammar,
@@ -405,12 +401,6 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// A reader for the format `sample` (the log's first lines) is in; `None` when no line is a format Culprit reads.
-    /// The sample isn't consumed: feed it with the rest.
-    pub fn detect<'a>(sample: impl IntoIterator<Item = &'a str>, engine: Engine) -> Option<Reader> {
-        Self::detect_with_grammar(sample, engine.grammar())
-    }
-
     pub fn detect_with_grammar<'a>(
         sample: impl IntoIterator<Item = &'a str>,
         grammar: &'static GrammarProfile,
@@ -457,19 +447,6 @@ impl Reader {
             }
         }
     }
-}
-
-/// Read a whole log held in memory. `None` when no line is a format Culprit reads.
-pub fn read<'a>(
-    lines: impl IntoIterator<Item = &'a str> + Clone,
-    engine: Engine,
-) -> Option<(&'static str, Aggregator)> {
-    let mut reader = Reader::detect(lines.clone(), engine)?;
-    let name = reader.format();
-    for line in lines {
-        reader.line(line);
-    }
-    Some((name, reader.finish()))
 }
 
 #[cfg(test)]

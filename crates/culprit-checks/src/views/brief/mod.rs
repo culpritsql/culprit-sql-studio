@@ -13,15 +13,9 @@ mod plan_share;
 
 pub use codebase::gone_after_rescan;
 use culprit_plans::export::finding_no_share_reason;
-pub use plan_share::{finding_step, finding_step_in, finding_step_share, finding_step_share_in};
+pub use plan_share::{finding_step_in, finding_step_share_in};
 
 use codebase::codebase;
-
-/// A self-contained markdown brief a coding agent can act on without access to the database.
-pub fn agent_brief(report: &Report, finding: &Finding) -> String {
-    brief_with_profile(report, finding, report.snapshot.server.engine.spec(), None, None)
-        .expect("legacy briefs do not admit plans")
-}
 
 pub fn agent_brief_in(report: &ResolvedReport<'_>, finding: &Finding) -> culprit_core::Result<String> {
     let snapshot = report.snapshot();

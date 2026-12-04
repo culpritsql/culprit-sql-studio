@@ -341,10 +341,6 @@ pub fn worker_skew(plan: &Plan) -> Option<WorkerSkew> {
     found
 }
 
-pub fn actual_summary(plan: &Plan) -> Option<ActualSummary> {
-    actual_summary_for(plan, || trigger_timings(plan))
-}
-
 pub fn actual_summary_in(view: crate::engines::PlanView<'_>) -> Option<ActualSummary> {
     actual_summary_for(view.wire(), || trigger_timings_in(view))
 }
@@ -416,11 +412,6 @@ pub struct TriggerTiming {
     pub relation: Option<String>,
     pub time_ms: f64,
     pub calls: Option<f64>,
-}
-
-/// Trigger totals are separate from operator timings; BEFORE triggers overlap their modifying node's time.
-pub fn trigger_timings(plan: &Plan) -> Vec<TriggerTiming> {
-    trigger_timings_for(plan, plan.engine.spec().supports_plan_trigger_timings())
 }
 
 pub fn trigger_timings_in(view: crate::engines::PlanView<'_>) -> Vec<TriggerTiming> {

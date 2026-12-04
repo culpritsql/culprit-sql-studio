@@ -100,9 +100,9 @@ use culprit_core::{
 pub use agent::{AgentAccess, ApprovalOutcome, ApprovalRequest, AuditEntry, AuditOutcome};
 /// The extensions a SQLite database file usually has (the app's file picker filters on them).
 pub use connection::{ConnectionRemoval, DATABASE_FILE_EXTENSIONS};
-pub use culprit_checks::{agent_brief, index_advice, query_runtime_fragments, query_wait_fragments, source_overhead};
+pub use culprit_checks::{query_runtime_fragments, query_wait_fragments, source_overhead};
 pub use culprit_core::SshConfig;
-pub use culprit_plans::view::plan_type_schema;
+
 pub use discover::{Cloud, DiscoveredDatabase, DiscoveryResult};
 pub use import::{ImportCandidate, ImportRequest, ImportSelection, ImportSource};
 pub use marks::Mark;
@@ -1166,21 +1166,6 @@ impl Workspace {
     }
 }
 
-/// [`Workspace::drift`] for two reports already in hand (saved files, fixtures).
-pub fn drift_reports(a: &Report, b: &Report) -> Result<Drift> {
-    reporting::drift_reports(a, b)
-}
-
-/// The dashboard for a report already in hand (a saved file, a fixture), without a live read.
-pub fn dashboard_report(report: &Report) -> culprit_core::Dashboard {
-    reporting::dashboard_report(report)
-}
-
-/// Where a snapshot's database time went, by wait category with the queries behind each (saved files, fixtures).
-pub fn explain_waits(snapshot: &culprit_core::Snapshot) -> Option<culprit_core::WaitsReport> {
-    reporting::explain_waits(snapshot)
-}
-
 /// Compare two reports with each side interpreted under its admitted owner.
 pub fn drift_reports_in(a: &Report, b: &Report, roster: &culprit_core::Roster) -> Result<Drift> {
     let a_scope = resolve_report(a, roster)?;
@@ -1260,16 +1245,6 @@ pub fn explain_blocking(
     read_complete: bool,
 ) -> Result<culprit_core::BlockingReport> {
     culprit_checks::focused_blocking::explain(source, rows, read_complete)
-}
-
-/// Lint migration or DDL SQL offline against a saved snapshot's catalog, table sizes and indexes.
-pub fn lint_sql(snapshot: &culprit_core::Snapshot, sql: &str) -> Vec<culprit_core::Finding> {
-    culprit_checks::lint_sql(snapshot, sql)
-}
-
-/// Apply all safe DDL auto-fixes recommended by [`lint_sql`] to `sql`, returning `(rewritten_sql, fixes_applied)`.
-pub fn apply_sql_fixes(snapshot: &culprit_core::Snapshot, sql: &str) -> (String, usize) {
-    culprit_checks::apply_sql_fixes(snapshot, sql)
 }
 
 /// Lint SQL against a snapshot whose engine was admitted by the caller.

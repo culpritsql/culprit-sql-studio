@@ -6,26 +6,6 @@ use super::*;
 mod spool;
 pub(super) use spool::{EAGER_SPOOL_OWNER, eager_spool, is_eager_index_spool};
 
-/// A `CREATE INDEX` to copy, in the engine's dialect. A plan doesn't say the server's edition, so SQL Server's online
-/// build is suggested, not assumed. Culprit never runs it.
-pub(super) fn index_sql(
-    engine: Engine,
-    table: &str,
-    keys: &[String],
-    include: &[String],
-    kind: Option<&str>,
-) -> Option<String> {
-    let profile = engine.spec();
-    index_sql_for(
-        profile.dialect(),
-        profile.table_dialect(kind),
-        profile.preserves_generated_index_name_case(),
-        table,
-        keys,
-        include,
-    )
-}
-
 fn index_sql_in(
     input: PlanInput<'_>,
     table: &str,
@@ -33,11 +13,15 @@ fn index_sql_in(
     include: &[String],
     kind: Option<&str>,
 ) -> Option<String> {
-    let (dialect, table_dialect, preserve_name_case) = input.fact(
-        |profile| (profile.dialect(), profile.table_dialect(kind), profile.preserves_generated_index_name_case()),
-        |policy| (policy.dialect(), policy.table_dialect(kind), policy.preserves_generated_index_name_case()),
-    );
-    index_sql_for(dialect, table_dialect, preserve_name_case, table, keys, include)
+    let policy = input.policy();
+    index_sql_for(
+        policy.dialect(),
+        policy.table_dialect(kind),
+        policy.preserves_generated_index_name_case(),
+        table,
+        keys,
+        include,
+    )
 }
 
 fn index_sql_for(
@@ -310,10 +294,7 @@ pub(super) fn scan_filter(cx: &Cx) -> Vec<Draft> {
         // these columns (or for a seek, covers all of them), or none.
         let leaf = table_leaf(&table);
         let has = table_indexes(n).and_then(|list| {
-            let requires_sharding = cx.input.fact(
-                Profile::requires_docdb_sharding_for_index_catalog,
-                PlanPolicy::requires_docdb_sharding_for_index_catalog,
-            );
+            let requires_sharding = cx.input.policy().requires_docdb_sharding_for_index_catalog();
             if requires_sharding && list.iter().any(|i| i.hash_columns.is_none()) {
                 return None;
             }
@@ -533,10 +514,8 @@ pub(super) fn join_buffer(cx: &Cx) -> Vec<Draft> {
                     columns = &columns,
                     table = &leaf
                 );
-                d.fix_sql = n
-                    .object
-                    .as_ref()
-                    .and_then(|t| Engine::Mysql.dialect().refresh_statistics(&qualified(Engine::Mysql, t)));
+                d.fix_sql =
+                    n.object.as_ref().and_then(|t| cx.input.dialect().refresh_statistics(&cx.input.qualified(t)));
             }
             None => {
                 // An index pays for a join when the rows to match are few next to the table: one lookup each against

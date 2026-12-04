@@ -92,7 +92,7 @@ impl<'a> PlanRoster<'a> {
         hint: Option<EngineId>,
         observe: impl FnMut(PlanReadStep, PlanPolicy),
     ) -> Result<Plan, PlanReadError> {
-        crate::read_plan_with(text, crate::PlanSource::hint(hint), true, Some(self), observe)
+        crate::read_plan_with(text, crate::PlanSource::hint(hint), true, self, observe)
     }
 
     /// Interpret retained evidence only through the codecs belonging to its authenticated owner.
@@ -102,7 +102,7 @@ impl<'a> PlanRoster<'a> {
         owner: ResolvedEngine,
         observe: impl FnMut(PlanReadStep, PlanPolicy),
     ) -> Result<Plan, PlanReadError> {
-        crate::read_plan_with(text, crate::PlanSource::Retained(owner), true, Some(self), observe)
+        crate::read_plan_with(text, crate::PlanSource::Retained(owner), true, self, observe)
     }
 
     /// Admit and decode a portable wire plan without changing its node IDs or rendering it.

@@ -334,10 +334,6 @@ pub fn quote_in(dialect: &dyn culprit_core::dialect::Dialect, ident: &str) -> St
     dialect.quote(ident)
 }
 
-pub fn qualified(engine: Engine, schema: &str, name: &str) -> String {
-    qualified_in(engine.dialect(), schema, name)
-}
-
 pub fn qualified_in(dialect: &dyn culprit_core::dialect::Dialect, schema: &str, name: &str) -> String {
     dialect.qualified(&[schema, name])
 }
@@ -349,10 +345,6 @@ pub fn index_name(table: &str, columns: &[String]) -> String {
         name.push_str(&c.replace(' ', ""));
     }
     name.chars().filter(|c| c.is_alphanumeric() || *c == '_').take(60).collect()
-}
-
-pub fn supports_online_index(snapshot: &Snapshot) -> bool {
-    supports_online_index_in(snapshot, snapshot.server.engine.spec())
 }
 
 pub fn supports_online_index_in(snapshot: &Snapshot, profile: &culprit_core::Profile) -> bool {
@@ -460,12 +452,6 @@ pub fn counter_days(snapshot: &Snapshot) -> Option<f64> {
 /// Whether the counters cover enough time (20 hours) for a per-day rate that isn't an extrapolation.
 pub fn per_day_is_measured(days: f64) -> bool {
     days * 24.0 >= culprit_core::PER_DAY_MIN_HOURS
-}
-
-/// "about 1.2K times a day" over 20 hours or more of counters, otherwise what was counted and over how long: "340 times
-/// in the 5 hours since the server last restarted". `noun` is the key of a counted noun ([`counted`]).
-pub fn how_many(snapshot: &Snapshot, total: f64, days: f64, noun: &str) -> String {
-    how_many_with(snapshot, total, days, noun, snapshot.server.engine.spec(), || since_phrase(snapshot))
 }
 
 pub fn how_many_in(
@@ -664,12 +650,6 @@ fn counted_since(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> Cou
         Some(days) => Counted::Hours { n: (days * 24.0).round(), since },
         None => Counted::Since(t!("support.since.unknown")),
     }
-}
-
-/// When the server's counters count from, for a sentence about what they counted: "in the 3 days since the server
-/// last restarted", "since userstat was turned on or its statistics last flushed".
-pub fn since_phrase(snapshot: &Snapshot) -> String {
-    since_phrase_in(snapshot, culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine))
 }
 
 pub fn since_phrase_in(snapshot: &Snapshot, engine: culprit_core::EngineAccess) -> String {

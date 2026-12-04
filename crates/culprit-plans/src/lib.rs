@@ -13,7 +13,6 @@ pub mod admission;
 #[cfg(test)]
 mod availability_tests;
 mod compare;
-pub(crate) use compare::compare_redacted;
 mod deadlocks;
 #[cfg(test)]
 mod plan_facts_tests;
@@ -44,7 +43,7 @@ fn fixture_diff_named(a: &Plan, a_name: &str, b: &Plan, b_name: &str) -> PlanDif
 
 pub use culprit_core::PlanFormat;
 pub use deadlocks::parse_deadlocks;
-pub use export::{format_plan_tree, format_plan_tree_in};
+pub use export::format_plan_tree_in;
 pub use mssql::events::{parse_xel_batch as parse_xel_events, parse_xml_batch as parse_extended_events_xml};
 pub mod clickhouse;
 pub mod export;
@@ -74,14 +73,9 @@ pub mod xml;
 pub mod yugabyte;
 pub use plan_compare::{CompareCatalog, CompareCatalogs, CompareContext, Scenario, ScenarioKind};
 pub use plan_diff::{
-    ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis, plan_diff,
-    plan_diff_for_views, plan_diff_in, plan_diff_named, verify_hypothetical_index, verify_hypothetical_index_in,
+    ChangeKind, HypotheticalIndexVerification, NodeMatch, PlanChange, PlanDiff, PlanRegion, plan_cost_basis,
+    plan_diff_for_views, verify_hypothetical_index_in,
 };
-
-/// Compare already supplied plans. Native runtime inputs are re-read only from their existing native payloads.
-pub fn compare_plans(a: &Plan, name_a: &str, b: &Plan, name_b: &str, context: &CompareContext) -> PlanDiff {
-    compare::compare(a, name_a, b, name_b, context)
-}
 
 /// Compare two complete plans admitted by the same roster.
 pub fn compare_plans_in(
@@ -96,14 +90,6 @@ pub fn compare_plans_in(
     Ok(compare::compare_in(a, name_a, b, name_b, catalogs.for_pair(a, b)?))
 }
 
-/// Redact a plan for sharing, re-running plan insights over the redacted operator tree while preserving any
-/// scan-context restrictions from the source plan.
-pub fn redact_plan(plan: &Plan) -> Plan {
-    redact_plan_for(plan, culprit_core::redact::redact_plan(plan), crate::insights::annotate, |sql| {
-        culprit_core::redact::redact_sql(sql, plan.engine)
-    })
-}
-
 pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
     let policy = view.policy();
     redact_plan_for(
@@ -111,7 +97,7 @@ pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
         culprit_core::redact::redact_plan_in(view),
         |redacted| {
             let view = PlanView::open(redacted, policy).expect("redaction preserves plan identity");
-            redacted.insights = Some(crate::insights::annotate_resolved(view));
+            redacted.insights = Some(crate::insights::annotate_in(view));
         },
         |sql| culprit_core::redact::redact_sql_for_grammar(sql, policy.grammar()),
     )
@@ -174,13 +160,9 @@ impl DecodedPlan {
         &self.text
     }
 
-    pub fn parse(&self) -> Result<Plan> {
-        read_plan(&self.text, None, !self.transformed)
-    }
-
     /// Read a decoded file with its admitted parser, preserving its error-position policy.
     pub fn parse_in(&self, roster: &PlanRoster<'_>) -> Result<Plan> {
-        read_plan_with(&self.text, PlanSource::Detect, !self.transformed, Some(roster), |_, _| {})
+        read_plan_with(&self.text, PlanSource::Detect, !self.transformed, roster, |_, _| {})
             .map_err(PlanReadError::into_error)
     }
 }
@@ -232,16 +214,6 @@ fn native_format(format: PlanFormat, engine: Engine) -> PlanFormat {
     }
 }
 
-/// Read a plan from text in any supported format. The plan keeps the text it came from in `raw` so it can be saved again.
-pub fn parse_plan(input: &str) -> Result<Plan> {
-    read_plan(input, None, true)
-}
-
-/// Parse retained native evidence using its authenticated engine, without relabeling another engine's tree.
-pub fn parse_native_plan(input: &str, engine: Engine) -> Result<Plan> {
-    read_plan(input, Some(engine), true)
-}
-
 /// A format hint can route a shared serialization. Retained evidence instead has an authenticated owner.
 #[derive(Clone, Copy)]
 enum PlanSource {
@@ -264,16 +236,11 @@ impl PlanSource {
     }
 }
 
-fn read_plan(input: &str, source_engine: Option<Engine>, original_input: bool) -> Result<Plan> {
-    read_plan_with(input, PlanSource::hint(source_engine), original_input, None, |_, _| {})
-        .map_err(PlanReadError::into_error)
-}
-
 fn read_plan_with(
     input: &str,
     source: PlanSource,
     original_input: bool,
-    roster: Option<&PlanRoster<'_>>,
+    roster: &PlanRoster<'_>,
     mut observe: impl FnMut(PlanReadStep, PlanPolicy),
 ) -> std::result::Result<Plan, PlanReadError> {
     if input.len() > MAX_PLAN_BYTES {
@@ -306,7 +273,7 @@ fn read_plan_with(
             None => error,
         }
     };
-    let mysql_v1 = if roster.is_some() {
+    let mysql_v1 = {
         let shape = match format {
             PlanFormat::ShowplanXml => mssql::require_operator_depth(document),
             PlanFormat::PostgresText => postgres::text::require_operator_depth(block),
@@ -319,14 +286,12 @@ fn read_plan_with(
         };
         shape.map_err(unreadable)?;
         detected.native_json_shape(format, document, positioned).map_err(unreadable)?
-    } else {
-        None
     };
     // Detection no longer needs its untitled JSON tree once the native shape has been checked.
     drop(detected);
     // Portable inputs enter the same checked decoder used by browser diff and export.
-    let portable = match (roster, format) {
-        (Some(roster), PlanFormat::Culprit) => Some(decode_admitted_portable(
+    let portable = match format {
+        PlanFormat::Culprit => Some(decode_admitted_portable(
             document,
             PortableInput::Text { positioned },
             owner_hint,
@@ -337,8 +302,8 @@ fn read_plan_with(
         _ => None,
     };
     let admitted = if let Some((_, policy)) = &portable {
-        Some(*policy)
-    } else if let Some(roster) = roster {
+        *policy
+    } else {
         let owner = codec_owner(format).expect("native formats have a codec owner");
         if matches!(source, PlanSource::Retained(source) if source.id() != owner) {
             return Err(source_engine_mismatch().into());
@@ -349,9 +314,7 @@ fn read_plan_with(
         let policy = roster.resolve(&owner)?;
         roster.require_parser(policy, format)?;
         observe(PlanReadStep::Codec, policy);
-        Some(policy)
-    } else {
-        None
+        policy
     };
     let mut plan = if let Some((mut plan, _)) = portable {
         renumber_saved_plan(&mut plan);
@@ -383,16 +346,14 @@ fn read_plan_with(
                 sqlite::parse_text_at(without_bom, original_input, admitted)
             }
             PlanFormat::SqliteText => sqlite::parse_text_at(text, false, admitted),
-            PlanFormat::Culprit => culprit_json(document, positioned),
+            PlanFormat::Culprit => unreachable!("portable plans are decoded before native formats"),
         }
         .map_err(unreadable)?
     };
     if owner_hint.is_some_and(|engine| engine != plan.engine) {
         return Err(source_engine_mismatch().into());
     }
-    if let Some(policy) = admitted {
-        require_codec_owner(&plan, policy)?;
-    }
+    require_codec_owner(&plan, admitted)?;
     // Before anything walks the tree: a deeper one would make the scan or file it's saved in unreadable.
     if plan.depth() > culprit_core::plan::MAX_PLAN_DEPTH {
         return Err(unreadable(culprit_core::plan::too_deep()).into());
@@ -400,26 +361,19 @@ fn read_plan_with(
     if format != PlanFormat::Culprit {
         plan.raw = Some(block.into());
     }
-    if let Some(roster) = roster {
-        let view = roster.open(&plan)?;
-        let policy = view.policy();
-        observe(PlanReadStep::Insights, view.policy());
-        plan.insights = Some(crate::insights::annotate_resolved(view));
-        let view = PlanView::open(&plan, policy)?;
-        observe(PlanReadStep::Presentation, view.policy());
-        plan.view = Some(crate::view::plan_view_resolved(view));
-    } else {
-        crate::insights::annotate(&mut plan);
-        crate::view::present_plan_standalone(&mut plan);
-    }
+    let view = roster.open(&plan)?;
+    let policy = view.policy();
+    observe(PlanReadStep::Insights, policy);
+    plan.insights = Some(crate::insights::annotate_in(view));
+    let view = PlanView::open(&plan, policy)?;
+    observe(PlanReadStep::Presentation, policy);
+    plan.view = Some(crate::view::plan_view_resolved(view));
     // A number past what a double holds (1e309) reads as infinity, which a saved plan writes as nothing: the scan or
     // file it's saved in would never read back.
     if !can_reopen(&plan) {
         return Err(unreadable(Error::invalid(t!("engine.plans.number_too_large"))).into());
     }
-    if let Some(roster) = roster {
-        roster.open(&plan)?;
-    }
+    roster.open(&plan)?;
     Ok(plan)
 }
 
@@ -711,7 +665,7 @@ fn first_plan_value(value: Value) -> Value {
     }
 }
 
-fn mysql_json(text: &str, positioned: bool, policy: Option<PlanPolicy>) -> Result<Plan> {
+fn mysql_json(text: &str, positioned: bool, policy: PlanPolicy) -> Result<Plan> {
     let (value, statement) = read_json(text, positioned)?;
     let value = first_plan_value(value);
     if value.get("query_block").is_some() {
@@ -819,12 +773,6 @@ fn decode_saved_json<T: serde::de::DeserializeOwned>(
 ) -> Result<T> {
     enter_decoder();
     serde_json::from_str(text).map_err(|error| input.error(json_parse_message(&error, input.coordinates(text))))
-}
-
-fn culprit_json(text: &str, positioned: bool) -> Result<Plan> {
-    let mut plan = decode_saved_json(text, PortableInput::Text { positioned }, || {})?;
-    renumber_saved_plan(&mut plan);
-    Ok(plan)
 }
 
 fn renumber_saved_plan(plan: &mut Plan) {

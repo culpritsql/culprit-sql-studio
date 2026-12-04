@@ -5,10 +5,6 @@ use crate::{
     dialect::{CreateIndexGrammar, GrammarProfile, MaintenanceGrammar, MaintenanceKind},
 };
 
-pub fn maintenance_statement(text: &str, engine: Engine) -> Result<Option<MaintenanceKind>> {
-    maintenance_statement_for_grammar(text, engine.grammar())
-}
-
 pub fn maintenance_statement_for_grammar(text: &str, grammar: &GrammarProfile) -> Result<Option<MaintenanceKind>> {
     let statement = super::single_statement_for_grammar(text, grammar)?;
     let readings = readings_for_grammar(statement, grammar)?;

@@ -44,7 +44,7 @@ pub mod wait_resources;
 pub mod window;
 
 pub use actual::page_server_io::{PlanPageServerIo, PlanPageServerIoIssue, PlanPageServerMetric};
-pub use actual::{ActualSummary, NodeProgress, NodeRuntime, NodeState, actual_summary, self_times};
+pub use actual::{ActualSummary, NodeProgress, NodeRuntime, NodeState, self_times};
 #[cfg(feature = "telemetry")]
 pub use actual::{QueryProgress, SessionProgressContext};
 pub use changes::Period;
@@ -68,9 +68,9 @@ pub use deadlock::{
     Deadlock, DeadlockFix, DeadlockFixKind, DeadlockPattern, DeadlockProcess, DeadlockReport, DeadlockResource,
     LockHolder,
 };
-pub use dialect::{Dialect, NewIndex, Online, TableDdl, TableDdlItem, quote_strict};
 #[cfg(feature = "telemetry")]
-pub use dialect::{snapshot_table_ddls, snapshot_table_ddls_for, table_ddl};
+pub use dialect::snapshot_table_ddls_for;
+pub use dialect::{Dialect, NewIndex, Online, TableDdl, TableDdlItem};
 pub use engines::{
     CleanupEvidence, DatabaseProduct, PlanningStep, ProductFacts, Profile, ReadUnit, SettingChange, SqlSyntax,
     WriteLog, WriteRows, ysql_session_target,

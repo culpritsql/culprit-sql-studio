@@ -1,6 +1,6 @@
 //! Markdown plan/diff rendering and escaped text primitives with an explicit caller-owned footer time.
 use super::{ExportNote, ExportOptions, estimated_cost, kind_inline, rows_text, where_};
-use crate::{ChangeKind, PlanDiff};
+use crate::ChangeKind;
 use culprit_core::{Plan, PlanNode, format, t};
 use std::fmt::Write;
 
@@ -68,18 +68,14 @@ pub fn rows_column(plan: &Plan) -> String {
 }
 
 /// One plan: where the cost goes, the operators as an indented table, warnings, notes and the statement.
-pub fn plan_markdown(plan: &Plan, title: &str, options: &ExportOptions, exported_at: &str) -> String {
-    plan_markdown_for(plan, title, options, exported_at, None)
-}
-
-pub(super) fn plan_markdown_for(
-    plan: &Plan,
+pub fn plan_markdown_in(
+    view: culprit_core::engines::PlanView<'_>,
     title: &str,
     options: &ExportOptions,
     exported_at: &str,
-    policy: Option<culprit_core::PlanPolicy>,
 ) -> String {
-    let plan = super::prepared_for(plan, options, policy);
+    let policy = view.policy();
+    let plan = super::prepared_in(view, options);
     let mut out = String::new();
     let count = plan.nodes().len();
     let _ = writeln!(out, "## {}\n", text(title.trim()));
@@ -98,7 +94,7 @@ pub(super) fn plan_markdown_for(
     out
 }
 
-fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: Option<culprit_core::PlanPolicy>) {
+fn plan_body_for(out: &mut String, plan: &Plan, notes: &[ExportNote], policy: culprit_core::PlanPolicy) {
     let share = |node: &PlanNode| super::share_for(plan, node, policy);
     let costs: Vec<String> = super::top_costs_for(plan, 4, policy)
         .iter()
@@ -234,33 +230,16 @@ fn label(node: &PlanNode) -> String {
 
 /// Two plans compared: the lead sentence, the numbers side by side, what changed, why the optimizer may have chosen
 /// differently, and each plan's steps.
-pub fn diff_markdown(
-    a: &Plan,
-    b: &Plan,
-    diff: &PlanDiff,
-    name_a: &str,
-    name_b: &str,
-    options: &ExportOptions,
-    exported_at: &str,
-) -> String {
-    let comparison =
-        super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b };
-    diff_markdown_for(&comparison, options, exported_at, None)
-}
-
 pub(super) fn diff_markdown_for(
     comparison: &super::DiffExport<'_>,
     options: &ExportOptions,
     exported_at: &str,
-    policies: Option<[culprit_core::PlanPolicy; 2]>,
+    policies: [culprit_core::PlanPolicy; 2],
 ) -> String {
     let super::DiffExport { before: a, after: b, difference: diff, before_name: name_a, after_name: name_b } =
         *comparison;
-    let [policy_a, policy_b] = policies.map_or([None; 2], |policies| policies.map(Some));
-    // The scoped exporter has already compared the admitted pair under these names and options.
-    let redacted_diff = (options.redact && policies.is_none()).then(|| crate::compare_redacted(a, name_a, b, name_b));
+    let [policy_a, policy_b] = policies;
     let (a, b) = (super::prepared_for(a, options, policy_a), super::prepared_for(b, options, policy_b));
-    let diff = redacted_diff.as_ref().unwrap_or(diff);
     let mut out = String::new();
     let _ = writeln!(out, "## {}\n", t!("engine.export.plan_comparison", a = name_a, b = name_b));
     redaction_note(&mut out, options);

@@ -2,10 +2,6 @@
 use super::*;
 use crate::{Result, telemetry::*};
 
-pub fn analyze_activity(frame: &ActivityFrameEvidence<'_>) -> Result<Option<Blocking>> {
-    analyze_activity_with_profile(frame, frame.source().target.engine().spec())
-}
-
 pub fn analyze_activity_in(
     frame: &ActivityFrameEvidence<'_>,
     engine: crate::ResolvedEngine,

@@ -29,39 +29,37 @@ mod views;
 // Each area by its own name, wherever it lives: `crate::queries`, `culprit_checks::dashboard`.
 pub use checks::tuning;
 pub(crate) use checks::{config, deadlocks, index_health, indexes, pressure, queries, signals};
-pub(crate) use views::{advisor, brief, digest};
+pub(crate) use views::{advisor, brief};
 pub use views::{
     backup_history, cache_entry_memory, cdc, change_feed, cleanup, columnstore_rowgroups, compilation,
     compiler_admission, completed_spills, configured_log_rates, connection_outcomes, counter_ratios,
-    current_execution_profile, current_request_work, dashboard, database_properties, drift, focused_blocking,
-    full_text_populations, history_diff, hyperscale_log_components, instance_resources, jobs, maintenance,
-    maintenance_blocking, maintenance_progress, memory_clerks, memory_failures, native_failures, page_server_reads,
-    page_waits, performance_counters, query_runtime_fragments, query_store_definitions, query_wait_fragments,
-    replication, request_memory, runtime_distributions, session_census, session_memory, source_overhead,
-    statement_grants, statement_work, storage, suspect_pages, table_catalog, table_full_text, table_memory,
-    table_temporal, task_space, tempdb_metadata_memory, temporary_work, wait_counters, waits, worker_starvation,
+    current_execution_profile, current_request_work, database_properties, focused_blocking, full_text_populations,
+    history_diff, hyperscale_log_components, instance_resources, jobs, maintenance, maintenance_blocking,
+    maintenance_progress, memory_clerks, memory_failures, native_failures, page_server_reads, page_waits,
+    performance_counters, query_runtime_fragments, query_store_definitions, query_wait_fragments, replication,
+    request_memory, runtime_distributions, session_census, session_memory, source_overhead, statement_grants,
+    statement_work, storage, suspect_pages, table_catalog, table_full_text, table_memory, table_temporal, task_space,
+    tempdb_metadata_memory, temporary_work, wait_counters, waits, worker_starvation,
 };
 
 use std::sync::Arc;
 
 use culprit_core::{Capability, Check, CheckInfo, LockedCheck, Report, ServerInfo, Snapshot};
 
-pub use advisor::{index_advice, index_advice_in};
+pub use advisor::index_advice_in;
 pub use brief::{
-    TOTAL_WAIT_METRICS, agent_brief, agent_brief_in, finding_step, finding_step_in, finding_step_share,
-    finding_step_share_in, gone_after_rescan, metric_text, query_share,
+    TOTAL_WAIT_METRICS, agent_brief_in, finding_step_in, finding_step_share_in, gone_after_rescan, metric_text,
+    query_share,
 };
-pub use dashboard::{dashboard, dashboard_in};
-pub use digest::{digest, digest_in, digest_since, digest_since_in};
-pub use drift::{drift, drift_in};
+pub use dashboard::dashboard_in;
+pub use digest::{digest_in, digest_since_in};
+pub use drift::drift_in;
 pub use pipeline::{Pipeline, Prepare, Refine};
 pub(crate) use refine::{all_stopped, query_is_history, query_stopped, ran_once, without_database};
-pub use summary::{summarize, summarize_in};
+pub use summary::summarize_in;
 pub use views::plan_advice::annotate_admitted_plans as annotate_plans_in;
-pub use views::plan_advice::{
-    annotate_plans, present_retained_plan, present_retained_plan_in, query_plan_insights, query_plan_insights_in,
-};
-pub use views::sql_lint::{apply_sql_fixes, apply_sql_fixes_in, lint_sql, lint_sql_in};
+pub use views::plan_advice::{annotate_plans, present_retained_plan_in, query_plan_insights_in};
+pub use views::sql_lint::{apply_sql_fixes_in, lint_sql_in};
 
 /// Every built-in check: each area's own list (`checks::AREAS`), in the order they run.
 pub fn all() -> Vec<Box<dyn Check>> {
@@ -94,50 +92,8 @@ impl Check for Registered {
     }
 }
 
-pub fn infos() -> Vec<CheckInfo> {
-    infos_with(&[])
-}
-
-/// The same built-in pipeline used by scans, with the embedding application's additional checks.
-pub fn pipeline_with(extra: &[Arc<dyn Check>]) -> Pipeline {
-    extra.iter().fold(Pipeline::builtin(), |pipeline, check| pipeline.with_check(check.clone()))
-}
-
-/// Every check's metadata, including plugged-in ones. A plugged-in check whose id is already taken is ignored.
-pub fn infos_with(extra: &[Arc<dyn Check>]) -> Vec<CheckInfo> {
-    pipeline_with(extra).checks().iter().map(|c| c.info()).collect()
-}
-
 fn missing_for(info: &CheckInfo, server: &ServerInfo) -> Vec<Capability> {
     info.requires.iter().copied().filter(|c| !server.has(*c)).collect()
-}
-
-/// Checks that apply to this engine but can't run with what this login can see.
-pub fn locked(server: &ServerInfo) -> Vec<LockedCheck> {
-    locked_with(server, &[])
-}
-
-pub fn locked_with(server: &ServerInfo, extra: &[Arc<dyn Check>]) -> Vec<LockedCheck> {
-    infos_with(extra)
-        .into_iter()
-        .filter(|info| info.engines.contains(&server.engine))
-        .filter_map(|info| {
-            let missing = missing_for(&info, server);
-            (!missing.is_empty()).then_some(LockedCheck { check: info, missing })
-        })
-        .collect()
-}
-
-/// Run the built-in pipeline (see [`pipeline`]): prepare the snapshot, run every applicable check, refine, rank and
-/// summarize.
-pub fn analyze(snapshot: Snapshot) -> Report {
-    Pipeline::builtin().run(snapshot)
-}
-
-/// [`analyze`] with extra checks plugged in by an embedding application. Plugged-in findings are refined, ranked and
-/// summarized exactly like built-in ones; a plugged-in check whose id is already taken is ignored.
-pub fn analyze_with(snapshot: Snapshot, extra: &[Arc<dyn Check>]) -> Report {
-    pipeline_with(extra).run(snapshot)
 }
 
 pub fn analyze_admitted(

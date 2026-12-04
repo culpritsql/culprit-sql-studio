@@ -15,24 +15,6 @@ use culprit_core::{EngineRefusal, Finding, OwnerVisitor, OwnerWalkError, Plan, R
 
 use crate::reports;
 
-/// A saved report or snapshot, read the way the app opens one: against the scans saved beside it
-/// ([`reports::rebase_on_scans`]), its checks run again, and each plan marked against the catalog and given its
-/// insights.
-pub fn open(path: &Path) -> Result<Report> {
-    let mut input = reports::load_analysis_input(path)?;
-    OwnerVisitor::walk(&input.snapshot, &mut |_| true).map_err(|error| match error {
-        OwnerWalkError::DepthLimit => EngineRefusal::DepthLimit,
-        OwnerWalkError::Refused | OwnerWalkError::InvalidContext | OwnerWalkError::ClaimLimit => {
-            EngineRefusal::InvalidSource
-        }
-    })?;
-    input.validate_retained_binding()?;
-    if let Some(dir) = path.parent() {
-        reports::rebase_on_scans(dir, &mut input.snapshot);
-    }
-    Ok(crate::analysis::reread(input, &[]))
-}
-
 /// Reopen a report with a caller-provided roster, after decoding the saved input.
 pub fn open_in(path: &Path, roster: &culprit_core::Roster) -> Result<Report> {
     crate::reporting::analyze_file_in(path, roster, &[])
@@ -46,13 +28,6 @@ pub fn for_reading(mut report: Report) -> Report {
     culprit_plans::insights::mark_snapshot_index_kinds(&mut report.snapshot);
     culprit_checks::annotate_plans(&mut report.snapshot);
     report
-}
-
-/// The report as plain text: a header, then `=== finding <id>` for each finding in report order (with its agent
-/// brief), then `=== plan <query id>` for each captured plan in workload order. Each line ends without trailing spaces.
-pub fn text(report: &Report) -> String {
-    text_with(report, |finding| Ok(culprit_checks::agent_brief(report, finding)))
-        .expect("legacy transcript has no admission to invalidate")
 }
 
 /// Write the transcript using the report and plan owners supplied by the caller.

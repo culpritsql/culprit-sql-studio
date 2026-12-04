@@ -6,11 +6,6 @@ use culprit_core::{Category, CategoryCount, Finding, Severity, SeverityCount, Sn
 
 use crate::support;
 
-/// The report's summary for these findings: counts, the share the top ones touch and the headline.
-pub fn summarize(snapshot: &Snapshot, findings: &[Finding]) -> Summary {
-    summarize_in(snapshot, findings, culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine))
-}
-
 pub fn summarize_in(snapshot: &Snapshot, findings: &[Finding], engine: culprit_core::EngineAccess) -> Summary {
     let mut by_category: Vec<CategoryCount> = Vec::new();
     for category in

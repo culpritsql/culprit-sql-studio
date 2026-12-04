@@ -177,20 +177,6 @@ impl Workspace {
         Ok((stored, catalog))
     }
 
-    /// Compare plans with a catalog selection for each source, when the caller knows it.
-    pub fn diff_plans(
-        &self,
-        a: &Plan,
-        name_a: &str,
-        b: &Plan,
-        name_b: &str,
-        sources: [Option<&PlanComparisonSource>; 2],
-    ) -> Result<PlanDiff> {
-        self.with_comparison_catalogs([a, b], sources, false, |[a, b], catalogs| {
-            culprit_plans::compare_plans_in(a, name_a, b, name_b, catalogs, self.roster())
-        })
-    }
-
     /// Bind a plan to its own engine in this workspace's roster.
     pub fn plan_view<'p>(&self, plan: &'p Plan) -> Result<PlanView<'p>> {
         PlanView::resolve(plan, self.roster()).map_err(|error| PlanReadError::from(error).into_error())

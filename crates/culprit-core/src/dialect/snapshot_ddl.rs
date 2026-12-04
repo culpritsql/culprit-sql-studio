@@ -76,12 +76,6 @@ fn sql_note(note: &str) -> String {
     note.lines().map(|line| format!("-- {line}")).collect::<Vec<_>>().join("\n")
 }
 
-/// Build `TableDdl` for every table in `snapshot`, sorted in `snapshot.tables` order.
-#[cfg(feature = "telemetry")]
-pub fn snapshot_table_ddls(snapshot: &Snapshot) -> Vec<TableDdl> {
-    snapshot_table_ddls_for(snapshot, crate::EngineAccess::for_legacy_entry(snapshot.server.engine))
-}
-
 #[cfg(feature = "telemetry")]
 pub fn snapshot_table_ddls_for(snapshot: &Snapshot, engine: crate::EngineAccess) -> Vec<TableDdl> {
     snapshot
@@ -109,21 +103,6 @@ pub fn snapshot_table_ddls_for(snapshot: &Snapshot, engine: crate::EngineAccess)
             table_ddl_refs(engine, table, &columns, &indexes, &outgoing)
         })
         .collect()
-}
-
-/// Rebuild approximate or captured DDL for one table from its catalog metadata.
-#[cfg(feature = "telemetry")]
-pub fn table_ddl(
-    engine: Engine,
-    table: &TableStat,
-    columns: &[ColumnInfo],
-    indexes: &[IndexStat],
-    outgoing_foreign_keys: &[ForeignKey],
-) -> TableDdl {
-    let col_refs: Vec<&ColumnInfo> = columns.iter().collect();
-    let idx_refs: Vec<&IndexStat> = indexes.iter().collect();
-    let fk_refs: Vec<&ForeignKey> = outgoing_foreign_keys.iter().collect();
-    table_ddl_refs(crate::EngineAccess::for_legacy_entry(engine), table, &col_refs, &idx_refs, &fk_refs)
 }
 
 #[cfg(feature = "telemetry")]

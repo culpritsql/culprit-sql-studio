@@ -47,48 +47,42 @@ pub struct CheckAssessment {
     pub assessed_queries: Vec<String>,
 }
 
-/// The check catalog requested by the caller. Legacy metadata callers explicitly retain the saved engine list.
+/// The check catalog for the caller's admitted engines.
 #[derive(Clone, Copy)]
 pub enum CheckEngines<'a> {
-    Saved,
     Admitted(&'a Roster),
 }
 
 impl<'a> CheckEngines<'a> {
     pub fn roster(self) -> Option<&'a Roster> {
-        match self {
-            Self::Admitted(roster) => Some(roster),
-            Self::Saved => None,
-        }
+        let Self::Admitted(roster) = self;
+        Some(roster)
     }
 
     pub fn plans(self) -> CheckPlans<'a> {
-        CheckPlans(self.roster())
+        let Self::Admitted(roster) = self;
+        CheckPlans(roster)
     }
 
     pub fn where_supported(self, predicate: impl Fn(CheckSupport) -> bool) -> Vec<Engine> {
-        match self {
-            Self::Saved => Engine::engines_where(predicate),
-            Self::Admitted(roster) => roster.engines_where(predicate),
-        }
+        let Self::Admitted(roster) = self;
+        roster.engines_where(predicate)
     }
 
     pub fn restrict(self, mut info: CheckInfo) -> CheckInfo {
-        if let Self::Admitted(roster) = self {
-            info.engines.retain(|id| roster.resolve(id).is_ok());
-        }
+        let Self::Admitted(roster) = self;
+        info.engines.retain(|id| roster.resolve(id).is_ok());
         info
     }
 }
 
 /// Bind a check's plan to the admitted plan policy without exposing the roster.
-/// The legacy execution context has no admitted view.
 #[derive(Clone, Copy)]
-pub struct CheckPlans<'a>(Option<&'a Roster>);
+pub struct CheckPlans<'a>(&'a Roster);
 
 impl CheckPlans<'_> {
     pub fn plan_view<'p>(self, plan: &'p Plan) -> crate::Result<Option<PlanView<'p>>> {
-        self.0.map(|roster| PlanView::open(plan, roster.require(&plan.engine)?.plan_policy())).transpose()
+        PlanView::open(plan, self.0.require(&plan.engine)?.plan_policy()).map(Some)
     }
 }
 
@@ -104,20 +98,6 @@ pub trait Check: Send + Sync {
     /// Embedders can declare positive evidence too. Existing plugins still run, without claiming a negative result.
     fn evidence_in(&self, _snapshot: &Snapshot, _engine: EngineAccess) -> CheckEvidence {
         CheckEvidence::Insufficient(crate::t!("evidence.undeclared"))
-    }
-}
-
-impl dyn Check + '_ {
-    pub fn info(&self) -> CheckInfo {
-        self.info_in(CheckEngines::Saved)
-    }
-
-    pub fn run(&self, snapshot: &Snapshot) -> Vec<Finding> {
-        self.run_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine), CheckEngines::Saved.plans())
-    }
-
-    pub fn evidence(&self, snapshot: &Snapshot) -> CheckEvidence {
-        self.evidence_in(snapshot, EngineAccess::for_legacy_entry(snapshot.server.engine))
     }
 }
 

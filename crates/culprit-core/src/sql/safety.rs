@@ -16,12 +16,6 @@ fn too_many() -> Error {
         .with_detail(ErrorDetail::Statement(StatementProblem::Multiple))
 }
 
-/// The one statement in `text`, without trailing semicolons or trailing comments. Errors when the text holds more than
-/// one statement, an executable comment, or quoting this can't follow — under every server setting that changes lexing.
-pub fn single_statement(text: &str, engine: Engine) -> Result<&str> {
-    single_statement_for_grammar(text, engine.grammar())
-}
-
 pub fn single_statement_for_grammar<'a>(text: &'a str, grammar: &GrammarProfile) -> Result<&'a str> {
     let mut cut: Option<usize> = None;
     for (n, tokens) in readings_for_grammar(text, grammar)?.into_iter().enumerate() {
@@ -106,14 +100,6 @@ fn side_effect_family(policy: &ReadSafetyProfile, name: &str) -> bool {
     (policy.mutating_function)(&name) || (policy.side_effect_family)(&name)
 }
 
-/// True when `text` is one statement that only reads: it starts like a read, contains no data-changing clause
-/// (data-modifying CTE, SELECT INTO, locking reads, EXPLAIN ANALYZE) and calls no built-in with side effects.
-/// User-defined functions can still have side effects, so callers also run reads in a read-only transaction where the
-/// engine has one, and a read-only login is the only complete guarantee.
-pub fn reads_only(text: &str, engine: Engine) -> bool {
-    reads_only_for_profile(text, engine.spec())
-}
-
 /// Classify a read using the grammar and policy of the admitted engine.
 ///
 /// ```
@@ -131,11 +117,6 @@ pub(crate) fn reads_only_for_profile(text: &str, profile: &crate::Profile) -> bo
     let grammar = profile.grammar();
     single_statement_for_grammar(text, grammar)
         .is_ok_and(|statement| statement_reads_only_for_grammar(statement, grammar, profile.read_safety()))
-}
-
-/// Return the single read as it should be sent, preserving boundary errors and the read-only refusal.
-pub fn read_only_statement(text: &str, engine: Engine) -> Result<&str> {
-    read_only_statement_with_policy(text, engine.grammar(), engine.read_safety())
 }
 
 /// Return the admitted read using the owner's grammar and read-safety facts.
@@ -221,11 +202,6 @@ fn statement_reads_only_for_grammar(statement: &str, grammar: &GrammarProfile, p
         });
         keywords_ok && quoted_ok
     })
-}
-
-/// Classify `text` for the run path: reads run as they are, anything else needs confirmation on production.
-pub fn check(text: &str, engine: Engine) -> StatementCheck {
-    check_for_profile(text, engine.spec())
 }
 
 pub fn check_for_grammar(text: &str, engine: crate::ResolvedEngine) -> StatementCheck {

@@ -48,7 +48,7 @@ pub(super) fn heap_fetches(cx: &Cx) -> Vec<Draft> {
             d.title = t!("insight.heap_fetches.title", table = &leaf, n = fetches, times = rows_text(fetches));
             d.detail = t!("insight.heap_fetches.detail");
             d.fix = t!("insight.heap_fetches.fix", table = &leaf);
-            d.fix_sql = Some(format!("VACUUM (ANALYZE) {};", qualified(Engine::Postgres, &table)));
+            d.fix_sql = Some(format!("VACUUM (ANALYZE) {};", cx.input.qualified(&table)));
             d.verify = t!("insight.heap_fetches.verify");
             d
         })

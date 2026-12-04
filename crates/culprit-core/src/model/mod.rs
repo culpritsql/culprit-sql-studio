@@ -98,23 +98,17 @@ pub fn wire_name<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
 }
 
-impl Engine {
-    /// Every engine, for tables kept per engine (see [`Engine::abilities`]).
-    pub const ALL: [Engine; 6] =
-        [Self::Mssql, Self::Postgres, Self::Yugabyte, Self::Mysql, Self::Sqlite, Self::Clickhouse];
-
-    /// A server Culprit talks to: sessions, waits, deadlocks and server counters exist. A file the application opens
-    /// itself (SQLite) has none of these.
-    pub fn has_server(self) -> bool {
-        self.abilities().sessions
-    }
-}
-
 impl fmt::Display for Engine {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let roster = crate::builtin_roster();
-        let owner = roster.require(self).expect("every built-in engine has a display label");
-        fmt::Display::fmt(&owner, f)
+        // Fixed identity labels preserve Display without selecting a profile.
+        f.write_str(match self {
+            Self::Clickhouse => "ClickHouse",
+            Self::Mssql => "SQL Server",
+            Self::Postgres => "PostgreSQL",
+            Self::Yugabyte => "YugabyteDB",
+            Self::Mysql => "MySQL",
+            Self::Sqlite => "SQLite",
+        })
     }
 }
 

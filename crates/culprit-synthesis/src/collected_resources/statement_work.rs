@@ -4,10 +4,6 @@ use crate::remap_integrity;
 use culprit_core::collected_resource_analysis::CollectedStatementWorkAnalysis;
 use culprit_core::locate_error;
 
-pub fn statement_work(capture: &EvidenceCapture) -> Result<CollectedStatementWorkAnalysis> {
-    statement_work_with(capture, None)
-}
-
 pub fn statement_work_in(
     capture: &EvidenceCapture,
     roster: &culprit_core::Roster,

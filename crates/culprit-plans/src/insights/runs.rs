@@ -2,7 +2,7 @@
 
 use culprit_core::engines::{PlanView, ReadUnit};
 #[cfg(feature = "telemetry")]
-use culprit_core::{Plan, QueryStat, ResolvedSnapshot};
+use culprit_core::{QueryStat, ResolvedSnapshot};
 
 /// Optional metrics from one qualifying statement. Missing metrics are different from no statement context.
 pub struct PlanRunContext {
@@ -61,18 +61,7 @@ impl<'a> WorkloadPlan<'a> {
 
 #[cfg(feature = "telemetry")]
 impl PlanRunContext {
-    pub fn from_query(plan: &Plan, query: &QueryStat) -> Self {
-        Self::from_query_with_read_unit(query, plan.engine.spec().statement_metrics().reads)
-    }
-
-    pub(crate) fn for_plan_input(input: super::PlanInput<'_>, query: &QueryStat, read_unit: ReadUnit) -> Self {
-        match input {
-            super::PlanInput::Saved(plan) => Self::from_query(plan, query),
-            super::PlanInput::Resolved(_) => Self::from_query_with_read_unit(query, read_unit),
-        }
-    }
-
-    fn from_query_with_read_unit(query: &QueryStat, read_unit: ReadUnit) -> Self {
+    pub(crate) fn from_query_with_read_unit(query: &QueryStat, read_unit: ReadUnit) -> Self {
         let variant = query.captured_plan_variant();
         let multiple = query.workload_plans().len() > 1;
         let ambiguous = variant.is_none() && multiple;

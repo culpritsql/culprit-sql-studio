@@ -64,31 +64,6 @@ impl<'a> SnapshotCatalog<'a> {
     }
 }
 
-/// Update each workload plan using the snapshot's own catalog and clock.
-pub fn mark_snapshot(snapshot: &mut Snapshot) {
-    // Borrow catalog fields separately from the workload we are about to modify.
-    let catalog = SnapshotCatalog::new(snapshot, &snapshot.columns, snapshot.server.engine.spec().plan.catalog_numbers);
-    if let Some(workload) = snapshot.workload.as_mut() {
-        let end = workload.window_end.as_deref().and_then(format::epoch_seconds);
-        for query in &mut workload.queries {
-            let Some(plan) = query.plan.as_mut() else { continue };
-            let stopped = query_stopped(end, query.last_seen.as_deref());
-            let owner = plan.engine;
-            mark_query_for(plan, &query.text, owner);
-            catalog.apply(plan, stopped, owner, |object| is_engine_system_object(owner, object));
-        }
-    }
-}
-
-/// Compatibility entry with a catalog whose source the caller has already established.
-/// Admitted callers use the row-bound projection instead.
-pub fn mark_plan(plan: &mut Plan, snapshot: &Snapshot) {
-    let owner = plan.engine;
-    mark_plan_for(plan, snapshot, snapshot.server.engine.spec().plan.catalog_numbers, owner, |object| {
-        is_engine_system_object(owner, object)
-    });
-}
-
 /// Mark the plan's own statement, and use the admitted catalog when this exact plan is carried by the snapshot.
 /// A detached plan has no captured database identity. Equal table names or engine IDs cannot supply that link.
 pub fn mark_plan_in(view: PlanView<'_>, snapshot: ResolvedSnapshot<'_>) -> culprit_core::Result<Plan> {

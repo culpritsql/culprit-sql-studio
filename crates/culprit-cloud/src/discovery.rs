@@ -88,7 +88,6 @@ pub struct InventoryTargets<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) enum DiscoveryScope<'a> {
-    Saved,
     Preview(&'a Roster),
     Inventory(&'a Roster),
 }
@@ -96,10 +95,6 @@ pub(crate) enum DiscoveryScope<'a> {
 impl<'a> DiscoveryScope<'a> {
     fn roster(self) -> &'a Roster {
         match self {
-            Self::Saved => {
-                static BUILTIN: std::sync::OnceLock<Roster> = std::sync::OnceLock::new();
-                BUILTIN.get_or_init(culprit_core::builtin_roster)
-            }
             Self::Preview(roster) | Self::Inventory(roster) => roster,
         }
     }
@@ -188,11 +183,6 @@ fn query_for_type(terms: &[String], resource_type: &str) -> String {
 /// One bounded Resource Graph page for exact resource lookups. Inventory discovery follows continuation tokens.
 pub(crate) async fn resource_graph<T: serde::de::DeserializeOwned>(client: &AzureCloud, query: &str) -> Result<Vec<T>> {
     paging::resource_graph(client, query).await
-}
-
-/// Read matching cloud resources a page at a time, retaining at most 20 database entries.
-pub async fn azure(client: &AzureCloud, terms: &[String]) -> Result<DiscoveryResult> {
-    azure_in(client, terms, DiscoveryScope::Saved).await
 }
 
 pub(crate) async fn azure_in(
@@ -366,11 +356,6 @@ fn assign_aliases(list: &mut [DiscoveredDatabase], roster: &Roster) {
         };
         d.alias = format!("{}-{}", d.alias, suffix).chars().take(64).collect();
     }
-}
-
-/// RDS instances and Aurora clusters the signed-in AWS CLI can see in `regions` (all enabled regions when empty).
-pub async fn aws_rds(client: &AwsCloud, regions: &[String], terms: &[String]) -> Result<DiscoveryResult> {
-    aws_rds_in(client, regions, terms, DiscoveryScope::Saved).await
 }
 
 pub(crate) async fn aws_rds_in(

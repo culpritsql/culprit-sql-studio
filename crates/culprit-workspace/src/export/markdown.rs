@@ -112,12 +112,6 @@ fn detail_plan(
     Ok(Some(line))
 }
 
-/// One finding as a PR section: what's happening, the evidence, the query and its plan, the fix and how to verify it.
-pub fn finding_markdown(report: &Report, finding: &Finding, options: &ExportOptions) -> String {
-    finding_document(ReportExport::new(report, None, options).expect("legacy export has no admission"), finding)
-        .expect("legacy export has no admission")
-}
-
 pub fn finding_markdown_in(
     report: &culprit_core::ResolvedReport<'_>,
     finding: &Finding,
@@ -246,12 +240,6 @@ fn finding_section(
         notes_section(out, &options.notes, plan);
     }
     Ok(())
-}
-
-/// Every finding of a scan: a summary table and the top findings in full.
-pub fn report_markdown(report: &Report, options: &ExportOptions) -> String {
-    report_document(ReportExport::new(report, None, options).expect("legacy export has no admission"))
-        .expect("legacy export has no admission")
 }
 
 pub fn report_markdown_in(

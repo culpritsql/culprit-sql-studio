@@ -41,14 +41,19 @@ impl<'a> NativeRuntimeInputPair<'a> {
     }
 }
 
-/// Keep the proof and compared plans together; a relation cannot be applied to a different plan pair.
-pub fn compare_native_pair(
+/// Compare the native relation only when it belongs to these admitted plans.
+pub fn compare_native_pair_in(
     pair: NativeRuntimeInputPair<'_>,
+    a: PlanView<'_>,
+    b: PlanView<'_>,
     name_a: &str,
     name_b: &str,
-    context: &CompareContext,
-) -> PlanDiff {
-    compare_native_pair_for(pair, name_a, name_b, ScenarioCatalogs::saved(Some(context)), None)
+    catalogs: CompareCatalogs<'_>,
+) -> culprit_core::Result<PlanDiff> {
+    if !std::ptr::eq(pair.a, a.wire()) || !std::ptr::eq(pair.b, b.wire()) {
+        return Err(culprit_core::EngineRefusal::InvalidSource.into());
+    }
+    Ok(compare_native_pair_for(pair, name_a, name_b, catalogs.for_pair(a, b)?, [a.policy(), b.policy()]))
 }
 
 pub(crate) fn compare_native_pair_for(
@@ -56,28 +61,20 @@ pub(crate) fn compare_native_pair_for(
     name_a: &str,
     name_b: &str,
     catalogs: ScenarioCatalogs<'_>,
-    policies: Option<[PlanPolicy; 2]>,
+    policies: [PlanPolicy; 2],
 ) -> PlanDiff {
-    let mut diff = match policies {
-        Some([policy_a, policy_b]) => {
-            let a =
-                crate::redact_plan_in(PlanView::open(pair.a, policy_a).expect("comparison preserves plan identity"));
-            let b =
-                crate::redact_plan_in(PlanView::open(pair.b, policy_b).expect("comparison preserves plan identity"));
-            crate::plan_diff::diff_for_admitted_pair(
-                PlanView::open(&a, policy_a).expect("redaction preserves plan identity"),
-                name_a,
-                PlanView::open(&b, policy_b).expect("redaction preserves plan identity"),
-                name_b,
-                catalogs,
-            )
-        }
-        None => {
-            let (a, b) = (crate::redact_plan(pair.a), crate::redact_plan(pair.b));
-            crate::plan_diff::diff_with_catalogs(&a, name_a, &b, name_b, catalogs)
-        }
-    };
-    let inputs = PlanInput::pair(pair.a, pair.b, policies);
+    let [policy_a, policy_b] = policies;
+    let [PlanInput::Resolved(source_a), PlanInput::Resolved(source_b)] = PlanInput::pair(pair.a, pair.b, policies);
+    let a = crate::redact_plan_in(source_a);
+    let b = crate::redact_plan_in(source_b);
+    let mut diff = crate::plan_diff::diff_for_admitted_pair(
+        PlanView::open(&a, policy_a).expect("redaction preserves plan identity"),
+        name_a,
+        PlanView::open(&b, policy_b).expect("redaction preserves plan identity"),
+        name_b,
+        catalogs,
+    );
+    let inputs = [PlanInput::Resolved(source_a), PlanInput::Resolved(source_b)];
     if let Some(scenario) = scalar_reuse::scenario(&pair, inputs, name_a, name_b) {
         diff.scenarios.push(scenario);
     }
@@ -257,17 +254,6 @@ pub(crate) struct ScenarioCatalogs<'a> {
     shared: Option<CatalogStatistics<'a>>,
 }
 
-impl<'a> ScenarioCatalogs<'a> {
-    pub(crate) fn saved(context: Option<&'a CompareContext>) -> Self {
-        let statistics = context.map(|c| CatalogStatistics {
-            statistics: &c.statistics,
-            taken_at: c.taken_at.as_deref(),
-            database: None,
-        });
-        Self { before: statistics, after: statistics, shared: statistics }
-    }
-}
-
 pub(crate) fn scenarios(
     a: &Plan,
     b: &Plan,
@@ -275,7 +261,7 @@ pub(crate) fn scenarios(
     name_a: &PlanName<'_>,
     name_b: &PlanName<'_>,
     catalogs: ScenarioCatalogs<'_>,
-    policies: Option<[PlanPolicy; 2]>,
+    policies: [PlanPolicy; 2],
 ) -> Vec<Scenario> {
     let mut out = Vec::new();
     let nodes_a: HashMap<u32, &PlanNode> = a.nodes().into_iter().map(|n| (n.id, n)).collect();

@@ -134,10 +134,6 @@ impl<'a> AdvisorScope<'a> {
     }
 }
 
-pub fn index_advice(report: &Report) -> IndexAdvice {
-    index_advice_with(report, report.snapshot.server.engine.spec(), None)
-}
-
 pub fn index_advice_in(
     report: &Report,
     engine: EngineAccess,

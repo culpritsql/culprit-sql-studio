@@ -3,17 +3,6 @@
 
 use super::*;
 
-/// The step of `plan` a reader of `finding` looks at, for the statement `r` refers to: the step the finding names, else,
-/// for a finding about where a statement's plan does its work, the plan's working step, where the plan can state its
-/// share. None for a finding about something else (a result's size, how often a statement runs, what it waits for): the
-/// plan's costliest step isn't what it is about, and naming it would point the reader at a step the finding never
-/// weighed. Every surface that shows a finding's step (the brief, the exports) picks it here.
-pub fn finding_step<'a>(finding: &Finding, r: &QueryRef, plan: &'a Plan) -> Option<&'a PlanNode> {
-    select_step(finding, r, plan, || {
-        culprit_plans::insights::working_step(plan).filter(|n| plan.step_share(n).is_some())
-    })
-}
-
 pub fn finding_step_in<'a>(
     finding: &Finding,
     r: &QueryRef,
@@ -45,14 +34,6 @@ fn select_step<'a>(
         return None;
     }
     working_step()
-}
-
-/// The share of its plan's cost a finding's step is said to have: `Plan::step_share`, which states one only in a plan
-/// that does real work, as heavy-query says it (a cheap plan's costliest step isn't where its statement's time goes,
-/// even where it reads a whole table), and never for a step whose cost rests on a guess. Every surface that shows a
-/// finding's step (the brief, the exports, the app's finding view) states this share.
-pub fn finding_step_share(plan: &Plan, node: &PlanNode) -> Option<f64> {
-    plan.step_share(node)
 }
 
 pub fn finding_step_share_in(view: culprit_core::engines::PlanView<'_>, node: &PlanNode) -> Option<f64> {

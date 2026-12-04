@@ -19,10 +19,6 @@ pub const NOT_SETTINGS: &[&str] = &[
     "query_store_options.current_storage_size_mb",
 ];
 
-pub fn drift(a: &Report, b: &Report) -> Drift {
-    drift_with(a, b, (a.snapshot.server.engine.spec(), b.snapshot.server.engine.spec()))
-}
-
 pub fn drift_in(
     a: &Report,
     b: &Report,

@@ -87,11 +87,6 @@ fn attach_fragments<T>(
     Ok(())
 }
 
-#[cfg(test)]
-pub fn report(report: &Report) -> culprit_core::Result<Value> {
-    report_with(report, culprit_workspace::explain_waits(&report.snapshot))
-}
-
 pub fn report_in(report: &culprit_core::ResolvedReport<'_>) -> culprit_core::Result<Value> {
     report_with(report.wire(), culprit_workspace::explain_waits_in(report.snapshot()))
 }
@@ -303,11 +298,6 @@ fn report_with(report: &Report, waits: Option<culprit_core::WaitsReport>) -> cul
         response["terminations_unavailable"] = json!(reason);
     }
     Ok(response)
-}
-
-#[cfg(test)]
-pub fn sample(s: &WaitSample) -> Value {
-    sample_in(s, s.engine.spec())
 }
 
 pub fn sample_in(s: &WaitSample, profile: &culprit_core::Profile) -> Value {

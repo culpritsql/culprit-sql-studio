@@ -332,9 +332,6 @@ impl ActivityObservation {
                 .all(|resource| resource.native.as_deref().is_none_or(|native| native.accepts_source(source)))
         })
     }
-    pub fn redact(&mut self, engine: crate::Engine) {
-        self.redact_for_grammar(engine.grammar());
-    }
 
     pub(crate) fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         if let DefinitionPayload::Available { text, .. } = &self.statement {

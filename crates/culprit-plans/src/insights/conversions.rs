@@ -103,12 +103,6 @@ impl<'a> ConversionEvidence<'a> {
     }
 }
 
-/// Statement and operator warnings share one selection. An ambiguous owner keeps the engine's verdict without
-/// borrowing a different operator's access path. Unwarned conditions retain only their observed per-row conversion.
-pub fn conversion_evidence(plan: &Plan) -> Option<ConversionEvidence<'_>> {
-    conversion_evidence_in(PlanInput::Saved(plan))
-}
-
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
 pub fn conversion_evidence_in(input: PlanInput<'_>) -> Option<ConversionEvidence<'_>> {

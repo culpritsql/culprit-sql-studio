@@ -147,9 +147,6 @@ impl CloudServices {
         })?;
         provider.read_posture(connection).await
     }
-    pub async fn discover(&self, cloud: Cloud, request: &DiscoveryRequest) -> Result<DiscoveryResult> {
-        self.discover_with_scope(cloud, request, discovery::DiscoveryScope::Saved).await
-    }
     pub async fn discover_in(
         &self,
         cloud: Cloud,

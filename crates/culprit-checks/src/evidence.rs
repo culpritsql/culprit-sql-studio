@@ -192,18 +192,8 @@ fn storage_evidence(snapshot: &Snapshot, files: &[culprit_core::FileIo]) -> Chec
     }
 }
 
-pub fn index_catalog(s: &Snapshot) -> Option<String> {
-    index_catalog_in(s, culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
-}
-
 pub fn index_catalog_in(s: &Snapshot, engine: culprit_core::EngineAccess) -> Option<String> {
     catalog_of(s, engine, |_| true)
-}
-
-/// [`index_catalog`] for what one table's indexes can serve: a YugabyteDB index elsewhere without sharding metadata
-/// says nothing about this table's, while a failed source still does.
-pub fn index_catalog_for_table(s: &Snapshot, schema: &str, table: &str) -> Option<String> {
-    index_catalog_for_table_in(s, schema, table, culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
 }
 
 pub fn index_catalog_for_table_in(
@@ -232,10 +222,6 @@ fn catalog_of(
         s,
         &[source_id::TABLES, source_id::INDEXES, source_id::FOREIGN_KEYS, source_id::COLUMNS, source_id::CATALOG],
     )
-}
-
-pub fn assess(requirements: &[Requirement<'_>], s: &Snapshot) -> CheckEvidence {
-    assess_in(requirements, s, culprit_core::EngineAccess::for_legacy_entry(s.server.engine))
 }
 
 pub fn assess_in(requirements: &[Requirement<'_>], s: &Snapshot, engine: culprit_core::EngineAccess) -> CheckEvidence {

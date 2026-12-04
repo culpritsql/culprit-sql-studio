@@ -290,12 +290,6 @@ impl Pipeline {
         self
     }
 
-    /// Adds a check after the built-in ones. A check whose id is already taken is ignored, so a plug-in can't replace
-    /// a built-in check's findings.
-    pub fn with_check(self, check: Arc<dyn Check>) -> Self {
-        self.with_check_in(check, culprit_core::CheckEngines::Saved)
-    }
-
     pub(crate) fn with_check_in(mut self, check: Arc<dyn Check>, engines: culprit_core::CheckEngines<'_>) -> Self {
         let id = check.info_in(engines).id;
         if !self.checks.iter().any(|c| c.info_in(engines).id == id) {
@@ -334,13 +328,6 @@ impl Pipeline {
     /// Every check, in run order.
     pub fn checks(&self) -> &[Arc<dyn Check>] {
         &self.checks
-    }
-
-    /// Prepare, detect, refine, rank and summarize.
-    pub fn run(&self, snapshot: Snapshot) -> Report {
-        let engine = culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine);
-        self.run_in(snapshot, engine, culprit_core::CheckEngines::Saved)
-            .expect("legacy analysis has no admission to invalidate")
     }
 
     pub fn run_admitted(

@@ -48,11 +48,6 @@ fn has_mariadb_markers(value: &Value) -> bool {
     maria
 }
 
-pub fn parse(value: &Value, json: &str, kind: PlanKind, statement: Option<&str>, schema: Option<&str>) -> Result<Plan> {
-    crate::value_depth::require_programmatic_mariadb_bounds(value)?;
-    parse_normalized(value, json, kind, statement, schema, None)
-}
-
 /// Read the tree already checked by the text route's format detector.
 pub(super) fn parse_normalized(
     value: &Value,
@@ -60,12 +55,9 @@ pub(super) fn parse_normalized(
     kind: PlanKind,
     statement: Option<&str>,
     schema: Option<&str>,
-    policy: Option<culprit_core::PlanPolicy>,
+    policy: culprit_core::PlanPolicy,
 ) -> Result<Plan> {
     parse_for(value, json, kind, statement, schema, || {
-        let Some(policy) = policy else {
-            return Engine::Mysql.spec().product("MariaDB").map_or(Engine::Mysql.label(), |product| product.label);
-        };
         policy
             .products()
             .iter()

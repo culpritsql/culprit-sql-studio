@@ -10,7 +10,7 @@ use culprit_core::plan::NodeKind;
 use culprit_core::plan::{Plan, PlanNode};
 use culprit_core::sql::identifier_parts;
 
-#[cfg(any(test, feature = "telemetry"))]
+#[cfg(test)]
 use super::is_engine_system_object;
 use super::predicates::{column_reference, convert_calls, is_column_operand, same_type};
 #[cfg(any(test, feature = "telemetry"))]
@@ -63,11 +63,6 @@ pub fn statistics_maintenance_note(engine: Engine, statement: &str) -> Option<St
 /// Whether `statement` is SQL Server's UPDATE STATISTICS: the one test behind [`statistics_maintenance_note`].
 fn maintains_statistics(engine: Engine, statement: &str) -> bool {
     engine == Engine::Mssql && culprit_core::sql::mssql_statistics_target(statement).is_some()
-}
-
-pub fn mark_query(plan: &mut Plan, statement: &str) {
-    let owner = plan.engine;
-    mark_query_for(plan, statement, owner);
 }
 
 /// Mark a statement under the admitted owner of the plan it describes.
@@ -136,8 +131,8 @@ pub(super) fn table_indexes(n: &PlanNode) -> Option<Vec<culprit_core::PlanIndexC
 mod snapshot;
 #[cfg(feature = "telemetry")]
 pub use snapshot::{
-    mark_changed_columns, mark_plan, mark_plan_in, mark_possible_keys, mark_report_plan_in, mark_snapshot,
-    mark_snapshot_in, mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
+    mark_changed_columns, mark_plan_in, mark_possible_keys, mark_report_plan_in, mark_snapshot_in,
+    mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
 };
 
 /// Facts of a catalog column used to check a captured conversion.

@@ -16,10 +16,6 @@ pub enum RetainedParameterMechanism {
 
 /// Qualified operator-work mismatch on an actual plan whose recorded runtime parameters differ from compilation.
 /// Healthy variants, formatting-only differences for equal integers, and unused parameters return `None`.
-pub fn retained_parameter_mechanism(plan: &Plan) -> Option<RetainedParameterMechanism> {
-    retained_parameter_mechanism_for(PlanInput::Saved(plan))
-}
-
 /// Interpret retained parameter evidence under the plan's admitted policy.
 pub fn retained_parameter_mechanism_in(view: PlanView<'_>) -> Option<RetainedParameterMechanism> {
     retained_parameter_mechanism_for(PlanInput::Resolved(view))
@@ -76,9 +72,6 @@ pub(super) fn parameter_context_for(input: PlanInput<'_>) -> Option<&PlanParamet
 /// These fields qualify the serial access and row counters used by parameter advice.
 /// Walk the typed projection so an unrelated annotation cannot veto this operator's evidence.
 fn owns_access_evidence(input: PlanInput<'_>, node: &PlanNode) -> bool {
-    if matches!(input, PlanInput::Saved(_)) {
-        return true;
-    }
     let facts = node.facts();
     owns_native_evidence(
         input,

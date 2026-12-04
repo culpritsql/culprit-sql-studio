@@ -289,14 +289,6 @@ pub fn counters_history(dir: &Path, now: &str) -> Vec<Counters> {
     out
 }
 
-/// A saved scan read again with what the scans saved beside it in `dir` say: pg_stat_statements' evictions against the
-/// oldest scan a day or more back ([`evictions_baseline`]), the baseline a scan taken now would use. A retained
-/// scan-time baseline remains evidence when its original report was pruned; absence of that file does not erase
-/// the measurements stored in this scan. Writes nothing.
-pub fn rebase_on_scans(dir: &Path, snapshot: &mut culprit_core::Snapshot) {
-    rebase_on_scans_with(dir, snapshot, None, culprit_core::operations::compare);
-}
-
 /// Admit a snapshot before rebasing it against the scans in `dir`.
 pub fn rebase_on_scans_for_roster(dir: &Path, snapshot: &mut culprit_core::Snapshot, roster: &Roster) -> Result<()> {
     let owner = culprit_core::ResolvedSnapshot::resolve(snapshot, roster)?.engine();

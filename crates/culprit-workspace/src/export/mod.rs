@@ -6,15 +6,13 @@ use culprit_core::{
     Confidence, Environment, Finding, Plan, Report, ResolvedSnapshot, Result, Severity, engines::PlanView, t,
 };
 use culprit_plans::PlanDiff;
-pub use culprit_plans::export::{file_stem, format_plan_tree, native_extension, plan_native, shares_note};
+pub use culprit_plans::export::{file_stem, native_extension, plan_native};
 pub(crate) use culprit_plans::export::{node_label, rows_phrase};
-pub use html::{finding_html, finding_html_in, report_html, report_html_in};
+pub use html::{finding_html_in, report_html_in};
 #[cfg(test)]
 pub(crate) use markdown::finding_detail_shared;
 pub(crate) use markdown::finding_detail_shared_in;
-pub use markdown::{
-    finding_detail, finding_markdown, finding_markdown_in, report_markdown, report_markdown_in, verification_markdown,
-};
+pub use markdown::{finding_detail, finding_markdown_in, report_markdown_in, verification_markdown};
 use std::borrow::Cow;
 
 pub(crate) fn shared_report(report: &Report) -> Report {

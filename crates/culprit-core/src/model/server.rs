@@ -53,11 +53,6 @@ impl ServerInfo {
         self.platform
     }
 
-    /// Record the managed service it runs on, with the label `cloud` shows for it, as a provider does.
-    pub fn set_platform(&mut self, platform: Option<crate::platform::Platform>) {
-        self.set_platform_with_profile(platform, self.engine.spec());
-    }
-
     /// Set the platform and its display label using this server's admitted profile.
     pub fn set_platform_in(
         &mut self,

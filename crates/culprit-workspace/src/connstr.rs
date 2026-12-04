@@ -90,13 +90,6 @@ fn has_password_syntax(input: &str) -> bool {
         })
 }
 
-/// What a person pasted after picking the engine: the text's own word wins (a URL's scheme, libpq's key=value pairs, a
-/// SQLite file's name), and the pick settles what the text leaves open: a bare host or an unknown port, an ADO.NET
-/// string (SqlClient, Npgsql and MySqlConnector all read one), a path whatever its name.
-pub fn parse_as(input: &str, picked: Option<Engine>) -> Result<ConnectionSpec> {
-    select_engine(input, picked).map(ConnectionDraft::complete_raw)
-}
-
 pub(crate) fn parse_as_in(
     input: &str,
     picked: Option<Engine>,

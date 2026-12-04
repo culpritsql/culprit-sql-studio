@@ -76,13 +76,6 @@ fn operational_tiles(report: &Report, id: culprit_core::Engine, profile: &Profil
     }
 }
 
-/// The dashboard for one report. The `now` tile says sessions weren't read until [`with_now`] adds a live read.
-pub fn dashboard(report: &Report) -> Dashboard {
-    let id = report.snapshot.server.engine;
-    let advice = crate::advisor::index_advice(report);
-    dashboard_with(report, id, id.spec(), &advice, None, |ability| id.refused(ability))
-}
-
 pub fn dashboard_in(
     report: &Report,
     engine: culprit_core::EngineAccess,
@@ -199,11 +192,6 @@ fn summarize(d: &mut Dashboard) {
             }
         }
     };
-}
-
-/// "SQL Server", "PostgreSQL", "MySQL" or "MariaDB": the name people know the server by.
-pub fn family(server: &ServerInfo) -> &'static str {
-    family_in(server, server.engine.spec())
 }
 
 pub fn family_in(server: &ServerInfo, profile: &Profile) -> &'static str {

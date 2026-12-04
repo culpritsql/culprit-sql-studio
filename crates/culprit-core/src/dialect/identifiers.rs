@@ -1,4 +1,3 @@
-use crate::Engine;
 use crate::sql::{quoted_end, unquote_identifier};
 
 use super::{GrammarProfile, HashLineComment};
@@ -19,21 +18,6 @@ impl CatalogIdentifier {
 
     pub fn is_exact(&self, catalog: &str) -> bool {
         self.spelling == catalog
-    }
-}
-
-impl Engine {
-    /// One complete identifier token at this position, with the original delimiters.
-    /// Keyword classification is left to the grammar that owns the token.
-    pub fn statement_identifier_prefix(self, sql: &str) -> Option<&str> {
-        statement_identifier_prefix_for_grammar(self.grammar(), sql)
-    }
-
-    /// Parse a statement's qualified name for catalog lookup. Keep delimiter boundaries and
-    /// fold only bare PostgreSQL-family identifiers. Other grammars require exact spelling.
-    /// Case-only ambiguity is rejected when a server may allow case-insensitive lookup.
-    pub fn catalog_identifier_parts(self, sql: &str) -> Option<Vec<CatalogIdentifier>> {
-        catalog_identifier_parts_for_grammar(self.grammar(), sql)
     }
 }
 

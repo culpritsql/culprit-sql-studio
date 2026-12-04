@@ -476,11 +476,6 @@ pub trait Dialect: Send + Sync {
     fn end_session(&self, session: &str) -> Option<String>;
 }
 
-/// Quote an identifier strictly (always delimited), matching catalog-exact DDL and preview quoting.
-pub fn quote_strict(engine: Engine, name: &str) -> String {
-    engine.grammar().quote_strict(name)
-}
-
 #[cfg(feature = "telemetry")]
 pub(crate) fn strip_asc_desc(column: &str) -> (&str, bool) {
     let trimmed = column.trim_end();

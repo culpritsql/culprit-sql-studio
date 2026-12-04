@@ -77,10 +77,6 @@ pub struct SessionActionRequest {
 }
 
 impl SessionActionRequest {
-    pub fn validate(&self) -> crate::Result<()> {
-        self.validated_session_with(|id| Ok(id.spec())).map(|_| ())
-    }
-
     /// Check the claimed target's syntax using only the supplied roster's portable profile.
     pub fn validate_in(&self, roster: &crate::Roster) -> crate::Result<()> {
         self.validated_session_with(|id| roster.require(&id).map(crate::ResolvedEngine::spec)).map(|_| ())
@@ -106,11 +102,6 @@ impl SessionActionRequest {
 }
 
 impl LiveState {
-    /// Preserve one exact observation for a later signal. Ambiguous IDs cannot select an arbitrary row.
-    pub fn action_request(&self, session: &str, action: SessionAction) -> crate::Result<SessionActionRequest> {
-        self.action_request_with(session, action, |id| Ok(id.spec()))
-    }
-
     pub fn action_request_in(
         &self,
         session: &str,

@@ -117,15 +117,9 @@ impl DefinitionPayload {
     pub fn partition_bound_for_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile) -> Self {
         Self::available(crate::redact::redact_partition_bound_for_grammar(raw, grammar))
     }
-    pub fn sql(raw: &str, engine: Engine) -> Self {
-        Self::sql_with_grammar(raw, engine.grammar())
-    }
     /// Redact an observed statement using the admitted grammar of its capture.
     pub fn sql_with_grammar(raw: &str, grammar: &crate::dialect::GrammarProfile) -> Self {
         Self::available(crate::redact::redact_sql_with_grammar(raw, grammar))
-    }
-    pub fn plan(raw: &str, engine: Engine) -> Self {
-        Self::plan_for_profile(raw, engine.spec())
     }
 
     // Raw retained text is owned by the source, before a parsed plan view exists.
@@ -178,10 +172,6 @@ pub enum StatementOrigin {
 impl StatementOrigin {
     pub fn is_culprit(self) -> bool {
         matches!(self, Self::CulpritMonitoring | Self::Culprit)
-    }
-    /// Only SQL comments establish a marker. A literal containing the same words is application data.
-    pub fn from_sql(text: Option<&str>, engine: Engine) -> (Self, Option<String>) {
-        text.map_or((Self::Unknown, None), |text| Self::from_sql_for_grammar(text, engine.grammar()))
     }
 
     pub fn from_sql_for_grammar(text: &str, grammar: &crate::dialect::GrammarProfile) -> (Self, Option<String>) {

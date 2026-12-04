@@ -5,10 +5,6 @@ use culprit_core::{
     telemetry::StatementCounterSnapshot,
 };
 
-pub fn explain(snapshot: &StatementCounterSnapshot, read_complete: bool) -> Result<StatementWorkReport> {
-    explain_with(snapshot, read_complete, None)
-}
-
 pub fn explain_in(
     snapshot: &StatementCounterSnapshot,
     read_complete: bool,

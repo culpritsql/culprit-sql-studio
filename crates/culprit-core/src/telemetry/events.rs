@@ -53,10 +53,6 @@ pub struct DeadlockEvent {
     pub pattern: DeadlockPattern,
 }
 impl DeadlockEvent {
-    pub fn redact(&mut self, engine: crate::Engine) {
-        self.redact_for_grammar(engine.grammar());
-    }
-
     pub fn redact_for_grammar(&mut self, grammar: &crate::dialect::GrammarProfile) {
         crate::deadlock::redact_processes_for_grammar(&mut self.processes, grammar);
     }

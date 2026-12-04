@@ -64,12 +64,6 @@ fn identifier_without_escapes<'a>(token: &Token<'a>, grammar: &GrammarProfile) -
     }
 }
 
-/// Tables a statement reads or writes, as written (`schema.table` or `table`), lower-cased and unquoted. Best effort, for
-/// tying changes (a dropped index, fresh statistics) to the queries they touch; never used to decide what is safe.
-pub fn tables_in(text: &str, engine: Engine) -> Vec<String> {
-    tables_in_for_grammar(text, engine.grammar())
-}
-
 pub fn tables_in_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (name, _) in table_refs_for_grammar(text, grammar) {
@@ -80,20 +74,9 @@ pub fn tables_in_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<String
     out
 }
 
-/// The aliases a statement gives its tables (`FROM orders AS o`: `o` → `orders`), lower-cased, for plans that name a
-/// table by its alias (SQLite's `SCAN o`). Best effort, like [`tables_in`].
-pub fn table_aliases(text: &str, engine: Engine) -> Vec<(String, String)> {
-    table_aliases_for_grammar(text, engine.grammar())
-}
-
 /// Like [`table_aliases`], parameterized directly by [`GrammarProfile`] when no [`Engine`] is involved.
 pub fn table_aliases_for_grammar(text: &str, grammar: &GrammarProfile) -> Vec<(String, String)> {
     table_refs_for_grammar(text, grammar).into_iter().filter_map(|(name, alias)| Some((alias?, name))).collect()
-}
-
-/// Whether suggested SQL creates an index. Identifiers, literals and comments cannot supply the operation.
-pub fn creates_index(text: &str, engine: Engine) -> bool {
-    creates_index_for_grammar(text, engine.grammar())
 }
 
 /// Whether suggested SQL creates an index under the supplied grammar.
@@ -119,12 +102,6 @@ fn index_creation(tokens: &[Token<'_>]) -> bool {
     false
 }
 
-/// A creation script whose indexes include every row. Whitespace, comments and quoted identifiers do not turn a
-/// filtered index into one that can enforce a foreign-key lookup for every parent row.
-pub fn creates_unfiltered_index(text: &str, engine: Engine) -> bool {
-    creates_unfiltered_index_for_grammar(text, engine.grammar())
-}
-
 /// Whether every index in a creation script includes all rows under the supplied grammar.
 pub fn creates_unfiltered_index_for_grammar(text: &str, grammar: &GrammarProfile) -> bool {
     creates_index_for_grammar(text, grammar)
@@ -145,12 +122,6 @@ pub fn creates_unfiltered_index_for_grammar(text: &str, grammar: &GrammarProfile
                     )
                 })
         })
-}
-
-/// Whether an UPDATE's only assignment and returned value are this counter. This establishes only its SQL shape;
-/// application requirements (per-parent numbering, gaps, ordering and atomicity) still need to be checked.
-pub fn isolated_counter_update(text: &str, engine: Engine, column: &str) -> bool {
-    isolated_counter_update_for_grammar(text, engine.grammar(), column)
 }
 
 pub fn isolated_counter_update_for_grammar(text: &str, grammar: &GrammarProfile, column: &str) -> bool {
@@ -212,12 +183,6 @@ pub fn isolated_counter_update_for_grammar(text: &str, grammar: &GrammarProfile,
             _ => false,
         }
     })
-}
-
-/// The base table of a write through a simple CTE, where every lexical reading agrees. Joins, unions, nested
-/// sources and otherwise ambiguous CTEs stay unresolved; a display must not invent a table for them.
-pub fn cte_write_target(text: &str, engine: Engine) -> Option<String> {
-    cte_write_target_for_grammar(text, engine.grammar())
 }
 
 pub fn cte_write_target_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<String> {
@@ -355,12 +320,6 @@ pub fn cte_write_target_for_grammar(text: &str, grammar: &GrammarProfile) -> Opt
     readings.iter().all(|t| read(t, grammar).as_deref() == Some(first.as_str())).then_some(first)
 }
 
-/// Resolve display targets centrally for every provider, including saved reports and injected snapshots.
-#[cfg(feature = "telemetry")]
-pub fn resolve_write_targets(snapshot: &mut crate::Snapshot) {
-    resolve_write_targets_for_grammar(snapshot, snapshot.server.engine.grammar());
-}
-
 #[cfg(feature = "telemetry")]
 pub fn resolve_write_targets_for_grammar(snapshot: &mut crate::Snapshot, grammar: &GrammarProfile) {
     if let Some(w) = &mut snapshot.workload {
@@ -483,19 +442,8 @@ fn after_limit<'a>(text: &'a str, grammar: &GrammarProfile) -> Option<&'a str> {
     text.get(at?..)
 }
 
-/// Whether the statement has a LIMIT of its own, whatever its count.
-pub fn has_limit(text: &str, engine: Engine) -> bool {
-    has_limit_for_grammar(text, engine.grammar())
-}
-
 pub fn has_limit_for_grammar(text: &str, grammar: &GrammarProfile) -> bool {
     after_limit(text, grammar).is_some()
-}
-
-/// A literal top-level pagination offset, agreed by every SQL lexing mode. Parameter values and expressions remain
-/// unknown. Keywords in comments, strings, quoted names and nested subqueries cannot produce an offset.
-pub fn offset_count(text: &str, engine: Engine) -> Option<f64> {
-    offset_count_for_grammar(text, engine.grammar())
 }
 
 pub fn offset_count_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<f64> {
@@ -549,13 +497,6 @@ pub fn offset_count_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<
         }
     }
     agreed.flatten()
-}
-
-/// The row count the statement's own LIMIT asks for, where its text writes it right after the keyword (`LIMIT 50`,
-/// MySQL's `LIMIT 10, 50`, `LIMIT 50 OFFSET 10`); `None` without a LIMIT, for a placeholder (`LIMIT ?`, `LIMIT $1`), for
-/// anything else between the keyword and the count, and for a count past [`MAX_LIMIT_ROWS`].
-pub fn limit_count(text: &str, engine: Engine) -> Option<f64> {
-    limit_count_for_grammar(text, engine.grammar())
 }
 
 pub fn limit_count_for_grammar(text: &str, grammar: &GrammarProfile) -> Option<f64> {

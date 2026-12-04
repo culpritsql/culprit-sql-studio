@@ -6,12 +6,6 @@ use culprit_core::{
     EngineAccess, Environment, Finding, Profile, Report, Severity, SubjectKind, Workload, format, t,
 };
 
-/// What a report says, and what changed since `previous` (an earlier report of the same database). `top` caps every
-/// list of findings, index advice and deadlock patterns; `top_queries` is how many of the heaviest queries to list.
-pub fn digest(report: &Report, previous: Option<&Report>, top: usize, top_queries: usize) -> Digest {
-    digest_with(report, previous, top, top_queries, None).expect("legacy digests do not admit plans")
-}
-
 pub fn digest_in(
     report: &Report,
     previous: Option<&Report>,
@@ -35,12 +29,6 @@ fn digest_with(
         (culprit_core::ScanReference::of(&p.snapshot), findings)
     });
     build(report, baseline, top, top_queries, admitted)
-}
-
-/// The same, compared with a previous digest instead of a report: what a scheduled job keeps between runs, since a
-/// digest holds no statement text or parameter values and a report does.
-pub fn digest_since(report: &Report, previous: &Digest, top: usize, top_queries: usize) -> Digest {
-    digest_since_with(report, previous, top, top_queries, None).expect("legacy digests do not admit plans")
 }
 
 pub fn digest_since_in(

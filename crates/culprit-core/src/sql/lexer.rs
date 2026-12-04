@@ -20,16 +20,6 @@ pub(crate) fn lex_for_grammar<'a>(
     lex_into_grammar(text, grammar, mode, &mut tokens, &mut |_| {}, &mut |_| {}).map(|()| tokens)
 }
 
-/// Every reading of `text` under the server settings that change lexing (see [`GrammarProfile::modes`]). A setting under which the
-/// text has a quote that never closes is one where the server rejects the text whole, so that reading is left out — as
-/// long as nothing before the open quote could run on its own: MySQL runs multi-statement text a statement at a time, so
-/// a `;` before it keeps the error. Every other error (comments, executable comments, invisible characters) refuses the
-/// text in any reading, and at least one reading must succeed.
-#[allow(dead_code, reason = "Stage 2b compatibility entry until the wrapper removal")]
-pub(crate) fn readings(text: &str, engine: Engine) -> std::result::Result<Vec<Vec<Token<'_>>>, LexError> {
-    readings_for_grammar(text, engine.grammar())
-}
-
 pub(crate) fn readings_for_grammar<'a>(
     text: &'a str,
     grammar: &GrammarProfile,
@@ -42,12 +32,6 @@ struct Reading<'a> {
     literals: Vec<&'a str>,
 }
 
-/// Expression classifiers need to reject literal arguments rather than lose them in the statement token view.
-#[allow(dead_code, reason = "Stage 2b compatibility entry until the wrapper removal")]
-pub(crate) fn literal_free_readings(text: &str, engine: Engine) -> Option<Vec<Vec<Token<'_>>>> {
-    literal_free_readings_for_grammar(text, engine.grammar())
-}
-
 pub(crate) fn literal_free_readings_for_grammar<'a>(
     text: &'a str,
     grammar: &GrammarProfile,
@@ -57,12 +41,6 @@ pub(crate) fn literal_free_readings_for_grammar<'a>(
         return None;
     }
     Some(readings.into_iter().map(|reading| reading.tokens).collect())
-}
-/// Exact quoted fragments reported by the same scanner, only when every lexical mode agrees.
-/// Callers can bind a closed literal operand without dropping or rewriting other original SQL.
-#[allow(dead_code, reason = "Stage 2b compatibility entry until the wrapper removal")]
-pub(crate) fn literal_fragments(text: &str, engine: Engine) -> Option<Vec<&str>> {
-    literal_fragments_for_grammar(text, engine.grammar())
 }
 
 pub(crate) fn literal_fragments_for_grammar<'a>(text: &'a str, grammar: &GrammarProfile) -> Option<Vec<&'a str>> {
@@ -132,11 +110,6 @@ pub fn opaque_identifier_spans(text: &str, grammar: &GrammarProfile) -> Result<V
     Ok(spans)
 }
 
-/// Actual block comments, excluding strings and quoted identifiers. Ambiguous server modes return None.
-pub fn block_comments(text: &str, engine: Engine) -> std::result::Result<Option<Vec<&str>>, LexError> {
-    block_comments_for_grammar(text, engine.grammar())
-}
-
 pub fn block_comments_for_grammar<'a>(
     text: &'a str,
     grammar: &GrammarProfile,
@@ -147,12 +120,6 @@ pub fn block_comments_for_grammar<'a>(
         return Ok(None);
     }
     Ok(Some(first.comments.clone()))
-}
-
-/// Completed comments in a native SQL prefix, which can end inside a string or comment.
-/// A marker is established only when every supported lexical mode agrees on those comments.
-pub fn block_comments_in_prefix(text: &str, engine: Engine) -> std::result::Result<Option<Vec<&str>>, LexError> {
-    block_comments_in_prefix_for_grammar(text, engine.grammar())
 }
 
 pub fn block_comments_in_prefix_for_grammar<'a>(

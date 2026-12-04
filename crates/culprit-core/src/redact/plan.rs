@@ -1,6 +1,6 @@
 //! Plan tree, `PlanFacts`, `PlanNodeFacts`, and native plan format (Showplan XML, EXPLAIN JSON, text) redaction.
 
-use crate::model::{Engine, Properties};
+use crate::model::Properties;
 use crate::plan::{Plan, PlanNode};
 use crate::{PlanPolicy, dialect::GrammarProfile, engines::PlanView};
 
@@ -15,18 +15,6 @@ struct PlanRedaction {
     preserve_subplan_references: bool,
     redact_function_to_two_parts: bool,
     redact_parameter_type_schema: bool,
-}
-
-impl From<Engine> for PlanRedaction {
-    fn from(engine: Engine) -> Self {
-        Self {
-            grammar: engine.grammar(),
-            redact_database_qualifiers: engine.redact_database_qualifiers(),
-            preserve_subplan_references: engine.preserve_subplan_references(),
-            redact_function_to_two_parts: engine.redact_function_to_two_parts(),
-            redact_parameter_type_schema: engine.redact_parameter_type_schema(),
-        }
-    }
 }
 
 impl From<PlanPolicy> for PlanRedaction {
@@ -113,12 +101,6 @@ fn redact_plan_text(text: &str, policy: PlanRedaction) -> String {
         redact_sql_for_grammar(text, policy.grammar)
     };
     if policy.redact_database_qualifiers { strip_database(&redacted) } else { redacted }
-}
-
-/// The plan with literal values replaced in its statement, predicates and text properties. The original plan text
-/// (`raw`) is dropped; use [`redact_native`] for that.
-pub fn redact_plan(plan: &Plan) -> Plan {
-    redact_plan_for(plan, plan.engine.into())
 }
 
 pub fn redact_plan_in(view: PlanView<'_>) -> Plan {
@@ -229,11 +211,6 @@ fn redact_plan_for(plan: &Plan, policy: PlanRedaction) -> Plan {
     redacted
 }
 
-/// Redact safe native parameter metadata without re-evaluating or retaining its original literal values.
-pub fn redact_parameter_context(context: &mut crate::plan_facts::PlanParameterContext, engine: Engine) {
-    redact_parameter_context_for(context, engine.into());
-}
-
 pub fn redact_parameter_context_in(context: &mut crate::plan_facts::PlanParameterContext, policy: PlanPolicy) {
     redact_parameter_context_for(context, policy.into());
 }
@@ -281,12 +258,6 @@ fn redact_parameter_context_for(context: &mut crate::plan_facts::PlanParameterCo
     }
     context.uses =
         std::mem::take(&mut context.uses).into_iter().filter(|usage| context.parameter(usage).is_some()).collect();
-}
-
-/// The plan's original text (a .sqlplan, EXPLAIN JSON or text) with literal values redacted, keeping its format so it
-/// opens in the engine's own tools.
-pub fn redact_native(raw: &str, engine: Engine) -> String {
-    redact_native_for(raw, engine.grammar(), engine.redact_xml_plan())
 }
 
 /// Redact original plan text from a checked view. Pass the raw text and policy from the same `PlanView`.

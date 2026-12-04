@@ -101,10 +101,6 @@ fn filter_error() -> Error {
     Error::invalid(t!("core.sql.preview.filter_invalid")).with_hint(t!("core.sql.preview.filter_example"))
 }
 
-pub fn table_preview_sql(engine: Engine, options: &TablePreviewOptions) -> Result<String> {
-    table_preview_sql_for_grammar(engine.grammar(), options)
-}
-
 pub fn table_preview_sql_for_grammar(grammar: &GrammarProfile, options: &TablePreviewOptions) -> Result<String> {
     if options.schema.is_empty() || options.table.is_empty() {
         return Err(Error::invalid(t!("core.sql.preview.choose_table")));

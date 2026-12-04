@@ -42,11 +42,6 @@ pub(super) struct ScriptContext<'a> {
     pub(super) plans: Option<CheckPlans<'a>>,
 }
 
-/// Lint one or more SQL statements (such as a migration file) against the catalog and table sizes in `snapshot`.
-pub fn lint_sql(snapshot: &Snapshot, sql: &str) -> Vec<Finding> {
-    lint_sql_with(snapshot, sql, snapshot.server.engine.spec(), None)
-}
-
 pub fn lint_sql_in(
     snapshot: &Snapshot,
     sql: &str,
@@ -90,11 +85,6 @@ fn lint_sql_with(snapshot: &Snapshot, sql: &str, profile: &Profile, plans: Optio
         }
     }
     findings
-}
-
-/// Apply all safe DDL auto-fixes (`Fix.sql`) recommended by [`lint_sql`] to `sql`, returning `(rewritten_sql, fixes_applied)`.
-pub fn apply_sql_fixes(snapshot: &Snapshot, sql: &str) -> (String, usize) {
-    apply_sql_fixes_with(snapshot, sql, snapshot.server.engine.spec(), None)
 }
 
 pub fn apply_sql_fixes_in(

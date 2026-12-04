@@ -120,15 +120,9 @@ fn path_to(node: &PlanNode, id: u32, out: &mut Vec<u32>) -> bool {
     false
 }
 
-/// The diagram for `plan`. `marks` tints operators in a comparison; `focus` outlines one operator (a finding's step).
-/// `id` keeps marker ids unique when a page holds several diagrams.
-pub fn diagram(plan: &Plan, marks: &HashMap<u32, Mark>, focus: Option<u32>, label: &str, id: &str) -> String {
-    diagram_for(plan, marks, focus, label, id, None)
-}
-
 /// Draw the plan's cost shares using its admitted owner's policy.
 pub fn diagram_in(view: PlanView<'_>, marks: &HashMap<u32, Mark>, focus: Option<u32>, label: &str, id: &str) -> String {
-    diagram_for(view.wire(), marks, focus, label, id, Some(view.policy()))
+    diagram_for(view.wire(), marks, focus, label, id, view.policy())
 }
 
 pub(super) fn diagram_for(
@@ -137,7 +131,7 @@ pub(super) fn diagram_for(
     focus: Option<u32>,
     label: &str,
     id: &str,
-    policy: Option<culprit_core::PlanPolicy>,
+    policy: culprit_core::PlanPolicy,
 ) -> String {
     let mut placed = Vec::new();
     let mut slot = 0.0;

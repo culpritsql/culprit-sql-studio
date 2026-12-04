@@ -16,10 +16,6 @@ pub fn explain_in(view: culprit_core::engines::PlanView<'_>) -> Option<PlanCurre
     explain_fact(view.wire())
 }
 
-pub fn explain(plan: &Plan) -> Option<PlanCurrentTypeSchemaView> {
-    explain_fact(plan)
-}
-
 fn explain_fact(plan: &Plan) -> Option<PlanCurrentTypeSchemaView> {
     let schema = plan.facts().current_type_schema.as_deref().filter(|schema| schema.is_valid())?;
     let summary = match schema.status {

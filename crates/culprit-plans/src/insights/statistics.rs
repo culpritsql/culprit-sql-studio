@@ -278,10 +278,6 @@ pub struct StaleIndexStatistics {
 }
 
 /// The index keys a plan warns have no statistics, if every column it names is one (see [`StaleIndexStatistics`]).
-pub fn stale_index_statistics(plan: &Plan) -> Option<StaleIndexStatistics> {
-    stale_index_statistics_for(PlanInput::Saved(plan))
-}
-
 /// Read missing index-statistics evidence through the plan's admitted view.
 pub fn stale_index_statistics_in(view: PlanView<'_>) -> Option<StaleIndexStatistics> {
     stale_index_statistics_for(PlanInput::Resolved(view))

@@ -3,16 +3,13 @@
 //! Lexical scanning is shared with [`crate::sql::scanner`] so quoting, dollar-quoted strings, dialect escapes, and
 //! MySQL `ANSI_QUOTES` mode agree with statement safety and fingerprinting.
 
+use crate::dialect::{GrammarProfile, HashLineComment, LineCommentEnd, LineCommentKind};
 use crate::sql::{
     DoubleQuote, block_comment_end,
     scanner::{
         RawSpan, ScanOptions, archive_dollar_quote_end, has_apparent_inner_block_opener, scan_spans,
         skip_quoted_closed_bytes, skip_quoted_smart_bytes,
     },
-};
-use crate::{
-    dialect::{GrammarProfile, HashLineComment, LineCommentEnd, LineCommentKind},
-    model::Engine,
 };
 
 /// Query hints whose number tunes the plan (`OPTION (MAXDOP 1)`, `FAST 10`), not data: what a plan's reading of the
@@ -44,12 +41,6 @@ fn double_quote_for(grammar: &GrammarProfile, ansi_quotes: bool) -> DoubleQuote 
     if grammar.ansi_quotes_sql_mode && ansi_quotes { DoubleQuote::Identifier } else { grammar.default_double_quote }
 }
 
-/// Replace literal values in SQL text (a statement or a plan predicate) with placeholders.
-/// Without session `sql_mode` context, MySQL defaults to treating `"..."` as a string literal (fail-closed privacy).
-pub fn redact_sql(text: &str, engine: Engine) -> String {
-    redact_sql_with_grammar(text, engine.grammar())
-}
-
 /// Redact an accounted statement using the grammar supplied by the operation.
 pub(crate) fn redact_sql_with_grammar(text: &str, grammar: &GrammarProfile) -> String {
     redact_sql_for_grammar(text, grammar)
@@ -59,11 +50,6 @@ pub fn redact_sql_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
     redact_sql_in_mode_for_grammar(text, grammar, false)
 }
 
-/// Replace literal values in SQL text when the caller knows whether `ANSI_QUOTES` is active on MySQL.
-pub fn redact_sql_in_mode(text: &str, engine: Engine, ansi_quotes: bool) -> String {
-    redact_sql_in_mode_for_grammar(text, engine.grammar(), ansi_quotes)
-}
-
 pub fn redact_sql_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, ansi_quotes: bool) -> String {
     redact(text, grammar, true, double_quote_for(grammar, ansi_quotes))
 }
@@ -71,10 +57,6 @@ pub fn redact_sql_in_mode_for_grammar(text: &str, grammar: &GrammarProfile, ansi
 /// Prose that quotes SQL in `code spans` (a finding's summary, caveats, notes): the values inside the spans become
 /// placeholders; the words around them stay as written, apostrophes included. Checks put every piece of SQL they quote
 /// in a code span, the parameter values a plan was compiled for too.
-pub fn redact_prose(text: &str, engine: Engine) -> String {
-    redact_prose_for_grammar(text, engine.grammar())
-}
-
 pub fn redact_prose_for_grammar(text: &str, grammar: &GrammarProfile) -> String {
     redact_prose_in_mode_for_grammar(text, grammar, false)
 }
@@ -258,11 +240,6 @@ fn collapse_parameters(span: String) -> String {
         })
     };
     if items.len() > 1 && items.iter().all(|i| placeholder(i)) { format!("{}, …", items[0]) } else { span }
-}
-
-/// Strings only: for text where bare numbers are measurements (costs, row counts), not data.
-pub fn redact_strings(text: &str, engine: Engine) -> String {
-    redact_strings_for_grammar(text, engine.grammar())
 }
 
 pub fn redact_strings_for_grammar(text: &str, grammar: &GrammarProfile) -> String {

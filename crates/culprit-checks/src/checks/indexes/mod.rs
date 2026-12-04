@@ -330,14 +330,6 @@ fn prefer_drop(a: &IndexStat, b: &IndexStat) -> bool {
     a.name > b.name
 }
 
-/// Indexes another index makes redundant, mapped to the index that covers them. Shared by the duplicate and unused checks so an index is reported once.
-///
-/// The keeper is never a clustered index (InnoDB's PRIMARY included, which MySQL reports with the same kind as any
-/// other): seeking it reads whole rows, so a narrow index on its leading columns serves reads it can't serve as cheaply.
-pub fn redundant_indexes(snapshot: &Snapshot) -> Vec<(&IndexStat, &IndexStat)> {
-    redundant_indexes_in(snapshot, culprit_core::EngineAccess::for_legacy_entry(snapshot.server.engine))
-}
-
 pub(crate) fn redundant_indexes_in(
     snapshot: &Snapshot,
     engine: culprit_core::EngineAccess,

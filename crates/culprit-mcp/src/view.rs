@@ -67,13 +67,6 @@ fn scan_header(report: &Report) -> Value {
     })
 }
 
-/// The tool that shows more of what a dashboard tile is about; none for what an engine without a server (SQLite) can't
-/// answer: sessions, waits, deadlocks, periods to compare.
-#[cfg(test)]
-pub fn next_tool(key: culprit_core::TileKey, engine: culprit_core::Engine) -> Option<&'static str> {
-    next_tool_in(key, engine.spec())
-}
-
 pub fn next_tool_in(key: culprit_core::TileKey, profile: &culprit_core::Profile) -> Option<&'static str> {
     use culprit_core::TileKey;
     let abilities = profile.abilities();
@@ -243,9 +236,6 @@ fn query_sql<'a>(text: &'a str, grammar: &GrammarProfile, access: AgentAccess) -
     }
 }
 
-#[cfg(test)]
-pub fn query(report: &Report, id: &str, access: AgentAccess) -> Result<Value> {
-    query_with(report, id, access, || Ok(report.snapshot.server.engine.grammar()), |plan| Ok(plan_summary(plan)))
 }
 
 pub(super) fn no_query_history() -> Error {
@@ -324,11 +314,6 @@ fn query_with(
     Ok(json!({ "scan": scan_header(report), "query": row }))
 }
 
-#[cfg(test)]
-fn plan_summary(plan: &Plan) -> Value {
-    plan_summary_with(plan, culprit_plans::view::hottest_step(plan))
-}
-
 fn plan_summary_in(view: PlanView<'_>) -> Value {
     plan_summary_with(view.wire(), culprit_plans::view::hottest_step_in(view))
 }
@@ -364,12 +349,6 @@ fn node_label(node: &PlanNode) -> String {
         label.push_str(&format!(" ({index})"));
     }
     label
-}
-
-/// The plan as an indented tree, one operator per line: cost share, operator, rows, predicates and warnings.
-#[cfg(test)]
-pub fn plan_tree(plan: &Plan) -> String {
-    culprit_workspace::export::format_plan_tree(plan)
 }
 
 fn plan_tree_in(view: PlanView<'_>) -> String {
@@ -448,12 +427,6 @@ fn plan_with_insights(view: PlanView<'_>, found: &culprit_core::PlanInsights) ->
         });
     }
     value
-}
-
-/// A running statement for agents: elapsed, how far along, the busiest operator and per-operator rows so far.
-#[cfg(test)]
-pub fn progress(progress: &culprit_core::QueryProgress) -> Value {
-    progress_with(progress, progress.plan.as_ref().map(plan_tree))
 }
 
 pub fn progress_in(progress: &culprit_core::QueryProgress, plan: Option<PlanView<'_>>) -> Value {

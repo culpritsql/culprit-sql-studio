@@ -65,12 +65,6 @@ impl NativeSettingsContext {
             }
         }
     }
-    /// Apply only the original native product/version. This does not fill current edition/platform,
-    /// database size, counter reset or a different capture's identity.
-    pub fn apply_server_metadata(&self, server: &mut ServerInfo) -> bool {
-        let id = server.engine;
-        self.apply_server_metadata_with(server, || id.spec())
-    }
 
     pub fn apply_server_metadata_in(&self, server: &mut ServerInfo, engine: crate::ResolvedEngine) -> bool {
         engine.id() == server.engine && self.apply_server_metadata_with(server, || engine.spec())

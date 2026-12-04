@@ -25,11 +25,6 @@ const MAX_STATISTICS: usize = 200;
 /// Setting changes in one scan beyond this are folded into one event.
 const MAX_SETTINGS: usize = 12;
 
-/// What changed from `previous` to `current` (the same database), plus what the database dated itself (`recorded`).
-pub fn diff(previous: Option<&Snapshot>, current: &Snapshot, recorded: Vec<ChangeEvent>) -> Vec<ChangeEvent> {
-    diff_with(previous, current, recorded, || current.server.engine.grammar())
-}
-
 pub fn diff_with(
     previous: Option<&Snapshot>,
     current: &Snapshot,

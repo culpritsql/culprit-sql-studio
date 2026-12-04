@@ -3,7 +3,7 @@
 //!
 //! A pure function of the plan, so every surface shows the same thing: diagram badges, the Insights list, the Operations
 //! table, findings, the CLI and the MCP server. Rules read SQL Server, Postgres and MySQL plan shapes alike; when an engine
-//! (or an estimated plan) doesn't record something a rule needs, the rule stays silent and [`coverage_note`] says so in one
+//! (or an estimated plan) doesn't record something a rule needs, the rule stays silent and [`coverage_note_in`] says so in one
 //! sentence instead of pretending there's nothing to find.
 
 use std::collections::HashMap;
@@ -14,7 +14,7 @@ use culprit_core::model::Engine;
 use culprit_core::plan::{INDEX_KEEPS_AT_MOST, MISESTIMATE_FACTOR, NodeKind, Plan, PlanKind, PlanNode, PlanWarning};
 use culprit_core::sql::{clean_identifier, split_top_level_and as top_level_and};
 use culprit_core::{
-    PlanPolicy, Profile, catalog_key,
+    PlanPolicy, catalog_key,
     engines::{CoverageInput, DateCastIndexUse, ParallelWorkerRows, ParallelWorkerUnit, PlanCoverageWording, PlanView},
     t,
 };
@@ -46,28 +46,26 @@ use catalog::mark_table_indexes;
 pub use catalog::{
     CHANGED_SINCE_CAPTURE, COST_THRESHOLD, CatalogColumn, CatalogIndex, CatalogTable, DATABASE_MAXDOP, LIMIT_ROWS,
     SERVER_MAXDOP, TABLE_GONE, TABLE_INDEXES, apply_changed_columns, apply_index_methods, apply_possible_keys,
-    catalog_table_matches, mark_query, mark_query_in, statistics_maintenance_note,
+    catalog_table_matches, mark_query_in, statistics_maintenance_note,
 };
 #[cfg(feature = "telemetry")]
 pub use catalog::{
-    mark_changed_columns, mark_plan, mark_plan_in, mark_possible_keys, mark_report_plan_in, mark_snapshot,
-    mark_snapshot_in, mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
+    mark_changed_columns, mark_plan_in, mark_possible_keys, mark_report_plan_in, mark_snapshot_in,
+    mark_snapshot_index_kinds, mark_snapshot_keys, mark_snapshot_keys_in,
 };
 use catalog::{table_indexes, updates_statistics};
-pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence, conversion_evidence_in};
+pub use conversions::{ConversionEffect, ConversionEvidence, conversion_evidence_in};
 use index::*;
 use memory::*;
 use parallelism::*;
 pub(crate) use parameters::{LookupReadComparison, lookup_read_comparison};
-pub use parameters::{RetainedParameterMechanism, retained_parameter_mechanism, retained_parameter_mechanism_in};
+pub use parameters::{RetainedParameterMechanism, retained_parameter_mechanism_in};
 use predicates::*;
 pub use predicates::{MismatchAdvice, converts_column, current_conversions, mismatch_fix};
 use query::*;
 use server::*;
 use statistics::*;
-pub use statistics::{
-    StaleIndexStatistics, stale_index_statistics, stale_index_statistics_detail, stale_index_statistics_in,
-};
+pub use statistics::{StaleIndexStatistics, stale_index_statistics_detail, stale_index_statistics_in};
 
 pub use culprit_core::plan::{
     InsightArea, MATERIAL_MS, PlanInsight, PlanInsights, condition_count, does_real_work, estimated_work_threshold,
@@ -167,24 +165,24 @@ fn statistics_note() -> String {
     t!("insight.note.statistics_maintenance")
 }
 
-/// A checked plan for resolved callers, or the explicitly saved input of a caller still using the raw API.
+/// A plan with its admitted policy.
 #[derive(Clone, Copy)]
 pub enum PlanInput<'a> {
-    Saved(&'a Plan),
     Resolved(PlanView<'a>),
 }
 
 impl<'a> PlanInput<'a> {
-    pub(crate) fn pair(a: &'a Plan, b: &'a Plan, policies: Option<[PlanPolicy; 2]>) -> [Self; 2] {
-        let [policy_a, policy_b] = policies.map_or([None; 2], |policies| policies.map(Some));
+    pub(crate) fn pair(a: &'a Plan, b: &'a Plan, [policy_a, policy_b]: [PlanPolicy; 2]) -> [Self; 2] {
         [Self::for_policy(a, policy_a), Self::for_policy(b, policy_b)]
     }
 
-    pub(crate) fn for_policy(plan: &'a Plan, policy: Option<PlanPolicy>) -> Self {
-        match policy {
-            Some(policy) => Self::Resolved(PlanView::open(plan, policy).expect("plan has its admitted policy")),
-            None => Self::Saved(plan),
-        }
+    pub(crate) fn for_policy(plan: &'a Plan, policy: PlanPolicy) -> Self {
+        Self::Resolved(PlanView::open(plan, policy).expect("plan has its admitted policy"))
+    }
+
+    pub(crate) fn view(self) -> PlanView<'a> {
+        let Self::Resolved(view) = self;
+        view
     }
 
     /// Open a compatibility input once before handing it to a policy consumer.
@@ -196,41 +194,27 @@ impl<'a> PlanInput<'a> {
     }
 
     pub fn wire(self) -> &'a Plan {
-        match self {
-            Self::Saved(plan) => plan,
-            Self::Resolved(view) => view.wire(),
-        }
+        self.view().wire()
     }
 
     fn engine(self) -> Engine {
-        match self {
-            Self::Saved(plan) => plan.engine,
-            Self::Resolved(view) => view.id(),
-        }
+        self.view().id()
     }
 
-    // Keep the remaining saved callers' lookup at the compatibility seam. The admitted arm only projects its policy.
-    fn fact<T>(self, saved: impl FnOnce(&'static Profile) -> T, admitted: impl FnOnce(PlanPolicy) -> T) -> T {
-        match self {
-            Self::Saved(plan) => saved(plan.engine.spec()),
-            Self::Resolved(view) => admitted(view.policy()),
-        }
+    fn policy(self) -> PlanPolicy {
+        self.view().policy()
     }
 
     pub(crate) fn label(self) -> &'static str {
-        self.fact(Profile::label, PlanPolicy::label)
+        self.policy().label()
     }
 
     pub(crate) fn label_for_saved_flavor(self) -> &'static str {
-        let flavor = self.wire().facts().flavor.as_deref();
-        self.fact(
-            |profile| profile.plan.label_for_saved_flavor(flavor, profile.label()),
-            |policy| policy.label_for_saved_flavor(flavor),
-        )
+        self.policy().label_for_saved_flavor(self.wire().facts().flavor.as_deref())
     }
 
     pub(super) fn dialect(self) -> &'static dyn culprit_core::dialect::Dialect {
-        self.fact(Profile::dialect, PlanPolicy::dialect)
+        self.policy().dialect()
     }
 
     pub(super) fn qualified(self, table: &str) -> String {
@@ -238,15 +222,11 @@ impl<'a> PlanInput<'a> {
     }
 
     pub fn estimated_work_threshold(self) -> Option<f64> {
-        let plan = self.wire();
-        self.fact(
-            |profile| profile.plan_work_threshold(plan.cost_input()),
-            |policy| policy.plan_work_threshold(plan.cost_input()),
-        )
+        self.policy().plan_work_threshold(self.wire().cost_input())
     }
 
     pub fn grammar(self) -> &'static culprit_core::dialect::GrammarProfile {
-        self.fact(Profile::grammar, PlanPolicy::grammar)
+        self.policy().grammar()
     }
 
     pub fn does_real_work(self) -> bool {
@@ -254,9 +234,7 @@ impl<'a> PlanInput<'a> {
     }
 
     pub fn uncosted_steps(self) -> Vec<&'a PlanNode> {
-        self.wire().uncosted_steps_for(|| {
-            self.fact(Profile::has_uncosted_plan_sort_and_temp_steps, PlanPolicy::has_uncosted_plan_sort_and_temp_steps)
-        })
+        self.wire().uncosted_steps_for(|| self.policy().has_uncosted_plan_sort_and_temp_steps())
     }
 
     pub fn states_shares(self) -> bool {
@@ -269,47 +247,36 @@ impl<'a> PlanInput<'a> {
     }
 
     pub fn is_system_object(self, object: &str) -> bool {
-        in_system_databases(object, || self.fact(Profile::system_databases, PlanPolicy::system_databases))
+        in_system_databases(object, || self.policy().system_databases())
     }
 
     fn nested_loop_inference(self) -> bool {
-        self.fact(
-            Profile::nested_loop_conditions_support_cross_join_inference,
-            PlanPolicy::nested_loop_conditions_support_cross_join_inference,
-        )
+        self.policy().nested_loop_conditions_support_cross_join_inference()
     }
 
     fn infer_unqualified_catalog_objects(self) -> bool {
-        self.fact(
-            |profile| profile.plan.infer_unqualified_catalog_objects,
-            PlanPolicy::infer_unqualified_catalog_objects,
-        )
+        self.policy().infer_unqualified_catalog_objects()
     }
 
     fn date_cast_index_use(self) -> DateCastIndexUse {
-        self.fact(|profile| profile.plan.date_cast_index_use, PlanPolicy::date_cast_index_use)
+        self.policy().date_cast_index_use()
     }
 
     fn coverage_wording(self) -> PlanCoverageWording {
-        self.fact(|profile| profile.plan.coverage_wording, PlanPolicy::coverage_wording)
+        self.policy().coverage_wording()
     }
 
     fn parallel_worker_rows(self) -> Option<ParallelWorkerRows> {
-        self.fact(|profile| profile.plan.parallel_worker_rows, PlanPolicy::parallel_worker_rows)
+        self.policy().parallel_worker_rows()
     }
 }
 
-pub(crate) fn annotate_resolved(view: PlanView<'_>) -> PlanInsights {
+pub fn annotate_in(view: PlanView<'_>) -> PlanInsights {
     annotation_for(PlanInput::Resolved(view))
 }
 
 fn annotation_for(input: PlanInput<'_>) -> PlanInsights {
     PlanInsights { scan_context: Some(false), items: insights_in(input), note: coverage_note_in(input) }
-}
-
-/// Compute and attach insights (and the coverage note) to a plan.
-pub fn annotate(plan: &mut Plan) {
-    plan.insights = Some(annotation_for(PlanInput::Saved(plan)));
 }
 
 /// Whether a plan builds or changes the schema rather than answering a query: a CREATE, ALTER or DROP (an index build
@@ -329,11 +296,6 @@ pub fn changes_schema(plan: &Plan) -> bool {
     plan.root.op.contains("Index Insert")
         && written == written.to_ascii_lowercase()
         && matches!(words.as_slice(), ["insert", into, "select", "*", "from", from] if into == from && into.starts_with('['))
-}
-
-/// What this plan can't show, in one sentence, so an empty list isn't mistaken for a clean bill of health.
-pub fn coverage_note(plan: &Plan) -> Option<String> {
-    coverage_note_in(PlanInput::Saved(plan))
 }
 
 /// Transitional saved entry retained for callers still moving to checked inputs.
@@ -360,11 +322,6 @@ pub fn coverage_note_in(input: PlanInput<'_>) -> Option<String> {
 
 fn has_actuals(plan: &Plan) -> bool {
     plan.kind == PlanKind::Actual || plan.nodes().iter().any(|n| n.act_rows.is_some())
-}
-
-/// Every insight for this plan, most important first. None for a plan that changes the schema ([`changes_schema`]).
-pub fn insights(plan: &Plan) -> Vec<PlanInsight> {
-    insights_in(PlanInput::Saved(plan))
 }
 
 /// Transitional saved entry retained for callers still moving to checked inputs.
@@ -476,15 +433,6 @@ fn reads_only_the_catalog(input: PlanInput<'_>) -> bool {
     qualified.peek().is_some() && qualified.all(|o| input.is_system_object(o))
 }
 
-/// Whether step `n` of `plan` reads a whole table in a way that can weigh on a run: it reads its table whole on every
-/// run ([`PlanNode::reads_table_whole`]), the table has [`SCAN_ROWS`](culprit_core::plan::SCAN_ROWS) rows or more or the step
-/// reads that many over its runs, and the table isn't the engine's own (its catalog, [`is_engine_system_object`], or an
-/// unqualified object in a plan that reads only SQL Server's catalog). Reading all 2 rows of `pg_database` on every
-/// run, or a table of a few hundred rows, is no reason a plan's runs cost what they do, and no surface says it as one.
-pub fn whole_read_matters(plan: &Plan, n: &PlanNode) -> bool {
-    whole_read_matters_in(PlanInput::Saved(plan), n)
-}
-
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
 pub fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
@@ -500,8 +448,10 @@ pub fn whole_read_matters_in(input: PlanInput<'_>, n: &PlanNode) -> bool {
 }
 
 /// Engine-aware check for whether `object` belongs to the engine's catalog or [`culprit_core::Profile::system_databases`].
-pub fn is_engine_system_object(engine: Engine, object: &str) -> bool {
-    in_system_databases(object, || engine.spec().system_databases())
+#[cfg(test)]
+fn is_engine_system_object(engine: Engine, object: &str) -> bool {
+    let owner = culprit_core::builtin_roster().require(&engine).unwrap();
+    in_system_databases(object, || owner.plan_policy().system_databases())
 }
 
 fn in_system_databases(object: &str, databases: impl FnOnce() -> &'static [&'static str]) -> bool {
@@ -544,11 +494,6 @@ struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    #[cfg(test)]
-    fn new(plan: &'a Plan) -> Cx<'a> {
-        Self::from_input(PlanInput::Saved(plan))
-    }
-
     fn from_input(input: PlanInput<'a>) -> Self {
         let plan = input.wire();
         let nodes = plan.nodes();
@@ -725,15 +670,6 @@ impl Draft {
     }
 }
 
-/// The share of the plan's work an insight states, on every surface that shows one (the plan viewer, the CLI, MCP, a
-/// finding's metric, the readings): its `impact` where that is a share at all (not a rule's own weight,
-/// [`PlanInsight::fixed_weight`]), the plan states shares ([`Plan::states_shares`]: it weighs its steps, does real work
-/// and costs every step doing work), and none of the insight's steps has a cost that rests on a guess
-/// ([`Plan::guess`]). The same rule as [`Plan::step_share`], and the one the insight's own text follows.
-pub fn stated_share(plan: &Plan, insight: &PlanInsight) -> Option<f64> {
-    stated_share_for(PlanInput::Saved(plan), insight)
-}
-
 /// The plan and the insights rendered from it form one presentation input.
 pub struct AdmittedInsights<'a> {
     plan: PlanView<'a>,
@@ -779,7 +715,7 @@ pub(crate) fn stated_share_for(input: PlanInput<'_>, insight: &PlanInsight) -> O
 /// What a statement's runs measured against a plan that does no real work ([`does_real_work`]): whether they run as
 /// cheaply as it is costed, or why not. The one reading behind [`runs_cheaply`] and every sentence that says why no
 /// step of such a plan is given a share of its cost: a misestimate isn't "cheap", and nor is a scan of a whole table
-/// big enough to matter ([`whole_read_matters`]; all 2 rows of `pg_database` are no reason).
+/// big enough to matter ([`whole_read_matters_in`]; all 2 rows of `pg_database` are no reason).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CheapPlanRuns {
     /// The plan does real work, or weighs no steps: nothing to say here.
@@ -794,28 +730,10 @@ pub enum CheapPlanRuns {
     /// maintenance can read many pages for a correctly estimated row.
     MoreReads { reads: f64 },
     /// A step reads a whole table that can weigh on a run on every run (the costliest such scan's id,
-    /// [`whole_read_matters`]): cheap only while the table is small.
+    /// [`whole_read_matters_in`]): cheap only while the table is small.
     ScansTable(u32),
     /// Its runs take `MATERIAL_MS` or longer on average (`ms`), which the plan's cost doesn't account for.
     Slow(f64),
-}
-
-/// How a statement's runs compare with a plan that does no real work ([`CheapPlanRuns`]), without a statement's
-/// workload counters (portable plan analysis).
-pub fn cheap_plan_runs_standalone(plan: &Plan) -> CheapPlanRuns {
-    cheap_plan_runs_with(plan, None)
-}
-
-/// Native convenience entry point. The projected counters determine what may be compared with the plan.
-#[cfg(feature = "telemetry")]
-pub fn cheap_plan_runs(plan: &Plan, query: Option<&culprit_core::QueryStat>) -> CheapPlanRuns {
-    let runs = query.map(|query| PlanRunContext::from_query(plan, query));
-    cheap_plan_runs_with(plan, runs.as_ref())
-}
-
-/// Compare estimated work with the measured runs admitted for this plan.
-pub fn cheap_plan_runs_with(plan: &Plan, runs: Option<&PlanRunContext>) -> CheapPlanRuns {
-    cheap_plan_runs_in(PlanInput::Saved(plan), runs)
 }
 
 pub(crate) fn cheap_plan_runs_in(input: PlanInput<'_>, runs: Option<&PlanRunContext>) -> CheapPlanRuns {
@@ -865,22 +783,6 @@ pub(crate) fn cheap_plan_runs_in(input: PlanInput<'_>, runs: Option<&PlanRunCont
 /// row for a lookup, so the bar is generous there.
 const LOOKUP_PAGES_PER_ROW: f64 = 32.0;
 
-/// Whether a statement's runs are cheap, as measured: its plan does no real work ([`does_real_work`]), its runs take
-/// under `MATERIAL_MS`, read no more than a lookup's pages for each row they return or change
-/// (`LOOKUP_PAGES_PER_ROW`), return or change not far more rows than the plan expected (`MISESTIMATE_FACTOR`), and no
-/// step reads a whole table. A cheap estimate alone isn't enough: the runs may handle more rows, read many pages of
-/// large values, or wait, and a scan is cheap only while its table is small. Without the statement's reads and rows,
-/// nothing says its runs are cheap.
-///
-/// Any whole-table read keeps the runs from being called cheap here, a small table's too: what it reads grows with the
-/// table, so heavy-query weighs the scan as the step to fix. Only the note on a plan's shares
-/// ([`cheap_plan_runs`]) leaves out one that can't matter yet ([`whole_read_matters`]).
-#[cfg(feature = "telemetry")]
-pub fn runs_cheaply(plan: &Plan, q: &culprit_core::model::QueryStat) -> bool {
-    let runs = PlanRunContext::from_query(plan, q);
-    runs_cheaply_with(plan, &runs)
-}
-
 #[cfg(feature = "telemetry")]
 /// Transitional saved entry retained for callers still moving to checked inputs.
 #[doc(hidden)]
@@ -889,20 +791,9 @@ pub fn runs_cheaply_in(
     q: &culprit_core::QueryStat,
     read_unit: culprit_core::engines::ReadUnit,
 ) -> bool {
-    let runs = PlanRunContext::for_plan_input(input, q, read_unit);
+    let runs = PlanRunContext::from_query_with_read_unit(q, read_unit);
     cheap_plan_runs_in(input, Some(&runs)) == CheapPlanRuns::Cheap
         && !input.wire().nodes().iter().any(|n| n.reads_table_whole())
-}
-
-pub fn runs_cheaply_with(plan: &Plan, runs: &PlanRunContext) -> bool {
-    cheap_plan_runs_with(plan, Some(runs)) == CheapPlanRuns::Cheap
-        && !plan.nodes().iter().any(|n| n.reads_table_whole())
-}
-
-/// Whether the plan's own rule `rule` (`key-lookups`, `big-sort`…) speaks about `node`: what a check asks before
-/// advising the same fix for that step, so the advice and the plan's insight never disagree.
-pub fn has_insight(plan: &Plan, rule: &str, node: &PlanNode) -> bool {
-    has_insight_in(PlanInput::Saved(plan), rule, node)
 }
 
 /// Transitional saved entry retained for callers still moving to checked inputs.
@@ -918,13 +809,6 @@ pub fn spills_are_minor(plan: &Plan) -> bool {
         plan.nodes().into_iter().filter(|n| n.warnings.contains(&PlanWarning::Spill)).collect();
     !spills.is_empty()
         && spills.iter().all(|n| parallelism::spilled_bytes(n).is_some_and(|bytes| bytes < SPILL_MATERIAL_BYTES))
-}
-
-/// The step where the plan's work is: its costliest, in a plan that does real work ([`does_real_work`]). None for a
-/// cheap plan: half of a point lookup's cost isn't where a statement's time goes, and naming it as such sends the
-/// reader after a step there's nothing to gain from.
-pub fn working_step(plan: &Plan) -> Option<&PlanNode> {
-    working_step_in(PlanInput::Saved(plan))
 }
 
 /// Transitional saved entry retained for callers still moving to checked inputs.
@@ -946,10 +830,7 @@ fn owns_native_evidence(
     input: PlanInput<'_>,
     evidence: &impl culprit_core::EngineOwners<culprit_core::EngineId>,
 ) -> bool {
-    match input {
-        PlanInput::Saved(_) => true,
-        PlanInput::Resolved(view) => culprit_core::OwnerVisitor::walk(evidence, &mut |id| *id == view.id()).is_ok(),
-    }
+    culprit_core::OwnerVisitor::walk(evidence, &mut |id| *id == input.engine()).is_ok()
 }
 
 /// MariaDB's own plan reader sets the flavor; plans of logged statements carry the server's version instead.
@@ -1027,17 +908,13 @@ fn column_leaf(raw: &str) -> String {
     clean_identifier(leaf)
 }
 
-/// A name quoted for a script (`Engine::dialect`).
 #[cfg(test)]
 fn quote(engine: Engine, name: &str) -> String {
-    let roster = culprit_core::Roster::new([engine]).unwrap();
-    roster.require(&engine).unwrap().dialect().quote(name)
+    let owner = culprit_core::builtin_roster().require(&engine).unwrap();
+    owner.plan_policy().dialect().quote(name)
 }
 
 /// A dotted table name as the plan writes it, each part cleaned of the plan's quoting and quoted for a script.
-fn qualified(engine: Engine, table: &str) -> String {
-    qualified_with(engine.dialect(), table)
-}
 
 fn qualified_with(dialect: &dyn culprit_core::dialect::Dialect, table: &str) -> String {
     let parts: Vec<String> = table.split('.').map(clean_identifier).collect();
