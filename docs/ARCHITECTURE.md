@@ -1420,15 +1420,16 @@ the assembled tree with Protocol and Check Kit available. The featureless harnes
 The [structural proof](../dev/test_seventh_engine_touchpoints.py) runs the real portable roster generator
 in a scratch tree. It measures **one authored roster edit outside the synthetic owner directory, zero
 generic Rust or UI edits**, three generated Rust/Cargo files and five changed TypeScript schema previews.
-It checks the portable registration only. It also checks that a duplicate tag fails before generation and
-that an authored edit in generic plan code appears in the touchpoint count.
+The portable proof also checks that a duplicate tag fails before generation and that an authored edit
+in generic plan code appears in the touchpoint count. The native service dependency graph is checked
+separately by the [final architecture gate](#native-service-graph).
 
 | Phase 16.6 measure | Evidence and scope |
 |---|---|
 | New read | The historical MySQL Event Scheduler landing (`a7befddfa`) changed 120 files, including 21 provider files and 13 generated UI files. It bundled other native configuration reads, so 120 is the landing's scope. Recount a single read after the owner switch by listing authored files for the declaration, typed rows, projection, wording and tests. |
-| Engine names outside the owner | The pre-cut measurement at `75785aeb0` found zero sites in Plans, Model, Protocol and Check Kit. The five service counts were Checks 1,979, Collector 1,874, Evidence 174, Synthesis 790 and Warehouse 52. The final architecture gate applies the production scanner to the current source. |
+| Engine names outside the owner | The production scan at `45630150a` found zero sites in Plans, Model, Protocol, Check Kit and Synthesis. The other service counts at that commit were Checks 1,979, Collector 1,874, Evidence 174 and Warehouse 52. The final architecture gate applies the same scanner to the assembled source. |
 | New store | The adapter cut `4eba0bdd7` touched 51 files across four backends and the registration contract, including 14 in ClickHouse and 26 in ADX. On the final graph a backend supplies the Evidence read factory and optional CLI assets, and the host selects any writer separately. A measured new backend is still pending. |
-| One-line knowledge edit | At `75785aeb0`, 25 other workspace packages can reach SQL Server knowledge through declared normal or build edges, including optional and target-specific edges. Plans and WASM are outside that closure. Actual warm rebuilds by feature set and elapsed time still need to be measured on the assembled graph. |
+| One-line knowledge edit | At `45630150a`, 25 other workspace packages could reach SQL Server knowledge through declared normal or build edges, including optional and target-specific edges. That count includes the services' Core paths on the measured commit. Plans and WASM are outside the closure. The assembled graph still needs a warm rebuild measurement by feature set. |
 
 ## Why this shape
 

@@ -958,27 +958,27 @@ REFINE_VIEW_SWITCH_CEILING = 0
 CHECK_ID_CEILINGS = {
     # (.check comparisons, other check-ID and plan-rule operations)
     "culprit-checks": (2, 24),
-    "culprit-synthesis": (1, 6),
+    "culprit-synthesis": (0, 0),
     "culprit-workspace": (0, 0),
 }
 ENGINE_REFERENCE_CEILINGS = {
-    "culprit-plans/src/insights": 172,
-    "culprit-workspace": 72,
-    "culprit-synthesis": 29,
+    "culprit-plans/src/insights": 0,
+    "culprit-workspace": 0,
+    "culprit-synthesis": 0,
     "culprit-warehouse": 0,
-    "culprit-collector": 7,
+    "culprit-collector": 0,
     "culprit-evidence": 0,
     "authentication/culprit-auth": 0,
-    "authentication/culprit-auth-aws": 9,
-    "authentication/culprit-auth-azure": 7,
-    "culprit-cloud": 28,
-    "culprit-cli": 9,
-    "culprit-mcp": 2,
+    "authentication/culprit-auth-aws": 0,
+    "authentication/culprit-auth-azure": 0,
+    "culprit-cloud": 0,
+    "culprit-cli": 0,
+    "culprit-mcp": 0,
 }
 CORE_HELPER_CALL_CEILING = 119
-SPEC_VARIANT_CEILING = 146
+SPEC_VARIANT_CEILING = 2
 PORTABLE_FIELD_CEILING = 3
-CLI_DIRECT_STORE_CEILING = 2
+CLI_DIRECT_STORE_CEILING = 0
 
 ENGINE_REFERENCE = re.compile(r"\bEngine\s*::\s*(?!ALL\b|engines_where\b)\w+")
 ENGINE_NAME = re.compile(alternatives(ENGINE_NAMES), re.IGNORECASE)

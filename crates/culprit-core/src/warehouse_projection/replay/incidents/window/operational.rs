@@ -36,11 +36,9 @@ pub(super) fn append(
                         .snapshot()
                         .is_some_and(|s| projection.spill_definitions(s.dataset))
             });
-            let spill_analysis = def_capture
-                .and_then(|defs| {
-                    crate::retained_synthesis::collected_resources::completed_spills(capture, Some(defs)).ok()
-                })
-                .or_else(|| crate::retained_synthesis::collected_resources::completed_spills(capture, None).ok());
+            let spill_analysis = def_capture.into_iter().map(Some).chain([None]).find_map(|definitions| {
+                crate::retained_synthesis::collected_resources::completed_spills(capture, definitions).ok()
+            });
             if let Some(analysis) = spill_analysis {
                 telemetry.spills.push(WindowSpillPoint {
                     original: super::reference(capture)?,
