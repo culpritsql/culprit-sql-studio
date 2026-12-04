@@ -1,5 +1,6 @@
 use super::*;
-use culprit_core::{FileIoContext, FileKind, FileScope, IoAccounting};
+use culprit_core::{FileIoContext, FileScope, IoAccounting};
+use culprit_model::FileKind;
 use culprit_model::{ResetMarker, SourceState};
 
 /// Native counters and independent catalog gauges. The large queue values fit native bigint; logical catalog

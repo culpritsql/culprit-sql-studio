@@ -6,12 +6,12 @@ use super::recovery::RecoveryStore;
 use super::sink::*;
 use super::verification::PageVerification;
 use super::verification::VerificationProgress;
-use culprit_core::telemetry::{DeliveryEntry, DeliveryPhase};
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use std::time::Duration;
 
 #[derive(Clone, Copy)]

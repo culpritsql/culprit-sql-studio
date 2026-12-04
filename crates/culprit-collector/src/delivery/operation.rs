@@ -3,13 +3,13 @@ use super::{
     driver::DeliveryPolicy,
     journal::{DeliveryJournal, PendingRange},
 };
-use culprit_core::telemetry::{DeliveryEntry, DeliveryPhase};
 use culprit_model::{
     Error, ErrorDetail, Result,
     error::{FailureClass, HttpFailure},
     error_detail::DeliveryProblem,
     locate_error,
 };
+use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use sha2::{Digest, Sha256};
 
 const MAX_BACKOFF_MS: u32 = 5 * 60 * 1_000;

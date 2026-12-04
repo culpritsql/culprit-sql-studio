@@ -160,7 +160,10 @@ impl ObservationFiles {
             None => self.admission.require(&id)?,
         };
         if owner.id() != id {
-            return Err(locate_error!(CollectionStop::InvalidPage.error(), "capture.description.owner_matches_target"));
+            return Err(locate_error!(
+                CollectionStop::InvalidPage.error(),
+                "capture.description.admission_matches_owner"
+            ));
         }
         self.admission.check_description(description)?;
         Ok(owner)

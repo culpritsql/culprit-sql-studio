@@ -30,7 +30,7 @@ impl PublicationDomain<CollectionDescription, ExportedRecord> for LegacyPublicat
 }
 
 pub fn input(catalog: &dyn ProjectionCatalog, range: &CommittedRange) -> Result<Value> {
-    input_in(catalog, range, &LegacyPublication)
+    input_in(catalog, range, catalog.publication_domain())
 }
 
 pub fn input_in(

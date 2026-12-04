@@ -7,7 +7,10 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-doctest = false
+doctest = true
+
+[dependencies]
+culprit-model = { path = "../culprit-model", default-features = false }
 
 [dev-dependencies]
-culprit-portable-roster = { path = "../culprit-portable-roster", default-features = false, features = ["native-profile"] }
+culprit-model = { path = "../culprit-model", default-features = false, features = ["native-profile"] }

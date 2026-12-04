@@ -1,7 +1,7 @@
 //! Shared controlled canonical facts. No source/native workload or cost qualification is manufactured.
 use super::*;
 mod intervals;
-use culprit_core::FileKind;
+use culprit_model::FileKind;
 use culprit_model::{MeasurementScope, ResetMarker};
 pub use intervals::{CommitPipelineIntervalCase, commit_pipeline_interval_fixture};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

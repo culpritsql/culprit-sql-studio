@@ -4,11 +4,11 @@ use super::journal::DeliveryJournal;
 use super::journal::PendingRange;
 use super::operation;
 use super::recovery::RecoveryStore;
-use culprit_core::telemetry::{DeliveryEntry, DeliveryPhase};
 use culprit_evidence::delivery::mutations::Fence;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_protocol::{DeliveryEntry, DeliveryPhase};
 use std::time::Duration;
 
 pub(super) struct ArchiveDriver<'a> {

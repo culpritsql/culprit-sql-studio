@@ -4,9 +4,10 @@ use crate::{
     capture::SourceFactory,
     outbox::{NativeQualificationDecision, NativeQualificationEvidence, NativeQualificationSource},
 };
+use culprit_core::RecipeQualificationGap;
 use culprit_core::telemetry::MssqlDataset;
 use culprit_core::telemetry::MssqlQuestion;
-use culprit_core::{ComponentVersion, RecipeQualificationGap};
+use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use std::sync::{
     Arc,

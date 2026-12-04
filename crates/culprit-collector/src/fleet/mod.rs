@@ -69,7 +69,7 @@ pub trait FleetBackend: Send + Sync {
         Ok(None)
     }
     /// Identify the selected source's qualification authority without resolving credentials or opening it.
-    fn qualification_component(&self, _connection: &str) -> Result<Option<culprit_core::ComponentVersion>> {
+    fn qualification_component(&self, _connection: &str) -> Result<Option<culprit_model::ComponentVersion>> {
         Ok(None)
     }
     /// Interpret an independently authenticated cost artifact. A structural receipt alone grants no permission.

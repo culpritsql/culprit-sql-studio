@@ -3005,6 +3005,8 @@ class SemanticBoundaryTests(unittest.TestCase):
                 BOUNDARIES.verify_dataset_owners(root)
             paths[1].write_text("TelemetryCollection::Snapshot(SnapshotDataset::Example)")
             BOUNDARIES.verify_dataset_owners(root)
+            paths[1].write_text("const DATASET: SnapshotDataset = SnapshotDataset::Example;")
+            BOUNDARIES.verify_dataset_owners(root)
 
     def test_actual_repository_passes_semantic_boundaries(self):
         with redirect_stdout(StringIO()):

@@ -4,13 +4,12 @@ use std::sync::Arc;
 
 use culprit_collector::capture::CaptureAdmission;
 use culprit_core::{
-    Engine, EngineId, ObservationBody, Result, Roster, engine_ids,
-    facts::{EngineFact, MssqlFact, clickhouse},
-    telemetry::{
-        CollectionDescription, CollectionStop, MssqlDataset, SnapshotDataset, TelemetryRecord,
-        is_clickhouse_operational_source, suspect_page_context,
-    },
+    Engine, EngineId, Result, Roster, engine_ids,
+    facts::clickhouse,
+    telemetry::{CollectionDescription, SnapshotDataset, TelemetryRecord, is_clickhouse_operational_source},
 };
+
+mod mssql;
 
 use crate::Workspace;
 
@@ -44,7 +43,7 @@ impl Declaration {
         {
             return Some(Self::ClickHouseOperational);
         }
-        if owner.id() == engine_ids::MSSQL && header.dataset == SnapshotDataset::Mssql(MssqlDataset::SuspectPages) {
+        if mssql::applies(owner, &header.dataset) {
             return Some(Self::SuspectPages);
         }
         None
@@ -53,32 +52,16 @@ impl Declaration {
     fn check_description(self, source: &CollectionDescription) -> Result<()> {
         match self {
             Self::ClickHouseOperational => clickhouse::check_operational_header(source),
-            Self::SuspectPages => suspect_page_context(source).map(|_| ()),
+            Self::SuspectPages => mssql::check_description(source),
         }
     }
 
     fn check_record(self, source: &CollectionDescription, record: &TelemetryRecord) -> Result<()> {
         match self {
             Self::ClickHouseOperational => clickhouse::check_operational_record(source, record),
-            Self::SuspectPages => {
-                let TelemetryRecord::Operational(row) = record else { return Err(invalid()) };
-                let ObservationBody::Engine(EngineFact::Mssql(MssqlFact::SuspectPageHistory(point))) = &row.body else {
-                    return Err(invalid());
-                };
-                if row.source != culprit_core::source_id::SUSPECT_PAGES
-                    || !point.fits_source(source)
-                    || point.key()? != row.key
-                {
-                    return Err(invalid());
-                }
-                Ok(())
-            }
+            Self::SuspectPages => mssql::check_record(source, record),
         }
     }
-}
-
-fn invalid() -> culprit_core::Error {
-    CollectionStop::InvalidPage.error()
 }
 
 impl CaptureAdmission for DeclaredCaptures {

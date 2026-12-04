@@ -108,7 +108,8 @@ impl PendingRanges {
         manifest: &super::evidence::RangeManifest,
         diagnostic_eligible: bool,
     ) -> Result<()> {
-        use culprit_core::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, DiagnosticCaptureRef, SourceObservation};
+        use culprit_core::telemetry::{DIAGNOSTIC_CONTROLLER_VERSION, SourceObservation};
+        use culprit_protocol::DiagnosticCaptureRef;
         self.insert(order, &manifest.range_id)?;
         if diagnostic_eligible {
             let input = DiagnosticCaptureRef {

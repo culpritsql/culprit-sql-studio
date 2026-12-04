@@ -47,7 +47,7 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
     NativeIdentity NativePlanIdentity NativeQueryIdentity ScanReference SharedResourceIdentity SharedResourceKind
     CheckId ConnectionName FindingId MetricKey SourceId StoreKind Comparison ComparisonReason MeasurementContext
     MeasurementPeriod MeasurementSource ObservationWindow ResetMarker SourceContinuity TelemetryInterval WorkloadKind
-    Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue
+    Counter AuthKind Environment ScanRequestSummary PopulationIntent RedactionToken SensitiveValue ComponentVersion
     StatisticsInfo ColumnInfo ForeignKey MissingIndex Setting QueryFamily ConstraintIssue ColumnHistogram
     ConstraintKind RequestEvidence NodeProgress NodeState Timeline TimelineSource QueryTrend Spread
     StatementCost StatementActivity CounterSet CounterScope PlanHistoryKind DashboardSignalSlot PortableFindingFacts
@@ -55,6 +55,8 @@ MODEL = PLAN_MODEL | frozenset(name + ".ts" for name in """
 """.split())
 
 PROTOCOL = frozenset(name + ".ts" for name in """
+    DeliveryBacklog DeliveryEntry DeliveryPhase QuarantineCounts
+    OutboxCaptureState OutboxLimits OutboxRecovery OutboxReplay RecoveredQuarantine SourceWorkState
     protocol/CapturedRead protocol/CollectionDescription protocol/Sample protocol/ObservationFrame protocol/Dataset
     protocol/Selection protocol/CollectionRequest protocol/CollectionRead protocol/SourceCompletion
     CollectionBudget TelemetryStream TelemetrySemantics ConnectionTestKind SourceAdmissionRoute

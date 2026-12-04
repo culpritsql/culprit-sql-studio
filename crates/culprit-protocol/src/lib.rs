@@ -6,7 +6,9 @@ mod archive_selector;
 mod budget;
 mod capture;
 mod custody;
+mod delivery;
 mod incident_read;
+mod outbox;
 mod published_resources;
 mod request;
 mod session;
@@ -25,7 +27,9 @@ pub use capture::{
     EngineTypes, MAX_CURSOR_BYTES, ObservationFrame, Sample, SourceCompletionFields,
 };
 pub use custody::*;
+pub use delivery::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
 pub use incident_read::*;
+pub use outbox::*;
 pub use published_resources::*;
 pub use request::{
     CollectionRequest, CollectionRequestFields, Dataset, DatasetFields, MAX_HISTORY_WINDOW_SECONDS, Selection,

@@ -3,7 +3,6 @@ use super::sink::*;
 use crate::delivery::evidence::PreparedRange;
 use crate::failure::{io_failure, io_failure_at, sqlite_failure};
 use crate::{blocking_state::BlockingState, durable_fs, quarantine};
-use culprit_core::telemetry::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, digest};
 use culprit_evidence::delivery::contract::*;
 use culprit_evidence::delivery::evidence::*;
 use culprit_evidence::delivery::recovery::CommittedRange;
@@ -11,6 +10,8 @@ use culprit_model::Result;
 use culprit_model::error::NamedRule;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
+use culprit_model::plan::digest;
+use culprit_protocol::{DeliveryBacklog, DeliveryEntry, DeliveryPhase, QuarantineCounts};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -331,12 +332,12 @@ impl Journal {
         }
         Ok(next_version)
     }
-    fn quarantine_counts(&self) -> Result<culprit_core::telemetry::QuarantineCounts> {
+    fn quarantine_counts(&self) -> Result<QuarantineCounts> {
         let mut statement = self.connection.prepare(
             "SELECT CASE WHEN json_type(state,'$.quarantine_rule')='text' THEN json_extract(state,'$.quarantine_rule') END FROM deliveries WHERE phase='quarantined' ORDER BY ordinal",
         ).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
         let mut rows = statement.query([]).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
-        let mut counts = culprit_core::telemetry::QuarantineCounts::default();
+        let mut counts = QuarantineCounts::default();
         while let Some(row) = rows.next().map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))? {
             let rule = row.get_ref(0).map_err(|sqlite| sqlite_failure(locate_error!(storage()), &sqlite))?;
             quarantine::count_rule(&mut counts, quarantine::read_rule(rule));

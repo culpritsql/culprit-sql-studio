@@ -1,6 +1,6 @@
 //! Configured query assets bind one actual archive namespace. They never authorize source reads or diagnose SQL.
 use crate::delivery::contract::Contract;
-use culprit_core::ComponentVersion;
+use culprit_model::ComponentVersion;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::{Result, valid_digest};

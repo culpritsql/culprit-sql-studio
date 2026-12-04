@@ -1,9 +1,10 @@
 //! Adapt the native capture manifest and reference roster to the record-file verifier.
 use crate::record_file::{self, ByteObserver, RecordFileContext, RecordObserver, RecordReferences};
 pub(crate) use crate::record_file::{ObservedFile, RecordFileErrors, read_error};
-use culprit_core::telemetry::{CollectedFile, CollectionManifest, ExportedRecord, TelemetryRecord};
+use culprit_core::telemetry::{CollectionManifest, ExportedRecord, TelemetryRecord};
 use culprit_evidence::collection_references::ObservationReferences;
 use culprit_model::{Error, Result, locate_error};
+use culprit_protocol::CollectedFile;
 use std::path::Path;
 
 pub(crate) trait VerificationObserver {

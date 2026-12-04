@@ -43,7 +43,7 @@ struct PublicLineage<'a> {
     recipe_id: &'a str,
     recipe_version: u32,
     budget: &'a CollectionBudget,
-    component: &'a culprit_core::ComponentVersion,
+    component: &'a culprit_model::ComponentVersion,
     admission: PublicAdmission<'a>,
     execution: PublicExecution<'a>,
 }

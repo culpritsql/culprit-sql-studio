@@ -1,15 +1,16 @@
 //! Controlled derived outputs consume the existing original revision corpus, not invented native observations.
 use super::*;
 use culprit_core::{
-    AnalysisOrigin, ComponentVersion, DerivedAttributionStatus, DerivedCause, DerivedChange, DerivedDiagnosis,
-    DerivedDiagnosisCounts, DerivedDiagnosisDescription, DerivedDisplayContext, DerivedFinding, DerivedGuidance,
-    DerivedIncident, DerivedIncidentQuery, DerivedInputReference, DerivedInputRole, DerivedOutputCoverage,
-    DerivedOutputGap, IncidentDatabaseSelector, IncidentHistoryEntry,
+    AnalysisOrigin, DerivedAttributionStatus, DerivedCause, DerivedChange, DerivedDiagnosis, DerivedDiagnosisCounts,
+    DerivedDiagnosisDescription, DerivedDisplayContext, DerivedFinding, DerivedGuidance, DerivedIncident,
+    DerivedIncidentQuery, DerivedInputReference, DerivedInputRole, DerivedOutputCoverage, DerivedOutputGap,
+    IncidentDatabaseSelector, IncidentHistoryEntry,
     events::{ChangeEvent, EventKind, EventSource},
     finding::{
         Actionability, Category, Confidence, Finding, Impact, Severity, Subject, SubjectKind, VerificationBasis,
     },
 };
+use culprit_model::ComponentVersion;
 
 pub fn derived_diagnosis_output(shared: bool, partial: bool) -> (CollectionDescription, DerivedDiagnosis) {
     let (source, records) = diagnostic_evidence_cases().remove(if shared { 2 } else { 0 });

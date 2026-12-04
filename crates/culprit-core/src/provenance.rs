@@ -6,28 +6,7 @@ use ts_rs::TS;
 use crate::{ChangeEvent, SnapshotDraft as Snapshot};
 use crate::{DatabaseIdentity, MeasurementContext};
 
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[ts(export)]
-#[derive(crate::EngineOwners)]
-pub struct ComponentVersion {
-    pub component: String,
-    pub version: Option<String>,
-    pub revision: Option<String>,
-}
-
-impl ComponentVersion {
-    pub fn package(component: &str, version: &str, revision: Option<&str>) -> Self {
-        Self {
-            component: component.into(),
-            version: Some(version.into()),
-            revision: revision.filter(|v| !v.trim().is_empty()).map(str::to_string),
-        }
-    }
-
-    pub fn unknown(component: &str) -> Self {
-        Self { component: component.into(), version: None, revision: None }
-    }
-}
+pub use culprit_model::ComponentVersion;
 
 #[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]

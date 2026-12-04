@@ -1309,12 +1309,7 @@ pub fn diagnostic_baseline_can_resolve(
 }
 
 pub(super) fn valid_capture(capture: &CaptureIdentity) -> bool {
-    valid_key(&capture.observation_id)
-        && capture.revision.as_ref().is_some_and(|revision| {
-            valid_key(&revision.outbox_id)
-                && positive(&revision.owner_epoch).is_some()
-                && positive(&revision.sequence).is_some()
-        })
+    capture.is_valid()
 }
 pub(super) fn positive(value: &str) -> Option<u64> {
     value.parse::<u64>().ok().filter(|parsed| *parsed > 0 && parsed.to_string() == value)

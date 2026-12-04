@@ -6,7 +6,7 @@ use crate::delivery::{
     recovery::stage_and_commit,
     tests::{contract, prepared, problem},
 };
-use culprit_core::telemetry::DeliveryPhase;
+use culprit_protocol::DeliveryPhase;
 use std::sync::Arc;
 
 #[tokio::test]

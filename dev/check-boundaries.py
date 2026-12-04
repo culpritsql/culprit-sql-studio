@@ -917,7 +917,8 @@ def _extract_pub_enum_variants(text: str, enum_name: str) -> set[str] | None:
 
 
 DATASET_EMISSION = re.compile(
-    r'(?:\bdataset:\s*|(?:TelemetryCollection::Snapshot|plain_snapshot)\(\s*|=>\s*'
+    r'(?:\bdataset:\s*|\bconst\s+DATASET\s*:\s*SnapshotDataset\s*=\s*'
+    r'|(?:TelemetryCollection::Snapshot|plain_snapshot)\(\s*|=>\s*'
     r'|(?:streamed|state)!\(\s*"[^"]+",\s*)SnapshotDataset::(\w+)'
 )
 

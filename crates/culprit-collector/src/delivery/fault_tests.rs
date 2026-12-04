@@ -9,12 +9,12 @@ use super::tests::contract;
 use super::tests::prepared;
 use super::tests::problem;
 use async_trait::async_trait;
-use culprit_core::telemetry::DeliveryPhase;
 use culprit_evidence::delivery::evidence::RangeManifest;
 use culprit_evidence::delivery::receipts::ReceiptPage;
 use culprit_evidence::delivery::{mutations::*, recovery::*};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
+use culprit_protocol::DeliveryPhase;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,

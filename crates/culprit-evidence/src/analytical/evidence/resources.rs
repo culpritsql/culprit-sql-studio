@@ -1,11 +1,11 @@
 //! Publication search yields opaque hints. Only the existing committed-manifest/publication verifier grants labels.
 use super::{EvidenceReadBudget, EvidenceReadMetrics};
 use crate::delivery::{contract::Contract, recovery::CommittedRange};
-use culprit_core::IncidentDatabaseSelector;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_model::plan::digest;
 use culprit_model::{Result, valid_digest};
+use culprit_protocol::IncidentDatabaseSelector;
 use culprit_protocol::{PublishedResourceCursor, PublishedResourcePosition, PublishedResourceRequest};
 use serde_json::{Map, Value};
 

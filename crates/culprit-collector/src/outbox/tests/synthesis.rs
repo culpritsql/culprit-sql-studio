@@ -1,6 +1,7 @@
 use super::*;
 use crate::synthesis::{SynthesisInput, SynthesisRequest, Synthesizer};
-use culprit_core::{AnalysisOrigin, ComponentVersion};
+use culprit_core::AnalysisOrigin;
+use culprit_model::ComponentVersion;
 use culprit_model::limits::OperationGuard;
 use std::sync::{
     Arc, Mutex,

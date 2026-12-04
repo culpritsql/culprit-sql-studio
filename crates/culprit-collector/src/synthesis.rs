@@ -2,7 +2,8 @@
 //! The host supplies its existing analysis engine; this boundary exposes no provider or credentials.
 use crate::outbox::CompletedCaptureBudget;
 pub use crate::outbox::SynthesisCapture;
-use culprit_core::{ComponentVersion, telemetry::*};
+use culprit_core::telemetry::*;
+use culprit_model::ComponentVersion;
 use culprit_model::Result;
 use culprit_model::locate_error;
 mod automatic;

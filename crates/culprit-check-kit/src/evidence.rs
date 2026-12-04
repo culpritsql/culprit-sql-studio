@@ -1,0 +1,119 @@
+//! Numeric gates and coverage rules shared by portable findings.
+
+use culprit_model::{
+    QueryStat, SourceState,
+    coverage::source_outcome,
+    workload::{PER_DAY_MIN_HOURS, RATE_MIN_HOURS},
+};
+
+use crate::Scan;
+
+const HOURS_PER_DAY: f64 = 24.0;
+const SECONDS_PER_HOUR: f64 = 3600.0;
+pub const MIN_ABSENCE_HOURS: f64 = 7.0 * HOURS_PER_DAY;
+
+mod history;
+
+pub use culprit_model::plan::INDEX_KEEPS_AT_MOST;
+pub use history::{all_stopped, query_is_history, query_stopped, ran_once};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum RateBasis {
+    #[default]
+    Unknown,
+    ObservedTotal,
+    WindowHours(f64),
+    CounterHours(f64),
+    ScanHours(f64),
+}
+
+impl RateBasis {
+    pub fn per_day_is_measured(self) -> bool {
+        match self {
+            Self::WindowHours(hours) | Self::CounterHours(hours) | Self::ScanHours(hours) => {
+                hours.is_finite() && hours >= PER_DAY_MIN_HOURS
+            }
+            Self::Unknown | Self::ObservedTotal => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Requirement {
+    Source(&'static str),
+    Observed(for<'s> fn(&Scan<'s>) -> bool),
+}
+
+impl Requirement {
+    pub fn established(self, scan: &Scan<'_>) -> bool {
+        match self {
+            Self::Source(id) => source_outcome(&scan.base().fields().sources, id)
+                .is_some_and(|outcome| matches!(outcome.state, SourceState::Collected | SourceState::Empty)),
+            Self::Observed(established) => established(scan),
+        }
+    }
+}
+
+/// Workload window semantics remain with the model's admitted workload.
+pub fn rate_per_day(scan: &Scan<'_>, total: Option<f64>) -> Option<f64> {
+    scan.base().fields().workload.as_ref()?.rate_per_day(measured_total(total)?)
+}
+
+pub fn rate_per_day_of(scan: &Scan<'_>, queries: &[&QueryStat], total: Option<f64>) -> Option<f64> {
+    let total = measured_total(total)?;
+    let workload = scan.base().fields().workload.as_ref()?;
+    if queries.is_empty() {
+        return workload.rate_per_day(total);
+    }
+    let (time, runs) =
+        queries.iter().fold((0., 0.), |(time, runs), query| (time + query.total_time_ms, runs + query.executions));
+    queries
+        .iter()
+        .map(|query| {
+            let part = match (time > 0.0, runs > 0.0) {
+                (true, _) => query.total_time_ms / time,
+                (false, true) => query.executions / runs,
+                _ => 1.0 / queries.len() as f64,
+            };
+            workload.rate_per_day_of(query, total * part)
+        })
+        .sum()
+}
+
+/// For counters whose reset, scope and observed clock have already been established.
+pub fn counter_rate_per_day(total: Option<f64>, counted_hours: Option<f64>) -> Option<f64> {
+    let hours = counted_hours.filter(|hours| hours.is_finite() && *hours >= RATE_MIN_HOURS)?;
+    let rate = measured_total(total)? / (hours / HOURS_PER_DAY);
+    rate.is_finite().then_some(rate)
+}
+
+/// A counter's own recorded reset clock. The caller establishes the source and population.
+pub fn counter_rate_per_day_since(
+    total: Option<f64>,
+    reset: &culprit_model::ResetMarker,
+    observed_at: &culprit_model::UtcInstant,
+) -> Option<f64> {
+    let hours = (culprit_model::format::epoch_seconds(observed_at.as_str())?
+        - culprit_model::format::epoch_seconds(reset.at()?)?)
+        / SECONDS_PER_HOUR;
+    counter_rate_per_day(total, Some(hours))
+}
+
+fn measured_total(total: Option<f64>) -> Option<f64> {
+    total.filter(|total| total.is_finite() && *total >= 0.0)
+}
+
+/// Require a complete admitted population and a week of observed counters.
+pub fn absence_is_supported(complete: bool, counted_hours: Option<f64>) -> bool {
+    complete && counted_hours.is_some_and(|hours| hours.is_finite() && hours >= MIN_ABSENCE_HOURS)
+}
+
+pub fn silent_long_enough(seconds: f64) -> bool {
+    seconds.is_finite() && seconds >= PER_DAY_MIN_HOURS * SECONDS_PER_HOUR
+}
+
+pub fn selective_enough_for_index(kept_share: Option<f64>) -> bool {
+    kept_share.is_some_and(|share| (0.0..=INDEX_KEEPS_AT_MOST).contains(&share))
+}
+
+pub use culprit_model::finding::FixActionKind;
