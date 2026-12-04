@@ -86,6 +86,12 @@ static PLAN: PlanProfile = PlanProfile {
         generic_override: Some(catalog_key!("insight.note.generic_sqlite")),
         regular: Some(|_| Some(catalog_key!("insight.note.sqlite"))),
     },
+    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
+        wording: catalog_key!("insight.non_sargable.fix.sqlite"),
+        preserve_function_case: false,
+    },
+    statistics_advice: None,
+    spill_advice: None,
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_code"),
         args: &[("code", "SQLITE_BUSY")],

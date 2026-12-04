@@ -632,6 +632,8 @@ fn tvp_conversion_snapshot(input: Option<culprit_core::plan_facts::RelationalInp
         plan.root.kind = culprit_core::NodeKind::Scan;
         plan.root.op = "Table Scan".into();
         plan.root.object = Some("@Rows".into());
+        plan.root.names.relation = crate::plan_fixture::relation("@Rows");
+        plan.root.names.alias = Some(culprit_core::SqlIdent::new("r").unwrap());
         plan.root.index = None;
         plan.root.children.clear();
         plan.root.seek_predicate = None;
@@ -856,6 +858,8 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
                 peer.self_cost = 100.0;
                 if case != "ambiguous-owner" {
                     peer.object = Some("shop.customers".into());
+                    peer.names.relation = crate::plan_fixture::relation("shop.customers");
+                    peer.names.alias = Some(culprit_core::SqlIdent::new("x").unwrap());
                     peer.facts_mut().table_alias = Some("x".into());
                     peer.facts_mut().relational_input = None;
                     let expression = "CONVERT_IMPLICIT(nvarchar(128),[x].[email],0)=[@peer]";
@@ -870,10 +874,18 @@ fn conversion_findings_share_the_native_warning_verdict_and_exact_operator_with_
                 root.kind = culprit_core::NodeKind::Join;
                 root.op = "Hash Match".into();
                 root.object = None;
+                root.names = Default::default();
                 root.predicate = None;
                 root.facts = culprit_core::PlanNodeFacts::default();
                 root.warnings.clear();
                 root.children = vec![input, peer];
+                if case == "duplicate-node" {
+                    let mut duplicate = plan.portable().clone();
+                    duplicate.root = root;
+                    let error = culprit_core::Plan::from_parts(duplicate, plan.native().cloned()).unwrap_err();
+                    assert_eq!(error.code, culprit_core::ErrorCode::InvalidInput);
+                    continue;
+                }
                 crate::plan_fixture::edit(plan, |plan| plan.root = root);
             }
             "scalar-only" => {
@@ -1005,6 +1017,23 @@ fn merging_neutral_and_lost_seek_warnings_keeps_one_consistent_representative_in
     }
 }
 
+#[test]
+fn a_foreign_fixture_discards_the_source_owners_native_facts() {
+    use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+
+    let snapshot = tvp_conversion_snapshot(Some(RelationalInput {
+        kind: RelationalInputKind::TableValuedParameter,
+        provenance: RelationalInputProvenance::NativeParameterMetadata,
+    }));
+    let original = snapshot.workload.as_ref().unwrap().query("7").unwrap().plan.as_ref().unwrap();
+    let foreign = crate::plan_fixture::for_owner(original, culprit_core::engine_ids::POSTGRES);
+    assert_eq!(foreign.engine, culprit_core::engine_ids::POSTGRES);
+    assert!(foreign.native().is_none());
+    assert!(foreign.root.facts().relational_input.is_none());
+    assert!(foreign.facts().conversions.is_empty());
+    assert_eq!(foreign.root.act_rows, original.root.act_rows);
+}
+
 fn counterpart_conversion_snapshot(expression: &str) -> Snapshot {
     use culprit_core::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
     let mut snapshot = tvp_conversion_snapshot(Some(RelationalInput {
@@ -1022,6 +1051,8 @@ fn counterpart_conversion_snapshot(expression: &str) -> Snapshot {
     let mut column = input.clone();
     column.id = 2;
     column.object = Some("shop.customers".into());
+    column.names.relation = crate::plan_fixture::relation("shop.customers");
+    column.names.alias = Some(culprit_core::SqlIdent::new("i").unwrap());
     column.facts_mut().relational_input = None;
     column.facts_mut().table_alias = Some("i".into());
     column.predicate = Some(expression.into());
@@ -1030,6 +1061,7 @@ fn counterpart_conversion_snapshot(expression: &str) -> Snapshot {
     root.kind = culprit_core::NodeKind::Join;
     root.op = "Hash Match".into();
     root.object = None;
+    root.names = Default::default();
     root.facts = culprit_core::PlanNodeFacts::default();
     root.children = vec![input, column];
     crate::plan_fixture::edit(plan, |plan| plan.root = root);
@@ -1176,6 +1208,7 @@ fn counterpart_findings_do_not_merge_different_input_contracts_or_borrow_native_
     crate::plan_fixture::edit(plan, |plan| {
         plan.statement = Some(peer.text.clone());
         plan.root.children[0].object = Some("@Other".into());
+        plan.root.children[0].names.relation = crate::plan_fixture::relation("@Other");
         plan.root.children[1].kind = culprit_core::NodeKind::Seek;
         plan.root.children[1].op = "Index Seek".into();
     });

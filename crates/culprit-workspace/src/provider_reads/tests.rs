@@ -370,9 +370,10 @@ async fn progress_checks_a_kept_plan_before_presentation_or_optional_omission() 
     assert!(foreign_child.native().is_none());
 
     use crate::fixture_admission::{plan_with_owner, unary_plan_fields};
-    let nominal_depth = usize::from(culprit_core::MAX_OWNER_DEPTH - 2);
-    // The full walk must also visit the last operator's kind and facts.
-    let simple = Plan::new(unary_plan_fields(&plan, nominal_depth - 1)).unwrap();
+    let nominal_depth = usize::from(culprit_core::MAX_OWNER_DEPTH - 3);
+    let simple = Plan::new(unary_plan_fields(&plan, 4)).unwrap();
+    // The operator cap leaves three levels for the enclosing values, but the
+    // typed walk must still visit the leaf's relation and identifier.
     let at_nominal_limit = Plan::new(unary_plan_fields(&plan, nominal_depth)).unwrap();
     let shallow_foreign = plan_with_owner(&plan, engine_ids::MYSQL);
     let deep = Plan::new(unary_plan_fields(&shallow_foreign, nominal_depth + 1)).unwrap();

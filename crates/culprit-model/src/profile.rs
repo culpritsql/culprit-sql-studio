@@ -64,6 +64,9 @@ pub struct PlanProfile {
     pub plan_export_flavor_labels: &'static [PlanFlavorLabel],
     pub coverage_wording: PlanCoverageWording,
     pub leading_wildcard_advice: Option<LeadingWildcardAdvice>,
+    pub non_sargable_advice: fn(Option<&str>, Option<&str>) -> NonSargableAdvice,
+    pub statistics_advice: Option<fn(StatisticsAdviceInput<'_>) -> (String, Option<String>)>,
+    pub spill_advice: Option<PlanSpillAdvice>,
     pub deadlock_retry_detail: Option<TextSpec>,
     pub deadlock_limitation: Option<TextSpec>,
     pub dialect: &'static dyn Dialect,
@@ -109,6 +112,52 @@ pub struct LeadingWildcardIndexInput<'a> {
     pub table_leaf: &'a str,
     pub column: &'a crate::SqlIdent,
     pub table_kind: Option<&'a str>,
+}
+
+/// Wording for a function around a filtered column.
+pub struct NonSargableAdvice {
+    pub wording: CatalogKey<'static>,
+    pub preserve_function_case: bool,
+}
+
+/// An actionable relation and plain predicate columns, already resolved by the plan rule.
+pub struct StatisticsAdviceInput<'a> {
+    pub dialect: &'a dyn Dialect,
+    pub table_leaf: &'a str,
+    pub qualified_table: Option<&'a str>,
+    pub columns: &'a [crate::SqlIdent],
+    pub on_expression: bool,
+    pub flavor: Option<&'a str>,
+    pub server_version: Option<&'a str>,
+}
+
+impl StatisticsAdviceInput<'_> {
+    pub fn refresh(&self) -> Option<String> {
+        self.dialect.refresh_statistics(self.qualified_table?)
+    }
+
+    pub fn quoted_columns(&self) -> String {
+        self.columns.iter().map(|column| self.dialect.quote(column.as_str())).collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn statistic_name(&self, prefix: &str, suffix: &str) -> String {
+        let columns = self.columns.iter().map(crate::SqlIdent::as_str).collect::<Vec<_>>().join("_");
+        let name = format!("{prefix}{}_{columns}{suffix}", self.table_leaf).to_ascii_lowercase();
+        if name.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            name
+        } else {
+            self.dialect.quote(&name)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum PlanSpillAdvice {
+    PerOperatorMemory,
+    SortMergePasses,
+    StatementMemoryGrant,
 }
 
 /// How this engine's own catalog numbers qualify its plans.

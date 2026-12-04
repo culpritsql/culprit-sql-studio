@@ -92,6 +92,12 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
             })
         }),
     },
+    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
+        wording: catalog_key!("insight.non_sargable.fix.yugabyte"),
+        preserve_function_case: false,
+    },
+    statistics_advice: Some(statistics_advice),
+    spill_advice: Some(culprit_model::PlanSpillAdvice::PerOperatorMemory),
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.yugabyte.deadlocks"), args: &[] }),
     dialect: &Yugabyte,
@@ -540,4 +546,7 @@ pub fn session_target(session: &str) -> culprit_model::Result<(String, i32, Stri
 
 fn validate_session_id(session: &str) -> culprit_model::Result<()> {
     session_target(session).map(|_| ())
+}
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+    (culprit_model::t!("insight.misestimate.fix.yugabyte", table = input.table_leaf), input.refresh())
 }

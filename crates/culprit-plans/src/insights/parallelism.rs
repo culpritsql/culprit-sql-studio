@@ -1,6 +1,7 @@
 //! Plan insights about parallel plans: skewed threads, and parallelism a statement didn't need or couldn't get.
 
 use super::*;
+use culprit_model::PlanSpillAdvice;
 
 /// What a spilling operator wrote to disk, when the plan says: tempdb pages (SQL Server), the sort's or hash
 /// aggregate's own disk use, or the temporary blocks the operator itself wrote (PostgreSQL with BUFFERS).
@@ -41,13 +42,8 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
             n.walk(&mut below);
             below.iter().any(|b| misestimated.get(&b.id).is_some_and(|m| *m > 0.0))
         };
-        match () {
-            // EXPLAIN QUERY PLAN reports no spills.
-            () if n.facts().sort_on_disk.is_some()
-                || n.facts().hash_batches.is_some()
-                || n.facts().hash_aggregate_batches.is_some()
-                || n.facts().disk_usage_kb.is_some() =>
-            {
+        match cx.input.policy().spill_advice() {
+            Some(PlanSpillAdvice::PerOperatorMemory) => {
                 let disk_kb = n.facts().sort_space_kb.filter(|_| n.facts().sort_on_disk == Some(true));
                 let batches = n.facts().hash_batches.map(f64::from).filter(|b| *b > 1.0);
                 let agg_batches = n.facts().hash_aggregate_batches.map(f64::from).filter(|b| *b > 1.0);
@@ -73,7 +69,7 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
                 d.verify = t!("insight.spill.work_mem.verify");
             }
             // MariaDB's ANALYZE counts a sort's merge passes: it didn't fit in sort_buffer_size.
-            () if n.facts().sort_merge_passes.is_some() => {
+            Some(PlanSpillAdvice::SortMergePasses) => {
                 let passes = n.facts().sort_merge_passes.filter(|passes| *passes > 0).map(f64::from);
                 d.title = match passes {
                     Some(passes) => {
@@ -97,9 +93,7 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
                 };
                 d.verify = t!("insight.spill.sort_buffer.verify");
             }
-            () if culprit_model::plan::spill_pages(n).is_some()
-                || cx.input.policy().supports_memory_grant_feedback() =>
-            {
+            Some(PlanSpillAdvice::StatementMemoryGrant) => {
                 d.title = match culprit_model::plan::spill_pages(n) {
                     Some(pages) => {
                         t!("insight.spill.tempdb.title_size", op = &n.op, size = format::bytes(pages * 8192.0))
@@ -115,7 +109,7 @@ pub(super) fn spill(cx: &Cx) -> Vec<Draft> {
                 d.fix = t!("insight.spill.tempdb.fix");
                 d.verify = t!("insight.spill.tempdb.verify");
             }
-            _ => continue,
+            None => continue,
         }
         if n.kind == NodeKind::Sort {
             d.fix = [d.fix, t!("insight.spill.fix.order")].join(" ");

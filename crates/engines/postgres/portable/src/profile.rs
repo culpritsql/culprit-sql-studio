@@ -176,6 +176,12 @@ pub(crate) static PLAN: PlanProfile = PlanProfile {
             })
         }),
     },
+    non_sargable_advice: |_, _| culprit_model::NonSargableAdvice {
+        wording: catalog_key!("insight.non_sargable.fix.postgres"),
+        preserve_function_case: false,
+    },
+    statistics_advice: Some(statistics_advice),
+    spill_advice: Some(culprit_model::PlanSpillAdvice::PerOperatorMemory),
     deadlock_retry_detail: Some(family::DEADLOCK_RETRY_DETAIL),
     deadlock_limitation: Some(TextSpec { key: catalog_key!("core.engines.postgres.deadlocks"), args: &[] }),
     dialect: &Postgres,
@@ -614,4 +620,23 @@ fn mutating_function(_: &str) -> bool {
 
 fn unknown_counter_start_key(_: ServerPolicyInput<'_>) -> Option<&'static str> {
     None
+}
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+    let table = input.table_leaf;
+    if input.on_expression {
+        return (culprit_model::t!("insight.misestimate.fix.postgres_expression", table = table), input.refresh());
+    }
+    if input.columns.len() < 2 {
+        return (culprit_model::t!("insight.misestimate.fix.postgres", table = table), input.refresh());
+    }
+    let sql = input.qualified_table.map(|target| {
+        let statistic = input.statistic_name("", "_stats");
+        let columns = input.quoted_columns();
+        format!(
+            "ANALYZE {target};
+CREATE STATISTICS {statistic} (dependencies, mcv) ON {columns} FROM {target};
+ANALYZE {target};"
+        )
+    });
+    (culprit_model::t!("insight.misestimate.fix.postgres_columns", table = table), sql)
 }

@@ -264,8 +264,8 @@ fn refused_plan_neither_supplies_histogram_evidence_nor_takes_a_slot() {
     excluded.id = "excluded".into();
     excluded.total_time_ms = 100_000.0;
     let foreign = excluded.plan.as_mut().unwrap();
+    *foreign = crate::plan_fixture::for_owner(foreign, culprit_core::engine_ids::POSTGRES);
     crate::plan_fixture::edit(foreign, |foreign| {
-        foreign.engine = culprit_core::engine_ids::POSTGRES;
         foreign.root.predicate = Some("refunded = 1".into());
     });
 

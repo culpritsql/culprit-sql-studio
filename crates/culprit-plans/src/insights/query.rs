@@ -48,8 +48,21 @@ pub(super) fn non_sargable(cx: &Cx) -> Vec<Draft> {
             t!("insight.non_sargable.fix.date_range", column = &col)
         } else if matches!(lower.as_str(), "isnull" | "ifnull" | "coalesce" | "nvl") {
             t!("insight.non_sargable.fix.null_replacement", column = &col)
-        } else {
+        } else if cast {
             t!("insight.non_sargable.fix.cast", column = &col)
+        } else {
+            let facts = cx.plan.facts();
+            let advice =
+                cx.input.policy().non_sargable_advice(facts.flavor.as_deref(), facts.server_version.as_deref());
+            let function = if advice.preserve_function_case { &func } else { &lower };
+            culprit_model::i18n::t(
+                advice.wording,
+                &[
+                    ("column", col.as_str().into()),
+                    ("table", leaf.as_str().into()),
+                    ("function", function.as_str().into()),
+                ],
+            )
         };
         d.verify = t!("insight.non_sargable.verify", table = &leaf, column = &col);
         out.push(d);

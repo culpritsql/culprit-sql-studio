@@ -189,6 +189,9 @@ static PLAN: PlanProfile = PlanProfile {
     ))),
     plan_export_flavor_labels: &[PlanFlavorLabel { token: MARIADB_PRODUCT.id, label: MARIADB_PRODUCT.label }],
     coverage_wording: PlanCoverageWording { generic_override: None, regular: Some(plan_coverage_note) },
+    non_sargable_advice: non_sargable_advice,
+    statistics_advice: Some(statistics_advice),
+    spill_advice: Some(culprit_model::PlanSpillAdvice::SortMergePasses),
     deadlock_retry_detail: Some(TextSpec {
         key: catalog_key!("core.deadlock.fix.retry.detail_error"),
         args: &[("error", "1213")],
@@ -799,6 +802,41 @@ fn added_index(tokens: &[Token<'_>]) -> Result<Option<MaintenanceKind>> {
     }
     group_end(tokens, at).ok_or_else(invalid)?;
     Ok(Some(MaintenanceKind::IndexCreate))
+}
+
+fn non_sargable_advice(flavor: Option<&str>, version: Option<&str>) -> culprit_model::NonSargableAdvice {
+    let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, flavor, version);
+    let wording = if mariadb {
+        catalog_key!("insight.non_sargable.fix.mariadb")
+    } else {
+        catalog_key!("insight.non_sargable.fix.mysql")
+    };
+    culprit_model::NonSargableAdvice { wording, preserve_function_case: mariadb }
+}
+
+fn statistics_advice(input: culprit_model::StatisticsAdviceInput<'_>) -> (String, Option<String>) {
+    let table = input.table_leaf;
+    let mariadb = is_mariadb_plan(&MARIADB_PRODUCT, input.flavor, input.server_version);
+    let histograms = input.server_version.is_none_or(|version| culprit_model::version_at_least(version, [8, 0, 0]));
+    if input.columns.is_empty() || (!mariadb && !histograms) {
+        return (culprit_model::t!("insight.misestimate.fix.refresh", table = table), input.refresh());
+    }
+    let columns =
+        culprit_model::format::list(&input.columns.iter().map(|column| column.as_str().to_owned()).collect::<Vec<_>>());
+    let fix = if mariadb {
+        culprit_model::t!("insight.misestimate.fix.mariadb_columns", table = table, columns = columns)
+    } else {
+        culprit_model::t!("insight.misestimate.fix.mysql_columns", table = table, columns = columns)
+    };
+    let sql = input.qualified_table.map(|target| {
+        let columns = input.quoted_columns();
+        if mariadb {
+            format!("ANALYZE TABLE {target} PERSISTENT FOR COLUMNS ({columns}) INDEXES ();")
+        } else {
+            format!("ANALYZE TABLE {target} UPDATE HISTOGRAM ON {columns};")
+        }
+    });
+    (fix, sql)
 }
 
 #[cfg(test)]

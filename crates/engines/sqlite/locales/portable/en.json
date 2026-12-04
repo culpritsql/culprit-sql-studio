@@ -13,8 +13,6 @@
   "insight.automatic_index.verify": "Explain again: no AUTOMATIC INDEX, and a SEARCH using the new index.",
   "insight.leading_wildcard.fix.sqlite": "Use an FTS5 virtual table with MATCH for word searches, or drop the leading % if a prefix search is enough.",
   "insight.non_sargable.fix.sqlite": "Store {column} in the form you search for, or index the expression itself, e.g. `CREATE INDEX ... ON {table} ({function}({column}))`.",
-  "insight.not_in.detail.sqlite": "If the subquery ever returns NULL, NOT IN returns nothing at all.",
-  "insight.not_in.title.sqlite": "NOT IN against a subquery whose column can be NULL returns no rows once it meets a NULL",
   "insight.note.generic_sqlite": "Planned with Culprit's SQLite library and unknown parameter values. The application's version, modules and build options may differ. This plan shows access paths, without row counts, costs or timings. Compare application-log durations and a plan from the application's connection with representative values.",
   "insight.note.sqlite": "SQLite's EXPLAIN QUERY PLAN shows the access path only: no estimated or actual rows, costs or timings.",
   "provider.sqlite.plan.bad_ids": "SQLite plan step IDs must be unique positive 32-bit integers",
