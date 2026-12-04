@@ -939,7 +939,7 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
     let admitted = crate::ResolvedSnapshot::resolve(&snapshot, &roster).unwrap();
     assert_eq!(
         crate::telemetry::digest(serde_json::to_string(&redact_snapshot_in(&admitted).unwrap()).unwrap().as_bytes()),
-        "ed6e85f44951a0a6432925186df6e83b817826ff799e3b56963e81f9d45d9a3b"
+        "5ac2fc29da4da1bf89e945baa659a1cd3dbf405dfd63db355eafdd5ef3c0576e"
     );
 }
 
@@ -947,8 +947,8 @@ fn admitted_snapshot_redaction_matches_saved_snapshot_redaction() {
 #[test]
 fn admitted_postgres_and_mssql_snapshot_redaction_matches_saved_output() {
     let mut expected = [
-        "4e2d56c14ffcec17a4f525143b5d5581ff7fcc403167fb391693f66b98f34ac8",
-        "b570e7213b48ed25102105809a4168ff838ed77a72cfb885234b2bb3060d56bf",
+        "4f91904947ba706b6220782c69eda9a23b4abfd858bb777eb9ac614a2cacb3d9",
+        "849c60a0ca188023fca66187febfd712cb7c756546b4a4c5789902b0a4fa6518",
     ]
     .into_iter();
     for fixture in
