@@ -2213,12 +2213,13 @@ mod raw_tls_spellings_tests {
 
     #[test]
     fn raw_spellings_agree_between_descriptor_and_native_connector() {
+        let roster = culprit_core::builtin_roster();
         let mut checked = 0;
-        for engine in Engine::ALL {
-            let Some(security) = engine.spec().connection_security() else { continue };
+        for owner in roster.engines() {
+            let Some(security) = owner.spec().connection_security() else { continue };
             for mode in &security.modes {
                 for raw in std::iter::once(mode.value.as_str()).chain(mode.raw_aliases().iter().copied()) {
-                    assert_decodes_as(engine, &security, raw, &mode.value);
+                    assert_decodes_as(owner, &security, raw, &mode.value);
                     checked += 1;
                 }
             }
@@ -2232,8 +2233,9 @@ mod raw_tls_spellings_tests {
             (Engine::Mysql, " VERIFY-IDENTITY ", "VERIFY_IDENTITY"),
             (Engine::Mssql, "  YeS  ", "true"),
         ] {
-            let security = engine.spec().connection_security().unwrap();
-            assert_decodes_as(engine, &security, raw, canonical);
+            let owner = roster.require(&engine).unwrap();
+            let security = owner.spec().connection_security().unwrap();
+            assert_decodes_as(owner, &security, raw, canonical);
         }
     }
 
@@ -2245,6 +2247,7 @@ mod raw_tls_spellings_tests {
         const CHAIN: (bool, bool, bool) = (false, true, false);
         const IDENTITY: (bool, bool, bool) = (false, true, true);
         const OPTIONAL_VERIFIED: (bool, bool, bool) = (true, true, true);
+        let roster = culprit_core::builtin_roster();
         let pg = &[Engine::Postgres, Engine::Yugabyte][..];
         let mysql = &[Engine::Mysql][..];
         let sql_server = &[Engine::Mssql][..];
@@ -2265,7 +2268,7 @@ mod raw_tls_spellings_tests {
         ] {
             for &engine in engines {
                 for &raw in spellings {
-                    let spec = raw_spec(engine, raw);
+                    let spec = raw_spec(roster.require(&engine).unwrap(), raw);
                     assert_eq!(native_verification(engine, &spec).unwrap(), expected, "{engine:?} {raw}");
                 }
             }
@@ -2275,7 +2278,7 @@ mod raw_tls_spellings_tests {
             [(&["false", "optional", "no", "0"][..], PLAIN), (&["true", "mandatory", "yes", "1"][..], ENCRYPTED)]
         {
             for &raw in spellings {
-                let mut spec = raw_spec(Engine::Mssql, raw);
+                let mut spec = raw_spec(roster.require(&Engine::Mssql).unwrap(), raw);
                 spec.options.insert("trustServerCertificate".into(), "true".into());
                 assert_eq!(native_verification(Engine::Mssql, &spec).unwrap(), expected, "{raw} with trust override");
             }
@@ -2284,44 +2287,49 @@ mod raw_tls_spellings_tests {
 
     #[test]
     fn blank_modes_use_the_default_and_unknown_modes_fail_in_native_configuration() {
-        for engine in Engine::ALL.into_iter().filter(|engine| engine.has_server()) {
+        let roster = culprit_core::builtin_roster();
+        for owner in roster.engines().filter(|owner| owner.spec().abilities().sessions) {
+            let engine = owner.id();
             for host in ["db.example", "localhost"] {
-                let mut default = raw_spec(engine, "");
+                let mut default = raw_spec(owner, "");
                 default.host = host.into();
                 default.options.clear();
                 let expected = native_tls_mode(&default);
                 for raw in ["", " 	 "] {
-                    let mut spec = raw_spec(engine, raw);
+                    let mut spec = raw_spec(owner, raw);
                     spec.host = host.into();
-                    culprit_core::validate_connection_security(&spec).unwrap();
-                    let info = culprit_core::connection_security(&spec).unwrap();
+                    let connection = ResolvedConnection::open(&spec, owner).unwrap();
+                    connection.validate_security().unwrap();
+                    let info = connection.connection_security().unwrap();
                     assert_eq!(info.settings.mode, None, "{engine:?} {raw:?}");
                     assert_eq!(info.effective_mode, expected, "{engine:?} {host}");
                     assert_eq!(native_tls_mode(&spec), expected, "{engine:?} {host}");
                 }
             }
-            let spec = raw_spec(engine, "private-test-value");
+            let spec = raw_spec(owner, "private-test-value");
             let error = native_verification(engine, &spec).unwrap_err();
             assert_eq!(error.code, ErrorCode::InvalidInput, "{engine:?}");
-            let key = engine.spec().connection_security().unwrap().mode_option;
+            let key = owner.spec().connection_security().unwrap().mode_option;
             assert_eq!(error.message, format!("The TLS mode in {key} is not one this engine supports."));
             assert!(!error.hint.unwrap().contains("private-test-value"));
         }
-        let mut token = raw_spec(Engine::Postgres, "private-test-value");
+        let postgres = roster.require(&Engine::Postgres).unwrap();
+        let mut token = raw_spec(postgres, "private-test-value");
         token.auth = AuthKind::AwsIam;
-        assert!(culprit_core::validate_connection_security(&token).is_err());
+        assert!(ResolvedConnection::open(&token, postgres).unwrap().validate_security().is_err());
         assert_eq!(native_verification(Engine::Postgres, &token).unwrap_err().code, ErrorCode::InvalidInput);
 
-        let mut shadowed = raw_spec(Engine::Mysql, "VERIFY_IDENTITY");
+        let mysql = roster.require(&Engine::Mysql).unwrap();
+        let mut shadowed = raw_spec(mysql, "VERIFY_IDENTITY");
         shadowed.options.insert("ssl_mode".into(), "private-test-value".into());
-        assert!(culprit_core::validate_connection_security(&shadowed).is_err());
+        assert!(ResolvedConnection::open(&shadowed, mysql).unwrap().validate_security().is_err());
         assert_eq!(native_verification(Engine::Mysql, &shadowed).unwrap_err().code, ErrorCode::InvalidInput);
     }
 
-    fn raw_spec(engine: Engine, raw: &str) -> ConnectionSpec {
-        let security = engine.spec().connection_security().unwrap();
+    fn raw_spec(owner: ResolvedEngine, raw: &str) -> ConnectionSpec {
+        let security = owner.spec().connection_security().unwrap();
         let mut spec = ConnectionSpec {
-            engine: Some(engine),
+            engine: Some(owner.id()),
             host: "db.example".into(),
             user: Some("reader".into()),
             ..Default::default()
@@ -2342,14 +2350,20 @@ mod raw_tls_spellings_tests {
         }
     }
 
-    fn assert_decodes_as(engine: Engine, security: &culprit_core::ConnectionSecuritySpec, raw: &str, canonical: &str) {
+    fn assert_decodes_as(
+        owner: ResolvedEngine,
+        security: &culprit_core::ConnectionSecuritySpec,
+        raw: &str,
+        canonical: &str,
+    ) {
         let mut spec = ConnectionSpec {
-            engine: Some(engine),
+            engine: Some(owner.id()),
             host: "db.example".into(),
             user: Some("reader".into()),
             ..Default::default()
         };
         spec.options.insert(security.mode_option.clone(), raw.into());
+        let engine = owner.id();
         let mode = security.raw_mode(raw).unwrap();
         assert_eq!(mode.value, canonical, "{engine:?} {raw}");
         if let Some(key) = &security.trust_certificate_option
@@ -2357,8 +2371,9 @@ mod raw_tls_spellings_tests {
         {
             spec.options.insert(key.clone(), "true".into());
         }
-        culprit_core::validate_connection_security(&spec).unwrap();
-        assert_eq!(culprit_core::connection_security(&spec).unwrap().effective_mode, canonical, "{engine:?} {raw}");
+        let connection = ResolvedConnection::open(&spec, owner).unwrap();
+        connection.validate_security().unwrap();
+        assert_eq!(connection.connection_security().unwrap().effective_mode, canonical, "{engine:?} {raw}");
         assert_eq!(native_tls_mode(&spec), canonical, "{engine:?} {raw}");
     }
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Workspace, store::Store};
-use culprit_core::{ErrorCode, connection_security::ReviewedTlsMode};
+use culprit_core::{ErrorCode, ResolvedConnection, connection_security::ReviewedTlsMode};
 use serde_json::json;
 
 fn preview_dbeaver(ws: &Workspace, connections: Value) -> Vec<ImportCandidate> {
@@ -24,13 +24,16 @@ fn selection(candidate: &ImportCandidate, alias: &str) -> ImportRequest {
 }
 
 fn import_and_read(ws: &Workspace, candidate: &ImportCandidate, alias: &str) -> store::StoredConnection {
-    ws.import_reviewed_connections(&[selection(candidate, alias)]).unwrap();
+    ws.import_reviewed_connections_in(&[selection(candidate, alias)]).unwrap();
     let stored = Store::new(ws.paths()).get(alias).unwrap();
     let review = candidate.review.as_ref().unwrap();
     let imported_mode = matches!(review.tls_mode, ReviewedTlsMode::Explicit { .. });
+    let spec = stored.spec();
+    let owner = ws.roster().require(&stored.engine).unwrap();
+    let admitted = ResolvedConnection::open(&spec, owner).unwrap();
     assert_eq!(
         review,
-        &ConnectionReview::from_preview(stored.engine, &stored.spec(), imported_mode, review.source_tls_not_imported),
+        &ConnectionReview::from_preview_in(admitted, imported_mode, review.source_tls_not_imported),
         "{alias}"
     );
     #[cfg(all(feature = "connection-tls-tests", debug_assertions))]
@@ -88,7 +91,10 @@ fn next_line_before_mysql_disabled_uses_the_recognized_mode() {
     assert!(review.weaker_than_default);
     let stored = import_and_read(&ws, candidate, "events");
     assert_eq!(stored.options["ssl-mode"], "DISABLED");
-    assert_eq!(culprit_core::connection_security(&stored.spec()).unwrap().effective_mode, "DISABLED");
+    let spec = stored.spec();
+    let owner = ws.roster().require(&stored.engine).unwrap();
+    let admitted = ResolvedConnection::open(&spec, owner).unwrap();
+    assert_eq!(admitted.connection_security().unwrap().effective_mode, "DISABLED");
 }
 
 #[test]
@@ -132,7 +138,10 @@ fn ipv6_looking_host_uses_the_remote_default_for_both_policies() {
         }
         let stored = import_and_read(&ws, candidate, &candidate.alias);
         assert_eq!(stored.host, "::1]#legacy");
-        assert_eq!(culprit_core::connection_security(&stored.spec()).unwrap().default_mode, "verify-full");
+        let spec = stored.spec();
+        let owner = ws.roster().require(&stored.engine).unwrap();
+        let admitted = ResolvedConnection::open(&spec, owner).unwrap();
+        assert_eq!(admitted.connection_security().unwrap().default_mode, "verify-full");
     }
 }
 
@@ -298,7 +307,10 @@ fn every_imported_mode_reaches_the_native_parser_as_reviewed() {
                 ),
             );
             let row = &rows[0];
-            assert_eq!(row.engine.spec().connection_security().unwrap().modes.len(), modes.len());
+            assert_eq!(
+                ws.roster().require(&row.engine).unwrap().spec().connection_security().unwrap().modes.len(),
+                modes.len()
+            );
             assert_explicit(&ws, row, if profile == "mysql" { "ssl-mode" } else { key }, mode);
             let stored = ws.store.get(&alias).unwrap();
             assert_eq!(crate::connection::native_tls_mode(&stored.spec()), mode);
@@ -930,7 +942,7 @@ fn mode_ca_applicability_matches_the_saved_row_and_connector() {
             assert_eq!(native_tls_uses_configured_ca(&stored.spec()), carried, "{driver} {source_mode}");
         }
     }
-    assert!(Engine::Sqlite.spec().connection_security().is_none());
+    assert!(ws.roster().require(&Engine::Sqlite).unwrap().spec().connection_security().is_none());
 }
 
 #[test]
@@ -1014,7 +1026,7 @@ fn raw_mode_spellings_do_not_widen_import_aliases() {
         (&rows[1], "verify-full", "allow", "prefer"),
         (&rows[2], "VERIFY_IDENTITY", "on", "REQUIRED"),
     ] {
-        let descriptor = row.engine.spec().connection_security().unwrap();
+        let descriptor = ws.roster().require(&row.engine).unwrap().spec().connection_security().unwrap();
         assert_eq!(descriptor.raw_mode(raw).unwrap().value, raw_mode);
         assert!(descriptor.import_mode(raw).is_none());
         assert_default(row.review.as_ref().unwrap(), mode, true);

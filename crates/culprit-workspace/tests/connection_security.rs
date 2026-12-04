@@ -71,13 +71,14 @@ fn structured_security_replaces_raw_options_before_validation() {
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
     let input = "mysql://reader@db.example/orders?sslmode=DISABLED&ssl-ca=legacy-ca.pem";
-    let raw =
-        ws.add_connection(NewConnection { name: "raw".into(), input: input.into(), ..Default::default() }).unwrap_err();
+    let raw = ws
+        .add_connection_in(NewConnection { name: "raw".into(), input: input.into(), ..Default::default() })
+        .unwrap_err();
     assert_unsupported_certificates(raw);
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections_in().unwrap().is_empty());
 
     let replaced = ws
-        .add_connection(NewConnection {
+        .add_connection_in(NewConnection {
             name: "structured".into(),
             input: input.into(),
             security: Some(ConnectionSecurity { mode: Some("DISABLED".into()), ..Default::default() }),
@@ -103,7 +104,7 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
         .unwrap(),
     );
     let input = "mysql://reader@db.example/orders";
-    ws.add_connection(NewConnection {
+    ws.add_connection_in(NewConnection {
         name: "saved".into(),
         input: input.into(),
         auth: Some(AuthKind::None),
@@ -131,18 +132,18 @@ async fn incompatible_structured_options_refuse_test_and_save_for_new_and_saved_
     )
     .unwrap();
     let new_test = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.test_connection(&new, operation).await
+        ws.test_connection_in(&new, operation).await
     })
     .await;
     let saved_test = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.test_connection_settings("saved", &settings, operation).await
+        ws.test_connection_settings_in("saved", &settings, operation).await
     })
     .await;
     for (command, error) in [
         ("test new", new_test.unwrap_err()),
         ("test saved", saved_test.unwrap_err()),
-        ("save new", ws.add_connection(new).unwrap_err()),
-        ("save settings", ws.set_connection_settings("saved", &settings).unwrap_err()),
+        ("save new", ws.add_connection_in(new).unwrap_err()),
+        ("save settings", ws.set_connection_settings_in("saved", &settings).unwrap_err()),
     ] {
         assert_eq!(serde_json::to_value(error).unwrap(), expected, "{command}");
     }
@@ -175,7 +176,7 @@ async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_an
             )
             .unwrap(),
         );
-        ws.add_connection(NewConnection {
+        ws.add_connection_in(NewConnection {
             name: "saved".into(),
             input: "mysql://reader@db.example/orders".into(),
             auth: Some(AuthKind::None),
@@ -190,12 +191,12 @@ async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_an
             serde_json::from_value(serde_json::json!({ "environment": "staging" })).unwrap();
         assert!(settings.security.is_none());
         crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-            ws.test_connection_settings("saved", &settings, operation).await
+            ws.test_connection_settings_in("saved", &settings, operation).await
         })
         .await
         .unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), before.as_bytes());
-        let saved = ws.set_connection_settings("saved", &settings).unwrap();
+        let saved = ws.set_connection_settings_in("saved", &settings).unwrap();
         assert_eq!(saved.environment, Environment::Staging);
         assert_eq!(
             std::fs::read(file).unwrap(),
@@ -207,22 +208,25 @@ async fn absent_security_keeps_supported_legacy_and_blank_tls_options_in_test_an
 
 #[test]
 fn every_provider_can_edit_security_without_replacing_saved_credentials_or_reports() {
-    for engine in Engine::ALL {
+    let roster = culprit_core::builtin_roster();
+    for owner in roster.engines() {
+        let engine = owner.id();
+        let has_server = owner.spec().abilities().sessions;
         let home = home();
         let secrets = Arc::new(Memory::default());
-        let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()))
+        let ws = Workspace::open_in(&home, Arc::new(culprit_core::Roster::new([engine]).unwrap()))
             .with_secrets(secrets.clone());
         let original = ws
-            .add_connection(NewConnection {
+            .add_connection_in(NewConnection {
                 name: "saved".into(),
-                input: if engine.has_server() {
+                input: if has_server {
                     "db.example:3306/orders".into()
                 } else {
                     home.join("orders.db").to_string_lossy().into_owned().into()
                 },
                 engine: Some(engine),
                 user: Some("reader".into()),
-                password: engine.has_server().then(|| "test-secret".into()),
+                password: has_server.then(|| "test-secret".into()),
                 environment: Environment::Production,
                 ..Default::default()
             })
@@ -230,7 +234,7 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
         let reports = ws.connection_reports_dir("saved");
         std::fs::create_dir_all(&reports).unwrap();
         std::fs::write(reports.join("retained"), "saved history").unwrap();
-        let mode = engine
+        let mode = owner
             .spec()
             .connection_security()
             .map(|facts| facts.modes.iter().find(|mode| mode.allows_plaintext).unwrap().value.clone());
@@ -240,7 +244,7 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
         };
         let store = Store::new(ws.paths());
         let original_account = store.get("saved").unwrap().password_account;
-        let updated = ws.set_connection_settings("saved", &settings).unwrap();
+        let updated = ws.set_connection_settings_in("saved", &settings).unwrap();
         assert_eq!(updated.environment, Environment::Staging);
         assert_eq!(
             (updated.host, updated.port, updated.database, updated.user, updated.auth, updated.ssh),
@@ -249,11 +253,11 @@ fn every_provider_can_edit_security_without_replacing_saved_credentials_or_repor
         let saved_account = store.get("saved").unwrap().password_account;
         assert_eq!(saved_account, original_account);
         let password = saved_account.as_deref().and_then(|account| secrets.get(account).unwrap());
-        assert!(password.as_ref().map(Secret::expose_secret) == engine.has_server().then_some("test-secret"));
+        assert!(password.as_ref().map(Secret::expose_secret) == has_server.then_some("test-secret"));
         assert_eq!(std::fs::read_to_string(reports.join("retained")).unwrap(), "saved history");
         assert_eq!(
-            ws.connection("saved").unwrap().security.map(|info| info.settings),
-            settings.security.filter(|_| engine.has_server())
+            ws.connection_in("saved").unwrap().security.map(|info| info.settings),
+            settings.security.filter(|_| has_server)
         );
         drop(ws);
         std::fs::remove_dir_all(home).unwrap();
@@ -278,7 +282,7 @@ async fn draft_tests_use_saved_secrets_and_never_persist_even_when_the_provider_
             )
             .unwrap(),
         );
-    ws.add_connection(NewConnection {
+    ws.add_connection_in(NewConnection {
         name: "imported".into(),
         input: "mariadb://reader@db.example/orders?sslmode=VERIFY_IDENTITY".into(),
         password: Some("saved-secret".into()),
@@ -291,13 +295,13 @@ async fn draft_tests_use_saved_secrets_and_never_persist_even_when_the_provider_
         security: Some(ConnectionSecurity { mode: Some("DISABLED".into()), ..Default::default() }),
     };
     let error = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.test_connection_settings("imported", &settings, operation).await
+        ws.test_connection_settings_in("imported", &settings, operation).await
     })
     .await
     .unwrap_err();
     assert_eq!(error.code, ErrorCode::ConnectionFailed);
     assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
-    assert!(ws.connection("imported").unwrap().has_secret);
+    assert!(ws.connection_in("imported").unwrap().has_secret);
     drop(ws);
     std::fs::remove_dir_all(home).unwrap();
 }
@@ -330,12 +334,12 @@ async fn new_connections_test_and_save_the_same_explicit_override() {
         ..Default::default()
     };
     crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.test_connection(&new, operation).await
+        ws.test_connection_in(&new, operation).await
     })
     .await
     .unwrap();
-    assert!(ws.connections().unwrap().is_empty());
-    let saved = ws.add_connection(new).unwrap();
+    assert!(ws.connections_in().unwrap().is_empty());
+    let saved = ws.add_connection_in(new).unwrap();
     assert_eq!(saved.security.unwrap().settings.mode.as_deref(), Some("disable"));
     crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
         ws.probe("new", operation).await
@@ -373,7 +377,7 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
                 .unwrap(),
             ),
     );
-    ws.add_connection(NewConnection {
+    ws.add_connection_in(NewConnection {
         name: "saved".into(),
         input: "postgres://reader@db.example/orders".into(),
         auth: Some(AuthKind::None),
@@ -385,7 +389,7 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
     let task = tokio::spawn(async move {
         crate::observed::run(&task_ws, culprit_core::ProviderReadKind::Probe, async |operation| {
             task_ws
-                .test_connection_settings(
+                .test_connection_settings_in(
                     "saved",
                     &ConnectionSettings {
                         environment: Environment::Local,
@@ -410,7 +414,7 @@ async fn cancellation_releases_the_draft_provider_without_saving() {
 fn rejected_security_changes_leave_all_saved_metadata_untouched() {
     let home = home();
     let ws = Workspace::open_in(&home, std::sync::Arc::new(culprit_core::builtin_roster()));
-    ws.add_connection(NewConnection {
+    ws.add_connection_in(NewConnection {
         name: "cloud".into(),
         input: "mysql://reader@service.mysql.database.azure.com/orders".into(),
         auth: Some(AuthKind::Entra),
@@ -419,7 +423,7 @@ fn rejected_security_changes_leave_all_saved_metadata_untouched() {
     .unwrap();
     let before = std::fs::read(ws.paths().connections_file()).unwrap();
     assert!(
-        ws.set_connection_settings(
+        ws.set_connection_settings_in(
             "cloud",
             &ConnectionSettings {
                 environment: Environment::Local,
@@ -450,12 +454,12 @@ async fn postgres_family_system_ca_refuses_weak_settings_and_raw_routes() {
             ..Default::default()
         };
         let settings = ConnectionSettings { environment: Environment::Staging, security: Some(security) };
-        let error = ws.set_connection_settings("legacy", &settings).unwrap_err();
+        let error = ws.set_connection_settings_in("legacy", &settings).unwrap_err();
         assert_unsupported_certificates(error);
 
         let error = ws.provider_for(&legacy()).await.err().expect("raw input must fail before opening a provider");
         assert_unsupported_certificates(error);
-        let error = ws.provider("legacy").await.err().expect("the stored row must fail before opening a provider");
+        let error = ws.provider_in("legacy").await.err().expect("the stored row must fail before opening a provider");
         assert_unsupported_certificates(error);
         assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
     }
@@ -483,16 +487,16 @@ async fn sql_server_ca_and_trust_override_are_refused_in_settings_and_at_open() 
             ..Default::default()
         }),
     };
-    assert_unsupported_certificates(ws.set_connection_settings("legacy", &settings).unwrap_err());
+    assert_unsupported_certificates(ws.set_connection_settings_in("legacy", &settings).unwrap_err());
     let error = ws.provider_for(&legacy()).await.err().expect("raw input must fail before opening a provider");
     assert_unsupported_certificates(error);
-    let error = ws.provider("legacy").await.err().expect("the stored row must fail before opening a provider");
+    let error = ws.provider_in("legacy").await.err().expect("the stored row must fail before opening a provider");
     assert_unsupported_certificates(error);
     assert_eq!(std::fs::read(ws.paths().connections_file()).unwrap(), before);
 }
 
 fn seed_legacy_tls(ws: &Workspace, valid_input: &str, legacy: &NewConnection) {
-    ws.add_connection(NewConnection { name: legacy.name.clone(), input: valid_input.into(), ..Default::default() })
+    ws.add_connection_in(NewConnection { name: legacy.name.clone(), input: valid_input.into(), ..Default::default() })
         .unwrap();
     let options = culprit_workspace::connstr::parse(legacy.input.expose_secret()).unwrap().options;
     Store::new(ws.paths()).update(&legacy.name, |stored| stored.options = options).unwrap();
@@ -540,13 +544,13 @@ async fn assert_raw_tls_refusal(engine: Engine, input: &str) {
             .unwrap(),
         );
     let new = NewConnection { name: "draft".into(), input: input.into(), ..Default::default() };
-    let parsed = culprit_workspace::parse_connection(input, None);
-    let parsed_with_ssh = culprit_workspace::parse_connection_with_ssh(input, None);
+    let parsed = ws.parse_connection_in(input, None, false);
+    let parsed_with_ssh = ws.parse_connection_in(input, None, true);
     let probed = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.test_connection(&new, operation).await
+        ws.test_connection_in(&new, operation).await
     })
     .await;
-    let saved = ws.add_connection(new);
+    let saved = ws.add_connection_in(new);
     let outcomes = [parsed.err(), parsed_with_ssh.err(), probed.err(), saved.err()];
     assert!(
         outcomes.iter().all(Option::is_some),
@@ -556,21 +560,21 @@ async fn assert_raw_tls_refusal(engine: Engine, input: &str) {
         assert_unsupported_certificates(error);
     }
     assert_eq!(constructions.load(Ordering::SeqCst), 0);
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections_in().unwrap().is_empty());
 }
 
 #[test]
 fn public_raw_save_refuses_the_system_ca_without_identity_verification() {
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
-    let result = ws.add_connection(NewConnection {
+    let result = ws.add_connection_in(NewConnection {
         name: "draft".into(),
         input: "postgres://reader@orders.example.test/orders?sslmode=require&sslrootcert=system".into(),
         ..Default::default()
     });
     let error = result.expect_err("public raw save accepted Require with the system selector");
     assert_unsupported_certificates(error);
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections_in().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -585,7 +589,7 @@ async fn saved_settings_with_no_object_refuse_incompatible_certificates_without_
         )
         .unwrap(),
     );
-    ws.add_connection(NewConnection {
+    ws.add_connection_in(NewConnection {
         name: "legacy".into(),
         input: "postgres://reader@orders.example.test/orders".into(),
         ..Default::default()
@@ -601,10 +605,10 @@ async fn saved_settings_with_no_object_refuse_incompatible_certificates_without_
     let before = std::fs::read(&file).unwrap();
     let settings = ConnectionSettings { environment: Environment::Production, security: None };
     let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.test_connection_settings("legacy", &settings, operation).await
+        ws.test_connection_settings_in("legacy", &settings, operation).await
     })
     .await;
-    let saved = ws.set_connection_settings("legacy", &settings);
+    let saved = ws.set_connection_settings_in("legacy", &settings);
     assert!(saved.is_err(), "saved settings accepted legacy Prefer with a CA");
     assert_unsupported_certificates(saved.unwrap_err());
     assert_unsupported_certificates(tested.unwrap_err());
@@ -616,7 +620,7 @@ async fn saved_settings_with_no_object_refuse_incompatible_certificates_without_
 async fn stored_sql_server_strict_with_trust_override_fails_at_connector() {
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
-    ws.add_connection(NewConnection {
+    ws.add_connection_in(NewConnection {
         name: "legacy".into(),
         input: "mssql://reader@db.example/orders?encrypt=strict".into(),
         ..Default::default()
@@ -631,7 +635,7 @@ async fn stored_sql_server_strict_with_trust_override_fails_at_connector() {
     let opened = culprit_mssql_provider::MssqlProvider::new(&persisted.spec());
     let error = opened.err().expect("native provider accepted a legacy Strict route with certificate bypass");
     assert_unsupported_certificates(error);
-    assert_unsupported_certificates(ws.provider("legacy").await.err().unwrap());
+    assert_unsupported_certificates(ws.provider_in("legacy").await.err().unwrap());
 }
 
 #[tokio::test]
@@ -656,15 +660,15 @@ async fn supported_raw_tls_options_parse_save_and_reach_the_connector() {
         ),
         ("strict", "mssql://reader@db.example/orders?encrypt=strict".into(), "strict", false, None),
     ] {
-        let parsed = culprit_workspace::parse_connection(&input, None).unwrap().security.unwrap();
+        let parsed = ws.parse_connection_in(&input, None, false).unwrap().security.unwrap();
         assert_eq!(parsed.effective_mode, mode);
         assert_eq!(parsed.settings.trust_server_certificate, trust_override);
         assert_eq!(parsed.settings.ca_certificate.as_deref(), ca);
         let new = NewConnection { name: name.into(), input: input.as_str().into(), ..Default::default() };
         assert!(ws.provider_for(&new).await.is_ok(), "{name}");
-        let saved = ws.add_connection(new).unwrap().security.unwrap();
+        let saved = ws.add_connection_in(new).unwrap().security.unwrap();
         assert_eq!(saved, parsed);
-        assert!(ws.provider(name).await.is_ok(), "{name}");
+        assert!(ws.provider_in(name).await.is_ok(), "{name}");
     }
 }
 
@@ -687,12 +691,12 @@ async fn legacy_sql_server_tls_spellings_parse_test_save_and_reopen_with_the_ove
     for (spelling, canonical) in [("yes", "true"), ("1", "true"), ("no", "false"), ("0", "false")] {
         let input = format!("mssql://reader@db.example/orders?encrypt={spelling}&trustServerCertificate=true");
         let draft = NewConnection { name: spelling.into(), input: input.as_str().into(), ..Default::default() };
-        let parsed = culprit_workspace::parse_connection(&input, None);
+        let parsed = ws.parse_connection_in(&input, None, false);
         let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-            ws.test_connection(&draft, operation).await
+            ws.test_connection_in(&draft, operation).await
         })
         .await;
-        let saved = ws.add_connection(draft);
+        let saved = ws.add_connection_in(draft);
         assert!(
             parsed.is_ok() && tested.is_ok() && saved.is_ok(),
             "{spelling}: Parse={:?}, Test={:?}, Add={:?}",
@@ -706,7 +710,7 @@ async fn legacy_sql_server_tls_spellings_parse_test_save_and_reopen_with_the_ove
         assert_eq!(saved.unwrap().security.unwrap(), policy);
         let stored = Store::new(ws.paths()).get(spelling).unwrap();
         assert_eq!(stored.options.get("encrypt").map(String::as_str), Some(spelling));
-        assert!(ws.provider(spelling).await.is_ok());
+        assert!(ws.provider_in(spelling).await.is_ok());
     }
 }
 
@@ -752,9 +756,9 @@ fn raw_and_structured_certificate_refusals_name_the_option_in_english() {
             ),
         ] {
             let raw_input = format!("{input}?{raw}");
-            let raw = culprit_workspace::parse_connection(&raw_input, None).unwrap_err();
+            let raw = ws.parse_connection_in(&raw_input, None, false).unwrap_err();
             let structured = ws
-                .add_connection(NewConnection {
+                .add_connection_in(NewConnection {
                     name: "draft".into(),
                     input: input.into(),
                     security: Some(ConnectionSecurity {
@@ -774,7 +778,7 @@ fn raw_and_structured_certificate_refusals_name_the_option_in_english() {
             }
         }
         assert_eq!(hints, expected);
-        assert!(ws.connections().unwrap().is_empty());
+        assert!(ws.connections_in().unwrap().is_empty());
     });
 }
 
@@ -799,16 +803,16 @@ async fn misspelled_sql_server_mode_is_refused_before_test_or_save_with_or_witho
     for (name, suffix) in [("plain", ""), ("override", "&trustServerCertificate=true")] {
         let input = format!("mssql://reader@db.example/orders?encrypt=st_rict{suffix}");
         let draft = NewConnection { name: name.into(), input: input.as_str().into(), ..Default::default() };
-        outcomes.push(culprit_workspace::parse_connection(&input, None).err());
-        outcomes.push(culprit_workspace::parse_connection_with_ssh(&input, None).err());
+        outcomes.push(ws.parse_connection_in(&input, None, false).err());
+        outcomes.push(ws.parse_connection_in(&input, None, true).err());
         outcomes.push(
             crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-                ws.test_connection(&draft, operation).await
+                ws.test_connection_in(&draft, operation).await
             })
             .await
             .err(),
         );
-        outcomes.push(ws.add_connection(draft).err());
+        outcomes.push(ws.add_connection_in(draft).err());
     }
     assert!(
         outcomes.iter().all(Option::is_some),
@@ -818,11 +822,13 @@ async fn misspelled_sql_server_mode_is_refused_before_test_or_save_with_or_witho
         assert_unknown_raw_tls(error, "encrypt", "false, true, strict");
     }
     assert_eq!(constructions.load(Ordering::SeqCst), 0);
-    assert!(ws.connections().unwrap().is_empty());
+    assert!(ws.connections_in().unwrap().is_empty());
 }
 
 #[test]
 fn unknown_network_tls_modes_are_refused_at_parse() {
+    let home = tempfile::tempdir().unwrap();
+    let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
     let cases = [
         ("postgres", "disable, prefer, require, verify-ca, verify-full"),
         ("yugabyte", "disable, prefer, require, verify-ca, verify-full"),
@@ -833,7 +839,7 @@ fn unknown_network_tls_modes_are_refused_at_parse() {
         .into_iter()
         .map(|(scheme, modes)| {
             let input = format!("{scheme}://reader@db.example/orders?sslmode=private-test-value");
-            (scheme, modes, culprit_workspace::parse_connection(&input, None))
+            (scheme, modes, ws.parse_connection_in(&input, None, false))
         })
         .collect();
     let accepted: Vec<_> = outcomes.iter().filter_map(|(engine, _, result)| result.is_ok().then_some(engine)).collect();
@@ -848,7 +854,7 @@ fn unknown_network_tls_modes_are_refused_at_parse() {
 async fn unlisted_mode_in_a_legacy_sql_server_row_is_refused_at_open_and_settings() {
     let home = tempfile::tempdir().unwrap();
     let ws = Workspace::open_in(home.path(), Arc::new(culprit_core::builtin_roster()));
-    ws.add_connection(NewConnection {
+    ws.add_connection_in(NewConnection {
         name: "legacy".into(),
         input: "mssql://reader@db.example/orders?encrypt=strict".into(),
         ..Default::default()
@@ -869,16 +875,16 @@ async fn unlisted_mode_in_a_legacy_sql_server_row_is_refused_at_open_and_setting
     assert_unknown_raw_tls(native_error, "encrypt", "false, true, strict");
     let settings = ConnectionSettings { environment: Environment::Production, security: None };
     let tested = crate::observed::run(&ws, culprit_core::ProviderReadKind::Probe, async |operation| {
-        ws.test_connection_settings("legacy", &settings, operation).await
+        ws.test_connection_settings_in("legacy", &settings, operation).await
     })
     .await;
     assert_unknown_raw_tls(tested.unwrap_err(), "encrypt", "false, true, strict");
     assert_unknown_raw_tls(
-        ws.set_connection_settings("legacy", &settings).unwrap_err(),
+        ws.set_connection_settings_in("legacy", &settings).unwrap_err(),
         "encrypt",
         "false, true, strict",
     );
-    assert_unknown_raw_tls(ws.provider("legacy").await.err().unwrap(), "encrypt", "false, true, strict");
+    assert_unknown_raw_tls(ws.provider_in("legacy").await.err().unwrap(), "encrypt", "false, true, strict");
     assert_eq!(std::fs::read(file).unwrap(), before);
 }
 
@@ -914,5 +920,5 @@ fn scoped_import_preserves_file_preview_and_refuses_a_required_excluded_save() {
     let refused = excluded.import_connections_in(&legacy).unwrap_err();
     assert_eq!(refused.message, "Can't tell which database engine this is");
     assert_eq!(refused.hint.as_deref(), Some("postgres"));
-    assert!(full.connections().unwrap().is_empty());
+    assert!(full.connections_in().unwrap().is_empty());
 }
