@@ -132,3 +132,54 @@ fn identifier(value: &str) -> Option<String> {
     let mut parts = identifier_parts(value)?;
     (parts.len() == 1).then(|| parts.remove(0))
 }
+
+#[cfg(test)]
+mod tests {
+    use culprit_model::plan::plan_facts::{RelationalInput, RelationalInputKind, RelationalInputProvenance};
+
+    use crate::plan::parser::parse_native_statement;
+
+    const LOCAL_HASH_JOIN: &str = r#"
+<ShowPlanXML><BatchSequence><Batch><Statements>
+  <StmtSimple StatementText="DECLARE @BuildRows TABLE(id int)" />
+  <StmtSimple StatementText="DECLARE @ProbeRows TABLE(id int)" />
+  <StmtSimple StatementText="SELECT b.id FROM @BuildRows b JOIN @ProbeRows p ON b.id=p.id">
+    <QueryPlan>
+      <RelOp NodeId="0" PhysicalOp="Hash Match" LogicalOp="Inner Join" Parallel="0">
+        <Hash>
+          <HashKeysBuild><ColumnReference Table="[@BuildRows]" Alias="[b]" Column="id" /></HashKeysBuild>
+          <HashKeysProbe><ColumnReference Table="[@ProbeRows]" Alias="[p]" Column="id" /></HashKeysProbe>
+          <RelOp NodeId="1" PhysicalOp="Table Scan"><TableScan><Object Table="[@BuildRows]" Alias="[b]" /></TableScan></RelOp>
+          <RelOp NodeId="2" PhysicalOp="Table Scan"><TableScan><Object Table="[@ProbeRows]" Alias="[p]" /></TableScan></RelOp>
+        </Hash>
+      </RelOp>
+    </QueryPlan>
+  </StmtSimple>
+</Statements></Batch></BatchSequence></ShowPlanXML>"#;
+
+    #[test]
+    fn invalid_native_node_ids_withhold_binding_and_hash_build_before_wire_lifting() {
+        let valid = parse_native_statement(LOCAL_HASH_JOIN, None).unwrap().plan.root;
+        let local = RelationalInput {
+            kind: RelationalInputKind::LocalTableVariable,
+            provenance: RelationalInputProvenance::NativeDeclaration,
+        };
+        assert_eq!(valid.facts.hash_build_input, Some(1));
+        assert_eq!(valid.children.len(), 2);
+        assert!(valid.children.iter().all(|node| node.facts.relational_input == Some(local)));
+
+        let unresolved =
+            RelationalInput { kind: RelationalInputKind::Unknown, provenance: RelationalInputProvenance::Unresolved };
+        for (case, attribute, probe_id) in
+            [("duplicate child NodeId", r#"NodeId="1""#, 1), ("missing child NodeId", "", 0)]
+        {
+            let xml = LOCAL_HASH_JOIN.replacen(r#"NodeId="2""#, attribute, 1);
+            let root = parse_native_statement(&xml, None).unwrap().plan.root;
+            assert_eq!(root.id, 0, "{case}");
+            assert_eq!(root.children.len(), 2, "{case}");
+            assert_eq!(root.children[1].id, probe_id, "{case}");
+            assert_eq!(root.facts.hash_build_input, None, "{case}");
+            assert!(root.children.iter().all(|node| node.facts.relational_input == Some(unresolved)), "{case}");
+        }
+    }
+}

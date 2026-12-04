@@ -68,8 +68,6 @@ fn projected_sql_cannot_repair_a_changed_original_native_alias_namespace_stateme
             base.replace("Alias=\"[r]\"", ""),
             base.replace("Table=\"[@Rows]\"", "Table=\"[@Other]\""),
             base.replace("Database=\"[app]\"", "Database=\"[other]\""),
-            base.replace("NodeId=\"2\"", "NodeId=\"1\""),
-            base.replace("NodeId=\"2\"", ""),
             base.replace("r.id,r.Code", "r.id,r.OtherCode"),
             base.replace("<QueryPlan>", "<QueryPlan ContainsInlineScalarTsqlUdfs=\"true\">"),
             base.replace("<Object Database=", "<Object Server=\"[linked]\" Database="),
@@ -81,6 +79,7 @@ fn projected_sql_cannot_repair_a_changed_original_native_alias_namespace_stateme
             assert!(!observed.is_empty());
             assert!(observed.iter().all(|kind| *kind == Kind::Unknown), "{sql}: {observed:?}");
         }
+        assert_child_node_id_refusals(sql, &base, &read, &[DUPLICATE_CHILD_NODE_ID, MISSING_CHILD_NODE_ID]);
     }
 }
 
@@ -230,13 +229,13 @@ fn aliases_do_not_repair_changed_original_statement_native_input_or_database_sco
             base.replace("Table=\"[@Rows]\"", "Table=\"[@Other]\""),
             base.replace("Database=\"[app]\"", "Database=\"[other]\""),
             base.replace("input_code", "changed_code"),
-            base.replace("NodeId=\"2\"", "NodeId=\"1\""),
             base.replace("</NestedLoops>", &format!("{}</NestedLoops>", scan(3, ROWS))),
         ] {
             let kinds = kinds(&parse(&sql, &xml, Some(&read)));
             assert!(!kinds.is_empty());
             assert!(kinds.iter().all(|kind| *kind == Kind::Unknown), "{sql}: {kinds:?}");
         }
+        assert_child_node_id_refusals(&sql, &base, &read, &[DUPLICATE_CHILD_NODE_ID]);
     }
 }
 
