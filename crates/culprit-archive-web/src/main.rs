@@ -5,7 +5,7 @@ use culprit_archive_web::{
 };
 use culprit_core::{Error, Result, t};
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_warehouse::evidence::{EvidenceConfig, EvidenceRuntime};
+use culprit_warehouse_replay::evidence::{EvidenceConfig, EvidenceRuntime};
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, process::ExitCode, sync::Arc};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -62,7 +62,10 @@ async fn run() -> Result<()> {
     options.validate()?;
     let config = EvidenceConfig::from_file(&cli.config)?;
     let roster = Arc::new(culprit_portable_roster::builtin_roster());
-    let runtime = configure_runtime(EvidenceRuntime::new(roster.clone()));
+    let runtime = configure_runtime(EvidenceRuntime::new(
+        roster.clone(),
+        culprit_core::warehouse_projection::BuiltinWarehouseProjection,
+    ));
     let connection = ArchiveWebApp::connection_info_from_config(&options.connection_name, &config, &runtime)?;
     let service = Arc::new(runtime.evidence(&config)?);
     let listener = TcpListener::bind(options.bind).await.map_err(|err| Error::internal(err.to_string()))?;

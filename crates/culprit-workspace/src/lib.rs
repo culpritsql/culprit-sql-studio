@@ -1350,7 +1350,7 @@ pub use provider_reads::{
 pub mod evidence;
 pub use culprit_admission::recovery_config;
 #[cfg(feature = "evidence")]
-pub use culprit_warehouse::{
+pub use culprit_warehouse_replay::{
     BuiltinWarehouseReplies, WarehouseArtifactsTask, WarehouseFleetReader, WarehouseFleetTask, WarehouseIncidentReader,
     WarehouseIncidentTask, WarehouseResourcesTask, WarehouseWindowTask,
 };

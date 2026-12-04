@@ -64,6 +64,7 @@ culprit-collector = { path = "crates/culprit-collector" }
 culprit-evidence = { path = "crates/culprit-evidence" }
 culprit-synthesis = { path = "crates/culprit-synthesis" }
 culprit-warehouse = { path = "crates/culprit-warehouse", default-features = false }
+culprit-warehouse-replay = { path = "crates/culprit-warehouse-replay", default-features = false }
 culprit-checks = { path = "crates/culprit-checks" }
 culprit-clickhouse-knowledge = { path = "crates/engines/clickhouse/knowledge" }
 culprit-mssql = { path = "crates/engines/mssql/knowledge" }

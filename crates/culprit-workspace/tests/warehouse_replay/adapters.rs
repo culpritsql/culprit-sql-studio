@@ -13,7 +13,7 @@ fn config(warehouse: &str, recovery: &str) -> EvidenceConfig {
             options: json!({"endpoint":"https://archive.invalid"}),
             credential: "archive-reader".into(),
         },
-        recovery: crate::recovery_config::RecoveryConfig {
+        recovery: culprit_warehouse::recovery_config::RecoveryConfig {
             provider: recovery.into(),
             options: json!({"bucket":"fixture-data"}),
             credential: "recovery-reader".into(),
@@ -49,11 +49,14 @@ impl EvidenceRecoveryProvider for PublicProjection {
 
 #[test]
 fn archive_settings_use_the_selected_read_registrations_without_credentials() {
-    let runtime = EvidenceRuntime::empty(Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_evidence_store_provider(Arc::new(PublicProjection))
-        .unwrap()
-        .with_recovery_provider(Arc::new(PublicProjection))
-        .unwrap();
+    let runtime = EvidenceRuntime::empty(
+        Arc::new(culprit_portable_roster::builtin_roster()),
+        culprit_core::warehouse_projection::BuiltinWarehouseProjection,
+    )
+    .with_evidence_store_provider(Arc::new(PublicProjection))
+    .unwrap()
+    .with_recovery_provider(Arc::new(PublicProjection))
+    .unwrap();
     let (warehouse, recovery) = runtime.archive_settings(&config("fixture-reader", "fixture-recovery")).unwrap();
     assert_eq!(warehouse, json!({"endpoint":"https://archive.invalid","profile":"archive-reader"}));
     assert_eq!(recovery, json!({"bucket":"fixture-data","profile":"recovery-reader"}));
@@ -84,7 +87,10 @@ fn adx_and_clickhouse_operator_packs_share_gold_views_freshness_stages_and_pause
         Contract::new("pilot".into(), "shard-0".into(), "clickhouse:db".into(), ch_schema.digest().into()).unwrap();
     let store_id = "b".repeat(64);
 
-    let runtime = EvidenceRuntime::new(Arc::new(culprit_portable_roster::builtin_roster()));
+    let runtime = EvidenceRuntime::new(
+        Arc::new(culprit_portable_roster::builtin_roster()),
+        culprit_core::warehouse_projection::BuiltinWarehouseProjection,
+    );
     let adx = runtime
         .query_assets(&config("adx", "s3"), QueryHelperBinding::new(policy.clone(), &adx_contract, &store_id).unwrap())
         .unwrap();

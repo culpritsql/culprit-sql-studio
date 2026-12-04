@@ -30,7 +30,7 @@ culprit-collector.workspace = true
 culprit-notify.workspace = true
 culprit-workspace = { workspace = true, features = ["store-adx", "store-clickhouse", "recovery-azure", "recovery-s3", "notify-all"] }
 culprit-mcp.workspace = true
-culprit-warehouse.workspace = true
+culprit-warehouse-replay.workspace = true
 base64.workspace = true
 chrono.workspace = true
 clap.workspace = true

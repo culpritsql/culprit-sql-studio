@@ -32,7 +32,10 @@ impl WarehouseConnections {
     pub fn new(config: PathBuf, roster: Arc<Roster>) -> Self {
         Self {
             storage: storage::Storage::new(config),
-            runtime: Arc::new(EvidenceRuntime::new(roster)),
+            runtime: Arc::new(EvidenceRuntime::new(
+                roster,
+                culprit_core::warehouse_projection::BuiltinWarehouseProjection,
+            )),
             handles: Default::default(),
         }
     }

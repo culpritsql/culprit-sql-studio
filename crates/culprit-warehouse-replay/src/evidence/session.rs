@@ -1,7 +1,6 @@
 mod metadata;
 mod original;
 use super::{EvidenceRequest, EvidenceService};
-use culprit_core::telemetry::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_evidence::analytical::evidence::EvidenceCapture;
 use culprit_evidence::analytical::evidence::EvidenceCaptureMetadata;
 use culprit_evidence::analytical::evidence::EvidenceFamily;
@@ -17,6 +16,7 @@ use culprit_model::{
     error_detail::{CollectionStop, DeliveryProblem},
     valid_digest,
 };
+use culprit_protocol::{DiagnosticCaptureRef, DiagnosticEvidenceRef};
 use culprit_read::cancellation::CollectionCancellation;
 pub(super) use metadata::MetadataAccounting;
 pub use original::EvidenceMetadataLookup;
@@ -75,6 +75,10 @@ impl<'a> EvidenceSession<'a> {
 
     pub(super) fn roster(&self) -> &Roster {
         self.service.roster()
+    }
+
+    pub(super) fn projection(&self) -> &culprit_core::warehouse_projection::BuiltinWarehouseProjection {
+        &self.service.projection
     }
 
     fn fence(&self) -> ReadFence {

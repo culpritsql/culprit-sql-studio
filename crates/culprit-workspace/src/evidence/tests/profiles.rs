@@ -67,10 +67,13 @@ fn config(provider: &str, options: serde_json::Value) -> EvidenceConfig {
 fn both_native_read_factories_resolve_only_independent_recovery_and_query_profiles() {
     let profiles = Arc::new(Profiles::default());
     let objects = Arc::new(Blobs::default());
-    let runtime = EvidenceRuntime::new(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_credentials(profiles.clone())
-        .with_recovery_provider(Arc::new(Recovery { objects: objects.clone() }))
-        .unwrap();
+    let runtime = EvidenceRuntime::new(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        culprit_core::warehouse_projection::BuiltinWarehouseProjection,
+    )
+    .with_credentials(profiles.clone())
+    .with_recovery_provider(Arc::new(Recovery { objects: objects.clone() }))
+    .unwrap();
     #[cfg(feature = "store-adx")]
     {
         let config = config(
@@ -132,7 +135,7 @@ fn archive_configuration_and_adapter_registration_refuse_unknown_or_oversized_in
     assert!(!error.to_string().contains("canary"));
     std::fs::write(&path, vec![b'x'; 1024 * 1024 + 1]).unwrap();
     assert!(EvidenceConfig::from_file(&path).is_err());
-    let registry = culprit_warehouse::evidence::stores::StoreRegistry::builtins();
+    let registry = culprit_warehouse_replay::evidence::builtin_store_registry();
     let config = EvidenceStoreConfig {
         provider: "unregistered".into(),
         options: json!({"secret":"private-canary"}),

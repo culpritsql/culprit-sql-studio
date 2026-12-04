@@ -1,8 +1,10 @@
 //! Explicit artifact reads keep the existing namespace, selected-row, EOF, session and owned CPU boundaries.
 use super::{EvidenceMetadataLookup, EvidenceReadPermit, EvidenceService, EvidenceSession, session::ReadFence};
+use culprit_core::warehouse_projection::BuiltinWarehouseProjection;
 use culprit_core::{telemetry::*, *};
 use culprit_evidence::analytical::evidence::{EvidenceReadBudget, RecoveryPayloadBudget, SelectedEvidenceRecords};
 use culprit_plans::{PlanReadError, PlanScope, PlanSource};
+use culprit_protocol::WarehouseProjection;
 use culprit_read::cancellation::CollectionCancellation;
 use std::{collections::BTreeMap, sync::Arc};
 mod text;
@@ -61,6 +63,7 @@ async fn read(
     query: &WarehouseArtifactQuery,
     roster: &Arc<Roster>,
 ) -> Result<WarehouseArtifactReport> {
+    let projection = *session.projection();
     let mut groups = BTreeMap::<String, Vec<DiagnosticEvidenceRef>>::new();
     for reference in &query.references {
         let key = reference.capture_ref().key()?;
@@ -82,7 +85,7 @@ async fn read(
         let text_read = text::ArtifactTextRead::new(query)?;
         let before = allowance.payloads;
         let (rows, next) = session
-            .analyze(move |fence| ArtifactProjection { group, expected, allowance, text_read }.run(fence))
+            .analyze(move |fence| ArtifactProjection { group, expected, allowance, text_read, projection }.run(fence))
             .await?;
         allowance = next;
         for row in rows {
@@ -284,6 +287,7 @@ struct ArtifactProjection {
     expected: Option<String>,
     allowance: ArtifactAllowance,
     text_read: text::ArtifactTextRead,
+    projection: BuiltinWarehouseProjection,
 }
 impl ArtifactProjection {
     fn run(mut self, fence: &ReadFence) -> Result<(Vec<RowResult>, ArtifactAllowance)> {
@@ -345,7 +349,7 @@ impl ArtifactProjection {
             engine: metadata.source().target.engine(),
             scope: self.group.scope.clone(),
             source: metadata.source().source.clone(),
-            native_clock: culprit_core::window_native_clock(metadata.source()),
+            native_clock: self.projection.native_clock(metadata.source()),
             collected_from: metadata.collected_from().into(),
             collected_until: metadata.collected_until().into(),
             artifacts,

@@ -14,7 +14,7 @@ use culprit_evidence::analytical::evidence::EvidenceFamily;
 use culprit_evidence::analytical::evidence::EvidenceReadBudget;
 use culprit_evidence::analytical::evidence::RecoveryPayloadBudget;
 use culprit_read::cancellation::CollectionCancellation;
-use culprit_warehouse::evidence::Analysis;
+use culprit_warehouse_replay::evidence::Analysis;
 use culprit_workspace::evidence::EvidenceConfig;
 use culprit_workspace::evidence::EvidenceRequest;
 use culprit_workspace::evidence::EvidenceRuntime;
@@ -223,7 +223,8 @@ fn analysis_parser() -> impl clap::builder::TypedValueParser<Value = Analysis> {
 
 impl CommonArgs {
     fn service(&self, roster: std::sync::Arc<culprit_core::Roster>) -> Result<EvidenceService> {
-        EvidenceRuntime::new(roster).evidence(&EvidenceConfig::from_file(&self.config)?)
+        EvidenceRuntime::new(roster, culprit_core::warehouse_projection::BuiltinWarehouseProjection)
+            .evidence(&EvidenceConfig::from_file(&self.config)?)
     }
 
     fn validate(&self, output: Format) -> Result<EvidenceReadBudget> {

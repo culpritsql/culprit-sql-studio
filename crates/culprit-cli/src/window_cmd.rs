@@ -64,7 +64,8 @@ pub(crate) async fn run(args: WindowArgs, out: &Out, roster: std::sync::Arc<culp
         page_rows: args.page_rows,
         after: args.cursor.as_ref(),
     };
-    let service = EvidenceRuntime::new(roster).evidence(&EvidenceConfig::from_file(&args.config)?)?;
+    let service = EvidenceRuntime::new(roster, culprit_core::warehouse_projection::BuiltinWarehouseProjection)
+        .evidence(&EvidenceConfig::from_file(&args.config)?)?;
     let cancellation = CollectionCancellation::default();
     if args.detail.is_some() && !args.full_payloads {
         return Err(DeliveryProblem::InvalidContract.error());

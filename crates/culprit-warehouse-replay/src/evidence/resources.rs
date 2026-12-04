@@ -226,6 +226,3 @@ fn utc_bounds(from: &str, until: &str) -> bool {
 fn capacity() -> Error {
     DeliveryProblem::Capacity.error()
 }
-
-#[cfg(test)]
-mod tests;

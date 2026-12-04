@@ -1,5 +1,4 @@
 use super::*;
-use crate::recovery_config::RecoveryConfig;
 use culprit_auth::{BearerTokenProvider, CredentialResolver, DatabaseTokenProvider, PasswordCredential};
 use culprit_core::telemetry::CollectionStop;
 use culprit_evidence::{
@@ -10,6 +9,7 @@ use culprit_evidence::{
     },
     delivery::{object_store::transport::ObjectReadTransport, recovery::CommittedRange},
 };
+use culprit_warehouse::recovery_config::RecoveryConfig;
 use std::{
     collections::BTreeMap,
     sync::{
@@ -76,12 +76,15 @@ fn configured_read_service(
     store: Arc<dyn AnalyticalReadStore>,
 ) -> (EvidenceService, Arc<Credentials>) {
     let credentials = Arc::new(Credentials::default());
-    let runtime = EvidenceRuntime::empty(std::sync::Arc::new(culprit_portable_roster::builtin_roster()))
-        .with_credentials(credentials.clone())
-        .with_recovery_provider(Arc::new(Recovery(fixture.transport())))
-        .unwrap()
-        .with_evidence_store_provider(Arc::new(Store(store)))
-        .unwrap();
+    let runtime = EvidenceRuntime::empty(
+        std::sync::Arc::new(culprit_portable_roster::builtin_roster()),
+        culprit_core::warehouse_projection::BuiltinWarehouseProjection,
+    )
+    .with_credentials(credentials.clone())
+    .with_recovery_provider(Arc::new(Recovery(fixture.transport())))
+    .unwrap()
+    .with_evidence_store_provider(Arc::new(Store(store)))
+    .unwrap();
     let config = EvidenceConfig {
         pipeline: "pipeline".into(),
         shard: "shard-0".into(),

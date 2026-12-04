@@ -312,7 +312,9 @@ fn load_or_empty_snapshot(
 
 pub async fn run(ws: &Workspace, args: TriageWarehouseArgs, out: &Out) -> Result<u8> {
     let config = EvidenceConfig::from_file(&args.warehouse_evidence)?;
-    let service = EvidenceRuntime::new(ws.shared_roster()).evidence(&config)?;
+    let service =
+        EvidenceRuntime::new(ws.shared_roster(), culprit_core::warehouse_projection::BuiltinWarehouseProjection)
+            .evidence(&config)?;
     let now = chrono::Utc::now();
     let window = PublishedResourceWindow {
         from: (now - chrono::Duration::minutes(i64::from(args.window))).to_rfc3339(),

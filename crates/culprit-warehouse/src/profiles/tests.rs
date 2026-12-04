@@ -1,6 +1,6 @@
 use super::*;
 #[cfg(any(feature = "auth-azure", feature = "auth-aws"))]
-use culprit_core::AuthKind;
+use culprit_model::AuthKind;
 use serde_json::json;
 
 #[cfg(feature = "auth-aws")]

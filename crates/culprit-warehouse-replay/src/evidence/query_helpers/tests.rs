@@ -1,5 +1,4 @@
 use super::*;
-use culprit_core::{ComponentVersion, telemetry::DeliveryProblem};
 use culprit_evidence::{
     analytical::{
         evidence::EvidenceReader,
@@ -8,11 +7,13 @@ use culprit_evidence::{
     },
     delivery::{object_store::ObjectRecoveryReader, recovery::RecoveryRead},
 };
+use culprit_model::{ComponentVersion, error_detail::DeliveryProblem};
 use std::sync::Arc;
 async fn service() -> (EvidenceService, ReadOnlyFixture) {
     let (source, rows) = test_support::informational_query_evidence();
     let fixture = ReadOnlyFixture::capture(source, rows).await;
     let service = EvidenceService {
+        projection: Arc::new(culprit_core::warehouse_projection::BuiltinWarehouseProjection),
         pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
         roster: Arc::new(culprit_portable_roster::builtin_roster()),
         recovery: fixture.transport(),

@@ -1,4 +1,6 @@
 use super::*;
+use culprit_core::{telemetry::*, *};
+use culprit_evidence::analytical::evidence::{PublishedResourceHint, PublishedResourceQuery, resource_namespace_id};
 use culprit_evidence::{
     analytical::{
         ProjectionCatalog,
@@ -9,11 +11,12 @@ use culprit_evidence::{
     },
     delivery::{
         contract::Contract,
+        object_store::ObjectRecoveryReader,
         object_store::{
             state::{CommitIndex, Root},
             transport::{ObjectRead, ObjectReadTransport},
         },
-        recovery::CommittedRange,
+        recovery::{CommittedRange, RecoveryRead, reopen},
     },
 };
 use serde_json::{Map, Value, json};
@@ -235,16 +238,12 @@ impl Archive {
             fault: Mutex::new(Fault::None),
             cancellation: CollectionCancellation::default(),
         });
-        let service = EvidenceService {
-            pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
-            roster: Arc::new(culprit_portable_roster::builtin_roster()),
-            recovery: objects.clone(),
+        let service = EvidenceService::from_test_reader(
+            Arc::new(culprit_portable_roster::builtin_roster()),
             contract,
-            reader: culprit_evidence::analytical::evidence::EvidenceReader::new(
-                store.clone(),
-                Arc::new(ProjectionIndexes::new(objects.clone())),
-            ),
-        };
+            objects.clone(),
+            EvidenceReader::new(store.clone(), Arc::new(ProjectionIndexes::new(objects.clone()))),
+        );
         Self { service, store, objects, manifests }
     }
     async fn single() -> Self {
@@ -547,8 +546,10 @@ impl ObjectReadTransport for ChangedNamespace {
 #[tokio::test]
 async fn namespace_changed_between_candidate_discovery_and_reopening_original_is_refused() {
     let mut archive = Archive::single().await;
-    archive.service.recovery =
-        Arc::new(ChangedNamespace { objects: archive.objects.clone(), roots: AtomicUsize::new(0) });
+    archive.service.replace_test_recovery(Arc::new(ChangedNamespace {
+        objects: archive.objects.clone(),
+        roots: AtomicUsize::new(0),
+    }));
     let error = archive.read().await.unwrap_err();
     assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::Integrity)));
     assert_eq!(

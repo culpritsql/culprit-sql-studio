@@ -1,5 +1,5 @@
 //! Source-free read-only warehouse evidence composition, re-exported from `culprit-warehouse`.
-pub use culprit_warehouse::evidence::*;
+pub use culprit_warehouse_replay::evidence::*;
 
 #[cfg(all(test, feature = "store-adx", feature = "recovery-azure"))]
 use culprit_core::Result;

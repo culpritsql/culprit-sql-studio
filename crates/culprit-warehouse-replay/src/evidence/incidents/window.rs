@@ -3,11 +3,11 @@ use super::*;
 use crate::evidence::resources::SelectedPublications;
 use culprit_evidence::analytical::evidence::PublishedResourceClock;
 use culprit_model::plan::JsonSizeError;
-mod mssql;
-mod mysql;
+use culprit_protocol::WarehouseProjection;
+mod operational;
 mod published;
 mod selection;
-mod telemetry;
+pub(in crate::evidence) mod telemetry;
 
 impl EvidenceService {
     pub async fn window(
@@ -178,6 +178,7 @@ impl<'a> SelectedWindow<'a> {
                 let window = self.request.window.clone();
                 let roster = service.roster.clone();
                 let pipeline = service.pipeline.clone();
+                let projection = service.projection.clone();
                 let (analysis, telemetry) = self
                     .assembly
                     .session
@@ -190,7 +191,7 @@ impl<'a> SelectedWindow<'a> {
                             &roster,
                             &|| fence.check(),
                         )?;
-                        let telemetry = telemetry::project(&captures, &roster, &|| fence.check())?;
+                        let telemetry = telemetry::project(&captures, &roster, projection.as_ref(), &|| fence.check())?;
                         Ok((analysis, telemetry))
                     })
                     .await?;

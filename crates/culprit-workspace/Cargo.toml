@@ -24,11 +24,11 @@ mysql = ["dep:culprit-mysql-provider"]
 sqlite = ["dep:culprit-sqlite-provider"]
 clickhouse = ["dep:culprit-clickhouse-provider"]
 collector = ["dep:culprit-collector", "evidence", "dep:winapi-util"]
-evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse"]
-warehouse-adx = ["evidence", "dep:culprit-store-adx", "culprit-warehouse/warehouse-adx"]
-warehouse-clickhouse = ["evidence", "dep:culprit-store-clickhouse", "culprit-warehouse/warehouse-clickhouse"]
-evidence-azure = ["evidence", "dep:culprit-blob-azure", "culprit-warehouse/evidence-azure"]
-evidence-s3 = ["evidence", "dep:culprit-blob-s3", "culprit-warehouse/evidence-s3"]
+evidence = ["dep:culprit-synthesis", "dep:culprit-warehouse", "dep:culprit-warehouse-replay"]
+warehouse-adx = ["evidence", "dep:culprit-store-adx", "culprit-warehouse-replay/warehouse-adx"]
+warehouse-clickhouse = ["evidence", "dep:culprit-store-clickhouse", "culprit-warehouse-replay/warehouse-clickhouse"]
+evidence-azure = ["evidence", "dep:culprit-blob-azure", "culprit-warehouse-replay/evidence-azure"]
+evidence-s3 = ["evidence", "dep:culprit-blob-s3", "culprit-warehouse-replay/evidence-s3"]
 # Explicit ignored-test fixture only. Normal/default/no-default source and desktop dependencies are unchanged.
 postgres-native-tests = ["collector", "postgres", "culprit-postgres-provider/native-test-support"]
 mysql-native-tests = ["collector", "mysql", "culprit-mysql-provider/native-test-support"]
@@ -73,6 +73,7 @@ culprit-collector = { workspace = true, optional = true }
 culprit-evidence.workspace = true
 culprit-synthesis = { workspace = true, optional = true }
 culprit-warehouse = { workspace = true, optional = true }
+culprit-warehouse-replay = { workspace = true, optional = true }
 culprit-store-adx = { workspace = true, optional = true, default-features = false }
 culprit-blob-azure = { workspace = true, optional = true, default-features = false }
 culprit-blob-s3 = { workspace = true, optional = true, default-features = false }
@@ -113,6 +114,7 @@ libc = "0.2"
 winapi-util = { version = "0.1", optional = true }
 
 [dev-dependencies]
+culprit-warehouse-replay = { workspace = true, features = ["test-support"] }
 culprit-postgres-portable = { path = "../engines/postgres/portable", default-features = false, features = ["plan-codecs"] }
 culprit-mysql-portable = { path = "../engines/mysql/portable", default-features = false, features = ["plan-codecs"] }
 culprit-sqlite-portable = { path = "../engines/sqlite/portable", default-features = false, features = ["plan-codecs"] }

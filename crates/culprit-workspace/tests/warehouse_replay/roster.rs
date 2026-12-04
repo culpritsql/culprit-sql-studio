@@ -96,13 +96,12 @@ async fn service_for(fixture: ReadOnlyFixture) -> (EvidenceService, RangeManifes
     let publication = fixture.store.publication_rows(&range, usize::MAX).await.unwrap().rows;
     let store = Arc::new(PublishedFixture { originals: fixture.store.clone(), publication });
     let transport = fixture.transport();
-    let service = EvidenceService {
-        pipeline: Arc::new(culprit_checks::Pipeline::builtin()),
-        roster: Arc::new(culprit_portable_roster::builtin_roster()),
-        recovery: transport.clone(),
-        contract: fixture.contract,
-        reader: EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(transport))),
-    };
+    let service = EvidenceService::from_test_reader(
+        Arc::new(culprit_portable_roster::builtin_roster()),
+        fixture.contract,
+        transport.clone(),
+        EvidenceReader::new(store, Arc::new(ProjectionIndexes::new(transport))),
+    );
     (service, fixture.manifest)
 }
 
@@ -182,8 +181,10 @@ async fn assert_sqlite_refuses(text: &str, unavailable: bool) {
         unavailable
     );
 
-    service.roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
-    let expected = service.roster.require(&culprit_core::engine_ids::MSSQL).unwrap_err();
+    service.set_test_roster(Arc::new(
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+    ));
+    let expected = service.roster().require(&culprit_core::engine_ids::MSSQL).unwrap_err();
     let artifact =
         service.artifacts(&artifact, EvidenceService::artifact_budget(&artifact), &cancellation).await.unwrap_err();
     let window = service.window(&window, EvidenceReadBudget::default(), &cancellation).await.unwrap_err();
@@ -221,7 +222,7 @@ async fn foreign_plan_format_is_unavailable_without_admitting_the_format_owner()
             culprit_portable_roster::builtin_roster(),
             culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
         ] {
-            service.roster = Arc::new(roster);
+            service.set_test_roster(Arc::new(roster));
             let report =
                 service.artifacts(&artifact, EvidenceService::artifact_budget(&artifact), &cancellation).await.unwrap();
             let field = &report.records[0].artifacts[0];
@@ -262,8 +263,10 @@ async fn selected_sql_artifacts_require_the_original_owner_in_all_views() {
     let chunk = WarehouseArtifactTextRead::Chunk { cursor: cursor.clone() };
     let mut invalid_cursor = cursor.clone();
     invalid_cursor.binding = digest(b"mismatched cursor");
-    service.roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
-    let expected = service.roster.require(&culprit_core::engine_ids::MSSQL).unwrap_err();
+    service.set_test_roster(Arc::new(
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+    ));
+    let expected = service.roster().require(&culprit_core::engine_ids::MSSQL).unwrap_err();
     for text in [artifact.text.clone(), chunk, WarehouseArtifactTextRead::Complete] {
         artifact.text = text;
         let error = service.artifacts(&artifact, budget, &token).await.unwrap_err();
@@ -301,8 +304,10 @@ async fn unavailable_plan_still_requires_the_authenticated_owner_of_its_record()
     ));
     assert!(field.plan.is_none());
     assert!(field.limitations.is_empty());
-    service.roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap());
-    let expected = service.roster.require(&culprit_core::engine_ids::MSSQL).unwrap_err();
+    service.set_test_roster(Arc::new(
+        culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
+    ));
+    let expected = service.roster().require(&culprit_core::engine_ids::MSSQL).unwrap_err();
     let refusal = service.artifacts(&artifact, budget, &token).await.unwrap_err();
     assert_eq!(refusal.message, expected.message);
     assert_eq!(refusal.hint, expected.hint);
@@ -327,8 +332,8 @@ async fn published_only_window_admits_the_authenticated_analysis_owner() {
     let report = service.window(&query, budget, &token).await.unwrap();
     assert!(!report.published[0].findings.is_empty());
     assert!(matches!(report.workload, WindowWorkload::NotRequested));
-    service.roster = Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap());
-    let expected = service.roster.require(&engine).unwrap_err();
+    service.set_test_roster(Arc::new(culprit_portable_roster::builtin_subset(&[]).unwrap()));
+    let expected = service.roster().require(&engine).unwrap_err();
     let error = service.window(&query, budget, &token).await.unwrap_err();
     assert_eq!(error.message, expected.message);
     assert_eq!(error.hint, expected.hint);
@@ -430,13 +435,14 @@ async fn compatible_window_refuses_a_foreign_blocker_before_reporting_activity_c
                 )
                 .await
                 .unwrap();
-            let saved = culprit_synthesis::collected_resources::blocking_in(&capture, &service.roster).unwrap();
+            let saved = culprit_synthesis::collected_resources::blocking_in(&capture, service.roster()).unwrap();
             assert_eq!(saved.report.relationships.len(), 1);
             Some(serde_json::to_vec(saved.report.as_ref()).unwrap())
         };
         let full = service.window(&request, budget, &token).await;
-        service.roster =
-            Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap());
+        service.set_test_roster(Arc::new(
+            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::POSTGRES]).unwrap(),
+        ));
         let result = service.window(&request, budget, &token).await;
         if foreign {
             let narrow_error = result.unwrap_err();
@@ -487,7 +493,7 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
     let token = CollectionCancellation::default();
     let budget = EvidenceReadBudget::default();
     for view in [WarehouseWindowView::PublishedAnswers, WarehouseWindowView::CompatibleWorkload] {
-        service.roster = Arc::new(culprit_portable_roster::builtin_roster());
+        service.set_test_roster(Arc::new(culprit_portable_roster::builtin_roster()));
         let query = |resource| WarehouseWindowQuery {
             resource,
             window: PublishedResourceWindow {
@@ -501,16 +507,14 @@ async fn publication_ancestry_is_admitted_before_native_clock_placement() {
         };
         let reports = service.resources(&PublishedResourceRequest::default(), budget, &token).await.unwrap();
         let request = query(reports.resources[0].selector.clone());
-        let selection =
-            super::incidents::window::select(&service, &request, budget, service.session(budget, &token).unwrap())
-                .await
-                .unwrap();
-        assert!(matches!(selection.published()[0].native_clock, WindowNativeClock::Unknown));
-        drop(selection);
+        let clock = service.first_preflight_clock_for_test(&request, budget, &token).await.unwrap();
+        assert!(matches!(clock, WindowNativeClock::Unknown));
         let report = service.window(&request, budget, &token).await.unwrap();
         assert!(!matches!(report.published[0].native_clock, WindowNativeClock::Unknown));
-        service.roster = Arc::new(culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap());
-        let expected = service.roster.require(&culprit_core::engine_ids::POSTGRES).unwrap_err();
+        service.set_test_roster(Arc::new(
+            culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::MSSQL]).unwrap(),
+        ));
+        let expected = service.roster().require(&culprit_core::engine_ids::POSTGRES).unwrap_err();
         let refusal = service.window(&request, budget, &token).await.unwrap_err();
         assert_eq!(serde_json::to_value(refusal).unwrap(), serde_json::to_value(expected).unwrap());
 
@@ -539,7 +543,7 @@ async fn missing_positive_detail_is_refused_before_compatible_workload_admission
         culprit_portable_roster::builtin_roster(),
         culprit_portable_roster::builtin_subset(&[culprit_core::engine_ids::SQLITE]).unwrap(),
     ] {
-        service.roster = Arc::new(roster);
+        service.set_test_roster(Arc::new(roster));
         let error = service.window_artifact_named(&request, 1, budget, &token).await.unwrap_err();
         assert_eq!(error.detail, Some(ErrorDetail::Delivery(DeliveryProblem::InvalidContract)));
     }
@@ -574,8 +578,8 @@ async fn canonical_demo_artifact_and_window_serialize_identically_to_saved_inter
     let old_analysis = culprit_synthesis::collected_evidence::analyze_window_with_in(
         &[&capture],
         &window.window,
-        &service.pipeline,
-        &service.roster,
+        service.pipeline(),
+        service.roster(),
         &|| Ok(()),
     )
     .unwrap();

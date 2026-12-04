@@ -44,6 +44,7 @@ pub mod synthesis_operational;
 pub mod synthesis_report;
 pub mod telemetry;
 pub mod wait_resources;
+pub mod warehouse_projection;
 pub mod window;
 
 pub use actual::page_server_io::{PlanPageServerIo, PlanPageServerIoIssue, PlanPageServerMetric};

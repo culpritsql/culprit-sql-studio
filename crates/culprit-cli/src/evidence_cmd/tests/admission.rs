@@ -47,7 +47,7 @@ impl EvidenceStoreProvider for Store {
 }
 
 fn service(fixture: &ReadOnlyFixture, roster: Roster) -> EvidenceService {
-    EvidenceRuntime::empty(Arc::new(roster))
+    EvidenceRuntime::empty(Arc::new(roster), culprit_core::warehouse_projection::BuiltinWarehouseProjection)
         .with_recovery_provider(Arc::new(Recovery(fixture.transport())))
         .unwrap()
         .with_evidence_store_provider(Arc::new(Store(fixture.store.clone())))

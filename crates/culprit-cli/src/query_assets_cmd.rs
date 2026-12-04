@@ -57,7 +57,7 @@ pub(crate) async fn run(args: QueryAssetsArgs, out: &Out, roster: std::sync::Arc
     bounded_output::validate_json_limit(args.max_output_bytes)?;
     let policy = args.policy()?;
     let config = EvidenceConfig::from_file(&args.config)?;
-    let runtime = EvidenceRuntime::new(roster);
+    let runtime = EvidenceRuntime::new(roster, culprit_core::warehouse_projection::BuiltinWarehouseProjection);
     let service = runtime.evidence(&config)?;
     let cancellation = CollectionCancellation::default();
     let binding = crate::collection_shutdown::run(
