@@ -5,8 +5,6 @@ use crate::portable_shape::{FactScope, RawFact};
 pub(crate) const RAW_CLAIMS: &[RawFact] = &[
     RawFact::present(FactScope::Operator, "estimated_filtered_percent"),
     RawFact::present(FactScope::Operator, "sort_merge_passes"),
-    RawFact::present(FactScope::Operator, "rows_produced_per_join"),
-    RawFact::present(FactScope::Plan, "sample_limit_rows"),
 ];
 
 #[cfg(test)]
@@ -63,8 +61,6 @@ mod tests {
             vec![
                 Case::number(FactScope::Operator, "estimated_filtered_percent"),
                 Case::number(FactScope::Operator, "sort_merge_passes"),
-                Case::number(FactScope::Operator, "rows_produced_per_join"),
-                Case::number(FactScope::Plan, "sample_limit_rows"),
             ],
             &[Engine::Mysql],
         );

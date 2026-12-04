@@ -162,7 +162,6 @@ impl<'a> PlanRoster<'a> {
     fn open_checked<'p>(&self, wire: &'p Plan) -> ResolveResult<PlanView<'p>> {
         let view = PlanView::resolve(wire, self.roster)?;
         crate::view::require_showplan_fact_owner(view.id(), wire.facts().current_type_schema.is_some())?;
-        self.roster.admit_value(wire).map_err(EngineRefusal::from)?;
         Ok(view)
     }
 }

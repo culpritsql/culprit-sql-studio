@@ -243,7 +243,7 @@ fn plan_policy_coverage_precedence_matrix() {
     }
 }
 
-// F64: invert these pins when native plan facts are bound to their owner in stage 3b.
+// F64: the remaining eager-spool shape carries no owner-bound source fact.
 fn parse_without_fixed_owner(plan: &Plan, fixed_owner: Engine) -> Vec<culprit_core::PlanInsight> {
     let roster = Roster::new([plan.engine]).unwrap();
     assert!(roster.resolve(&fixed_owner).is_err());
@@ -253,6 +253,28 @@ fn parse_without_fixed_owner(plan: &Plan, fixed_owner: Engine) -> Vec<culprit_co
             assert_eq!(policy.id(), plan.engine);
         })
         .unwrap();
+    result.insights.unwrap().items
+}
+
+fn assert_fixed_owner_refusal(plan: &Plan, expected: culprit_core::EngineRefusal) {
+    let roster = Roster::new([plan.engine]).unwrap();
+    let reader = crate::PlanRoster::new(&roster, &[crate::PlanFormat::Culprit]);
+    let error = reader
+        .parse(&serde_json::to_string(plan).unwrap(), None, |step, _| {
+            if matches!(step, crate::admission::PlanReadStep::Insights | crate::admission::PlanReadStep::Presentation) {
+                panic!("refused plan reached {step:?}");
+            }
+        })
+        .unwrap_err();
+    assert!(matches!(&error, crate::admission::PlanReadError::Refused(found) if found == &expected));
+    let expected = crate::admission::PlanReadError::from(expected).into_error();
+    assert_eq!(serde_json::to_value(error.into_error()).unwrap(), serde_json::to_value(expected).unwrap());
+}
+
+fn parse_with_fixed_owner(plan: &Plan, fixed_owner: Engine) -> Vec<culprit_core::PlanInsight> {
+    let roster = Roster::new(Engine::ALL.into_iter().filter(|id| *id == plan.engine || *id == fixed_owner)).unwrap();
+    let reader = crate::PlanRoster::new(&roster, &[crate::PlanFormat::Culprit]);
+    let result = reader.parse(&serde_json::to_string(plan).unwrap(), None, |_, _| {}).unwrap();
     result.insights.unwrap().items
 }
 
@@ -278,7 +300,8 @@ fn plan_policy_f64_missing_index_hint() {
         include: vec!["status".into()],
         impact_pct: 75.0,
     });
-    let items = parse_without_fixed_owner(&plan, Engine::Mssql);
+    assert_fixed_owner_refusal(&plan, culprit_core::EngineRefusal::UnknownEngine { tag: "mssql".into() });
+    let items = parse_with_fixed_owner(&plan, Engine::Mssql);
     assert_eq!(
         fixed_owner_sql(&items, "missing-index-hint"),
         concat!(
@@ -312,13 +335,15 @@ fn plan_policy_f64_join_buffer() {
     let mut scan = filtered_scan(0, "Table scan", "app.orders", "orders.customer_id = customers.id");
     scan.facts_mut().join_buffer = Some("hash join".into());
     let mut plan = plan(Engine::Sqlite, scan);
-    let items = parse_without_fixed_owner(&plan, Engine::Mysql);
+    assert_fixed_owner_refusal(&plan, culprit_core::EngineRefusal::UnknownEngine { tag: "mysql".into() });
+    let items = parse_with_fixed_owner(&plan, Engine::Mysql);
     assert_eq!(
         fixed_owner_sql(&items, "join-buffer"),
         "CREATE INDEX `ix_orders_customer_id`\n    ON `app`.`orders` (`customer_id`)\n    ALGORITHM=INPLACE LOCK=NONE;"
     );
     plan.root.facts_mut().possible_index_names = vec!["by_customer".into()];
-    let items = parse_without_fixed_owner(&plan, Engine::Mysql);
+    assert_fixed_owner_refusal(&plan, culprit_core::EngineRefusal::UnknownEngine { tag: "mysql".into() });
+    let items = parse_with_fixed_owner(&plan, Engine::Mysql);
     assert_eq!(fixed_owner_sql(&items, "join-buffer"), "ANALYZE TABLE `app`.`orders`;");
 }
 

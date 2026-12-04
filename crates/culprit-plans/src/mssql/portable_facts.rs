@@ -16,25 +16,12 @@ pub(crate) const RAW_CLAIMS: &[RawFact] = &[
     RawFact::present(FactScope::Operator, "scan_completion"),
     RawFact::when(FactScope::Operator, "relational_input", table_variable_or_parameter),
     RawFact::present(FactScope::Plan, "parameter_context"),
-    RawFact::present(FactScope::Plan, "compile_ms"),
-    RawFact::present(FactScope::Plan, "compile_cpu_ms"),
-    RawFact::present(FactScope::Plan, "compile_memory_kb"),
-    RawFact::present(FactScope::Plan, "memory_desired_kb"),
-    RawFact::present(FactScope::Plan, "memory_requested_kb"),
-    RawFact::present(FactScope::Plan, "memory_granted_kb"),
-    RawFact::present(FactScope::Plan, "memory_max_used_kb"),
-    RawFact::present(FactScope::Plan, "memory_grant_wait_ms"),
-    RawFact::present(FactScope::Plan, "udf_elapsed_ms"),
-    RawFact::present(FactScope::Plan, "udf_cpu_ms"),
     RawFact::present(FactScope::Plan, "cost_threshold_for_parallelism"),
-    RawFact::present(FactScope::Plan, "degree_of_parallelism"),
-    RawFact::present(FactScope::Plan, "used_threads"),
     RawFact::present(FactScope::Plan, "cardinality_estimator"),
     RawFact::present(FactScope::Plan, "server_maxdop"),
     RawFact::present(FactScope::Plan, "database_maxdop"),
     RawFact::present(FactScope::Operator, "access_rows"),
     RawFact::present(FactScope::Operator, "serial_execution_count"),
-    RawFact::present(FactScope::Operator, "parallel_threads"),
     RawFact::present(FactScope::Operator, "estimated_rows_without_goal"),
 ];
 
@@ -146,25 +133,8 @@ mod tests {
             json!({"retrieved_from_cache":false,"parameters":[],"uses":[],"issues":["unbound-statement"]}),
         )];
         cases.extend(
-            [
-                "compile_ms",
-                "compile_cpu_ms",
-                "compile_memory_kb",
-                "memory_desired_kb",
-                "memory_requested_kb",
-                "memory_granted_kb",
-                "memory_max_used_kb",
-                "memory_grant_wait_ms",
-                "udf_elapsed_ms",
-                "udf_cpu_ms",
-                "cost_threshold_for_parallelism",
-                "degree_of_parallelism",
-                "used_threads",
-                "cardinality_estimator",
-                "server_maxdop",
-                "database_maxdop",
-            ]
-            .map(|field| Case::number(Plan, field)),
+            ["cost_threshold_for_parallelism", "cardinality_estimator", "server_maxdop", "database_maxdop"]
+                .map(|field| Case::number(Plan, field)),
         );
         cases.extend([
             Case::new(
@@ -174,7 +144,6 @@ mod tests {
                 json!({"estimated_per_execution":-1}),
             ),
             Case::new(Operator, "serial_execution_count", json!("1"), json!("0")),
-            Case::number(Operator, "parallel_threads"),
             Case::number(Operator, "estimated_rows_without_goal"),
         ]);
         assert_normalization_claims(&RAW_CLAIMS[5..], cases, &[Engine::Mssql]);

@@ -185,6 +185,7 @@ pub(crate) mod raw_claim_tests {
             let typed = normalized(&valid);
             let typed_wire = serde_json::to_value(&typed).unwrap();
             assert_ne!(typed_wire.pointer(at).and_then(|fields| fields.get(field)), expected, "{field}");
+            assert!(foreign.admit_value(&typed).is_err(), "{field} lost its typed owner");
             let discarded = put(discarded);
             let typed = normalized(&discarded);
             let typed_wire = serde_json::to_value(&typed).unwrap();
