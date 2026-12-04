@@ -663,8 +663,14 @@ mod tests {
                 }))),
             })),
         });
-        let fixture =
-            ReadOnlyFixture::capture_at(source, records, 880_013, "2020-01-01T12:05:00Z", "2020-01-01T12:05:05Z").await;
+        let fixture = ReadOnlyFixture::capture_for_foreign_owner_refusal_at(
+            source,
+            records,
+            880_013,
+            "2020-01-01T12:05:00Z",
+            "2020-01-01T12:05:05Z",
+        )
+        .await;
         let request = WarehouseFleetRequest { as_of: "2020-01-01T12:10:00Z".into(), ..Default::default() };
         let cancellation = CollectionCancellation::default();
         let budget = EvidenceService::fleet_budget();
