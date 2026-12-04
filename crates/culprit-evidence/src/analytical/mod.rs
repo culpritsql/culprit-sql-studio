@@ -1,12 +1,9 @@
 //! Shared analytical preparation and proofs; destination crates own physical layouts and query dialects.
 pub mod catalog;
-mod mssql;
-use mssql::database_counter_contexts;
 pub mod envelope;
 pub mod evidence;
 pub mod indexes;
 mod investigations;
-mod page_target_contexts;
 pub mod prepared;
 pub mod projection;
 pub mod publication;
@@ -15,7 +12,6 @@ pub mod read_store;
 pub mod receipts;
 pub mod schema;
 pub mod semantics;
-mod worker_contexts;
 
 use culprit_model::Result;
 use culprit_protocol::TelemetryStream;

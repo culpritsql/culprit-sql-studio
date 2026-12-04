@@ -17,7 +17,7 @@ pub struct PendingRanges(BTreeMap<u64, PendingRange>);
 struct PendingRange {
     range_id: String,
     publication_pending: bool,
-    diagnostic_input: Option<culprit_core::telemetry::DiagnosticCaptureRef>,
+    diagnostic_input: Option<culprit_protocol::DiagnosticCaptureRef>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -63,7 +63,7 @@ impl PendingRanges {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
-    pub fn diagnostic_input_pending(&self, input: &culprit_core::telemetry::DiagnosticCaptureRef) -> Result<bool> {
+    pub fn diagnostic_input_pending(&self, input: &culprit_protocol::DiagnosticCaptureRef) -> Result<bool> {
         self.validate()?;
         if !input.is_valid() {
             return Err(locate_error!(DeliveryProblem::Integrity.error()));

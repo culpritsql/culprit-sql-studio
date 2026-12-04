@@ -1,4 +1,7 @@
-use super::evidence::RangeManifest;
+use super::{
+    evidence::RangeManifest,
+    range::{RangeDomain, RangeManifest as TypedRangeManifest},
+};
 use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
@@ -156,11 +159,11 @@ impl DiagnosticHeads {
     }
 }
 
-pub fn capture_reference(manifest: &RangeManifest) -> Result<DiagnosticCaptureRef> {
+pub fn capture_reference<D: RangeDomain>(manifest: &TypedRangeManifest<D>) -> Result<DiagnosticCaptureRef> {
     let reference = DiagnosticCaptureRef {
         capture: manifest.capture.clone(),
         manifest_sha256: manifest.capture_manifest_sha256.clone(),
-        source_scope_id: manifest.source.captured_range()?.scope_id,
+        source_scope_id: D::captured_range(&manifest.source)?.scope_id,
     };
     if !reference.is_valid() {
         return Err(locate_error!(invalid(), "evidence.diagnostic_capture.reference"));

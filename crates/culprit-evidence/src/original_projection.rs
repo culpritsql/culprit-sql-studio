@@ -1,7 +1,10 @@
 //! Borrowed analysis input and the privately constructed warehouse adapter.
 //! The public projection interface is not a proof/capability and invents no warehouse range.
-use crate::analytical::evidence::EvidenceCapture;
-use culprit_core::telemetry::*;
+use crate::{
+    analytical::evidence::{EvidenceCapture, EvidenceDomain},
+    delivery::{evidence::NativeRange, range::RangeDomain},
+};
+use culprit_core::telemetry::{ExportedRecord, TelemetryRecord};
 use culprit_model::locate_error;
 use culprit_model::{Result, Roster, error_detail::DeliveryProblem};
 use culprit_protocol::EvidenceGap;
@@ -50,24 +53,24 @@ pub fn validate_native_records<'a, Row: culprit_protocol::RetainedRecord + 'a>(
 
 /// Structural row qualification remains below the transport-specific proof wrappers. Every ordinal here is
 /// zero-based in its original stream; destination RowReceipt ordinals are converted once by the warehouse adapter.
-pub struct VerifiedOriginal<'a> {
-    source: &'a CollectionDescription,
+pub struct VerifiedOriginal<'a, D: EvidenceDomain = NativeRange> {
+    source: &'a <D as RangeDomain>::Source,
     original: DiagnosticCaptureRef,
-    rows: Vec<OriginalProjectionRecord<'a>>,
+    rows: Vec<OriginalProjectionRecord<'a, culprit_protocol::ExportedRecord<D::Row>>>,
     coverage: &'a ReferenceCoverage,
     captured_rows: Vec<(TelemetryStream, u32)>,
     collected_from: &'a str,
     collected_until: &'a str,
     gaps: &'a [EvidenceGap],
 }
-impl OriginalProjection for VerifiedOriginal<'_> {
-    fn source(&self) -> &CollectionDescription {
+impl<D: EvidenceDomain> OriginalProjection<ExportProjection<D::Row>> for VerifiedOriginal<'_, D> {
+    fn source(&self) -> &D::Source {
         self.source
     }
     fn original(&self) -> &DiagnosticCaptureRef {
         &self.original
     }
-    fn records(&self) -> &[OriginalProjectionRecord<'_>] {
+    fn records(&self) -> &[OriginalProjectionRecord<'_, culprit_protocol::ExportedRecord<D::Row>>] {
         &self.rows
     }
     fn reference_coverage(&self) -> &ReferenceCoverage {
@@ -89,14 +92,14 @@ impl OriginalProjection for VerifiedOriginal<'_> {
         self.gaps
     }
 }
-impl EvidenceCapture {
+impl<D: EvidenceDomain> EvidenceCapture<D> {
     /// Existing warehouse intake remains responsible for publication, row proof, EOF and recovery authentication.
-    pub fn verified_original(&self) -> Result<VerifiedOriginal<'_>> {
+    pub fn verified_original(&self) -> Result<VerifiedOriginal<'_, D>> {
         let source = self.source();
         let original = DiagnosticCaptureRef {
             capture: self.capture().clone(),
             manifest_sha256: self.capture_manifest_sha256().into(),
-            source_scope_id: source.captured_range()?.scope_id,
+            source_scope_id: D::captured_range(source)?.scope_id,
         };
         if !original.is_valid() {
             return Err(locate_error!(invalid()));

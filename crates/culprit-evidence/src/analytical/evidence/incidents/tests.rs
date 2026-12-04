@@ -1,5 +1,6 @@
 use super::*;
 use crate::analytical::test_support;
+use culprit_core::telemetry::{ExportedRecord, TelemetryRecord};
 use serde_json::json;
 
 fn original() -> DiagnosticEvidenceRef {

@@ -50,6 +50,37 @@ impl<D: RangeDomain> CommittedRange<D> {
         &self.digest
     }
 }
+/// Authenticated range metadata available to a physical reader, independent of the capture domain.
+pub trait RangeProof: sealed::Committed + Send + Sync {
+    fn contract(&self) -> &super::contract::Contract;
+    fn range_id(&self) -> &str;
+    fn manifest_digest(&self) -> &str;
+    fn batches(&self) -> &[BatchManifest];
+}
+
+mod sealed {
+    pub trait Committed {}
+    impl<D: super::RangeDomain> Committed for super::CommittedRange<D> {}
+}
+
+impl<D: RangeDomain> RangeProof for CommittedRange<D> {
+    fn contract(&self) -> &super::contract::Contract {
+        &self.manifest.contract
+    }
+
+    fn range_id(&self) -> &str {
+        &self.manifest.range_id
+    }
+
+    fn manifest_digest(&self) -> &str {
+        &self.digest
+    }
+
+    fn batches(&self) -> &[BatchManifest] {
+        &self.manifest.batches
+    }
+}
+
 pub async fn reopen<D: RangeDomain>(store: &dyn RecoveryRead<D>, range_id: &str) -> Result<CommittedRange<D>> {
     let manifest = store.load(range_id).await?;
     manifest.validate()?;

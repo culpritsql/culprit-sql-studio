@@ -1,21 +1,23 @@
 //! One validated manifest snapshot yields locators only for exact source-owned native definition references.
 use super::*;
-use crate::delivery::{evidence::BatchManifest, recovery::CommittedRange};
-use culprit_core::telemetry::*;
+use crate::delivery::{
+    evidence::{BatchManifest, NativeRange},
+    recovery::CommittedRange,
+};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
-use culprit_protocol::TelemetryStream;
+use culprit_protocol::{DefinitionContentKind, DiagnosticEvidenceRef, NativeRecordIdentity, TelemetryStream};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
-pub struct EvidenceDefinitionLink {
+pub struct EvidenceDefinitionLink<D: EvidenceDomain = NativeRange> {
     from: DiagnosticEvidenceRef,
     kind: DefinitionContentKind,
     reference: Option<DiagnosticEvidenceRef>,
-    expected: StatementReferences,
+    expected: D::DefinitionBinding,
 }
-impl EvidenceDefinitionLink {
+impl<D: EvidenceDomain> EvidenceDefinitionLink<D> {
     pub fn from(&self) -> &DiagnosticEvidenceRef {
         &self.from
     }
@@ -27,42 +29,26 @@ impl EvidenceDefinitionLink {
     }
     /// The caller first pays/authenticates the selected linked body through the SAME ordinary row reader.
     /// No equal ID, warehouse row, pointer or cache entry substitutes for the original native namespace.
-    pub fn validate_selected(&self, selected: &SelectedEvidenceRecords) -> Result<bool> {
+    pub fn validate_selected(&self, selected: &SelectedEvidenceRecords<D>) -> Result<bool> {
         let reference = self.reference.as_ref().ok_or_else(|| locate_error!(invalid()))?;
         let Some(row) = selected.selected(reference)? else { return Ok(false) };
         let source = selected.metadata().source();
-        match (&row.row().record, self.kind) {
-            (TelemetryRecord::QueryDefinition(definition), DefinitionContentKind::Sql) => self
-                .expected
-                .bind_query_definition(source, Some(definition))
-                .map(|value| value.is_some())
-                .map_err(|_| locate_error!(invalid())),
-            (TelemetryRecord::PlanDefinition(definition), DefinitionContentKind::Plan) => self
-                .expected
-                .bind_plan_definition(source, Some(definition))
-                .map(|value| value.is_some())
-                .map_err(|_| locate_error!(invalid())),
-            _ => Err(locate_error!(invalid())),
-        }
+        D::definition_matches(&self.expected, self.kind, source, &row.row().record)
     }
 }
-pub(super) fn from_selected(
-    range: &CommittedRange,
-    selected: &SelectedEvidenceRecords,
-) -> Result<Vec<EvidenceDefinitionLink>> {
+
+pub(super) fn from_selected<D: EvidenceDomain>(
+    range: &CommittedRange<D>,
+    selected: &SelectedEvidenceRecords<D>,
+) -> Result<Vec<EvidenceDefinitionLink<D>>> {
     let mut wanted = Vec::new();
     for from in selected.references() {
         let Some(row) = selected.selected(from)? else { continue };
-        let Some(key) = row.row().record.measurement_key() else { continue };
-        key.references.bind_query_definition(&range.manifest().source, None).map_err(|_| locate_error!(invalid()))?;
-        key.references.bind_plan_definition(&range.manifest().source, None).map_err(|_| locate_error!(invalid()))?;
-        for (kind, native) in
-            [(DefinitionContentKind::Sql, &key.references.query), (DefinitionContentKind::Plan, &key.references.plan)]
-        {
-            if let Some(native) = native {
-                wanted.push((from.clone(), kind, native.definition_id.clone(), key.references.clone()));
-            }
-        }
+        wanted.extend(
+            D::definition_requests(&range.manifest().source, &row.row().record)?
+                .into_iter()
+                .map(|request| (from, request)),
+        );
     }
     if wanted.is_empty() {
         return Ok(vec![]);
@@ -92,20 +78,24 @@ pub(super) fn from_selected(
     }
     wanted
         .into_iter()
-        .map(|(from, kind, id, expected)| {
-            let key = (kind == DefinitionContentKind::Plan, id.unwrap_or_default());
+        .map(|(from, request)| {
+            let key = (request.kind == DefinitionContentKind::Plan, request.id.unwrap_or_default());
             let reference = positions.get(&key).map(|&(batch, ordinal)| locator(range, batch, ordinal)).transpose()?;
-            Ok(EvidenceDefinitionLink { from, kind, reference, expected })
+            Ok(EvidenceDefinitionLink { from: from.clone(), kind: request.kind, reference, expected: request.binding })
         })
         .collect()
 }
-fn locator(range: &CommittedRange, batch: &BatchManifest, ordinal: usize) -> Result<DiagnosticEvidenceRef> {
+fn locator<D: EvidenceDomain>(
+    range: &CommittedRange<D>,
+    batch: &BatchManifest,
+    ordinal: usize,
+) -> Result<DiagnosticEvidenceRef> {
     let manifest = range.manifest();
     let row = batch.rows.get(ordinal).ok_or_else(|| locate_error!(invalid()))?;
     let reference = DiagnosticEvidenceRef {
         capture: manifest.capture.clone(),
         manifest_sha256: manifest.capture_manifest_sha256.clone(),
-        source_scope_id: manifest.source.captured_range()?.scope_id,
+        source_scope_id: D::captured_range(&manifest.source)?.scope_id,
         stream: batch.stream,
         native_key: row.native_key.clone(),
         batch_id: batch.batch_id.clone(),

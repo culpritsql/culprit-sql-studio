@@ -1,4 +1,5 @@
 //! Real canonical warehouse originals enter the same pure analyzer with the Collector feature disabled.
+use culprit_evidence::delivery::recovery::RangeProof;
 mod agent_steps;
 mod digest_regression;
 mod page_latches;
@@ -72,17 +73,17 @@ impl AnalyticalReadStore for ReadStore {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.inner.logical_values(stream, row)
     }
-    async fn audit_membership(&self, range: &CommittedRange, bytes: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, bytes: usize) -> Result<usize> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         self.inner.audit_membership(range, bytes).await
     }
-    async fn publication_rows(&self, range: &CommittedRange, bytes: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, bytes: usize) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         self.inner.publication_rows(range, bytes).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,

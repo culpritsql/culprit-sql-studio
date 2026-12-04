@@ -13,7 +13,7 @@ use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::{Result, error_detail::DeliveryProblem};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
@@ -70,7 +70,7 @@ impl AnalyticalReadStore for ClickHouseReadStore {
     ) -> Result<AnalyticalReadPage> {
         fleet::read(self, contract, request, byte_limit).await
     }
-    async fn audit_membership(&self, range: &CommittedRange, byte_limit: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<usize> {
         let branches = self
             .catalog
             .schemas()
@@ -83,7 +83,7 @@ impl AnalyticalReadStore for ClickHouseReadStore {
             })
             .collect::<Vec<_>>();
         let mut choices = Vec::new();
-        for batch in range.manifest().batches.iter().filter(|batch| batch.delivery_required) {
+        for batch in range.batches().iter().filter(|batch| batch.delivery_required) {
             let schema = self.catalog.get(batch.stream)?;
             choices.push(format!(
                 "LandingTable='{}' AND BatchId='{}', toInt64({})",
@@ -118,13 +118,13 @@ impl AnalyticalReadStore for ClickHouseReadStore {
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch_id: &str,
         after: usize,
         until: usize,
         byte_limit: usize,
     ) -> Result<AnalyticalReadPage> {
-        let batch = range.manifest().batches.iter().find(|batch| batch.batch_id == batch_id).ok_or_else(invalid)?;
+        let batch = range.batches().iter().find(|batch| batch.batch_id == batch_id).ok_or_else(invalid)?;
         let schema = self.catalog.get(batch.stream)?;
         let text = format!(
             "SELECT DISTINCT {} FROM {} WHERE RangeId={{range:String}} AND BatchId={{batch:String}} AND RowOrdinal>{{after:Int64}} AND RowOrdinal<={{until:Int64}} LIMIT {}",
@@ -150,7 +150,7 @@ impl AnalyticalReadStore for ClickHouseReadStore {
             .await?;
         Ok(AnalyticalReadPage { rows: table.rows, response_bytes: table.response_bytes })
     }
-    async fn publication_rows(&self, range: &CommittedRange, byte_limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<AnalyticalReadPage> {
         let schema = self.catalog.publication();
         let text = format!(
             "SELECT DISTINCT {} FROM {} WHERE RangeId={{range:String}} LIMIT 2",
@@ -170,8 +170,8 @@ impl AnalyticalReadStore for ClickHouseReadStore {
         Ok(AnalyticalReadPage { rows: table.rows, response_bytes: table.response_bytes })
     }
 }
-fn range_parameter(range: &CommittedRange) -> BTreeMap<String, String> {
-    BTreeMap::from([("range".into(), range.manifest().range_id.clone())])
+fn range_parameter(range: &dyn RangeProof) -> BTreeMap<String, String> {
+    BTreeMap::from([("range".into(), range.range_id().to_owned())])
 }
 fn invalid() -> culprit_model::Error {
     DeliveryProblem::Integrity.error()

@@ -5,13 +5,13 @@ use culprit_model::locate_error;
 use std::collections::BTreeMap;
 
 impl EvidenceReader {
-    pub async fn read_records(
+    pub async fn read_records<D: EvidenceDomain>(
         &self,
-        range: &CommittedRange,
+        range: &CommittedRange<D>,
         references: &[DiagnosticEvidenceRef],
         budget: EvidenceReadBudget,
-        recovery: Option<&dyn RecoveryRead>,
-    ) -> Result<SelectedEvidenceRecords> {
+        recovery: Option<&dyn RecoveryRead<D>>,
+    ) -> Result<SelectedEvidenceRecords<D>> {
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
         budget.validate()?;
         if budget.recovery_payloads.is_some() {
@@ -31,14 +31,14 @@ impl EvidenceReader {
         Ok(result)
     }
 
-    async fn selected(
+    async fn selected<D: EvidenceDomain>(
         &self,
-        range: &CommittedRange,
+        range: &CommittedRange<D>,
         requested: BTreeMap<(String, u32), DiagnosticEvidenceRef>,
         budget: EvidenceReadBudget,
         catalog: Arc<dyn ProjectionCatalog>,
-        recovery: Option<&dyn RecoveryRead>,
-    ) -> Result<SelectedEvidenceRecords> {
+        recovery: Option<&dyn RecoveryRead<D>>,
+    ) -> Result<SelectedEvidenceRecords<D>> {
         let metadata = self.metadata(range, budget, catalog.clone()).await?;
         let metrics = EvidenceReadMetrics {
             selected_rows: requested.len().try_into().map_err(|_| locate_error!(capacity()))?,
@@ -101,8 +101,8 @@ impl EvidenceReader {
     }
 }
 
-fn requested(
-    range: &CommittedRange,
+fn requested<D: EvidenceDomain>(
+    range: &CommittedRange<D>,
     references: &[DiagnosticEvidenceRef],
     budget: EvidenceReadBudget,
 ) -> Result<BTreeMap<(String, u32), DiagnosticEvidenceRef>> {
@@ -110,15 +110,17 @@ fn requested(
         return Err(locate_error!(capacity()));
     }
     // Local request admission only; this does not spend/refill native-response, proof or recovery-body allowances.
-    super::super::response_bytes::measure(&references, culprit_core::MAX_DERIVED_OUTPUT_BYTES).map_err(|error| {
-        use super::super::response_bytes::MeasureError;
-        match error {
-            MeasureError::LimitExceeded => locate_error!(capacity()),
-            MeasureError::Serialization => locate_error!(invalid()),
-        }
-    })?;
+    super::super::response_bytes::measure(&references, culprit_protocol::MAX_DERIVED_OUTPUT_BYTES).map_err(
+        |error| {
+            use super::super::response_bytes::MeasureError;
+            match error {
+                MeasureError::LimitExceeded => locate_error!(capacity()),
+                MeasureError::Serialization => locate_error!(invalid()),
+            }
+        },
+    )?;
     let manifest = range.manifest();
-    let scope = manifest.source.captured_range()?.scope_id;
+    let scope = D::captured_range(&manifest.source)?.scope_id;
     let mut wanted = BTreeMap::new();
     for reference in references {
         if !reference.is_valid()

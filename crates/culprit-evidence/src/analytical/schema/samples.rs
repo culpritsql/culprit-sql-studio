@@ -1,12 +1,13 @@
 use super::*;
 use ScalarType::*;
+use culprit_core::telemetry::MANAGED_INSTANCE_INTERVAL_POINTER;
 
 const RESOURCES: &[Field] = &[
     Field::required("SampleAt", "/record/data/at", Timestamp),
     Field::required("DataIoAccounting", "/record/data/data_io_accounting", String),
     Field::optional("ReplicaId", "/record/data/replica_id", String),
     Field::optional("ReplicaRole", "/record/data/replica_role", JsonContainer),
-    Field::optional("ManagedInstanceInterval", "/record/data/mssql_managed_instance", JsonContainer),
+    Field::optional("ManagedInstanceInterval", MANAGED_INSTANCE_INTERVAL_POINTER, JsonContainer),
     // Scope and capacity basis remain independent. Context cannot establish the subject's own pressure.
     Field::required("Metrics", "/_projection/resource_metrics", JsonContainer),
 ];

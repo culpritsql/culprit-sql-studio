@@ -45,5 +45,4 @@ fn utc(value: &str) -> bool {
         && chrono::DateTime::parse_from_rfc3339(value).is_ok_and(|time| time.offset().local_minus_utc() == 0)
 }
 
-/// One complete derived synthesis output, independently of native/read/delivery budgets.
-pub const MAX_DERIVED_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+pub use culprit_protocol::MAX_DERIVED_OUTPUT_BYTES;

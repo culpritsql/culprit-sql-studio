@@ -5,7 +5,7 @@ use super::{
     read_store::AnalyticalReadStore,
     read_store::MAX_READ_RESPONSE_BYTES,
 };
-use crate::delivery::{receipts::ReceiptPage, recovery::CommittedRange};
+use crate::delivery::{receipts::ReceiptPage, recovery::RangeProof};
 use culprit_model::Result;
 use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
@@ -34,17 +34,17 @@ impl ReceiptReader {
     ) -> Self {
         Self { store, catalog, indexes }
     }
-    pub async fn receipts(&self, range: &CommittedRange, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage> {
+    pub async fn receipts(&self, range: &dyn RangeProof, cursor: Option<&str>, page_rows: u32) -> Result<ReceiptPage> {
         if page_rows == 0 || page_rows > 10_000 {
             return Err(locate_error!(DeliveryProblem::Capacity.error()));
         }
-        if range.manifest().contract.destination() != self.store.destination() {
+        if range.contract().destination() != self.store.destination() {
             return Err(locate_error!(
                 DeliveryProblem::DestinationChanged.error(),
                 "evidence.analytical_receipts.destination"
             ));
         }
-        if range.manifest().contract.schema_digest() != self.catalog.digest() {
+        if range.contract().schema_digest() != self.catalog.digest() {
             return Err(locate_error!(
                 DeliveryProblem::UnsupportedSchema.error(),
                 "evidence.analytical_receipts.schema"
@@ -59,12 +59,10 @@ impl ReceiptReader {
                 Cursor { manifest: range.manifest_digest().into(), batch: 0, after: 0 }
             }
         };
-        if position.manifest != range.manifest_digest()
-            || position.batch >= range.manifest().batches.len() && cursor.is_some()
-        {
+        if position.manifest != range.manifest_digest() || position.batch >= range.batches().len() && cursor.is_some() {
             return Err(locate_error!(invalid(), "evidence.analytical_receipts.cursor_manifest_and_batch"));
         }
-        while let Some(batch) = range.manifest().batches.get(position.batch) {
+        while let Some(batch) = range.batches().get(position.batch) {
             if !batch.delivery_required || batch.rows.is_empty() {
                 if position.after != 0 {
                     return Err(locate_error!(invalid(), "evidence.analytical_receipts.skipped_batch_offset"));
@@ -109,14 +107,13 @@ impl ReceiptReader {
             }
             // Skip only explicitly empty or recovery-only streams; empty successful ranges still passed the audit.
             while range
-                .manifest()
-                .batches
+                .batches()
                 .get(position.batch)
                 .is_some_and(|batch| !batch.delivery_required || batch.rows.is_empty())
             {
                 position.batch += 1;
             }
-            let next_cursor = if position.batch < range.manifest().batches.len() {
+            let next_cursor = if position.batch < range.batches().len() {
                 Some(
                     serde_json::to_string(&position)
                         .map_err(|_| locate_error!(invalid(), "evidence.analytical_receipts.cursor_serialize"))?,

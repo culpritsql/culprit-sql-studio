@@ -15,7 +15,7 @@ use crate::{
             state::{CommitIndex, Root},
             transport::ObjectReadTransport,
         },
-        recovery::{CommittedRange, reopen},
+        recovery::{RangeProof, reopen},
     },
 };
 use serde_json::{Map, Value};
@@ -223,12 +223,12 @@ impl AnalyticalReadStore for ReadOnlyStore {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.catalog.get(stream)?.logical_values(row)
     }
-    async fn audit_membership(&self, _: &CommittedRange, _: usize) -> Result<usize> {
+    async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         Ok(2)
     }
     async fn rows(
         &self,
-        _: &CommittedRange,
+        _: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -238,8 +238,8 @@ impl AnalyticalReadStore for ReadOnlyStore {
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
         Ok(AnalyticalReadPage { rows, response_bytes })
     }
-    async fn publication_rows(&self, range: &CommittedRange, _: usize) -> Result<AnalyticalReadPage> {
-        let rows = vec![self.publications[&range.manifest().range_id].clone()];
+    async fn publication_rows(&self, range: &dyn RangeProof, _: usize) -> Result<AnalyticalReadPage> {
+        let rows = vec![self.publications[range.range_id()].clone()];
         let response_bytes = serde_json::to_vec(&rows).unwrap().len();
         Ok(AnalyticalReadPage { rows, response_bytes })
     }

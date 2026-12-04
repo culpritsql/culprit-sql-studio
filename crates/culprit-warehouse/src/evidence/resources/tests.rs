@@ -13,7 +13,7 @@ use culprit_evidence::{
             state::{CommitIndex, Root},
             transport::{ObjectRead, ObjectReadTransport},
         },
-        recovery::CommittedRange,
+        recovery::RangeProof,
     },
 };
 use serde_json::{Map, Value, json};
@@ -72,10 +72,10 @@ impl AnalyticalReadStore for Publications {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.catalog.schema(stream)?.logical_values(row)
     }
-    async fn audit_membership(&self, _: &CommittedRange, _: usize) -> Result<usize> {
+    async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         panic!("discovery cannot read native bodies")
     }
-    async fn rows(&self, _: &CommittedRange, _: &str, _: usize, _: usize, _: usize) -> Result<AnalyticalReadPage> {
+    async fn rows(&self, _: &dyn RangeProof, _: &str, _: usize, _: usize, _: usize) -> Result<AnalyticalReadPage> {
         panic!("discovery cannot read native bodies")
     }
     async fn resource_candidates(
@@ -132,7 +132,7 @@ impl AnalyticalReadStore for Publications {
         self.requests.fetch_add(1, Ordering::SeqCst);
         Ok(Self::page(vec![]))
     }
-    async fn publication_rows(&self, range: &CommittedRange, _: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, _: usize) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         let fault = *self.fault.lock().unwrap();
         if matches!(fault, Fault::LateFinal) {
@@ -144,7 +144,7 @@ impl AnalyticalReadStore for Publications {
         Ok(Self::page(if matches!(fault, Fault::NoPublication) {
             vec![]
         } else {
-            vec![self.rows[&range.manifest().range_id].clone()]
+            vec![self.rows[range.range_id()].clone()]
         }))
     }
 }

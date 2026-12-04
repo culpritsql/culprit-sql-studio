@@ -18,6 +18,7 @@ use culprit_evidence::analytical::{ProjectionCatalog, catalog::CatalogBinding};
 use culprit_evidence::delivery::contract::Contract;
 use culprit_evidence::delivery::object_store::transport::ObjectTransport;
 use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::RecoveryRead;
 use culprit_model::Result;
 use serde_json::Value;
@@ -79,12 +80,12 @@ impl AnalyticalReadStore for AdxStore {
     ) -> Result<serde_json::Map<String, Value>> {
         self.read.logical_values(stream, row)
     }
-    async fn audit_membership(&self, range: &CommittedRange, byte_limit: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<usize> {
         self.read.audit_membership(range, byte_limit).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -92,7 +93,7 @@ impl AnalyticalReadStore for AdxStore {
     ) -> Result<AnalyticalReadPage> {
         self.read.rows(range, batch, after, until, byte_limit).await
     }
-    async fn publication_rows(&self, range: &CommittedRange, byte_limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<AnalyticalReadPage> {
         self.read.publication_rows(range, byte_limit).await
     }
 }

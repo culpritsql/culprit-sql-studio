@@ -1,11 +1,9 @@
 use super::decode;
-use super::decode::Decoded;
 use super::*;
 use crate::{
     analytical::{
         ProjectionCatalog,
         indexes::{ExpectedRow, IndexKey, ProjectionIndexes},
-        publication,
         read_store::{AnalyticalReadPage, AnalyticalReadStore},
     },
     delivery::{
@@ -14,10 +12,11 @@ use crate::{
         recovery::{CommittedRange, RecoveryRead},
     },
 };
-use culprit_core::telemetry::*;
 use culprit_model::Result;
 use culprit_model::error_detail::{CollectionStop, DeliveryProblem};
 use culprit_model::locate_error;
+use culprit_protocol::DecodedProjection as Decoded;
+use culprit_protocol::DiagnosticEvidenceRef;
 use culprit_protocol::TelemetryStream;
 use serde_json::Value;
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
@@ -162,13 +161,13 @@ impl EvidenceReader {
         super::fleet::page(contract, &request, candidates, metrics)
     }
 
-    pub async fn read_capture(
+    pub async fn read_capture<D: EvidenceDomain>(
         &self,
-        range: &CommittedRange,
+        range: &CommittedRange<D>,
         families: &[EvidenceFamily],
         budget: EvidenceReadBudget,
-        recovery: Option<&dyn RecoveryRead>,
-    ) -> Result<EvidenceCapture> {
+        recovery: Option<&dyn RecoveryRead<D>>,
+    ) -> Result<EvidenceCapture<D>> {
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
         budget.validate()?;
         if budget.recovery_payloads.is_some() {
@@ -207,14 +206,14 @@ impl EvidenceReader {
         Ok(capture)
     }
 
-    async fn read(
+    async fn read<D: EvidenceDomain>(
         &self,
-        range: &CommittedRange,
+        range: &CommittedRange<D>,
         families: &[EvidenceFamily],
         budget: EvidenceReadBudget,
         catalog: Arc<dyn ProjectionCatalog>,
-        recovery: Option<&dyn RecoveryRead>,
-    ) -> Result<EvidenceCapture> {
+        recovery: Option<&dyn RecoveryRead<D>>,
+    ) -> Result<EvidenceCapture<D>> {
         let manifest = range.manifest();
         let mut capture = EvidenceCapture {
             range_id: manifest.range_id.clone(),
@@ -292,11 +291,11 @@ impl EvidenceReader {
 
     /// Reads the authenticated completion metadata only. No native row, membership audit, projection proof or SQL/
     /// plan recovery object is opened, including when the caller's general budget permits payload recovery.
-    pub async fn read_metadata(
+    pub async fn read_metadata<D: EvidenceDomain>(
         &self,
-        range: &CommittedRange,
+        range: &CommittedRange<D>,
         budget: EvidenceReadBudget,
-    ) -> Result<EvidenceCaptureMetadata> {
+    ) -> Result<EvidenceCaptureMetadata<D>> {
         let deadline = tokio::time::Instant::now() + Duration::from_millis(u64::from(budget.timeout_ms));
         budget.validate()?;
         let catalog = self.admit(range)?;
@@ -309,7 +308,7 @@ impl EvidenceReader {
         Ok(metadata)
     }
 
-    fn admit(&self, range: &CommittedRange) -> Result<Arc<dyn ProjectionCatalog>> {
+    fn admit<D: EvidenceDomain>(&self, range: &CommittedRange<D>) -> Result<Arc<dyn ProjectionCatalog>> {
         range.manifest().validate()?;
         let catalog = self.store.catalog();
         if range.manifest().contract.destination() != self.store.destination() {
@@ -321,12 +320,12 @@ impl EvidenceReader {
         Ok(catalog)
     }
 
-    async fn metadata(
+    async fn metadata<D: EvidenceDomain>(
         &self,
-        range: &CommittedRange,
+        range: &CommittedRange<D>,
         budget: EvidenceReadBudget,
         catalog: Arc<dyn ProjectionCatalog>,
-    ) -> Result<EvidenceCaptureMetadata> {
+    ) -> Result<EvidenceCaptureMetadata<D>> {
         let manifest = range.manifest();
         let mut metadata = EvidenceCaptureMetadata {
             range_id: manifest.range_id.clone(),
@@ -348,9 +347,9 @@ impl EvidenceReader {
         Ok(metadata)
     }
 
-    async fn publication_matches(
+    async fn publication_matches<D: EvidenceDomain>(
         &self,
-        range: &CommittedRange,
+        range: &CommittedRange<D>,
         catalog: &dyn ProjectionCatalog,
         state: &mut ReadState<'_>,
     ) -> Result<bool> {
@@ -364,7 +363,7 @@ impl EvidenceReader {
             return Err(locate_error!(invalid()));
         }
         let schema = catalog.publication();
-        let wanted = super::super::projection::digest(&schema.project(&publication::input(catalog, range)?)?)?;
+        let wanted = super::super::projection::digest(&schema.project(&D::publication(catalog, range)?)?)?;
         for row in publications.rows {
             if schema.returned_digest(&row)? != wanted {
                 return Err(locate_error!(invalid()));
@@ -373,14 +372,14 @@ impl EvidenceReader {
         Ok(true)
     }
 
-    async fn batch(
+    async fn batch<D: EvidenceDomain>(
         &self,
-        range: &CommittedRange,
+        range: &CommittedRange<D>,
         batch: &BatchManifest,
         catalog: &dyn ProjectionCatalog,
         state: &mut ReadState<'_>,
         selection: BatchSelection<'_>,
-        rows: ReadRows<'_>,
+        rows: ReadRows<'_, D::Row>,
     ) -> Result<()> {
         if batch.rows.is_empty() {
             return Ok(());
@@ -432,7 +431,7 @@ impl EvidenceReader {
                     continue;
                 }
                 let values = self.store.logical_values(batch.stream, &row)?;
-                match decode::record(range, batch.stream, &values, &batch.rows[ordinal - 1])? {
+                match decode::record::<D>(range, batch.stream, &values, &batch.rows[ordinal - 1])? {
                     Decoded::Record(row) => rows.records.push(VerifiedEvidenceRecord {
                         batch_id: batch.batch_id.clone(),
                         row_ordinal: ordinal as u32,
@@ -453,8 +452,8 @@ impl EvidenceReader {
     }
 }
 
-struct ReadRows<'a> {
-    records: &'a mut Vec<VerifiedEvidenceRecord>,
+struct ReadRows<'a, Row: culprit_protocol::RetainedRecord> {
+    records: &'a mut Vec<VerifiedEvidenceRecord<Row>>,
     gaps: &'a mut Vec<EvidenceGap>,
 }
 #[derive(Clone, Copy)]

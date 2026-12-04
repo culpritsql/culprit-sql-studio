@@ -7,7 +7,7 @@ use culprit_evidence::{
         read_store::{AnalyticalReadPage, AnalyticalReadStore},
         test_support::{ReadOnlyFixture, ReadOnlyStore},
     },
-    delivery::{evidence::RangeManifest, object_store::ObjectRecoveryReader, recovery::CommittedRange},
+    delivery::{evidence::RangeManifest, object_store::ObjectRecoveryReader, recovery::RangeProof},
 };
 use serde_json::{Map, Value};
 
@@ -31,12 +31,12 @@ impl AnalyticalReadStore for PublishedFixture {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.originals.logical_values(stream, row)
     }
-    async fn audit_membership(&self, range: &CommittedRange, limit: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, limit: usize) -> Result<usize> {
         self.originals.audit_membership(range, limit).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -44,7 +44,7 @@ impl AnalyticalReadStore for PublishedFixture {
     ) -> Result<AnalyticalReadPage> {
         self.originals.rows(range, batch, after, until, limit).await
     }
-    async fn publication_rows(&self, range: &CommittedRange, limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, limit: usize) -> Result<AnalyticalReadPage> {
         self.originals.publication_rows(range, limit).await
     }
     async fn resource_candidates(

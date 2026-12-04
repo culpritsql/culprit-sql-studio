@@ -17,6 +17,7 @@ use culprit_evidence::delivery::object_store::transport::ObjectReadTransport;
 use culprit_evidence::delivery::object_store::transport::*;
 use culprit_evidence::delivery::recovery::CommittedRange;
 use culprit_evidence::delivery::recovery::PayloadObject;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_evidence::delivery::recovery::reopen;
 use culprit_evidence::delivery::{mutations::RecoveryWrite as _, recovery::RecoveryRead as _};
 use serde_json::{Map, Value};
@@ -237,20 +238,20 @@ impl AnalyticalReadStore for Store {
         rows.truncate(request.selection.page_rows as usize + 1);
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
-    async fn audit_membership(&self, _: &CommittedRange, _: usize) -> Result<usize> {
+    async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         Ok(3)
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
         _: usize,
     ) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
-        let stream = range.manifest().batches.iter().find(|candidate| candidate.batch_id == batch).unwrap().stream;
+        let stream = range.batches().iter().find(|candidate| candidate.batch_id == batch).unwrap().stream;
         self.row_requests.lock().unwrap().push((stream, after, until));
         let column = self.catalog.get(stream)?.columns().iter().position(|column| column.name == "RowOrdinal").unwrap();
         let rows = self.rows.lock().unwrap()[batch]
@@ -260,7 +261,7 @@ impl AnalyticalReadStore for Store {
             .collect::<Vec<_>>();
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
-    async fn publication_rows(&self, range: &CommittedRange, _: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, _: usize) -> Result<AnalyticalReadPage> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         if self.denied.load(Ordering::SeqCst) {
             return Err(culprit_core::Error::new(culprit_core::ErrorCode::PermissionDenied, "owned fixture denied"));
@@ -269,7 +270,7 @@ impl AnalyticalReadStore for Store {
             .additional_publications
             .lock()
             .unwrap()
-            .get(&range.manifest().range_id)
+            .get(range.range_id())
             .cloned()
             .unwrap_or_else(|| self.publication.lock().unwrap().clone())
             .into_iter()

@@ -1,5 +1,6 @@
 //! Canonical manifest/publication/index/decoder/EOF controls; no Collector or native source dependency.
 use super::*;
+use crate::delivery::recovery::RangeProof;
 use crate::{
     analytical::{
         ProjectionCatalog,
@@ -52,17 +53,17 @@ impl AnalyticalReadStore for Store {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.inner.logical_values(stream, row)
     }
-    async fn publication_rows(&self, range: &CommittedRange, limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, limit: usize) -> Result<AnalyticalReadPage> {
         self.queries.fetch_add(1, Ordering::SeqCst);
         self.inner.publication_rows(range, limit).await
     }
-    async fn audit_membership(&self, range: &CommittedRange, limit: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, limit: usize) -> Result<usize> {
         self.queries.fetch_add(1, Ordering::SeqCst);
         self.inner.audit_membership(range, limit).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -80,7 +81,7 @@ impl AnalyticalReadStore for Store {
             Fault::None => (),
             Fault::Missing => page.rows.clear(),
             Fault::Tampered => {
-                let stream = range.manifest().batches.iter().find(|known| known.batch_id == batch).unwrap().stream;
+                let stream = range.batches().iter().find(|known| known.batch_id == batch).unwrap().stream;
                 let catalog = self.catalog();
                 let schema = catalog.schema(stream)?;
                 let ordinal = schema.columns().iter().position(|column| column.name == "RowOrdinal").unwrap();

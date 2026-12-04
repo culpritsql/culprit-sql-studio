@@ -2,6 +2,10 @@
 use super::*;
 use crate::telemetry::source_read::same_time;
 
+/// Source field used by the retained resource-sample schema. Its spelling contributes to the schema digest.
+#[doc(hidden)]
+pub const MANAGED_INSTANCE_INTERVAL_POINTER: &str = "/record/data/mssql_managed_instance";
+
 pub const MSSQL_MANAGED_INSTANCE_RESOURCES_SOURCE: &str = "managed-instance-resource-history";
 pub const MAX_MSSQL_MANAGED_INSTANCE_RESOURCE_ROWS: u32 = 512;
 pub const MSSQL_MANAGED_INSTANCE_RESOURCE_PERIOD_MS: u32 = 15_000;

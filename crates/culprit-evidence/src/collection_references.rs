@@ -1,9 +1,8 @@
 //! Definition closure belongs to an observation; native IDs and optional plans have no engine-specific meaning here.
 mod memory;
-mod mssql;
 use culprit_core::telemetry::{
-    CollectionDescription, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint, DiagnosticCheckpointPart, DiagnosticRevision,
-    NativeDefinitionReference, SourceObservation, TelemetryRecord,
+    CollectionDescription, CompilerAdmissionReferences, DIAGNOSTICS_SOURCE, DiagnosticCheckpoint,
+    DiagnosticCheckpointPart, DiagnosticRevision, NativeDefinitionReference, SourceObservation, TelemetryRecord,
 };
 use culprit_model::NativeIdentity;
 use culprit_protocol::{DefinitionCoverage, ReferenceCoverage};
@@ -47,7 +46,7 @@ pub struct ObservationReferences {
     pub diagnostic_parts: Vec<DiagnosticCheckpointPart>,
     pub activity: crate::collection_activity::ActivityRecords,
     memory: memory::GrantReferences,
-    compiler_admission: mssql::CompilerAdmissionReferences,
+    compiler_admission: CompilerAdmissionReferences,
 }
 impl ObservationReferences {
     pub fn accepts_page(&self, records: &[TelemetryRecord]) -> bool {

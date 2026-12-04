@@ -11,7 +11,7 @@ use culprit_evidence::{
     delivery::{
         contract::Contract,
         object_store::{ObjectRecoveryReader, transport::ObjectReadTransport},
-        recovery::{CommittedRange, reopen},
+        recovery::{RangeProof, reopen},
     },
 };
 use serde_json::{Map, Value};
@@ -37,12 +37,12 @@ impl AnalyticalReadStore for Store {
     ) -> Result<Map<String, Value>> {
         self.inner.logical_values(stream, row)
     }
-    async fn audit_membership(&self, range: &CommittedRange, limit: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, limit: usize) -> Result<usize> {
         self.inner.audit_membership(range, limit).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -50,7 +50,7 @@ impl AnalyticalReadStore for Store {
     ) -> Result<AnalyticalReadPage> {
         self.inner.rows(range, batch, after, until, limit).await
     }
-    async fn publication_rows(&self, range: &CommittedRange, limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, limit: usize) -> Result<AnalyticalReadPage> {
         if let Some(action) = self.after_query.lock().unwrap().take() {
             action();
         }

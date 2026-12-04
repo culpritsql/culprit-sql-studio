@@ -17,6 +17,7 @@ mod dashboard;
 mod demo_sidecars;
 mod error_words;
 mod escalations;
+mod evidence_publication;
 mod export_words;
 mod file_pickers;
 mod fuzz;

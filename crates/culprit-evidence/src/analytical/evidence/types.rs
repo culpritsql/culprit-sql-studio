@@ -1,4 +1,5 @@
-use super::EvidenceDefinitionLink;
+use super::{EvidenceDefinitionLink, EvidenceDomain};
+use crate::delivery::{evidence::NativeRange, range::RangeDomain};
 use culprit_core::telemetry::*;
 use culprit_model::CaptureIdentity;
 use culprit_model::Result;
@@ -6,6 +7,7 @@ use culprit_model::error_detail::DeliveryProblem;
 use culprit_model::locate_error;
 use culprit_protocol::TelemetryStream;
 pub use culprit_protocol::{EvidenceGap, EvidenceGapReason};
+use culprit_protocol::{ExportedRecord, RetainedRecord};
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_RECOVERY_PAYLOAD_OBJECTS: u32 = 8;
@@ -161,13 +163,13 @@ pub struct EvidenceReadMetrics {
 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct VerifiedEvidenceRecord {
+pub struct VerifiedEvidenceRecord<Row: RetainedRecord = TelemetryRecord> {
     pub(super) batch_id: String,
     pub(super) row_ordinal: u32,
     pub(super) native_payload_sha256: String,
-    pub(super) row: ExportedRecord,
+    pub(super) row: ExportedRecord<Row>,
 }
-impl VerifiedEvidenceRecord {
+impl<Row: RetainedRecord> VerifiedEvidenceRecord<Row> {
     pub fn batch_id(&self) -> &str {
         &self.batch_id
     }
@@ -177,11 +179,11 @@ impl VerifiedEvidenceRecord {
     pub fn native_payload_sha256(&self) -> &str {
         &self.native_payload_sha256
     }
-    pub fn row(&self) -> &ExportedRecord {
+    pub fn row(&self) -> &ExportedRecord<Row> {
         &self.row
     }
     /// Structural binding of an already authenticated row. This never authenticates a caller-supplied header.
-    pub fn reference(&self, source: &CollectionDescription, manifest_sha256: &str) -> Result<DiagnosticEvidenceRef> {
+    pub fn reference(&self, source: &Row::Source, manifest_sha256: &str) -> Result<DiagnosticEvidenceRef> {
         let ordinal =
             self.row_ordinal.checked_sub(1).ok_or_else(|| locate_error!(DeliveryProblem::Integrity.error()))?;
         if self.row.batch_id != self.batch_id || self.row.payload_sha256()? != self.native_payload_sha256 {
@@ -195,20 +197,20 @@ impl VerifiedEvidenceRecord {
 /// explicit; no membership audit, row proof or recovery payload is requested by this metadata-only read.
 /// It is intentionally not serializable: domain views project safe previews instead of exposing full source focus.
 #[derive(Clone, Debug)]
-pub struct EvidenceCaptureMetadata {
+pub struct EvidenceCaptureMetadata<D: EvidenceDomain = NativeRange> {
     pub(super) range_id: String,
     pub(super) recovery_manifest_sha256: String,
     pub(super) capture_manifest_sha256: String,
-    pub(super) source: CollectionDescription,
+    pub(super) source: <D as RangeDomain>::Source,
     pub(super) capture: CaptureIdentity,
     pub(super) collected_from: String,
     pub(super) collected_until: String,
     pub(super) source_queries: u32,
-    pub(super) source_read_metrics: Option<ReadWorkMetrics>,
+    pub(super) source_read_metrics: Option<<D as RangeDomain>::ReadMetrics>,
     pub(super) gaps: Vec<EvidenceGap>,
     pub(super) metrics: EvidenceReadMetrics,
 }
-impl EvidenceCaptureMetadata {
+impl<D: EvidenceDomain> EvidenceCaptureMetadata<D> {
     pub fn range_id(&self) -> &str {
         &self.range_id
     }
@@ -218,7 +220,7 @@ impl EvidenceCaptureMetadata {
     pub fn capture_manifest_sha256(&self) -> &str {
         &self.capture_manifest_sha256
     }
-    pub fn source(&self) -> &CollectionDescription {
+    pub fn source(&self) -> &D::Source {
         &self.source
     }
     pub fn capture(&self) -> &CaptureIdentity {
@@ -235,7 +237,7 @@ impl EvidenceCaptureMetadata {
     pub fn source_queries(&self) -> u32 {
         self.source_queries
     }
-    pub fn source_read_metrics(&self) -> Option<&ReadWorkMetrics> {
+    pub fn source_read_metrics(&self) -> Option<&D::ReadMetrics> {
         self.source_read_metrics.as_ref()
     }
     pub fn gaps(&self) -> &[EvidenceGap] {
@@ -252,22 +254,23 @@ impl EvidenceCaptureMetadata {
 /// A read of the requested families of this exact capture. Native source coverage, freshness, continuity and
 /// counter epochs remain separate facts in the source and records.
 #[derive(Clone, Debug, Serialize)]
-pub struct EvidenceCapture {
+#[serde(bound = "")]
+pub struct EvidenceCapture<D: EvidenceDomain = NativeRange> {
     pub(super) range_id: String,
     pub(super) recovery_manifest_sha256: String,
     pub(super) capture_manifest_sha256: String,
-    pub(super) source: CollectionDescription,
+    pub(super) source: <D as RangeDomain>::Source,
     pub(super) capture: CaptureIdentity,
     pub(super) reference_coverage: ReferenceCoverage,
     pub(super) captured_rows: Vec<(TelemetryStream, u32)>,
     pub(super) collected_from: String,
     pub(super) collected_until: String,
     pub(super) families: Vec<EvidenceFamily>,
-    pub(super) records: Vec<VerifiedEvidenceRecord>,
+    pub(super) records: Vec<VerifiedEvidenceRecord<D::Row>>,
     pub(super) gaps: Vec<EvidenceGap>,
     pub(super) metrics: EvidenceReadMetrics,
 }
-impl EvidenceCapture {
+impl<D: EvidenceDomain> EvidenceCapture<D> {
     pub fn range_id(&self) -> &str {
         &self.range_id
     }
@@ -277,7 +280,7 @@ impl EvidenceCapture {
     pub fn capture_manifest_sha256(&self) -> &str {
         &self.capture_manifest_sha256
     }
-    pub fn source(&self) -> &CollectionDescription {
+    pub fn source(&self) -> &D::Source {
         &self.source
     }
     pub fn capture(&self) -> &CaptureIdentity {
@@ -300,7 +303,7 @@ impl EvidenceCapture {
     pub fn families(&self) -> &[EvidenceFamily] {
         &self.families
     }
-    pub fn records(&self) -> &[VerifiedEvidenceRecord] {
+    pub fn records(&self) -> &[VerifiedEvidenceRecord<D::Row>] {
         &self.records
     }
     pub fn gaps(&self) -> &[EvidenceGap] {
@@ -309,6 +312,14 @@ impl EvidenceCapture {
     pub fn metrics(&self) -> &EvidenceReadMetrics {
         &self.metrics
     }
+    /// Every requested stored row was reconstructed without readback gaps. Native sources may still have
+    /// partial scope or be unavailable; inspect `source().observation` independently.
+    pub fn is_read_complete(&self) -> bool {
+        self.gaps.is_empty()
+    }
+}
+
+impl EvidenceCapture<NativeRange> {
     /// The authenticated original synthesis header, including declared counts, independent clocks and output
     /// coverage. It describes the source capture, not which families this caller selected or completely read.
     pub fn derived_description(&self) -> Option<&culprit_core::DerivedDiagnosisDescription> {
@@ -344,34 +355,29 @@ impl EvidenceCapture {
             _ => None,
         })
     }
-    /// Every requested stored row was reconstructed without readback gaps. Native sources may still have
-    /// partial scope or be unavailable; inspect `source().observation` independently.
-    pub fn is_read_complete(&self) -> bool {
-        self.gaps.is_empty()
-    }
 }
 
 /// Exact requested records, NOT a complete native family/capture. No OriginalProjection implementation or
 /// verified_original conversion exists: callers cannot analyze unselected rows as a healthy complete population.
 #[derive(Debug)]
-pub struct SelectedEvidenceRecords {
-    pub(super) metadata: EvidenceCaptureMetadata,
+pub struct SelectedEvidenceRecords<D: EvidenceDomain = NativeRange> {
+    pub(super) metadata: EvidenceCaptureMetadata<D>,
     pub(super) requested: std::collections::BTreeMap<(String, u32), DiagnosticEvidenceRef>,
-    pub(super) definition_links: Vec<EvidenceDefinitionLink>,
-    pub(super) records: Vec<VerifiedEvidenceRecord>,
+    pub(super) definition_links: Vec<EvidenceDefinitionLink<D>>,
+    pub(super) records: Vec<VerifiedEvidenceRecord<D::Row>>,
     pub(super) gaps: Vec<EvidenceGap>,
     pub(super) metrics: EvidenceReadMetrics,
 }
-impl SelectedEvidenceRecords {
+impl<D: EvidenceDomain> SelectedEvidenceRecords<D> {
     /// Manifest locators derived only from these authenticated native statement references.
     /// Each linked body still requires read_records and validate_selected before it is an artifact.
-    pub fn definition_links(&self) -> &[EvidenceDefinitionLink] {
+    pub fn definition_links(&self) -> &[EvidenceDefinitionLink<D>] {
         &self.definition_links
     }
-    pub fn metadata(&self) -> &EvidenceCaptureMetadata {
+    pub fn metadata(&self) -> &EvidenceCaptureMetadata<D> {
         &self.metadata
     }
-    pub fn records(&self) -> &[VerifiedEvidenceRecord] {
+    pub fn records(&self) -> &[VerifiedEvidenceRecord<D::Row>] {
         &self.records
     }
     pub fn references(&self) -> impl Iterator<Item = &DiagnosticEvidenceRef> {
@@ -393,7 +399,7 @@ impl SelectedEvidenceRecords {
             known => Ok(known.is_some()),
         }
     }
-    pub fn selected(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&VerifiedEvidenceRecord>> {
+    pub fn selected(&self, reference: &DiagnosticEvidenceRef) -> Result<Option<&VerifiedEvidenceRecord<D::Row>>> {
         if !self.contains_reference(reference)? {
             return Err(locate_error!(DeliveryProblem::InvalidContract.error()));
         }

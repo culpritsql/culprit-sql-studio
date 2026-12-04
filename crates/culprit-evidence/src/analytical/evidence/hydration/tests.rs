@@ -15,6 +15,7 @@ use crate::analytical::test_support::JsonProjection;
 use crate::analytical::test_support::Recovery;
 use crate::analytical::{ProjectionCatalog, RowProjection};
 use crate::delivery::evidence::RowReceipt;
+use crate::delivery::recovery::RangeProof;
 use crate::delivery::recovery::reopen;
 use async_trait::async_trait;
 use culprit_core::telemetry::*;
@@ -29,6 +30,7 @@ struct Store {
     catalog: Arc<PhysicalCatalog<JsonProjection>>,
     rows: Mutex<BTreeMap<String, Vec<Vec<Value>>>>,
     published: AtomicBool,
+    publication: Vec<Value>,
     queries: AtomicUsize,
 }
 #[async_trait]
@@ -42,13 +44,13 @@ impl AnalyticalReadStore for Store {
     fn logical_values(&self, stream: TelemetryStream, row: &[Value]) -> Result<Map<String, Value>> {
         self.catalog.get(stream)?.logical_values(row)
     }
-    async fn audit_membership(&self, _: &CommittedRange, _: usize) -> Result<usize> {
+    async fn audit_membership(&self, _: &dyn RangeProof, _: usize) -> Result<usize> {
         self.queries.fetch_add(1, Ordering::SeqCst);
         Ok(1)
     }
     async fn rows(
         &self,
-        _: &CommittedRange,
+        _: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -58,14 +60,9 @@ impl AnalyticalReadStore for Store {
         let rows = self.rows.lock().unwrap()[batch].iter().skip(after).take(until - after).cloned().collect::<Vec<_>>();
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
-    async fn publication_rows(&self, range: &CommittedRange, _: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, _: &dyn RangeProof, _: usize) -> Result<AnalyticalReadPage> {
         self.queries.fetch_add(1, Ordering::SeqCst);
-        let schema = self.catalog.publication();
-        let rows = if self.published.load(Ordering::SeqCst) {
-            vec![physical(schema, &schema.project(&publication::input(self.catalog.as_ref(), range)?)?)]
-        } else {
-            Vec::new()
-        };
+        let rows = if self.published.load(Ordering::SeqCst) { vec![self.publication.clone()] } else { Vec::new() };
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
 }
@@ -117,10 +114,14 @@ impl Fixture {
                 .unwrap();
             returned.insert(batch.batch_id.clone(), rows);
         }
+        let schema = catalog.publication();
+        let publication =
+            physical(schema, &schema.project(&publication::input(catalog.as_ref(), &range).unwrap()).unwrap());
         let store = Arc::new(Store {
             catalog,
             rows: Mutex::new(returned),
             published: AtomicBool::new(true),
+            publication,
             queries: AtomicUsize::new(0),
         });
         let reader = EvidenceReader::new(store.clone(), indexes.reader());

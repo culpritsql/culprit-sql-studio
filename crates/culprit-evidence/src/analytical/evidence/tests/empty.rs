@@ -8,7 +8,7 @@ use crate::{
         read_store::{AnalyticalReadPage, AnalyticalReadStore},
         schema::{LogicalSchema, OutputColumn},
     },
-    delivery::recovery::CommittedRange,
+    delivery::recovery::RangeProof,
 };
 use async_trait::async_trait;
 use culprit_core::telemetry::MssqlDataset;
@@ -49,7 +49,7 @@ impl RowProjection for LogicalProjection {
 }
 struct EmptyStore {
     catalog: Arc<PhysicalCatalog<LogicalProjection>>,
-    published: bool,
+    publication: Vec<Vec<Value>>,
 }
 #[async_trait]
 impl AnalyticalReadStore for EmptyStore {
@@ -62,19 +62,15 @@ impl AnalyticalReadStore for EmptyStore {
     fn logical_values(&self, _: TelemetryStream, _: &[Value]) -> Result<Map<String, Value>> {
         panic!("an authenticated zero-row snapshot has no native row to reconstruct")
     }
-    async fn audit_membership(&self, range: &CommittedRange, _: usize) -> Result<usize> {
-        assert!(range.manifest().batches.iter().all(|batch| batch.rows.is_empty()));
+    async fn audit_membership(&self, range: &dyn RangeProof, _: usize) -> Result<usize> {
+        assert!(range.batches().iter().all(|batch| batch.rows.is_empty()));
         Ok(1)
     }
-    async fn rows(&self, _: &CommittedRange, _: &str, _: usize, _: usize, _: usize) -> Result<AnalyticalReadPage> {
+    async fn rows(&self, _: &dyn RangeProof, _: &str, _: usize, _: usize, _: usize) -> Result<AnalyticalReadPage> {
         panic!("a declared zero-row batch must not query native rows")
     }
-    async fn publication_rows(&self, range: &CommittedRange, _: usize) -> Result<AnalyticalReadPage> {
-        let rows = if self.published {
-            vec![self.catalog.publication().project(&publication::input(self.catalog.as_ref(), range)?)?]
-        } else {
-            vec![]
-        };
+    async fn publication_rows(&self, _: &dyn RangeProof, _: usize) -> Result<AnalyticalReadPage> {
+        let rows = self.publication.clone();
         Ok(AnalyticalReadPage { response_bytes: serde_json::to_vec(&rows).unwrap().len(), rows })
     }
 }
@@ -113,8 +109,13 @@ async fn empty_capture(
     assert!(range.manifest().batches[0].rows.is_empty());
     assert!(range.manifest().batches[0].delivery_required);
     *recovery.fault.lock().unwrap() = test_support::Fault::Stall;
+    let publication = if published {
+        vec![catalog.publication().project(&publication::input(catalog.as_ref(), &range).unwrap()).unwrap()]
+    } else {
+        vec![]
+    };
     let reader = EvidenceReader::new(
-        Arc::new(EmptyStore { catalog, published }),
+        Arc::new(EmptyStore { catalog, publication }),
         Arc::new(ProjectionIndexes::new(Arc::new(test_support::Blobs::default()))),
     );
     let result = reader.read_capture(&range, families, EvidenceReadBudget::default(), None).await.unwrap();

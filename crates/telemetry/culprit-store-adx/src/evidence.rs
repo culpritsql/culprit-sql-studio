@@ -8,7 +8,7 @@ use culprit_evidence::analytical::indexes::ProjectionIndexes;
 use culprit_evidence::analytical::read_store::AnalyticalReadPage;
 use culprit_evidence::analytical::read_store::AnalyticalReadStore;
 use culprit_evidence::delivery::contract::Contract;
-use culprit_evidence::delivery::recovery::CommittedRange;
+use culprit_evidence::delivery::recovery::RangeProof;
 use culprit_model::Result;
 use culprit_protocol::TelemetryStream;
 use serde_json::{Map, Value};
@@ -69,12 +69,12 @@ impl AnalyticalReadStore for AdxReadStore {
     ) -> Result<AnalyticalReadPage> {
         fleet::read(self, contract, request, byte_limit).await
     }
-    async fn audit_membership(&self, range: &CommittedRange, byte_limit: usize) -> Result<usize> {
+    async fn audit_membership(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<usize> {
         self.readback.audit_membership(range, byte_limit).await
     }
     async fn rows(
         &self,
-        range: &CommittedRange,
+        range: &dyn RangeProof,
         batch: &str,
         after: usize,
         until: usize,
@@ -82,7 +82,7 @@ impl AnalyticalReadStore for AdxReadStore {
     ) -> Result<AnalyticalReadPage> {
         self.readback.rows(range, batch, after, until, byte_limit).await
     }
-    async fn publication_rows(&self, range: &CommittedRange, byte_limit: usize) -> Result<AnalyticalReadPage> {
+    async fn publication_rows(&self, range: &dyn RangeProof, byte_limit: usize) -> Result<AnalyticalReadPage> {
         crate::control::read_rows(self.catalog.as_ref(), self.query.as_ref(), range, byte_limit).await
     }
 }
