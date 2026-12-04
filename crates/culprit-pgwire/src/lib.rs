@@ -12,6 +12,7 @@ pub mod read;
 pub mod results;
 pub mod rows;
 pub mod settings;
+pub mod statements;
 pub mod trust;
 #[cfg(any(test, feature = "native-test-support"))]
 pub mod wire_fixture;
@@ -23,8 +24,8 @@ pub use connect::{
 pub use executor::SqlExecutor;
 pub use policy::{GenericPlan, PlanPolicy, WirePolicy};
 pub use read::{
-    ApplicationReadScope, NativeRead, NativeReadFailure, NativeResult, QueryRead, ReadSession, query as read_query,
-    query_bounded as read_query_bounded, query_one as read_query_one,
+    ApplicationReadScope, ArrayParameter, NativeRead, NativeReadFailure, NativeResult, QueryRead, ReadSession,
+    query as read_query, query_bounded as read_query_bounded, query_one as read_query_one,
 };
 pub use rows::{LIST_SEPARATOR, Row, TAG, iso, query, query_bounded, query_one, tagged};
 pub use trust::{elevated as elevated_login, elevated_read};
@@ -47,6 +48,16 @@ impl<'a> BorrowedRead<'a> {
 impl QueryRead for BorrowedRead<'_> {
     async fn query(&mut self, sql: &str, limit: usize) -> culprit_core::Result<Vec<Row>> {
         rows::checked_query_decorated(&self.0.client, &self.0.policy.sql(sql), limit).await
+    }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: ArrayParameter,
+        limit: usize,
+    ) -> culprit_core::Result<Vec<Row>> {
+        let sql = self.0.policy.sql(sql);
+        let rows = self.0.client.query_raw(sql.as_str(), [values.value()]).await.map_err(connect::map_error)?;
+        read::response::text_projection(rows, limit).await
     }
 }
 

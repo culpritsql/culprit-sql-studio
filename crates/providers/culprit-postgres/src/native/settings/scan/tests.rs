@@ -20,6 +20,17 @@ impl QueryRead for Read {
     fn connection_generation(&self) -> Option<u64> {
         self.generation
     }
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: culprit_pgwire::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        let culprit_pgwire::ArrayParameter::Text(names) = values else { panic!("expected bound setting names") };
+        assert!(names.iter().map(String::as_str).eq(SETTINGS.iter().copied()));
+        assert!(sql.contains("name=ANY($1::text[])"));
+        self.query(sql, limit).await
+    }
     async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
         let result = self.original.query(sql, limit).await;
         // The first completed acquisition is legitimate; retirement never silently grants another generation.
@@ -37,7 +48,7 @@ fn setting(value: Option<&str>) -> Row {
         ("name", Some("autovacuum")),
         ("setting", value),
         ("unit", None),
-        ("boot_val", Some("on")),
+        ("boot_value", Some("on")),
         ("source", Some("configuration file")),
         ("context", Some("sighup")),
         ("pending_restart", Some("f")),

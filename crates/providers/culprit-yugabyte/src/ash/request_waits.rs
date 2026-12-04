@@ -1,7 +1,6 @@
 //! Correlate sampled RPC and storage-layer tasks only within the same originating request and node.
-use crate::probe::node_id;
-use crate::read::Row;
 use culprit_core::telemetry::{YsqlStorageOperation, YsqlStorageRequest, YsqlStorageWaitEvidence};
+use culprit_yugabyte_knowledge::docdb::ActivityRow;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -16,19 +15,21 @@ struct RequestSamples {
 }
 
 impl RequestWaits {
-    pub fn observe(&mut self, node: &str, query: &str, component: &str, event: &str, at: &str, row: &Row) {
-        let kind = row.string("kind");
-        let operation = YsqlStorageOperation::from_sample(component, &kind, event);
-        let conflict =
-            (component, kind.as_str(), event) == ("TServer", "Lock", "ConflictResolution_WaitOnConflictingTxns");
+    pub fn observe(&mut self, query: &str, row: &ActivityRow) {
+        let kind = row.kind.as_deref().unwrap_or_default();
+        let component = row.component.as_str();
+        let event = row.event.as_str();
+        let operation = YsqlStorageOperation::from_sample(component, kind, event);
+        let conflict = (component, kind, event) == ("TServer", "Lock", "ConflictResolution_WaitOnConflictingTxns");
         if operation.is_none() && !conflict {
             return;
         }
-        let Some(request) = row.text("root_request") else { return };
-        if row.text("origin_node").and_then(|id| node_id(&id)).as_deref() != Some(node) {
+        let Some(request) = &row.root_request else { return };
+        if row.origin_node.as_ref() != Some(&row.node) {
             return;
         }
-        let samples = self.requests.entry((query.into(), request)).or_default();
+        let at = row.at.as_str();
+        let samples = self.requests.entry((query.into(), request.clone())).or_default();
         match operation {
             Some(operation) => samples.operations.entry(operation).or_default().insert(at.into()),
             None => samples.conflicts.insert(at.into()),
@@ -89,10 +90,18 @@ mod tests {
         } else {
             ("YSQL", "RPCWait", "TableWrite")
         };
-        let row = Row::from_fields(
-            [("root_request", root), ("origin_node", origin), ("kind", kind)].map(|(k, v)| (k.into(), Some(v.into()))),
-        );
-        waits.observe(NODE, query, component, event, at, &row);
+        let row = ActivityRow {
+            at: culprit_model::UtcInstant::parse(at).unwrap(),
+            query: Some(query.parse().unwrap()),
+            node: culprit_yugabyte_knowledge::docdb::NodeId::parse(NODE).unwrap(),
+            component: component.into(),
+            kind: Some(kind.into()),
+            event: event.into(),
+            weight: 1.0,
+            root_request: Some(root.into()),
+            origin_node: Some(culprit_yugabyte_knowledge::docdb::NodeId::parse(origin).unwrap()),
+        };
+        waits.observe(query, &row);
     }
 
     #[test]

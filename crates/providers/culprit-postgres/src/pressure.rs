@@ -122,6 +122,12 @@ fn database_signals(read: &culprit_core::ConnectionOutcomeSnapshot, p: &mut Pres
     }
 }
 
+fn checkpoint_counts(row: &crate::rows::Row) -> Result<culprit_postgres_knowledge::maintenance::Checkpoints> {
+    use culprit_model::Counter;
+    let count = |alias| row.value(alias).ok_or_else(culprit_pgwire::helpers::invalid)?.map(Counter::parse).transpose();
+    Ok(culprit_postgres_knowledge::maintenance::Checkpoints { timed: count("timed")?, requested: count("requested")? })
+}
+
 /// The pressure counters, each source read through `Coverage::read` (`crate::sources`).
 pub async fn collect(
     client: &mut impl QueryRead,
@@ -161,13 +167,14 @@ pub async fn collect(
             }
         }
     }
-    let checkpoints_sql = if probe.version_num >= 170_000 {
-        "SELECT num_timed AS timed, num_requested AS requested FROM pg_stat_checkpointer"
-    } else {
-        "SELECT checkpoints_timed AS timed, checkpoints_req AS requested FROM pg_stat_bgwriter"
-    };
-    if let Some(Some(r)) = coverage.read(&sources::CHECKPOINTS, query_one(client, checkpoints_sql).await) {
-        let (timed, requested) = (r.number("timed").unwrap_or(0.0), r.number("requested").unwrap_or(0.0));
+    let checkpoints = query_one(client, culprit_postgres_knowledge::maintenance::checkpoints_sql(probe.version_num))
+        .await
+        .and_then(|row| row.as_ref().map(checkpoint_counts).transpose());
+    if let Some(Some(counts)) =
+        coverage.read(&culprit_postgres_knowledge::PostgresRead::Checkpoints.source(), checkpoints)
+        && let (Some(timed), Some(requested)) = (counts.timed, counts.requested)
+    {
+        let (timed, requested) = (timed.get() as f64, requested.get() as f64);
         if timed + requested > 0.0 {
             p.signals.push(Signal::new(
                 culprit_core::signal_id::CHECKPOINTS,
@@ -193,8 +200,14 @@ pub async fn collect(
             );
         }
     }
-    if probe.version_num >= 140_000
-        && let Ok(Some(r)) = query_one(client, "SELECT wal_buffers_full FROM pg_stat_wal").await
+    // From version 18, the timing columns are no longer in the WAL view. The buffer counter still is.
+    let wal = if probe.version_num >= 180_000 {
+        Some("SELECT wal_buffers_full FROM pg_catalog.pg_stat_wal")
+    } else {
+        culprit_postgres_knowledge::maintenance::wal_sql(probe.version_num)
+    };
+    if let Some(sql) = wal
+        && let Ok(Some(r)) = query_one(client, sql).await
         && let Some(full) = r.number("wal_buffers_full").filter(|n| *n > 0.0)
     {
         p.signals.push(Signal::new(

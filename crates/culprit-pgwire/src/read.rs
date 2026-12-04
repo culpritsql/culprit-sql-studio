@@ -1,7 +1,7 @@
 //! One owner for bounded native reads. Caller cancellation never abandons a response mid-protocol.
 pub mod application;
 mod owned;
-mod response;
+pub(crate) mod response;
 use crate::{
     connect::{Connector, SessionLimits, WireClient},
     rows::Row,
@@ -44,6 +44,21 @@ impl From<tokio_postgres::Error> for NativeReadFailure {
     }
 }
 
+/// A single array argument sent separately from the statement template.
+pub enum ArrayParameter {
+    Text(Vec<String>),
+    Signed(Vec<i64>),
+}
+
+impl ArrayParameter {
+    pub(crate) fn value(&self) -> &(dyn tokio_postgres::types::ToSql + Sync) {
+        match self {
+            Self::Text(values) => values,
+            Self::Signed(values) => values,
+        }
+    }
+}
+
 #[async_trait::async_trait]
 pub trait QueryRead: Send {
     /// A held reader-local transport generation, never a native server/member identity.
@@ -56,6 +71,9 @@ pub trait QueryRead: Send {
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
         self.query(sql, culprit_core::limits::MAX_RESULT_ROWS).await.map(|_| ())
+    }
+    async fn query_array_rows(&mut self, _sql: &str, _values: ArrayParameter, _row_limit: usize) -> Result<Vec<Row>> {
+        Err(culprit_core::Error::new(culprit_core::ErrorCode::Unsupported, culprit_core::t!("collection.unsupported")))
     }
     async fn query_text_array(
         &mut self,
@@ -78,6 +96,11 @@ impl QueryRead for &WireClient {
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
         WireClient::batch_execute(self, sql).await.map_err(crate::connect::map_error)
     }
+    async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
+        let sql = self.policy.sql(sql);
+        let rows = self.raw.query_raw(sql.as_str(), [values.value()]).await.map_err(crate::connect::map_error)?;
+        response::text_projection(rows, limit).await
+    }
     async fn query_text_array(
         &mut self,
         sql: &str,
@@ -98,6 +121,13 @@ impl QueryRead for &Client {
     }
     async fn batch_execute(&mut self, sql: &str) -> Result<()> {
         Client::batch_execute(self, &crate::rows::tagged(sql)).await.map_err(crate::connect::map_error)
+    }
+    async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, limit: usize) -> Result<Vec<Row>> {
+        let rows = self
+            .query_raw(crate::rows::tagged(sql).as_str(), [values.value()])
+            .await
+            .map_err(crate::connect::map_error)?;
+        response::text_projection(rows, limit).await
     }
     async fn query_text_array(
         &mut self,
@@ -259,9 +289,25 @@ impl ReadSession {
         Ok(())
     }
     pub async fn begin_stream(&mut self, sql: &str, row_limit: usize) -> Result<()> {
+        self.begin_stream_dispatch(sql, row_limit, owned::ReadDispatch::Simple).await
+    }
+
+    pub async fn begin_array_stream(&mut self, sql: &str, values: ArrayParameter, row_limit: usize) -> Result<()> {
+        self.begin_stream_dispatch(sql, row_limit, owned::ReadDispatch::Array(values)).await
+    }
+
+    async fn begin_stream_dispatch(
+        &mut self,
+        sql: &str,
+        row_limit: usize,
+        dispatch: owned::ReadDispatch,
+    ) -> Result<()> {
         self.initialize().await?;
         let (output, receiver) = RowOutput::streaming(self.budget.page_rows as usize, self.budget.page_bytes as usize);
-        let owner = self.start(sql, row_limit, self.budget.total_bytes as usize, output).await?;
+        let owner = self
+            .start_dispatch(sql, row_limit, self.budget.total_bytes as usize, ReadOutput::Text(output), dispatch)
+            .await
+            .map_err(|failure| failure.error)?;
         self.streaming = Some(StreamingCursor::new(owner, receiver, Some(self.connection_generation)));
         Ok(())
     }
@@ -313,17 +359,6 @@ impl ReadSession {
     /// Native notices can mean a distributed reader skipped a node. No server-controlled text is retained.
     pub fn notices(&self) -> u64 {
         self.notices.as_ref().map_or(0, |count| count.load(Ordering::SeqCst))
-    }
-    async fn start(
-        &mut self,
-        sql: &str,
-        row_limit: usize,
-        byte_limit: usize,
-        output: RowOutput<Row>,
-    ) -> Result<tokio::sync::oneshot::Sender<()>> {
-        self.start_dispatch(sql, row_limit, byte_limit, ReadOutput::Text(output), owned::ReadDispatch::Simple)
-            .await
-            .map_err(|failure| failure.error)
     }
     async fn start_dispatch(
         &mut self,
@@ -401,28 +436,27 @@ impl ReadSession {
         self.initialize().await?;
         self.execute_text(sql, row_limit).await
     }
-    async fn execute_text_array(
+    async fn execute_array(
         &mut self,
         sql: &str,
-        values: Vec<String>,
+        parameter: ArrayParameter,
         row_limit: usize,
-    ) -> NativeResult<Vec<tokio_postgres::Row>> {
+        output: ReadOutput,
+    ) -> Result<ReadRows> {
         self.initialize().await?;
         let owner = self
             .start_dispatch(
                 sql,
                 row_limit,
                 self.budget.page_bytes as usize,
-                ReadOutput::Native(RowOutput::buffered()),
-                owned::ReadDispatch::TextArray(values),
+                output,
+                owned::ReadDispatch::Array(parameter),
             )
-            .await?;
+            .await
+            .map_err(|failure| failure.error)?;
         let result = self.finish_active().await;
         drop(owner);
-        match result? {
-            ReadRows::Native(rows) => Ok(rows),
-            ReadRows::Text(_) => Err(CollectionStop::InvalidPage.error().into()),
-        }
+        result.map_err(|failure| failure.error)
     }
     fn admit(&self) -> Result<()> {
         if self.closed || self.acquiring || self.active.is_some() || self.fence.is_uncertain() {
@@ -475,14 +509,33 @@ impl QueryRead for ReadSession {
     async fn query_with_state(&mut self, sql: &str, row_limit: usize) -> NativeResult<Vec<Row>> {
         self.execute_with_state(sql, row_limit).await
     }
+    async fn query_array_rows(&mut self, sql: &str, values: ArrayParameter, row_limit: usize) -> Result<Vec<Row>> {
+        match self.execute_array(sql, values, row_limit, ReadOutput::Text(RowOutput::buffered())).await? {
+            ReadRows::Text(rows) => Ok(rows),
+            ReadRows::Native(_) => Err(CollectionStop::InvalidPage.error()),
+        }
+    }
     async fn query_text_array(
         &mut self,
         sql: &str,
         values: Vec<String>,
         row_limit: usize,
     ) -> Result<Vec<tokio_postgres::Row>> {
-        self.execute_text_array(sql, values, row_limit).await.map_err(|failure| failure.error)
+        let output = ReadOutput::Native(RowOutput::buffered());
+        match self.execute_array(sql, ArrayParameter::Text(values), row_limit, output).await? {
+            ReadRows::Native(rows) => Ok(rows),
+            ReadRows::Text(_) => Err(CollectionStop::InvalidPage.error()),
+        }
     }
+}
+
+/// A declaration's hard SQL cap can hide the lookahead row at the largest budget.
+pub fn check_declaration_limit(rows: usize, requested: usize) -> Result<()> {
+    let maximum = CollectionBudget::upper_limits().max_snapshot_rows as usize;
+    if requested >= maximum && rows >= maximum {
+        return Err(CollectionStop::RowLimit.error());
+    }
+    Ok(())
 }
 
 pub async fn query(reader: &mut (impl QueryRead + ?Sized), sql: &str) -> Result<Vec<Row>> {

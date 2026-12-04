@@ -360,7 +360,7 @@ async fn scan_and_native_points_follow_the_same_instruments_without_extra_reads(
                 ),
                 probe,
             };
-            let sql = layout.query(&meta, false, 6, 1024);
+            let sql = layout.query(&meta, false, 6, 1024, crate::fixture_owner().grammar()).unwrap();
             for metric in METRICS {
                 assert_eq!(sql.contains(&format!("s.{}::text", metric.column)), metric.enabled(instruments));
             }

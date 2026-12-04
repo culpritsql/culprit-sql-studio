@@ -45,15 +45,22 @@ impl Recipe {
             Self::Schema(kind) => kind.source(),
         }
     }
-    fn query(self, meta: &Metadata, layout: Option<&statements::Layout>, budget: &CollectionBudget) -> Result<String> {
+    fn query(
+        self,
+        meta: &Metadata,
+        layout: Option<&statements::Layout>,
+        budget: &CollectionBudget,
+        grammar: &culprit_core::dialect::GrammarProfile,
+    ) -> Result<String> {
         let limit = budget.max_snapshot_rows as usize + 1;
         match self {
-            Self::Statements | Self::Definitions => Ok(layout.ok_or_else(native::invalid)?.query(
+            Self::Statements | Self::Definitions => layout.ok_or_else(native::invalid)?.query(
                 meta,
                 matches!(self, Self::Definitions),
                 limit,
                 budget.max_sql_bytes as usize,
-            )),
+                grammar,
+            ),
             Self::Schema(kind) => Ok(kind.query(meta, limit)),
             Self::Plans => native::plans::query(meta, limit, budget.max_plan_bytes as usize),
         }
@@ -108,6 +115,7 @@ fn snapshot_source(
             layout: None,
             budget: request.budget.clone(),
             notices: 0,
+            rows_read: 0,
         },
         request,
     )?))
@@ -121,6 +129,7 @@ struct Reader {
     layout: Option<statements::Layout>,
     budget: CollectionBudget,
     notices: u64,
+    rows_read: usize,
 }
 #[async_trait::async_trait]
 impl SnapshotReader for Reader {
@@ -163,11 +172,23 @@ impl SnapshotReader for Reader {
             self.metadata.as_ref().ok_or_else(native::invalid)?,
             self.layout.as_ref(),
             &self.budget,
+            self.io.owner().grammar(),
         )?;
-        self.io.begin_stream(&sql, self.budget.max_snapshot_rows as usize + 1).await
+        let limit = self.budget.max_snapshot_rows as usize + 1;
+        if matches!(self.recipe, Recipe::Schema(schema::Kind::Settings)) {
+            let values = culprit_pgwire::settings::parameter(schema::SETTINGS.iter().copied());
+            self.io.begin_array_stream(&sql, values, limit).await
+        } else {
+            self.io.begin_stream(&sql, limit).await
+        }
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<Row>> {
-        self.io.next_batch().await
+        let batch = self.io.next_batch().await?;
+        if matches!(self.recipe, Recipe::Definitions | Recipe::Schema(schema::Kind::Catalog(_))) {
+            self.rows_read += batch.rows.len();
+            culprit_pgwire::read::check_declaration_limit(self.rows_read, self.budget.max_snapshot_rows as usize)?;
+        }
+        Ok(batch)
     }
     fn decode(&self, row: &Row, source: &CollectionDescription) -> Result<SnapshotRecord> {
         Ok(SnapshotRecord {

@@ -1,11 +1,15 @@
 //! Native task samples have weights, not elapsed durations. Never mix these with PGSS or exclusive wait timings.
-use crate::{global, probe::Probe, sources};
+use crate::{global, probe::Probe};
 use culprit_core::{
     ActivityEvent, ActivityHistory, ActivityPeriod, CounterScope, Coverage, Error, Result, SnapshotOptions,
 };
 use culprit_pgwire::NoticeRead;
 #[cfg(test)]
 use culprit_pgwire::{BorrowedRead, ObservedSession};
+use culprit_yugabyte_knowledge::{
+    DocdbRead, YugabyteRow,
+    docdb::{Population, Visibility, Window, activity_sql},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod request_waits;
@@ -23,21 +27,24 @@ pub(crate) async fn collect(
         read_from(session, probe, options, MAX_SAMPLES),
     )
     .await;
-    let history = coverage.read(&sources::ACTIVITY_HISTORY, result)?;
-    coverage.completed(&sources::ACTIVITY_HISTORY, history.period.observations as usize);
+    let history = coverage.read(&DocdbRead::ActivityHistory.source(), result)?;
+    coverage.completed(&DocdbRead::ActivityHistory.source(), history.period.observations as usize);
     if history.period.partial {
-        coverage
-            .partial(&sources::ACTIVITY_HISTORY, culprit_core::message!("provider.yugabyte.coverage.activity_partial"));
+        coverage.partial(
+            &DocdbRead::ActivityHistory.source(),
+            culprit_core::message!("provider.yugabyte.coverage.activity_partial"),
+        );
     }
     Some(history)
 }
 
-fn relation(probe: &Probe, start: f64, end: f64) -> String {
-    if probe.global {
-        return "pg_catalog.\"gv$yb_active_session_history\"".into();
-    }
-    // OUT parameters supply the native row type; explicit time arguments avoid the view's unbounded default call.
-    format!("pg_catalog.yb_active_session_history(to_timestamp({start}),to_timestamp({end}))")
+pub(super) fn observe_window(now: &str, start: f64) -> Result<Window> {
+    // The sample clocks use microseconds. Preserve the observed fraction when subtracting whole minutes.
+    let at = culprit_core::telemetry::canonical_time(now)?;
+    let (_, fraction) = at.split_once('.').ok_or_else(crate::row::invalid)?;
+    let whole = culprit_core::format::iso_from_epoch(start);
+    let from = format!("{}.{fraction}", whole.strip_suffix('Z').ok_or_else(crate::row::invalid)?);
+    Window::new(&culprit_model::UtcInstant::parse(&from)?, &culprit_model::UtcInstant::parse(&at)?)
 }
 
 #[cfg(test)]
@@ -86,7 +93,6 @@ async fn read_history(
     let before = session.notices();
     let inventory =
         if probe.global { Some(Ok::<_, culprit_core::Error>(global::nodes_from(session).await?)) } else { None };
-    let relation = relation(probe, start, end);
     let role = probe
         .statement_role
         .map(|id| format!(" AND ysql_userid={id}"))
@@ -106,16 +112,29 @@ async fn read_history(
         ""
     };
     let mut request_waits = request_waits::RequestWaits::default();
-    let sql = format!(
-        "SELECT {} AS at,query_id::text AS query,wait_event_component AS component,
-        wait_event_type AS kind,wait_event AS event,sample_weight::float8 AS weight,{node} AS node{request_fields}
-        FROM {relation} WHERE ysql_dbid={} AND sample_time >= to_timestamp({start})
-        AND sample_time < to_timestamp({end}){role}
-        ORDER BY sample_time DESC,query_id,wait_event_component,wait_event LIMIT {}",
-        crate::probe::timestamp("sample_time"),
-        probe.oid,
-        limit + 1
-    );
+    let declared = probe.global.then(|| observe_window(&probe.now, start).ok()).flatten();
+    let sql = if let Some(window) = declared {
+        let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
+        activity_sql(Population::Cluster, visibility, probe.oid, &window, false, limit as u32)
+    } else {
+        // The local native function requires explicit bounds. The legacy long-window API also exceeds
+        // the one-day limit of the declaration, and retains its bounded query until that policy moves.
+        let relation = if probe.global {
+            "pg_catalog.\"gv$yb_active_session_history\"".into()
+        } else {
+            format!("pg_catalog.yb_active_session_history(to_timestamp({start}),to_timestamp({end}))")
+        };
+        format!(
+            "SELECT {} AS at,query_id::text AS query,wait_event_component AS component,
+            wait_event_type AS kind,wait_event AS event,sample_weight::float8 AS weight,{node} AS node{request_fields}
+            FROM {relation} WHERE ysql_dbid={} AND sample_time >= to_timestamp({start})
+            AND sample_time < to_timestamp({end}){role}
+            ORDER BY sample_time DESC,query_id,wait_event_component,wait_event LIMIT {}",
+            crate::probe::timestamp("sample_time"),
+            probe.oid,
+            limit + 1
+        )
+    };
     let rows = session.query(&sql, limit + 1).await?;
     let truncated = rows.len() > limit;
     let rows = rows.into_iter().take(limit);
@@ -127,43 +146,39 @@ async fn read_history(
     let mut observations = 0.0;
     let mut weighted = 0.0;
     for row in rows {
-        let (Some(at), Some(component), Some(event), Some(weight)) = (
-            row.text("at"),
-            row.text("component"),
-            row.text("event"),
-            row.number("weight").filter(|w| w.is_finite() && *w > 0.0),
-        ) else {
+        let Ok(YugabyteRow::ActivityHistory(sample)) = DocdbRead::ActivityHistory.decode(|name| row.value(name)) else {
             partial = true;
             continue;
         };
-        if culprit_core::format::epoch_seconds(&at).is_none_or(|t| t < start || t >= end) {
+        let at = sample.at.as_str();
+        let weight = sample.weight;
+        if culprit_core::format::epoch_seconds(at).is_none_or(|t| t < start || t >= end)
+            || !(weighted + weight).is_finite()
+        {
             partial = true;
             continue;
         }
-        if !(weighted + weight).is_finite() {
-            partial = true;
-            continue;
-        }
-        let node = row.text("node").and_then(|n| crate::probe::node_id(&n));
-        if let Some(node) = &node {
-            seen.insert(node.clone());
-        } else {
-            partial = true;
-        }
-        let query = match row.text("query").and_then(|id| id.parse::<i64>().ok()) {
+        let node = Some(sample.node.as_str().to_owned());
+        seen.insert(sample.node.as_str().to_owned());
+        let query = match sample.query {
             Some(id) if !(0..=12).contains(&id) => Some(id.to_string()),
-            Some(_) => None, // Native reserved ids describe background work or an unresolved query, not PGSS ids.
+            Some(_) => None, // Reserved IDs describe background work or an unresolved query.
             None => {
                 partial = true;
                 None
             }
         };
-        if collect_requests && let (Some(node), Some(query)) = (node.as_deref(), query.as_deref()) {
-            request_waits.observe(node, query, &component, &event, &at, &row);
+        if collect_requests && let Some(query) = query.as_deref() {
+            request_waits.observe(query, &sample);
         }
-        first = Some(first.map_or_else(|| at.clone(), |a| a.min(at.clone())));
-        last = Some(last.map_or_else(|| at.clone(), |a| a.max(at.clone())));
-        let category = culprit_core::waits::category_key(crate::waits::category(&row.string("kind"), &event));
+        first = Some(first.map_or_else(|| at.to_owned(), |previous| previous.min(at.to_owned())));
+        last = Some(last.map_or_else(|| at.to_owned(), |previous| previous.max(at.to_owned())));
+        let component = sample.component;
+        let event = sample.event;
+        let category = culprit_core::waits::category_key(crate::waits::category(
+            sample.kind.as_deref().unwrap_or_default(),
+            &event,
+        ));
         let key = (category.to_string(), component.clone(), event.clone(), query.clone(), node.clone());
         let entry = events.entry(key).or_insert(ActivityEvent {
             category: category.into(),
@@ -257,4 +272,22 @@ async fn read_history(
         events: events.into_values().collect(),
     };
     Ok(AshReading { history, storage_waits })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use culprit_model::UtcInstant;
+
+    #[test]
+    fn the_declared_window_keeps_microsecond_endpoints() {
+        let until = "2026-11-15T10:00:00.123456Z";
+        let epoch = culprit_core::format::epoch_seconds(until).unwrap();
+        let window = observe_window(until, epoch - 60.0).unwrap();
+        let at = |text| UtcInstant::parse(text).unwrap();
+        assert!(!window.contains(&at("2026-11-15T09:59:00.123455Z")));
+        assert!(window.contains(&at("2026-11-15T09:59:00.123456Z")));
+        assert!(window.contains(&at("2026-11-15T10:00:00.123455Z")));
+        assert!(!window.contains(&at(until)));
+    }
 }

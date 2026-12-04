@@ -148,7 +148,7 @@ pub(crate) async fn capture_plans(
     let deadline = Instant::now() + COLLECTOR.statement_timeout;
     if timeout_at(deadline, crate::history::collect(session, probe, workload, coverage)).await.is_err() {
         coverage.partial(
-            &sources::PLAN_HISTORY,
+            &culprit_yugabyte_knowledge::DocdbRead::PlanHistory.source(),
             culprit_core::message!("provider.yugabyte.coverage.plan_history_deadline"),
         );
         return;
@@ -165,7 +165,7 @@ pub(crate) async fn capture_plans(
     .is_err()
     {
         coverage.partial(
-            &sources::PLAN_HISTORY,
+            &culprit_yugabyte_knowledge::DocdbRead::PlanHistory.source(),
             culprit_core::message!("provider.yugabyte.coverage.plan_capture_deadline"),
         );
     }

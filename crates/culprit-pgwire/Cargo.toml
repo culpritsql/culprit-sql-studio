@@ -13,6 +13,7 @@ doctest = false
 native-test-support = []
 
 [dependencies]
+culprit-model = { path = "../culprit-model", default-features = false }
 culprit-postgres-family-knowledge = { path = "../engines/postgres-family/knowledge" }
 culprit-core.workspace = true
 culprit-read.workspace = true

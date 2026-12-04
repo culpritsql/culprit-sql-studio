@@ -1,9 +1,14 @@
 //! Shared host and TServer measurements. Never substitute them for database-specific pressure or RSS.
-use crate::{global, sources};
+use crate::global;
 use culprit_core::{Coverage, Error, ErrorCode, MemoryLimit, NodeResource, NodeResources, ProcessMemory, Result};
+use culprit_model::Counter;
 use culprit_pgwire::NoticeRead;
 #[cfg(test)]
 use culprit_pgwire::{BorrowedRead, ObservedSession};
+use culprit_yugabyte_knowledge::{
+    DocdbRead, YugabyteRow,
+    docdb::{NodeId, NodeResources as NativeResources, resources_sql},
+};
 use std::collections::BTreeMap;
 
 const MAX_NODES: usize = 1000;
@@ -11,11 +16,13 @@ const MAX_NODES: usize = 1000;
 pub(crate) async fn collect(session: &mut impl NoticeRead, coverage: &mut Coverage) -> Option<NodeResources> {
     let result =
         crate::read::substep_deadline(culprit_core::limits::OBSERVE_TIMEOUT, read_from(session, MAX_NODES)).await;
-    let data = coverage.read(&sources::NODE_RESOURCES, result)?;
-    coverage.completed(&sources::NODE_RESOURCES, data.nodes.len());
+    let data = coverage.read(&DocdbRead::NodeResources.source(), result)?;
+    coverage.completed(&DocdbRead::NodeResources.source(), data.nodes.len());
     if data.partial {
-        coverage
-            .partial(&sources::NODE_RESOURCES, culprit_core::message!("provider.yugabyte.coverage.resources_partial"));
+        coverage.partial(
+            &DocdbRead::NodeResources.source(),
+            culprit_core::message!("provider.yugabyte.coverage.resources_partial"),
+        );
     }
     Some(data)
 }
@@ -31,31 +38,13 @@ async fn clock(session: &mut impl NoticeRead) -> Result<String> {
         .ok_or_else(|| Error::invalid(culprit_core::message!("provider.yugabyte.error.invalid_resource_time")))
 }
 
-fn number(value: Option<String>, fraction: bool, partial: &mut bool) -> Option<f64> {
-    let n = if fraction {
-        value
-            .and_then(|value| value.parse::<f64>().ok())
-            .filter(|value| value.is_finite() && (0.0..=1.0).contains(value))
-    } else {
-        value.and_then(|value| value.parse::<u64>().ok()).map(|value| value as f64)
-    };
-    *partial |= n.is_none();
-    n
-}
-
-fn limit(value: Option<String>, partial: &mut bool) -> Option<MemoryLimit> {
-    match value.as_deref() {
+fn limit(value: Option<&str>, partial: &mut bool) -> Option<MemoryLimit> {
+    match value {
         Some("-1") => Some(MemoryLimit::Unlimited),
-        Some(value) => match value.parse::<u64>() {
-            Ok(value) => Some(MemoryLimit::Bytes(value as f64)),
-            Err(_) => {
-                *partial = true;
-                None
-            }
-        },
-        None => {
-            *partial = true;
-            None
+        value => {
+            let bytes = value.and_then(|value| Counter::parse(value).ok()).map(|value| value.get() as f64);
+            *partial |= bytes.is_none();
+            bytes.map(MemoryLimit::Bytes)
         }
     }
 }
@@ -91,10 +80,7 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
     let observed_from = clock(session).await?;
     // The native function fans out independently of global-view configuration. Project only known scalars;
     // do not transfer the full JSON object, node addresses or free-form RPC errors.
-    let sql=format!("SELECT uuid,status,metrics->>'cpu_usage_user' AS cpu_user,metrics->>'cpu_usage_system' AS cpu_system,
-        metrics->>'memory_total' AS total,metrics->>'memory_available' AS available,metrics->>'memory_free' AS free,
-        metrics->>'tserver_root_memory_consumption' AS tracked,metrics->>'tserver_root_memory_limit' AS hard_limit,
-        metrics->>'tserver_root_memory_soft_limit' AS soft_limit FROM pg_catalog.yb_servers_metrics() ORDER BY uuid LIMIT {}",maximum+1);
+    let sql = resources_sql(maximum as u32);
     let rows = session.query(&sql, maximum + 1).await.map_err(|error| {
         if error.code == ErrorCode::PermissionDenied {
             error.with_hint(culprit_core::message!("provider.yugabyte.error.resources_privilege_hint"))
@@ -112,47 +98,22 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
     let mut nodes = BTreeMap::new();
     let mut native = BTreeMap::new();
     for row in rows {
-        let Some(node) = row.text("uuid").and_then(|s| crate::probe::node_id(&s)) else {
-            partial = true;
-            continue;
-        };
-        let mut entry = unavailable(node.clone());
-        if row.string("status") == "OK" {
-            entry.cpu_user_fraction = number(row.text("cpu_user"), true, &mut partial);
-            entry.cpu_system_fraction = number(row.text("cpu_system"), true, &mut partial);
-            if entry.cpu_user_fraction.zip(entry.cpu_system_fraction).is_some_and(|(u, s)| u + s > 1.000001) {
+        let decoded = DocdbRead::NodeResources.decode(|name| row.value(name));
+        let (node, entry) = match decoded {
+            Ok(YugabyteRow::NodeResources(point)) => {
+                let node = point.uuid.as_str().to_owned();
+                let entry = project(&point, &mut partial);
+                native.insert(node.clone(), native_measurements(Some(&point), &entry)?);
+                (node, entry)
+            }
+            _ => {
                 partial = true;
-                entry.cpu_user_fraction = None;
-                entry.cpu_system_fraction = None;
+                let Some(node) = row.text("uuid").and_then(|id| NodeId::parse(&id).ok()) else { continue };
+                let node: String = node.into();
+                native.remove(&node);
+                (node.clone(), unavailable(node))
             }
-            entry.host_memory_total_bytes = number(row.text("total"), false, &mut partial).filter(|n| *n > 0.0);
-            partial |= entry.host_memory_total_bytes.is_none();
-            entry.host_memory_available_bytes = number(row.text("available"), false, &mut partial);
-            entry.host_memory_free_bytes = number(row.text("free"), false, &mut partial);
-            for value in [&mut entry.host_memory_available_bytes, &mut entry.host_memory_free_bytes] {
-                if value.zip(entry.host_memory_total_bytes).is_some_and(|(v, t)| v > t) {
-                    partial = true;
-                    *value = None;
-                }
-            }
-            let tracked_bytes = number(row.text("tracked"), false, &mut partial);
-            let hard_limit = limit(row.text("hard_limit"), &mut partial);
-            let soft_limit = limit(row.text("soft_limit"), &mut partial);
-            entry.available = entry.cpu_user_fraction.is_some()
-                || entry.cpu_system_fraction.is_some()
-                || entry.host_memory_total_bytes.is_some()
-                || tracked_bytes.is_some();
-            let name_message = culprit_core::message!("provider.yugabyte.resources.root_tracker");
-            entry.process_memory = Some(ProcessMemory {
-                name: culprit_core::LocalizedText::new(name_message),
-                tracked_bytes,
-                hard_limit,
-                soft_limit,
-            });
-        } else {
-            partial = true;
-        }
-        native.insert(node.clone(), native_measurements(Some(&row), &entry)?);
+        };
         if nodes.insert(node, entry).is_some() {
             partial = true;
         }
@@ -196,8 +157,45 @@ pub(crate) async fn read_native(session: &mut impl NoticeRead, maximum: usize) -
     Ok(ResourceReading { view, counters })
 }
 
+fn project(row: &NativeResources, partial: &mut bool) -> NodeResource {
+    let mut entry = unavailable(row.uuid.as_str().to_owned());
+    if row.status != "OK" {
+        *partial = true;
+        return entry;
+    }
+    let bytes = |value: Option<Counter>| value.map(|value| value.get() as f64);
+    entry.cpu_user_fraction = row.cpu_user;
+    entry.cpu_system_fraction = row.cpu_system;
+    entry.host_memory_total_bytes = bytes(row.total);
+    entry.host_memory_available_bytes = bytes(row.available);
+    entry.host_memory_free_bytes = bytes(row.free);
+    let tracked_bytes = bytes(row.tracked);
+    *partial |= [
+        entry.cpu_user_fraction,
+        entry.cpu_system_fraction,
+        entry.host_memory_total_bytes,
+        entry.host_memory_available_bytes,
+        entry.host_memory_free_bytes,
+        tracked_bytes,
+    ]
+    .iter()
+    .any(Option::is_none);
+    entry.available = entry.cpu_user_fraction.is_some()
+        || entry.cpu_system_fraction.is_some()
+        || entry.host_memory_total_bytes.is_some()
+        || tracked_bytes.is_some();
+    let name = culprit_core::message!("provider.yugabyte.resources.root_tracker");
+    entry.process_memory = Some(ProcessMemory {
+        name: culprit_core::LocalizedText::new(name),
+        tracked_bytes,
+        hard_limit: limit(row.hard_limit.as_deref(), partial),
+        soft_limit: limit(row.soft_limit.as_deref(), partial),
+    });
+    entry
+}
+
 fn native_measurements(
-    row: Option<&culprit_pgwire::Row>,
+    row: Option<&NativeResources>,
     node: &NodeResource,
 ) -> Result<culprit_core::telemetry::NativeCounterSet> {
     use culprit_core::{MeasurementScope, telemetry::*};
@@ -216,22 +214,16 @@ fn native_measurements(
         }
     }
     if let Some(row) = row.filter(|_| node.available) {
-        for (name, column, visible) in [
-            ("host-memory-total", "total", node.host_memory_total_bytes.is_some()),
-            ("host-memory-available", "available", node.host_memory_available_bytes.is_some()),
-            ("host-memory-free", "free", node.host_memory_free_bytes.is_some()),
-            (
-                "tserver-root-tracked-bytes",
-                "tracked",
-                node.process_memory.as_ref().and_then(|memory| memory.tracked_bytes).is_some(),
-            ),
+        for (name, column, value) in [
+            ("host-memory-total", "total", row.total),
+            ("host-memory-available", "available", row.available),
+            ("host-memory-free", "free", row.free),
+            ("tserver-root-tracked-bytes", "tracked", row.tracked),
         ] {
-            if visible {
-                let value =
-                    row.text(column).and_then(|value| value.parse::<u64>().ok()).ok_or_else(crate::native::invalid)?;
+            if let Some(value) = value {
                 counters.push(NativeCounterSample::gauge(
                     name,
-                    value,
+                    value.get(),
                     CounterUnit::Bytes,
                     MeasurementScope::Node,
                     source,
@@ -240,19 +232,16 @@ fn native_measurements(
             }
         }
         if let Some(memory) = &node.process_memory {
-            for (name, column, limit) in [
-                ("tserver-root-hard-limit", "hard_limit", memory.hard_limit.as_ref()),
-                ("tserver-root-soft-limit", "soft_limit", memory.soft_limit.as_ref()),
+            for (name, column, declared, limit) in [
+                ("tserver-root-hard-limit", "hard_limit", row.hard_limit.as_deref(), memory.hard_limit.as_ref()),
+                ("tserver-root-soft-limit", "soft_limit", row.soft_limit.as_deref(), memory.soft_limit.as_ref()),
             ] {
                 match limit {
                     Some(MemoryLimit::Unlimited) => {
                         properties.insert(name.into(), "unlimited".into());
                     }
                     Some(MemoryLimit::Bytes(_)) => {
-                        let value = row
-                            .text(column)
-                            .and_then(|value| value.parse::<u64>().ok())
-                            .ok_or_else(crate::native::invalid)?;
+                        let value = Counter::parse(declared.ok_or_else(crate::native::invalid)?)?.get();
                         counters.push(NativeCounterSample::gauge(
                             name,
                             value,
@@ -282,16 +271,10 @@ mod tests {
     use super::*;
     #[test]
     fn invalid_resource_values_stay_unknown_and_unlimited_is_not_zero_or_missing() {
-        for value in [None, Some("NaN"), Some("inf"), Some("-1"), Some("1.1")] {
-            let mut partial = false;
-            assert!(number(value.map(str::to_string), true, &mut partial).is_none());
-            assert!(partial);
-        }
         let mut partial = false;
-        assert_eq!(number(Some("0".into()), true, &mut partial), Some(0.0));
+        assert_eq!(limit(Some("-1"), &mut partial), Some(MemoryLimit::Unlimited));
+        assert_eq!(limit(Some("0"), &mut partial), Some(MemoryLimit::Bytes(0.0)));
         assert!(!partial);
-        assert_eq!(limit(Some("-1".into()), &mut partial), Some(MemoryLimit::Unlimited));
-        assert_eq!(limit(Some("0".into()), &mut partial), Some(MemoryLimit::Bytes(0.0)));
         assert_eq!(limit(None, &mut partial), None);
         assert!(partial);
     }

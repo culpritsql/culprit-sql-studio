@@ -9,7 +9,7 @@ use tokio_postgres::SimpleQueryMessage;
 const CANCELLATION_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) enum ReadDispatch {
     Simple,
-    TextArray(Vec<String>),
+    Array(ArrayParameter),
 }
 pub(super) struct ReadRequest {
     pub sql: String,
@@ -158,8 +158,8 @@ async fn drain(
             });
             drain_messages(stream, request, progress, limits, output).await
         }
-        ReadDispatch::TextArray(values) => {
-            let parameters = [values as &(dyn tokio_postgres::types::ToSql + Sync)];
+        ReadDispatch::Array(values) => {
+            let parameters = [values.value()];
             let stream = client.query_raw(sql.as_str(), parameters).await.map_err(NativeReadFailure::from)?;
             let stream = stream.map(|row| row.map(|row| Message::Row(ReadRow::Native(row))));
             drain_messages(stream, request, progress, limits, output).await

@@ -2,7 +2,7 @@
 use super::*;
 use culprit_core::{MeasurementScope, telemetry::*};
 
-pub use culprit_pgwire::settings::{decode_native, query};
+pub use culprit_pgwire::settings::{decode_native, parameter, query};
 
 mod scan;
 pub(crate) use scan::{CollectedSettings, scan};
@@ -50,12 +50,20 @@ pub(crate) fn capture_rows() -> u32 {
     (SETTINGS.len() + ADVICE.len() + COLLECTION.len()) as u32
 }
 
+fn capture_names() -> impl Iterator<Item = &'static str> {
+    SETTINGS.iter().chain(ADVICE).chain(COLLECTION).copied()
+}
+
 pub(crate) fn capture_query(limit: usize) -> String {
-    query(&SETTINGS.iter().chain(ADVICE).chain(COLLECTION).copied().collect::<Vec<_>>(), limit)
+    query(&capture_names().collect::<Vec<_>>(), limit)
+}
+
+pub(crate) fn capture_parameter() -> culprit_pgwire::ArrayParameter {
+    parameter(capture_names())
 }
 
 pub(crate) fn decode(row: &Row) -> Result<SettingObservation> {
-    decode_native(row, SETTINGS.iter().chain(ADVICE).chain(COLLECTION).copied(), MeasurementScope::Server)
+    decode_native(row, capture_names(), MeasurementScope::Server)
 }
 
 #[cfg(test)]

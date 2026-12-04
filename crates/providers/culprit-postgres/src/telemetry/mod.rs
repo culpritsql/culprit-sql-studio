@@ -331,6 +331,7 @@ fn snapshot_source_with_profile(
         metadata: None,
         instance: None,
         memory_access: native::memory::Access::Unsupported,
+        rows_read: 0,
         acquisition: None,
         generation: None,
         profile,
@@ -347,6 +348,7 @@ struct PostgresSnapshotReader<R = ReadSession> {
     metadata: Option<Metadata>,
     instance: Option<SharedResourceIdentity>,
     memory_access: native::memory::Access,
+    rows_read: usize,
     acquisition: Option<native::local_context::Context>,
     generation: Option<u64>,
     profile: Option<culprit_read::SourceProfileGuard>,
@@ -505,12 +507,17 @@ impl<R: SnapshotIo> SnapshotReader for PostgresSnapshotReader<R> {
         self.check_profile()?;
         let meta = self.metadata.as_ref().ok_or_else(native::invalid)?;
         let query = self.recipe.query(meta, &request.budget, self.memory_access, self.owner.spec())?;
-        self.io.begin_stream(&query, request.budget.max_snapshot_rows as usize + 1).await
+        let parameter = matches!(self.recipe, Recipe::Settings).then(native::settings::capture_parameter);
+        self.io.begin_stream(&query, request.budget.max_snapshot_rows as usize + 1, parameter).await
     }
     async fn next_batch(&mut self) -> Result<ReadBatch<Row>> {
         self.check_profile()?;
         let batch = self.io.next_batch().await?;
         self.check_profile()?;
+        if matches!(self.recipe, Recipe::Catalog(_) | Recipe::Replication) {
+            self.rows_read += batch.rows.len();
+            culprit_pgwire::read::check_declaration_limit(self.rows_read, self.budget.max_snapshot_rows as usize)?;
+        }
         Ok(batch)
     }
     fn decode(&self, row: &Row, description: &CollectionDescription) -> Result<SnapshotRecord> {

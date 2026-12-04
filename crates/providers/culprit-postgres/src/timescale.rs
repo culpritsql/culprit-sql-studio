@@ -3,35 +3,65 @@
 //! continuous-aggregate materialization tables never receive application schema/index advice.
 
 use crate::read::QueryRead;
-use crate::{probe::Probe, read::query, rows::Row, sources};
+use crate::{probe::Probe, rows::Row};
 use culprit_core::signals::{HypertableChunk, HypertableStorage};
 use culprit_core::{Coverage, Snapshot, TableStorage};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn managed_schema(schema: &str) -> bool {
-    schema.starts_with("_timescaledb_") || schema == "timescaledb_information"
+use culprit_model::Counter;
+use culprit_postgres_knowledge::timescale::{
+    Chunk, ExtensionRead, Hypertable, IndexSize, chunks_sql, hypertable_sizes, hypertables_sql, indexes_sql,
+    managed_schema,
+};
+
+const ROW_LIMIT: usize = culprit_core::limits::MAX_RESULT_ROWS - 1;
+
+async fn read_extension<T>(
+    reader: &mut impl QueryRead,
+    sql: &str,
+    decode: fn(&Row) -> culprit_core::Result<T>,
+    coverage: &mut Coverage,
+    source: &culprit_core::Source,
+) -> ExtensionRead<T> {
+    let result = reader.query(sql, ROW_LIMIT + 1).await.and_then(|rows| {
+        if rows.len() > ROW_LIMIT {
+            return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
+        }
+        rows.iter().map(decode).collect::<culprit_core::Result<Vec<_>>>()
+    });
+    match result {
+        Ok(rows) => {
+            coverage.completed(source, rows.len());
+            ExtensionRead::Complete(rows)
+        }
+        Err(error) => {
+            coverage.source_failed(source, &error);
+            if error.code == culprit_core::ErrorCode::PermissionDenied {
+                ExtensionRead::Denied
+            } else {
+                ExtensionRead::Partial(Vec::new())
+            }
+        }
+    }
 }
 
 pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut Snapshot) {
     let Some(schema) = probe.timescale_schema.as_deref() else { return };
-    let api = probe.owner.spec().dialect().quote(schema);
     let mut coverage = Coverage::default();
-    let sql = format!(
-        "SELECT h.hypertable_schema AS schema_name, h.hypertable_name AS table_name,
-                h.num_chunks, h.compression_enabled,
-                (SELECT count(*) FROM timescaledb_information.chunks c
-                  WHERE c.hypertable_schema = h.hypertable_schema AND c.hypertable_name = h.hypertable_name
-                    AND c.is_compressed) AS compressed_chunks,
-                (SELECT string_agg(d.column_name, chr(31) ORDER BY d.dimension_number)
-                   FROM timescaledb_information.dimensions d
-                  WHERE d.hypertable_schema = h.hypertable_schema AND d.hypertable_name = h.hypertable_name) AS dimensions,
-                {api}.approximate_row_count(to_regclass(format('%I.%I', h.hypertable_schema, h.hypertable_name))) AS rows,
-                sizes.table_bytes, sizes.index_bytes, sizes.toast_bytes, sizes.total_bytes
-           FROM timescaledb_information.hypertables h
-           LEFT JOIN LATERAL {api}.hypertable_detailed_size(to_regclass(format('%I.%I', h.hypertable_schema, h.hypertable_name))) sizes ON true
-          WHERE h.hypertable_schema !~ '^_timescaledb_'"
-    );
-    let Some(hypertables) = coverage.read_rows(&sources::HYPERTABLES, query(client, &sql).await) else {
+    let limit = (ROW_LIMIT + 1) as u32;
+    let hypertables = read_extension(
+        client,
+        &hypertables_sql(schema, limit),
+        hypertable,
+        &mut coverage,
+        &culprit_postgres_knowledge::PostgresRead::Hypertables.source(),
+    )
+    .await;
+    let Some(sizes) = hypertable_sizes(&hypertables) else {
+        if hypertables.complete().is_some() {
+            let error = culprit_pgwire::helpers::invalid();
+            coverage.source_failed(&culprit_postgres_knowledge::PostgresRead::Hypertables.source(), &error);
+        }
         // Empty-parent counters must not become positive evidence when the extension's real catalog is unavailable.
         unresolved_catalog(snapshot);
         if let Some(workload) = &mut snapshot.workload {
@@ -53,29 +83,26 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
         coverage.append_to(snapshot);
         return;
     };
-    let hypertables: Vec<Hypertable> = hypertables.iter().map(Hypertable::of).collect();
-    apply_hypertables(snapshot, &hypertables);
-    let sql = format!(
-        "SELECT h.hypertable_schema, h.hypertable_name, sizes.chunk_schema, sizes.chunk_name,
-                c.is_compressed, sizes.table_bytes, sizes.index_bytes, sizes.toast_bytes, sizes.total_bytes,
-                {api}.approximate_row_count(to_regclass(format('%I.%I', sizes.chunk_schema, sizes.chunk_name))) AS rows
-           FROM timescaledb_information.hypertables h
-           CROSS JOIN LATERAL {api}.chunks_detailed_size(to_regclass(format('%I.%I', h.hypertable_schema, h.hypertable_name))) sizes
-           JOIN timescaledb_information.chunks c ON c.chunk_schema = sizes.chunk_schema AND c.chunk_name = sizes.chunk_name
-          WHERE h.hypertable_schema !~ '^_timescaledb_'"
-    );
-    let chunks = coverage.read_rows(&sources::CHUNKS, query(client, &sql).await);
-    let roots: BTreeSet<_> = hypertables.iter().map(|r| (r.schema.clone(), r.name.clone())).collect();
-    if let Some(chunks) = chunks {
+    apply_hypertables(snapshot, &sizes);
+    let chunks = read_extension(
+        client,
+        &chunks_sql(schema, limit),
+        chunk,
+        &mut coverage,
+        &culprit_postgres_knowledge::PostgresRead::Chunks.source(),
+    )
+    .await;
+    let roots: BTreeSet<_> = sizes.keys().copied().collect();
+    if let Some(chunks) = chunks.complete() {
         let mut by_owner = BTreeMap::<(String, String), BTreeMap<(String, String), HypertableChunk>>::new();
         for row in chunks {
-            let owner = (row.string("hypertable_schema"), row.string("hypertable_name"));
+            let owner = (row.hypertable_schema.clone(), row.hypertable_name.clone());
             let chunk = HypertableChunk {
-                schema: row.string("chunk_schema"),
-                name: row.string("chunk_name"),
-                rows: row.number("rows"),
-                total_bytes: row.number("total_bytes"),
-                compressed: row.flag("is_compressed"),
+                schema: row.chunk_schema.clone(),
+                name: row.chunk_name.clone(),
+                rows: row.rows,
+                total_bytes: bytes(row.total_bytes),
+                compressed: row.is_compressed,
             };
             let key = (chunk.schema.clone(), chunk.name.clone());
             by_owner
@@ -103,7 +130,7 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
     // empty counters as unused, or advise users to drop extension-managed indexes individually.
     snapshot.indexes.retain(|i| !managed_schema(&i.schema));
     for index in &mut snapshot.indexes {
-        if roots.contains(&(index.schema.clone(), index.table.clone())) {
+        if roots.contains(&(index.schema.as_str(), index.table.as_str())) {
             index.reads = None;
             index.scans = None;
             index.writes = None;
@@ -111,21 +138,22 @@ pub async fn collect(client: &mut impl QueryRead, probe: &Probe, snapshot: &mut 
             index.size_bytes = None;
         }
     }
-    let sql = format!(
-        "SELECT h.hypertable_schema AS schema_name, h.hypertable_name AS table_name, i.indexname,
-                {api}.hypertable_index_size(to_regclass(format('%I.%I', i.schemaname, i.indexname))) AS bytes
-           FROM timescaledb_information.hypertables h
-           JOIN pg_indexes i ON i.schemaname = h.hypertable_schema AND i.tablename = h.hypertable_name
-          WHERE h.hypertable_schema !~ '^_timescaledb_'"
-    );
-    if let Some(indexes) = coverage.read_rows(&sources::HYPERTABLE_INDEXES, query(client, &sql).await) {
+    let indexes = read_extension(
+        client,
+        &indexes_sql(schema, limit),
+        index_size,
+        &mut coverage,
+        &culprit_postgres_knowledge::PostgresRead::HypertableIndexes.source(),
+    )
+    .await;
+    if let Some(indexes) = indexes.complete() {
         for row in indexes {
-            if let Some(index) = snapshot.indexes.iter_mut().find(|i| {
-                i.schema == row.string("schema_name")
-                    && i.table == row.string("table_name")
-                    && i.name == row.string("indexname")
-            }) {
-                index.size_bytes = row.number("bytes");
+            if let Some(index) = snapshot
+                .indexes
+                .iter_mut()
+                .find(|i| i.schema == row.schema_name && i.table == row.table_name && i.name == row.indexname)
+            {
+                index.size_bytes = bytes(row.bytes);
             }
         }
     }
@@ -196,62 +224,97 @@ fn clear_parent_counters(table: &mut culprit_core::TableStat) {
     table.modifications_since_analyze = None;
 }
 
-struct Hypertable {
-    schema: String,
-    name: String,
-    rows: Option<f64>,
-    table_bytes: Option<f64>,
-    index_bytes: Option<f64>,
-    toast_bytes: Option<f64>,
-    total_bytes: Option<f64>,
-    storage: HypertableStorage,
+fn counter(row: &Row, alias: &str) -> culprit_core::Result<Option<Counter>> {
+    row.value(alias).ok_or_else(culprit_pgwire::helpers::invalid)?.map(Counter::parse).transpose()
 }
 
-impl Hypertable {
-    fn of(row: &Row) -> Self {
-        Self {
-            schema: row.string("schema_name"),
-            name: row.string("table_name"),
-            rows: row.number("rows"),
-            table_bytes: row.number("table_bytes"),
-            index_bytes: row.number("index_bytes"),
-            toast_bytes: row.number("toast_bytes"),
-            total_bytes: row.number("total_bytes"),
-            storage: HypertableStorage {
-                chunks: row.text("num_chunks").and_then(|v| v.parse().ok()),
-                compressed_chunks: row.text("compressed_chunks").and_then(|v| v.parse().ok()),
-                dimensions: row.list("dimensions"),
-                compression_enabled: row.flag("compression_enabled"),
-                chunk_details: None,
-            },
-        }
-    }
+fn rows(row: &Row) -> culprit_core::Result<Option<f64>> {
+    row.value("rows")
+        .ok_or_else(culprit_pgwire::helpers::invalid)?
+        .map(|value| {
+            value
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .ok_or_else(culprit_pgwire::helpers::invalid)
+        })
+        .transpose()
 }
 
-fn apply_hypertables(snapshot: &mut Snapshot, rows: &[Hypertable]) {
-    // Distributed hypertable size APIs may return one row per data node. The metadata and logical row estimate are
-    // repeated, while byte counts are additive.
-    let mut groups = BTreeMap::<(String, String), Vec<&Hypertable>>::new();
-    for row in rows {
-        groups.entry((row.schema.clone(), row.name.clone())).or_default().push(row);
-    }
-    for ((schema, name), rows) in groups {
-        let Some(table) = snapshot.tables.iter_mut().find(|t| t.schema == schema && t.name == name) else { continue };
-        let first = rows[0];
+fn hypertable(row: &Row) -> culprit_core::Result<Hypertable> {
+    use culprit_pgwire::helpers::{flag, text};
+    Ok(Hypertable {
+        schema_name: text(row, "schema_name")?,
+        table_name: text(row, "table_name")?,
+        rows: rows(row)?,
+        num_chunks: counter(row, "num_chunks")?,
+        compressed_chunks: counter(row, "compressed_chunks")?,
+        dimensions: row
+            .value("dimensions")
+            .ok_or_else(culprit_pgwire::helpers::invalid)?
+            .map(|value| value.split(culprit_pgwire::LIST_SEPARATOR).map(str::to_owned).collect())
+            .unwrap_or_default(),
+        compression_enabled: flag(row, "compression_enabled")?,
+        table_bytes: counter(row, "table_bytes")?,
+        index_bytes: counter(row, "index_bytes")?,
+        toast_bytes: counter(row, "toast_bytes")?,
+        total_bytes: counter(row, "total_bytes")?,
+    })
+}
+
+fn chunk(row: &Row) -> culprit_core::Result<Chunk> {
+    use culprit_pgwire::helpers::{flag, text};
+    Ok(Chunk {
+        hypertable_schema: text(row, "hypertable_schema")?,
+        hypertable_name: text(row, "hypertable_name")?,
+        chunk_schema: text(row, "chunk_schema")?,
+        chunk_name: text(row, "chunk_name")?,
+        is_compressed: flag(row, "is_compressed")?,
+        rows: rows(row)?,
+        table_bytes: counter(row, "table_bytes")?,
+        index_bytes: counter(row, "index_bytes")?,
+        toast_bytes: counter(row, "toast_bytes")?,
+        total_bytes: counter(row, "total_bytes")?,
+    })
+}
+
+fn index_size(row: &Row) -> culprit_core::Result<IndexSize> {
+    use culprit_pgwire::helpers::text;
+    Ok(IndexSize {
+        schema_name: text(row, "schema_name")?,
+        table_name: text(row, "table_name")?,
+        indexname: text(row, "indexname")?,
+        bytes: counter(row, "bytes")?,
+    })
+}
+
+fn bytes(value: Option<Counter>) -> Option<f64> {
+    value.map(|count| count.get() as f64)
+}
+
+fn apply_hypertables(snapshot: &mut Snapshot, rows: &BTreeMap<(&str, &str), Hypertable>) {
+    for table in &mut snapshot.tables {
+        let Some(row) = rows.get(&(table.schema.as_str(), table.name.as_str())) else { continue };
         table.kind = Some("hypertable".into());
-        table.rows = first.rows;
-        let sum = |field: fn(&Hypertable) -> Option<f64>| rows.iter().map(|r| field(r)).sum::<Option<f64>>();
-        table.total_bytes = sum(|r| r.total_bytes);
-        table.index_bytes = sum(|r| r.index_bytes);
-        table.data_bytes = sum(|r| r.table_bytes).zip(sum(|r| r.toast_bytes)).map(|(a, b)| a + b);
+        table.rows = row.rows;
+        table.total_bytes = bytes(row.total_bytes);
+        table.index_bytes = bytes(row.index_bytes);
+        table.data_bytes = bytes(row.table_bytes).zip(bytes(row.toast_bytes)).map(|(data, toast)| data + toast);
         clear_parent_counters(table);
-        table.storage.get_or_insert_with(TableStorage::default).hypertable = Some(first.storage.clone());
+        table.storage.get_or_insert_with(TableStorage::default).hypertable = Some(HypertableStorage {
+            chunks: row.num_chunks.and_then(|count| count.get().try_into().ok()),
+            compressed_chunks: row.compressed_chunks.and_then(|count| count.get().try_into().ok()),
+            dimensions: row.dimensions.clone(),
+            compression_enabled: row.compression_enabled,
+            chunk_details: None,
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sources;
     use culprit_core::engine_ids;
 
     #[tokio::test]
@@ -299,24 +362,26 @@ mod tests {
         serde_json::from_str(include_str!("../../../../fixtures/postgres-demo.json")).unwrap()
     }
 
-    fn metadata(snapshot: &Snapshot, bytes: Option<f64>) -> Hypertable {
+    fn metadata(snapshot: &Snapshot, bytes: Option<u64>) -> Hypertable {
         let table = &snapshot.tables[0];
         Hypertable {
-            schema: table.schema.clone(),
-            name: table.name.clone(),
+            schema_name: table.schema.clone(),
+            table_name: table.name.clone(),
             rows: Some(120000.0),
-            table_bytes: bytes,
-            toast_bytes: Some(10.0),
-            index_bytes: Some(20.0),
-            total_bytes: bytes.map(|n| n + 30.0),
-            storage: HypertableStorage {
-                chunks: Some(14),
-                compressed_chunks: Some(7),
-                dimensions: vec!["observed_at".into()],
-                compression_enabled: true,
-                chunk_details: None,
-            },
+            table_bytes: bytes.map(Counter::new),
+            toast_bytes: Some(Counter::new(10)),
+            index_bytes: Some(Counter::new(20)),
+            total_bytes: bytes.map(|value| Counter::new(value + 30)),
+            num_chunks: Some(Counter::new(14)),
+            compressed_chunks: Some(Counter::new(7)),
+            dimensions: vec!["observed_at".into()],
+            compression_enabled: true,
         }
+    }
+
+    fn apply_complete(snapshot: &mut Snapshot, rows: Vec<Hypertable>) {
+        let read = ExtensionRead::Complete(rows);
+        apply_hypertables(snapshot, &hypertable_sizes(&read).unwrap());
     }
 
     #[test]
@@ -325,8 +390,8 @@ mod tests {
         snapshot.tables[0].storage =
             Some(TableStorage { options: vec!["trigger=audit:INSERT".into()], ..Default::default() });
         let other = serde_json::to_value(&snapshot.tables[1]).unwrap();
-        let metadata = metadata(&snapshot, Some(1000.0));
-        apply_hypertables(&mut snapshot, &[metadata]);
+        let metadata = metadata(&snapshot, Some(1000));
+        apply_complete(&mut snapshot, vec![metadata]);
         let table = &snapshot.tables[0];
         assert_eq!(table.rows, Some(120000.0));
         assert_eq!(table.total_bytes, Some(1030.0));
@@ -341,13 +406,13 @@ mod tests {
     #[test]
     fn node_sizes_are_additive_but_repeated_row_estimates_are_not() {
         let mut snapshot = snapshot();
-        let a = metadata(&snapshot, Some(1000.0));
-        let b = metadata(&snapshot, Some(2000.0));
-        apply_hypertables(&mut snapshot, &[a, b]);
+        let a = metadata(&snapshot, Some(1000));
+        let b = metadata(&snapshot, Some(2000));
+        apply_complete(&mut snapshot, vec![a, b]);
         assert_eq!(snapshot.tables[0].rows, Some(120000.0));
         assert_eq!(snapshot.tables[0].total_bytes, Some(3060.0));
         let missing = metadata(&snapshot, None);
-        apply_hypertables(&mut snapshot, &[missing]);
+        apply_complete(&mut snapshot, vec![missing]);
         assert!(snapshot.tables[0].total_bytes.is_none());
     }
 

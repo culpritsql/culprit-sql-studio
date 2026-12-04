@@ -1,36 +1,33 @@
-use crate::read::{NoticeRead, query};
-use crate::{
-    global,
-    probe::{Probe, node_id},
-    sources,
-};
+use crate::read::NoticeRead;
+use crate::{global, probe::Probe};
 use culprit_core::{Capability, Coverage, Pressure, Result, Snapshot, SourceState, t};
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 mod tests;
 
-type Epochs = BTreeMap<String, Option<String>>;
-async fn epochs(session: &mut impl NoticeRead, probe: &Probe) -> Result<Epochs> {
-    let rows = query(
-        session,
-        &format!(
-            "SELECT server_uuid::text AS node,{} AS reset
-        FROM pg_catalog.\"gv$pg_stat_database\" WHERE datid={}",
-            crate::probe::timestamp("stats_reset"),
-            probe.oid
-        ),
-    )
-    .await?;
-    rows.into_iter()
-        .map(|r| {
-            Ok((
-                node_id(&r.string("node"))
-                    .ok_or_else(|| culprit_core::Error::invalid(t!("provider.yugabyte.error.unknown_node")))?,
-                r.text("reset"),
-            ))
+use culprit_yugabyte_knowledge::{
+    DocdbRead, YugabyteRow,
+    docdb::{CounterEpoch, NodeId, ReadOutcome, common_epoch, database_epochs_sql, index_reads, index_usage_sql},
+};
+
+async fn epochs(session: &mut impl NoticeRead, probe: &Probe) -> Result<Vec<CounterEpoch>> {
+    let rows = session.query(&database_epochs_sql(probe.oid, MAX_NODES as u32), MAX_NODES + 1).await?;
+    if rows.len() > MAX_NODES {
+        return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
+    }
+    let mut ids = BTreeSet::new();
+    let mut epochs = rows
+        .iter()
+        .map(|row| match DocdbRead::CounterEpochs.decode(|name| row.value(name))? {
+            YugabyteRow::CounterEpochs(epoch) if ids.insert(epoch.node.clone()) => Ok(epoch),
+            _ => Err(crate::row::invalid()),
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    epochs.sort_by(|left, right| left.node.cmp(&right.node));
+    Ok(epochs)
 }
+
+const MAX_NODES: usize = 1000;
 
 pub(crate) async fn read(
     session: &mut impl NoticeRead,
@@ -42,7 +39,7 @@ pub(crate) async fn read(
     snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ConnectedMember));
     if !probe.global {
         coverage.recorded_message(
-            &sources::INDEX_USAGE,
+            &DocdbRead::IndexUsage.source(),
             SourceState::Unavailable,
             culprit_core::message!("provider.yugabyte.coverage.index_usage_local"),
         );
@@ -57,7 +54,7 @@ pub(crate) async fn read(
     let notices = session.notices();
     let inventory = global::nodes_from(session).await;
     if let Err(error) = &inventory {
-        coverage.read::<()>(&sources::INDEX_USAGE, Err(error.clone()));
+        coverage.read::<()>(&DocdbRead::IndexUsage.source(), Err(error.clone()));
         coverage.lacking(
             Capability::IndexUsage,
             culprit_core::message!("provider.yugabyte.capability.index_usage.contributors"),
@@ -66,15 +63,16 @@ pub(crate) async fn read(
         return;
     }
     let before = epochs(session, probe).await;
+    let limit = culprit_core::limits::MAX_RESULT_ROWS - 1;
+    let sql = index_usage_sql(true, limit as u32).expect("the global index view is available");
     let rows = coverage.read_rows(
-        &sources::INDEX_USAGE,
-        query(
-            session,
-            "SELECT schemaname,relname,indexrelname,sum(idx_scan)::float8 AS reads,
-            count(DISTINCT server_uuid)::text AS nodes FROM pg_catalog.\"gv$pg_stat_user_indexes\"
-         GROUP BY schemaname,relname,indexrelname",
-        )
-        .await,
+        &DocdbRead::IndexUsage.source(),
+        session.query(&sql, limit + 1).await.and_then(|rows| {
+            if rows.len() > limit {
+                return Err(culprit_core::telemetry::CollectionStop::RowLimit.error());
+            }
+            Ok(rows)
+        }),
     );
     let after = epochs(session, probe).await;
     let last_inventory = global::nodes_from(session).await;
@@ -85,12 +83,16 @@ pub(crate) async fn read(
         .zip(inventory.as_ref().ok())
         .zip(last_inventory.as_ref().ok())
         .is_some_and(|(((a, b), expected), last)| {
-            a == b && expected == last && &a.keys().cloned().collect::<BTreeSet<_>>() == expected
+            a == b
+                && expected == last
+                && a.iter().map(|epoch| epoch.node.as_str()).eq(expected.iter().map(String::as_str))
         })
         && session.notices() == notices;
     let Some(rows) = rows.filter(|_| complete) else {
-        coverage
-            .partial(&sources::INDEX_USAGE, culprit_core::message!("provider.yugabyte.coverage.index_usage_changed"));
+        coverage.partial(
+            &DocdbRead::IndexUsage.source(),
+            culprit_core::message!("provider.yugabyte.coverage.index_usage_changed"),
+        );
         coverage.lacking(
             Capability::IndexUsage,
             culprit_core::message!("provider.yugabyte.capability.index_usage.contributors"),
@@ -99,23 +101,26 @@ pub(crate) async fn read(
         return;
     };
     let epochs = before.unwrap_or_default();
-    let reset = epochs
-        .values()
-        .map(|at| at.as_deref().filter(|at| culprit_core::format::epoch_seconds(at).is_some()))
-        .collect::<Option<Vec<_>>>()
-        .and_then(|dates| dates.into_iter().max());
-    let count = epochs.len();
+    let nodes = epochs.iter().map(|epoch| epoch.node.clone()).collect::<BTreeSet<NodeId>>();
+    let observations = ReadOutcome::Complete(epochs);
+    let reset = common_epoch(&nodes, &nodes, &observations, &observations).map(|at| at.as_str());
+    let count = nodes.len();
     let mut usage = BTreeMap::new();
     let mut partial = false;
     for row in rows {
-        if row.string("nodes").parse::<usize>().ok() != Some(count) {
+        let Ok(YugabyteRow::IndexUsage(row)) = DocdbRead::IndexUsage.decode(|name| row.value(name)) else {
+            partial = true;
+            continue;
+        };
+        if row.nodes as usize != count {
             partial = true;
             continue;
         }
-        usage.insert(
-            (row.string("schemaname"), row.string("relname"), row.string("indexrelname")),
-            row.number("reads").filter(|n| *n >= 0.0),
-        );
+        let reads = index_reads(&row, count, complete).map(|value| value.get() as f64);
+        let key = (row.schemaname, row.relname, row.indexrelname);
+        if usage.insert(key, reads).is_some() {
+            partial = true;
+        }
     }
     for index in &mut snapshot.indexes {
         let key = (index.schema.clone(), index.table.clone(), index.name.clone());
@@ -127,8 +132,10 @@ pub(crate) async fn read(
         }
     }
     if partial {
-        coverage
-            .partial(&sources::INDEX_USAGE, culprit_core::message!("provider.yugabyte.coverage.index_usage_partial"));
+        coverage.partial(
+            &DocdbRead::IndexUsage.source(),
+            culprit_core::message!("provider.yugabyte.coverage.index_usage_partial"),
+        );
         coverage.lacking(
             Capability::IndexUsage,
             culprit_core::message!("provider.yugabyte.capability.index_usage.partial"),
@@ -139,7 +146,11 @@ pub(crate) async fn read(
         snapshot.set_index_usage_scope(Some(culprit_core::operations::IndexUsageScope::ObservedMembers));
         coverage.delivered(Capability::IndexUsage);
     }
-    let common_reset = reset.filter(|at| epochs.values().all(|value| value.as_deref() == Some(*at)));
+    let common_reset = reset.filter(|at| {
+        observations.complete().is_some_and(|epochs| {
+            epochs.iter().all(|epoch| epoch.reset.as_ref().is_some_and(|reset| reset.as_str() == *at))
+        })
+    });
     if let Some(hours) = common_reset
         .and_then(culprit_core::format::epoch_seconds)
         .zip(culprit_core::format::epoch_seconds(&probe.now))

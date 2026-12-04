@@ -170,17 +170,35 @@ impl<R: QueryRead> QueryRead for SameConnection<'_, R> {
         self.reader.connection_generation()
     }
     async fn query(&mut self, sql: &str, limit: usize) -> Result<Vec<Row>> {
-        if self.reader.connection_generation() != Some(self.generation) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        self.check()?;
         let rows = self.reader.query(sql, limit).await?;
-        if self.reader.connection_generation() != Some(self.generation) {
-            return Err(CollectionStop::SourceChanged.error());
-        }
+        self.check()?;
+        Ok(rows)
+    }
+
+    async fn query_array_rows(
+        &mut self,
+        sql: &str,
+        values: culprit_pgwire::ArrayParameter,
+        limit: usize,
+    ) -> Result<Vec<Row>> {
+        self.check()?;
+        let rows = self.reader.query_array_rows(sql, values, limit).await?;
+        self.check()?;
         Ok(rows)
     }
 }
 impl<'a, R> SameConnection<'a, R> {
+    fn check(&self) -> Result<()>
+    where
+        R: QueryRead,
+    {
+        if self.reader.connection_generation() != Some(self.generation) {
+            return Err(CollectionStop::SourceChanged.error());
+        }
+        Ok(())
+    }
+
     pub(crate) fn new(reader: &'a mut R, generation: u64) -> Self {
         Self { reader, generation }
     }

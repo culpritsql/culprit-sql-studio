@@ -1,6 +1,6 @@
 //! Shared `pg_stat_activity` metadata projection, decoding, and generation-checked SQL enrichment.
 use crate::{
-    helpers::{integer, invalid, iso_micros, leading_keyword, text},
+    helpers::{integer, invalid, leading_keyword, text},
     read::QueryRead,
     rows::Row,
 };
@@ -43,62 +43,28 @@ impl ActivityFrame {
     }
 }
 
-fn age(start: &str) -> String {
-    format!(
-        "CASE WHEN {start} IS NOT NULL AND stamp.at>={start} THEN floor(extract(epoch FROM stamp.at-{start})*1000)::text END"
-    )
-}
-
 pub fn query_for_version(version: u32, limit: usize) -> String {
-    query_layout(version >= 140_000, "'client backend'", "", limit)
+    culprit_postgres_family_knowledge::activity::query_for_version(version, row_limit(limit))
 }
 
 pub fn query_layout(query_id: bool, backend_types: &str, extra_columns: &str, limit: usize) -> String {
-    metadata_query(
-        query_id,
-        extra_columns,
-        &format!(
-            "SELECT * FROM pg_catalog.pg_stat_activity WHERE pid<>pg_catalog.pg_backend_pid()
-             AND datid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())
-             AND backend_type IN ({backend_types})"
-        ),
-        limit,
-        "",
-    )
+    culprit_postgres_family_knowledge::activity::query_layout(query_id, backend_types, extra_columns, row_limit(limit))
 }
 
-pub fn target_query(query_id: bool, pid: u32, backend_types: &str, extra_columns: &str) -> String {
-    metadata_query(
-        query_id,
-        extra_columns,
-        &format!(
-            "SELECT * FROM pg_catalog.pg_stat_activity WHERE pid={pid} AND pid<>pg_catalog.pg_backend_pid()
-             AND datid=(SELECT oid FROM pg_catalog.pg_database WHERE datname=pg_catalog.current_database())
-             AND backend_type IN ({backend_types})"
-        ),
-        1,
-        "",
-    )
-}
+pub use culprit_postgres_family_knowledge::activity::target_query;
 
 pub fn metadata_query(query_id: bool, extra_columns: &str, selection: &str, limit: usize, ctes: &str) -> String {
-    let query_id = if query_id { "a.query_id::text" } else { "NULL::text" };
-    format!(
-        "WITH {ctes}stamp AS (SELECT pg_catalog.clock_timestamp() AS at)
-        SELECT {} AS observed_at,a.pid::text AS pid,{} AS backend_start,{} AS query_start,{} AS transaction_start,
-        a.datid::text AS database_oid,a.datname AS database,a.backend_type,a.usename AS username,a.application_name,
-        coalesce(a.client_hostname,pg_catalog.host(a.client_addr)) AS host,coalesce(a.state,a.backend_type) AS state,
-        a.wait_event_type,a.wait_event,{} AS elapsed_ms,{} AS transaction_ms,{} AS idle_ms,
-        {query_id} AS query_id{extra_columns}
-        FROM stamp LEFT JOIN LATERAL ({selection} LIMIT {limit}) a ON true",
-        iso_micros("stamp.at"),
-        iso_micros("a.backend_start"),
-        iso_micros("a.query_start"),
-        iso_micros("a.xact_start"),
-        age("a.query_start"),
-        age("a.xact_start"),
-        age("a.state_change")
+    culprit_postgres_family_knowledge::activity::metadata_query(
+        query_id,
+        extra_columns,
+        selection,
+        row_limit(limit),
+        ctes,
     )
+}
+
+fn row_limit(limit: usize) -> u32 {
+    u32::try_from(limit).unwrap_or(u32::MAX)
 }
 
 pub fn optional_counter(row: &Row, name: &str) -> Result<Option<String>> {
@@ -270,7 +236,7 @@ async fn read_baseline<R: QueryRead>(
     Ok(BaselineFrame {
         frame: ActivityFrame { at, records, locks: vec![] },
         native_rows: native_rows.try_into().map_err(|_| invalid())?,
-        limited: native_rows > limit,
+        limited: native_rows > limit || crate::read::check_declaration_limit(native_rows, limit).is_err(),
     })
 }
 

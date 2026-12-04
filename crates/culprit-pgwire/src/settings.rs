@@ -5,11 +5,15 @@ use crate::{
 };
 use culprit_core::{MeasurementScope, Result, telemetry::*};
 
+use crate::ArrayParameter;
+use culprit_postgres_family_knowledge::settings::{self, SettingRow};
+
 pub fn query(names: &[&str], limit: usize) -> String {
-    let names = names.iter().map(|name| format!("'{}'", name.replace('\'', "''"))).collect::<Vec<_>>().join(", ");
-    format!(
-        "SELECT name, setting, unit, boot_val, source, context, pending_restart FROM pg_catalog.pg_settings WHERE name IN ({names}) ORDER BY name LIMIT {limit}"
-    )
+    settings::query(names, u32::try_from(limit).unwrap_or(u32::MAX))
+}
+
+pub fn parameter<'a>(names: impl IntoIterator<Item = &'a str>) -> ArrayParameter {
+    ArrayParameter::Text(names.into_iter().map(str::to_owned).collect())
 }
 
 pub fn decode_native<'a>(
@@ -21,29 +25,32 @@ pub fn decode_native<'a>(
     if !allowed.into_iter().any(|allowed| allowed == name) {
         return Err(invalid());
     }
-    let source = text(row, "source")?;
-    let context = text(row, "context")?;
-    let scope =
-        if source == "session" || matches!(context.as_str(), "user" | "superuser" | "backend" | "superuser-backend") {
-            MeasurementScope::Session
-        } else {
-            server_scope
-        };
-    let default_value = row.text("boot_val");
+    let optional = |alias| row.value(alias).ok_or_else(invalid).map(|value| value.map(str::to_owned));
+    let native = SettingRow {
+        name,
+        setting: optional("setting")?,
+        unit: optional("unit")?,
+        boot_value: optional("boot_value")?,
+        source: text(row, "source")?,
+        context: text(row, "context")?,
+        pending_restart: flag(row, "pending_restart")?,
+    };
+    let scope = native.scope(server_scope);
+    let default_value = native.boot_value;
     let observation = SettingObservation {
         source: "pg_settings".into(),
         namespace: "pg_catalog.pg_settings".into(),
-        name,
+        name: native.name,
         scope,
         nature: SettingNature::Configuration,
         value: None,
-        value_in_use: row.text("setting"),
+        value_in_use: native.setting,
         value_for_secondary: None,
-        unit: row.text("unit"),
-        native_context: Some(context),
-        native_source: Some(source.clone()),
-        pending_restart: Some(flag(row, "pending_restart")?),
-        native_is_default: Some(source == "default"),
+        unit: native.unit,
+        native_context: Some(native.context),
+        native_source: Some(native.source.clone()),
+        pending_restart: Some(native.pending_restart),
+        native_is_default: Some(native.source == "default"),
         default_source: if default_value.is_some() {
             SettingDefaultSource::NativeValue
         } else {

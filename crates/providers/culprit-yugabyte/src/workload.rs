@@ -9,7 +9,7 @@ use culprit_core::{
     CounterScope, CounterSet, Coverage, ErrorDetail, QueryStat, Result, Spread, Workload, WorkloadKind,
     signals::QueryCosts, t,
 };
-use culprit_yugabyte_knowledge::retries::RetryCounts;
+use culprit_yugabyte_knowledge::{DocdbRead, YugabyteRow, retries::RetryCounts};
 use std::collections::BTreeMap;
 #[cfg(test)]
 mod tests;
@@ -34,7 +34,7 @@ async fn epochs(
             Some(relation) => relation,
             None => {
                 coverage.partial(
-                    &sources::EPOCHS,
+                    &DocdbRead::CounterEpochs.source(),
                     culprit_core::message!("provider.yugabyte.coverage.epochs_not_configured"),
                 );
                 return Ok((result, false));
@@ -65,7 +65,7 @@ async fn epochs(
         Err(error) if terminal(&error) => return Err(error),
         response => response,
     };
-    if let Some(rows) = coverage.read_rows(&sources::EPOCHS, response) {
+    if let Some(rows) = coverage.read_rows(&DocdbRead::CounterEpochs.source(), response) {
         result.complete = session.notices() == before;
         local_owner = !probe.cluster
             && rows.len() == 1
@@ -78,10 +78,15 @@ async fn epochs(
                 .zip(probe.started.as_deref().and_then(|at| culprit_core::telemetry::canonical_time(at).ok()))
                 .is_some_and(|(current, original)| current == original);
         for row in rows {
-            if let Some(node) = if probe.cluster { node_id(&row.string("node")) } else { probe.node.clone() } {
-                result.members.insert(node, row.text("reset"));
-            } else {
-                result.complete = false;
+            match DocdbRead::CounterEpochs.decode(|name| row.value(name)) {
+                Ok(YugabyteRow::CounterEpochs(epoch))
+                    if probe.cluster || probe.node.as_deref() == Some(epoch.node.as_str()) =>
+                {
+                    if result.members.insert(epoch.node.into(), epoch.reset.map(Into::into)).is_some() {
+                        result.complete = false;
+                    }
+                }
+                _ => result.complete = false,
             }
         }
         if probe.cluster {
@@ -102,7 +107,10 @@ async fn epochs(
         }
     }
     if !result.epochs_known() {
-        coverage.partial(&sources::EPOCHS, culprit_core::message!("provider.yugabyte.coverage.epochs_incomplete"));
+        coverage.partial(
+            &DocdbRead::CounterEpochs.source(),
+            culprit_core::message!("provider.yugabyte.coverage.epochs_incomplete"),
+        );
     }
     Ok((result, local_owner))
 }
@@ -120,7 +128,7 @@ async fn observed_epochs(
     match epochs(session, probe, coverage, profile).await {
         Ok(point) => Some(point),
         Err(error) => {
-            let _ = coverage.read::<()>(&sources::EPOCHS, Err(error));
+            let _ = coverage.read::<()>(&DocdbRead::CounterEpochs.source(), Err(error));
             None
         }
     }

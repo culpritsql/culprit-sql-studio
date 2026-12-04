@@ -1,11 +1,15 @@
 //! Unexpected backend terminations are an evictable record set, not an error rate or a complete SQL error log.
-use crate::{global, probe::Probe, sources};
+use crate::{global, probe::Probe};
 use culprit_core::{
     CounterScope, Coverage, Error, QueryTermination, Result, SnapshotOptions, TerminationHistory, TerminationReason,
 };
 use culprit_pgwire::NoticeRead;
 #[cfg(test)]
 use culprit_pgwire::{BorrowedRead, ObservedSession};
+use culprit_yugabyte_knowledge::{
+    DocdbRead, YugabyteRow,
+    docdb::{NodeId, Population, TerminationReason as NativeReason, Visibility, terminations_sql},
+};
 use std::collections::BTreeSet;
 
 const MAX_RECORDS: usize = 1000;
@@ -21,11 +25,13 @@ pub(crate) async fn collect(
         read_from(session, probe, options, MAX_RECORDS),
     )
     .await;
-    let history = coverage.read(&sources::TERMINATIONS, result)?;
-    coverage.completed(&sources::TERMINATIONS, history.events.len());
+    let history = coverage.read(&DocdbRead::Terminations.source(), result)?;
+    coverage.completed(&DocdbRead::Terminations.source(), history.events.len());
     if history.partial {
-        coverage
-            .partial(&sources::TERMINATIONS, culprit_core::message!("provider.yugabyte.coverage.terminations_partial"));
+        coverage.partial(
+            &DocdbRead::Terminations.source(),
+            culprit_core::message!("provider.yugabyte.coverage.terminations_partial"),
+        );
     }
     Some(history)
 }
@@ -60,23 +66,37 @@ pub(crate) async fn read_from(
     } else {
         format!("'{}'::text", probe.node.as_deref().unwrap_or("unknown"))
     };
-    let privilege = format!("{}{}", if probe.statement_role.is_some() { "NOT " } else { "" }, crate::probe::ALL_STATS);
+    let privilege = match probe.statement_role {
+        Some(role) => format!(
+            "NOT {} AND EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND oid={role})",
+            crate::probe::ALL_STATS,
+        ),
+        None => crate::probe::ALL_STATS.to_owned(),
+    };
     let limit = limit.clamp(1, MAX_RECORDS);
-    // Never fetch query_text, backend PIDs or arbitrary native messages. Constant filters also bound FDW traffic.
-    // The native function enforces visibility for the invoking login, including its inherited role privileges.
-    let sql = format!(
-        "SELECT query_id::text AS query,{node} AS node,{} AS started,{} AS ended,
-        CASE WHEN termination_reason='Terminated by SIGKILL' THEN 'sigkill'
-        WHEN termination_reason='Terminated by SIGSEGV' THEN 'sigsegv'
-        WHEN termination_reason LIKE 'temporary file size exceeds temp_file_limit%' THEN 'temp-file-limit'
-        ELSE 'other' END AS reason FROM {relation}
-        WHERE databasename='{}' AND query_end_time>=to_timestamp({start}) AND query_end_time<to_timestamp({end})
-        AND {privilege} ORDER BY query_end_time DESC,query_start_time DESC,query_id LIMIT {}",
-        crate::probe::timestamp("query_start_time"),
-        crate::probe::timestamp("query_end_time"),
-        probe.database.replace('\'', "''"),
-        limit + 1
-    );
+    let local_node = probe.node.as_deref().and_then(|node| NodeId::parse(node).ok());
+    let population = if cluster { Some(Population::Cluster) } else { local_node.as_ref().map(Population::Local) };
+    let bounds = crate::ash::observe_window(&probe.now, start).ok();
+    // Never fetch query text, backend PIDs or arbitrary native messages.
+    let sql = if let Some((population, bounds)) = population.zip(bounds) {
+        let visibility = probe.statement_role.map_or(Visibility::AllStatistics, Visibility::OwnRole);
+        terminations_sql(population, visibility, &bounds, limit as u32)?
+    } else {
+        // Keep the existing bounded query for long windows and for an unidentified local member.
+        format!(
+            "SELECT query_id::text AS query,{node} AS node,{} AS started,{} AS ended,
+            CASE WHEN termination_reason='Terminated by SIGKILL' THEN 'sigkill'
+            WHEN termination_reason='Terminated by SIGSEGV' THEN 'sigsegv'
+            WHEN termination_reason LIKE 'temporary file size exceeds temp_file_limit%' THEN 'temp-file-limit'
+            ELSE 'other' END AS reason FROM {relation}
+            WHERE databasename='{}' AND query_end_time>=to_timestamp({start}) AND query_end_time<to_timestamp({end})
+            AND {privilege} ORDER BY query_end_time DESC,query_start_time DESC,query_id LIMIT {}",
+            crate::probe::timestamp("query_start_time"),
+            crate::probe::timestamp("query_end_time"),
+            probe.database.replace('\'', "''"),
+            limit + 1
+        )
+    };
     let rows = session.query(&sql, limit + 1).await?;
     let truncated = rows.len() > limit;
     let rows = rows.into_iter().take(limit);
@@ -84,32 +104,29 @@ pub(crate) async fn read_from(
     let mut seen = BTreeSet::new();
     let mut events = Vec::with_capacity(rows.len());
     for row in rows {
-        let Some((ended_at, ended)) = row.text("ended").and_then(|at| {
-            let t = culprit_core::format::epoch_seconds(&at)?;
-            (t >= start && t < end).then_some((at, t))
-        }) else {
+        let Ok(YugabyteRow::Terminations(event)) = DocdbRead::Terminations.decode(|name| row.value(name)) else {
             partial = true;
             continue;
         };
-        let started_at =
-            row.text("started").filter(|at| culprit_core::format::epoch_seconds(at).is_some_and(|t| t <= ended));
-        partial |= started_at.is_none();
-        let node = row.text("node").and_then(|n| crate::probe::node_id(&n));
-        if let Some(node) = &node {
-            seen.insert(node.clone());
-        } else {
+        let ended_at: String = event.ended.into();
+        let Some(ended) = culprit_core::format::epoch_seconds(&ended_at).filter(|at| *at >= start && *at < end) else {
             partial = true;
-        }
-        let query_id = row
-            .text("query")
-            .and_then(|id| id.parse::<i64>().ok())
-            .filter(|id| !(0..=12).contains(id))
-            .map(|id| id.to_string());
-        let reason = match row.string("reason").as_str() {
-            "sigkill" => TerminationReason::Sigkill,
-            "sigsegv" => TerminationReason::Sigsegv,
-            "temp-file-limit" => TerminationReason::TempFileLimit,
-            _ => TerminationReason::Other,
+            continue;
+        };
+        let started_at = event
+            .started
+            .filter(|at| culprit_core::format::epoch_seconds(at.as_str()).is_some_and(|time| time <= ended))
+            .map(Into::into);
+        partial |= started_at.is_none();
+        let node: String = event.node.into();
+        seen.insert(node.clone());
+        let node = Some(node);
+        let query_id = event.query.filter(|id| !(0..=12).contains(id)).map(|id| id.to_string());
+        let reason = match event.reason {
+            NativeReason::Sigkill => TerminationReason::Sigkill,
+            NativeReason::Sigsegv => TerminationReason::Sigsegv,
+            NativeReason::TempFileLimit => TerminationReason::TempFileLimit,
+            NativeReason::Other => TerminationReason::Other,
         };
         events.push(QueryTermination { query_id, node, started_at, ended_at, reason });
     }

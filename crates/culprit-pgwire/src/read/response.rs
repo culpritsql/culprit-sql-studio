@@ -40,6 +40,7 @@ impl ReadOutput {
         match (self, row) {
             (Self::Text(output), ReadRow::Text(row)) => output.push(Row::from_native(row), bytes).await,
             (Self::Native(output), ReadRow::Native(row)) => output.push(row, bytes).await,
+            (Self::Text(output), ReadRow::Native(row)) => output.push(project_text_row(&row)?, bytes).await,
             _ => Err(CollectionStop::InvalidPage.error()),
         }
     }
@@ -56,10 +57,7 @@ impl ReadRow {
             Self::Text(row) => (0..row.len()).try_fold(0usize, |sum, index| {
                 sum.checked_add(row.get(index).map_or(0, str::len)).ok_or_else(|| CollectionStop::ByteLimit.error())
             }),
-            Self::Native(row) => (0..row.len()).try_fold(0usize, |sum, index| {
-                let bytes = row.try_get::<_, Option<NativeBytes<'_>>>(index).map_err(crate::connect::map_error)?;
-                sum.checked_add(bytes.map_or(0, |value| value.0.len())).ok_or_else(|| CollectionStop::ByteLimit.error())
-            }),
+            Self::Native(row) => native_value_bytes(row),
         }
     }
 }
@@ -72,4 +70,53 @@ impl<'a> FromSql<'a> for NativeBytes<'a> {
     fn accepts(_kind: &Type) -> bool {
         true
     }
+}
+
+fn native_value_bytes(row: &tokio_postgres::Row) -> Result<usize> {
+    (0..row.len()).try_fold(0usize, |sum, index| {
+        let bytes = row.try_get::<_, Option<NativeBytes<'_>>>(index).map_err(crate::connect::map_error)?;
+        sum.checked_add(bytes.map_or(0, |value| value.0.len())).ok_or_else(|| CollectionStop::ByteLimit.error())
+    })
+}
+
+pub(crate) async fn text_projection(stream: tokio_postgres::RowStream, limit: usize) -> Result<Vec<Row>> {
+    use futures_util::TryStreamExt;
+    tokio::pin!(stream);
+    let mut budget = culprit_read::ReadBudget::new(limit, culprit_core::limits::MAX_RESULT_BYTES);
+    let mut retained = Ok(Vec::new());
+    while let Some(row) = stream.try_next().await.map_err(crate::connect::map_error)? {
+        if let Ok(rows) = &mut retained {
+            let item = budget
+                .row_started()
+                .and_then(|_| budget.charge_values(native_value_bytes(&row)?))
+                .and_then(|_| project_text_row(&row));
+            match item {
+                Ok(row) => rows.push(row),
+                Err(error) => retained = Err(error),
+            }
+        }
+    }
+    retained
+}
+
+fn project_text_row(row: &tokio_postgres::Row) -> Result<Row> {
+    let columns = row
+        .columns()
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let kind = column.type_();
+            let value = if *kind == Type::BOOL {
+                row.try_get::<_, Option<bool>>(index)
+                    .map(|value| value.map(|value| if value { "t" } else { "f" }.to_owned()))
+            } else if *kind == Type::FLOAT8 {
+                row.try_get::<_, Option<f64>>(index).map(|value| value.map(|value| value.to_string()))
+            } else {
+                row.try_get::<_, Option<String>>(index)
+            }
+            .map_err(crate::connect::map_error)?;
+            Ok((column.name().to_owned(), value))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Row::from_fields(columns))
 }

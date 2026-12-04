@@ -6,42 +6,53 @@ use culprit_core::{Coverage, FileScope, Snapshot};
 
 pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut Snapshot) {
     let mut coverage = Coverage::default();
-    let age_sql = "SELECT current_database() AS subject, mxid_age(datminmxid)::float8 AS age,
- current_setting('autovacuum_multixact_freeze_max_age')::float8 AS freeze_max
+    // Keep relation overrides and exclude session-local temporary relations.
+    let age_sql = "SELECT current_database() AS subject, mxid_age(datminmxid)::text AS age,
+ current_setting('autovacuum_multixact_freeze_max_age') AS freeze_max
  FROM pg_database WHERE datname = current_database()
- UNION ALL SELECT n.nspname || '.' || c.relname, mxid_age(c.relminmxid)::float8,
- COALESCE((SELECT split_part(o, '=', 2)::float8 FROM unnest(c.reloptions) o WHERE o LIKE 'autovacuum_multixact_freeze_max_age=%'), current_setting('autovacuum_multixact_freeze_max_age')::float8)
+ UNION ALL SELECT n.nspname || '.' || c.relname, mxid_age(c.relminmxid)::text,
+ COALESCE((SELECT split_part(o, '=', 2) FROM unnest(c.reloptions) o WHERE o LIKE 'autovacuum_multixact_freeze_max_age=%'), current_setting('autovacuum_multixact_freeze_max_age'))
  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_temp_%'";
-    if let Some(rows) = coverage.read_rows(&sources::MULTIXACTS, query(client, age_sql).await) {
+    if let Some(rows) =
+        coverage.read_rows(&culprit_postgres_knowledge::PostgresRead::Freeze.source(), query(client, age_sql).await)
+    {
         culprit_core::facts::postgres::set_multixacts(
             snapshot,
             rows.iter()
-                .filter_map(|r| {
+                .filter_map(freeze_age)
+                .filter_map(|row| {
                     Some(FreezeAge {
-                        subject: r.string("subject"),
-                        age: r.number("age")?,
-                        freeze_max_age: r.number("freeze_max"),
+                        subject: row.subject,
+                        age: row.multixact_age?.get() as f64,
+                        freeze_max_age: row.freeze_max_age.map(|value| value.get() as f64),
                     })
                 })
                 .collect(),
         );
     }
     let archive = format!(
-        "SELECT failed_count::float8 AS count, {} AS since, {} AS last_at FROM pg_stat_archiver",
+        "SELECT archived_count, failed_count, {} AS stats_reset, {} AS last_archived_time, {} AS last_failed_time
+            FROM ({}) archive",
         iso("stats_reset"),
-        iso("last_failed_time")
+        iso("last_archived_time"),
+        iso("last_failed_time"),
+        culprit_postgres_knowledge::maintenance::ARCHIVER_SQL,
     );
-    if let Some(rows) = coverage.read_rows(&sources::ARCHIVER, query(client, &archive).await) {
-        for r in rows {
-            if let Some(count) = r.number("count") {
+    let archived = query(client, &archive)
+        .await
+        .and_then(|rows| rows.iter().map(archive_row).collect::<culprit_core::Result<Vec<_>>>());
+    let archive_source = culprit_postgres_knowledge::PostgresRead::Archiver.source();
+    if let Some(rows) = coverage.read_rows(&archive_source, archived) {
+        for row in rows {
+            if let Some(count) = row.failed_count {
                 snapshot.push_counter(OperationalCounter {
                     kind: Kind::ArchiveFailures,
                     subject: "WAL archive (whole server)".into(),
                     scope: FileScope::Server,
-                    count,
-                    since: r.text("since"),
-                    last_event_at: r.text("last_at"),
+                    count: count.get() as f64,
+                    since: row.stats_reset.map(Into::into),
+                    last_event_at: row.last_failed_time.map(Into::into),
                     before: None,
                 });
             }
@@ -132,4 +143,31 @@ pub async fn collect(client: &mut impl QueryRead, version: u32, snapshot: &mut S
         );
     }
     coverage.append_to(snapshot);
+}
+
+fn freeze_age(row: &crate::rows::Row) -> Option<culprit_postgres_knowledge::maintenance::FreezeAge> {
+    use culprit_model::Counter;
+    let count = |alias| row.value(alias).flatten().and_then(|value| Counter::parse(value).ok());
+    Some(culprit_postgres_knowledge::maintenance::FreezeAge {
+        subject: culprit_pgwire::helpers::text(row, "subject").ok()?,
+        xid_age: None,
+        multixact_age: count("age"),
+        freeze_max_age: count("freeze_max"),
+    })
+}
+
+fn archive_row(
+    row: &crate::rows::Row,
+) -> culprit_core::Result<culprit_postgres_knowledge::maintenance::ArchiveCounters> {
+    use culprit_model::{Counter, UtcInstant};
+    use culprit_pgwire::helpers::invalid;
+    let value = |alias| row.value(alias).ok_or_else(invalid);
+    let at = |alias| value(alias)?.map(UtcInstant::parse).transpose();
+    Ok(culprit_postgres_knowledge::maintenance::ArchiveCounters {
+        archived_count: value("archived_count")?.map(Counter::parse).transpose()?,
+        failed_count: value("failed_count")?.map(Counter::parse).transpose()?,
+        stats_reset: at("stats_reset")?,
+        last_archived_time: at("last_archived_time")?,
+        last_failed_time: at("last_failed_time")?,
+    })
 }
